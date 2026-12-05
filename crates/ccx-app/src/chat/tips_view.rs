@@ -1,0 +1,159 @@
+//! Todos and tips shown above the composer.
+
+use super::*;
+
+impl ChatView {
+    /// The task checklist of the newest `TodoWrite`: (status, text shown). In-progress items show their `activeForm`.
+    pub(super) fn todos(&self) -> Vec<(String, String)> {
+        let list = self.transcript.items.iter().rev().find_map(|i| match i {
+            Item::Tool(t) if t.name == "TodoWrite" => t.input.as_ref().and_then(|v| v.get("todos")).and_then(Value::as_array),
+            _ => None,
+        });
+        list.map(|a| {
+            a.iter()
+                .filter_map(|t| {
+                    let status = t.get("status")?.as_str()?.to_owned();
+                    let text = if status == "in_progress" { t.get("activeForm").or_else(|| t.get("content")) } else { t.get("content") }?.as_str()?.to_owned();
+                    Some((status, text))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// Recompute the disk-based tips when the session, turn count or folder changed, or every 30 s.
+    pub(super) fn refresh_tips(&mut self) {
+        let n = self.transcript.items.len();
+        let fresh = self.tips_key.as_ref().is_some_and(|(u, t, c, len, at)| *u == self.uid && *t == self.turns && *c == self.cwd && *len == n && at.elapsed() < Duration::from_secs(30));
+        if fresh {
+            return;
+        }
+        let mut out = Vec::new();
+        let mem: Vec<(PathBuf, u64)> = crate::tips::memory_files(&self.cwd).into_iter().filter_map(|p| Some((p.clone(), std::fs::metadata(&p).ok()?.len()))).collect();
+        out.extend(crate::tips::bulky_memory(&mem));
+        let mut paths: Vec<&PathBuf> = self.edited.values().flat_map(|c| c.files.iter().map(|f| &f.0)).collect();
+        paths.sort();
+        paths.dedup();
+        let files: Vec<(PathBuf, usize)> = paths.into_iter().take(40).filter_map(|p| Some((p.clone(), crate::tips::line_count(p)?))).collect();
+        out.extend(crate::tips::long_files(&files));
+        // Usage guidance from this session's tool calls (recomputed when the transcript grows, not every frame).
+        let tools: Vec<crate::tips::ToolUse> = self
+            .transcript
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Tool(t) => Some(crate::tips::ToolUse {
+                    id: &t.id,
+                    name: &t.name,
+                    input: t.input.as_ref(),
+                    result_len: t.result.as_ref().map_or(0, |r| r.len()),
+                    failed: t.status == ToolStatus::Error,
+                }),
+                _ => None,
+            })
+            .collect();
+        out.extend(crate::tips::failed_run(&tools));
+        out.extend(crate::tips::repeated_reads(&tools));
+        out.extend(crate::tips::big_output(&tools));
+        out.extend(crate::tips::subagents(&tools));
+        self.tips_static = out;
+        self.tips_key = Some((self.uid, self.turns, self.cwd.clone(), n, Instant::now()));
+    }
+
+    /// Every current tip: the message being typed, context fill, then the cached disk-based ones.
+    pub(super) fn current_tips(&self, cx: &App) -> Vec<crate::tips::Tip> {
+        let mut v: Vec<crate::tips::Tip> = Vec::new();
+        v.extend(crate::tips::long_message(self.composer.read(cx).text()));
+        v.extend(crate::tips::context(self.context_fraction()));
+        let idle = if self.busy() { None } else { self.transcript.last_result_at.map(|t| t.elapsed()) };
+        v.extend(crate::tips::cache_cold(idle, self.transcript.context_tokens, self.turns));
+        v.extend(self.pace_tip());
+        v.extend(self.tips_static.iter().cloned());
+        v.retain(|t| !self.tips_dismissed.contains(&t.key));
+        v
+    }
+
+    /// The 5-hour pace hint: only on a heavy model or high effort, where there is something lighter to switch to.
+    pub(super) fn pace_tip(&self) -> Option<crate::tips::Tip> {
+        let l = self.accounts.limit(accounts::FIVE_HOUR)?;
+        let now = SystemTime::now();
+        if l.has_reset(now) {
+            return None;
+        }
+        let model = self.effective_model().unwrap_or_default();
+        let heavy = if model.contains("opus") || model.contains("fable") {
+            Some(crate::cli_defaults::model_name(&model))
+        } else {
+            self.effective_effort().0.filter(|e| matches!(e.as_str(), "high" | "xhigh" | "max")).map(|e| format!("{e} effort"))
+        };
+        let n = accounts::epoch(now);
+        crate::tips::limit_pace(Some(l.pct), l.resets_at.map(|r| r.saturating_sub(n)), l.resets_at, heavy.as_deref())
+    }
+
+    pub(super) fn dismiss_tip(&mut self, key: String, cx: &mut Context<Self>) {
+        if !self.tips_dismissed.contains(&key) {
+            self.tips_dismissed.push(key);
+        }
+        if !cfg!(test) {
+            if let Some(p) = crate::tips::dismissed_path() {
+                if let Err(e) = crate::tips::save_dismissed(&p, &self.tips_dismissed) {
+                    ccx_log::warn!("could not save dismissed tips: {e}");
+                }
+            }
+        }
+        if self.current_tips(cx).is_empty() {
+            self.tips_open = None;
+        }
+        cx.notify();
+    }
+
+    /// The list opened from the tips chip: every tip in full, each with Dismiss.
+    pub(super) fn tips_popover(&self, pos: Point<Pixels>, tips: &[crate::tips::Tip], cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = tips.iter().enumerate().map(|(i, t)| {
+            let key = t.key.clone();
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_2()
+                .rounded_lg()
+                .bg(theme::panel())
+                .child(div().flex().gap_1p5().child(div().flex_none().text_color(if t.warn { theme::warn() } else { theme::dim() }).child(if t.warn { "⚠" } else { "💡" })).child(div().flex_1().min_w_0().child(t.text.clone())))
+                .child(
+                    div().flex().justify_end().child(
+                        ui::button(("tip-dismiss", i), "Dismiss", Kind::Ghost)
+                            .text_xs()
+                            .tooltip(ui::tip("Hide this tip; it comes back only for something new"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.dismiss_tip(key.clone(), cx);
+                            })),
+                    ),
+                )
+        });
+        let card = div()
+            .id("tips-popover")
+            .occlude()
+            .w(px(380.))
+            .max_h(px(420.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .p_2()
+            .rounded_xl()
+            .bg(theme::surface())
+            .border_1()
+            .border_color(theme::border())
+            .shadow(theme::elevation(2))
+            .text_xs()
+            .child(div().px_1().text_color(theme::dim()).child("Ways to save usage and time in this session"))
+            .children(rows)
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.tips_open = None;
+                this.tips_closed_at = Some(Instant::now());
+                cx.notify();
+            }));
+        deferred(anchored().position(pos).snap_to_window_with_margin(px(8.)).child(card)).with_priority(2)
+    }
+}

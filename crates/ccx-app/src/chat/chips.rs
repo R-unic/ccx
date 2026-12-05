@@ -1,0 +1,247 @@
+//! Composer status chips (model, effort, mode, worktree) and their popovers.
+
+use super::*;
+
+impl ChatView {
+    /// A toolbar pill that opens a popover; `on` highlights it while its popover is open.
+    pub(super) fn chip(&self, id: &'static str, glyph: &'static str, glyph_color: Hsla, label: String, on: bool, enabled: bool) -> Stateful<Div> {
+        let d = div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1p5()
+            .px_2()
+            .py(px(3.))
+            .rounded_lg()
+            .text_xs()
+            .when(on, |d| d.bg(theme::accent_bg()).text_color(theme::accent()))
+            .when(!on, |d| d.text_color(theme::dim()))
+            .child(div().text_color(glyph_color).child(glyph))
+            .child(label)
+            .child(div().text_color(theme::dim()).child(if on { "▴" } else { "▾" }));
+        if enabled { d.cursor_pointer().hover(|s| s.bg(theme::surface()).text_color(theme::text())).active(|s| s.opacity(0.7)) } else { d.opacity(0.5) }
+    }
+
+    /// Chips for the composer toolbar: model, effort and permission mode (never skip-permissions, hard rule 5).
+    /// Each opens a popover (`pop_view`) instead of cycling.
+    /// Calls `f` with what the CLI picks when ccx passes no `--model` / `--effort` (settings files are re-read at most
+    /// every 3 seconds, or when the working folder changes).
+    pub(super) fn with_cli_defaults<R>(&self, f: impl FnOnce(&crate::cli_defaults::CliDefaults) -> R) -> R {
+        let mut c = self.cli_defaults.borrow_mut();
+        if !c.as_ref().is_some_and(|(at, cwd, _)| at.elapsed() < Duration::from_secs(3) && *cwd == self.cwd) {
+            let extra: Vec<(String, String)> = self.settings.env.iter().cloned().chain(self.opts.env.iter().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()))).collect();
+            let d = crate::cli_defaults::CliDefaults::load(&self.cwd, &crate::cli_defaults::Env { extra: &extra });
+            *c = Some((Instant::now(), self.cwd.clone(), d));
+        }
+        f(&c.as_ref().unwrap().2)
+    }
+
+    /// The model the CLI runs: the pick, else what the running CLI reported, else env / settings (None: the account
+    /// default, not known until the CLI starts).
+    pub(super) fn effective_model(&self) -> Option<String> {
+        self.model.map(str::to_owned).or_else(|| self.transcript.init.as_ref().map(|i| i.model.clone()).filter(|m| !m.is_empty())).or_else(|| self.with_cli_defaults(|d| d.model.clone()))
+    }
+
+    /// (effort the CLI runs at, forced by `CLAUDE_CODE_EFFORT_LEVEL`). None when it depends on a model not known yet.
+    pub(super) fn effective_effort(&self) -> (Option<String>, bool) {
+        let model = self.effective_model();
+        self.with_cli_defaults(|d| match (&d.effort_env, self.effort) {
+            (Some(e), _) => (Some(e.clone()), true),
+            (None, Some(e)) => (Some(e.to_owned()), false),
+            (None, None) => (d.effort(model.as_deref()), false),
+        })
+    }
+
+    pub(super) fn status_chips(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let busy = self.busy();
+        let model_label = match MODELS.iter().find(|(_, m)| *m == self.model) {
+            Some((l, Some(_))) => l.to_string(),
+            _ => self.effective_model().map_or("Default".into(), |m| format!("Default · {}", crate::cli_defaults::model_name(&m))),
+        };
+        let effort_label = match (self.effective_effort(), self.effort) {
+            ((Some(e), true), _) => format!("{} · env", effort_name(&e)),
+            (_, Some(e)) => effort_name(e),
+            ((Some(e), false), None) => format!("Auto · {}", effort_name(&e)),
+            ((None, _), None) => "Auto".into(),
+        };
+        let effort_label = if self.ultracode { format!("{effort_label} · Ultracode") } else { effort_label };
+        let (mg, mc) = mode_glyph(self.mode);
+        let toggle = |p: Pop| {
+            move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                this.pop = if this.pop == Some(p) { None } else { Some(p) };
+                cx.notify();
+            }
+        };
+        // Wraps onto a second line in a narrow column instead of being clipped.
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .child(self.chip("chip-model", "◈", theme::dim(), model_label, self.pop == Some(Pop::Model), !busy).tooltip(ui::tip("Model and version")).on_click(cx.listener(toggle(Pop::Model))))
+            .child(self.chip("chip-effort", "◔", if self.ultracode { theme::accent() } else { theme::dim() }, effort_label, self.pop == Some(Pop::Effort), !busy).tooltip(ui::tip("Effort and Ultracode")).on_click(cx.listener(toggle(Pop::Effort))))
+            .child(self.chip("chip-mode", mg, mc, self.mode.label().to_owned(), self.pop == Some(Pop::Mode), true).tooltip(ui::tip("Permission mode  ·  Shift+Tab")).on_click(cx.listener(toggle(Pop::Mode))))
+            .children(self.worktree_chip(cx))
+    }
+
+    /// The Worktree toggle. Offered for a session that has not started yet, in a git repository; afterwards it only
+    /// shows whether this session was started in a worktree.
+    pub(super) fn worktree_chip(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let fresh = self.session.is_none() && self.turns == 0 && self.resume.is_none() && self.transcript.items.is_empty();
+        if !in_git_repo(&self.cwd) || (!fresh && !self.worktree) {
+            return None;
+        }
+        let tip = if fresh { "Run this session in its own git worktree (.claude/worktrees). Applies when the first message is sent." } else { "This session runs in its own git worktree" };
+        let chip = self.chip("chip-worktree", "⎇", if self.worktree { theme::accent() } else { theme::dim() }, if self.worktree { "Worktree on".into() } else { "Worktree".into() }, self.worktree, fresh).tooltip(ui::tip(tip));
+        Some(if fresh {
+            chip.on_click(cx.listener(|this, _, _, cx| {
+                this.worktree = !this.worktree;
+                ccx_log::info!("worktree toggle -> {}", this.worktree);
+                cx.notify();
+            }))
+        } else {
+            chip
+        })
+    }
+
+    /// The open model / effort / mode popover, shown just above the composer.
+    pub(super) fn pop_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        // The mode picker stays usable mid-turn; model and effort wait for the turn to end.
+        let which = self.pop.filter(|p| *p == Pop::Mode || !self.busy())?;
+        type Act = Box<dyn Fn(&mut ChatView, &mut Context<ChatView>)>;
+        // (glyph, glyph colour, label, second line, selected, action)
+        let rows: Vec<(&'static str, Hsla, String, Option<String>, bool, Act)> = match which {
+            Pop::Model => {
+                // What "Default" resolves to: the running CLI's report, else env / settings.
+                let default_now = self.transcript.init.as_ref().map(|i| i.model.clone()).filter(|m| !m.is_empty() && self.model.is_none()).or_else(|| self.with_cli_defaults(|d| d.model.clone()));
+                MODELS
+                    .iter()
+                    .map(|(l, m)| {
+                        let m = *m;
+                        let sub = match m {
+                            None => Some(default_now.as_deref().map_or("Your account's default (shown once the CLI starts)".to_owned(), |d| format!("The CLI picks {}", crate::cli_defaults::model_name(d)))),
+                            Some(id) if !id.starts_with("claude-") => Some("Always the newest version".to_owned()),
+                            _ => None,
+                        };
+                        ("◈", theme::dim(), l.to_string(), sub, self.model == m, Box::new(move |t: &mut Self, cx: &mut Context<Self>| t.set_model(m, cx)) as Act)
+                    })
+                    .collect()
+            }
+            Pop::Effort => {
+                let model = self.effective_model();
+                let auto_now = self.with_cli_defaults(|d| d.effort(model.as_deref()));
+                EFFORTS
+                    .iter()
+                    .map(|(l, e, d)| {
+                        let e = *e;
+                        let sub = match (e, &auto_now) {
+                            (None, Some(a)) => format!("The CLI picks {} for this model", effort_name(a)),
+                            (None, None) => "The model's default (shown once the CLI starts)".to_owned(),
+                            _ => d.to_string(),
+                        };
+                        ("◔", theme::dim(), l.to_string(), Some(sub), self.effort == e, Box::new(move |t: &mut Self, cx: &mut Context<Self>| t.set_effort(e, cx)) as Act)
+                    })
+                    .collect()
+            }
+            Pop::Mode => PermissionMode::ALL
+                .iter()
+                .map(|mm| {
+                    let mm = *mm;
+                    let (g, c) = mode_glyph(mm);
+                    (g, c, mm.label().to_string(), Some(mm.hint().to_string()), self.mode == mm, Box::new(move |t: &mut Self, cx: &mut Context<Self>| t.set_mode(mm, cx)) as Act)
+                })
+                .collect(),
+        };
+        let title = match which {
+            Pop::Model => "Model",
+            Pop::Effort => "Effort",
+            Pop::Mode => "Permission mode",
+        };
+        let items = rows.into_iter().enumerate().map(|(i, (g, c, label, sub, on, act))| {
+            div()
+                .id(("pop", i))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py(px(6.))
+                .rounded_lg()
+                .cursor_pointer()
+                .when(on, |d| d.bg(theme::accent_bg()).text_color(theme::accent()))
+                .when(!on, |d| d.text_color(theme::text()))
+                .hover(|s| s.bg(theme::accent_bg()))
+                .active(|s| s.opacity(0.7))
+                .child(div().w(px(16.)).flex_none().text_color(c).child(g))
+                .child(div().flex_1().min_w_0().flex().flex_col().child(label).children(sub.map(|t| div().text_xs().text_color(theme::dim()).child(t))))
+                .child(div().flex_none().text_color(theme::accent()).child(if on { "✓" } else { "" }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    act(this, cx);
+                    this.pop = None;
+                    cx.notify();
+                }))
+        });
+        // Ultracode is a switch next to the effort levels, not one of them (it stays on at any level).
+        let ultracode = (which == Pop::Effort).then(|| {
+            div()
+                .id("pop-ultracode")
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_2()
+                .mt_1()
+                .px_2()
+                .py(px(6.))
+                .rounded_lg()
+                .border_t_1()
+                .border_color(theme::border())
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::accent_bg()))
+                .active(|s| s.opacity(0.7))
+                .child(div().w(px(16.)).flex_none().text_color(theme::accent()).child("✦"))
+                .child(div().flex_1().min_w_0().flex().flex_col().child("Ultracode").child(div().text_xs().text_color(theme::dim()).child("Applies at the next message")))
+                .child(switch(self.ultracode))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_ultracode(cx)))
+        });
+        // A zero-height anchor just above the composer: the popover floats over the transcript (absolute, growing
+        // upwards) instead of taking layout space, so opening it never pushes the chat up.
+        Some(
+            div().w_full().h_0().relative().child(div().absolute().bottom_0().left_0().right_0().flex().justify_center().px_6().pb_1().child(
+                div().w_full().max_w(px(self.settings.width.px())).flex().child(
+                    div()
+                        .id("pop-card")
+                        .occlude()
+                        .w(px(290.))
+                        .max_h(px(380.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .p_1p5()
+                        .rounded_xl()
+                        .bg(theme::surface())
+                        .border_1()
+                        .border_color(theme::border())
+                        .shadow(theme::elevation(2))
+                        .child(div().flex_none().flex().items_center().justify_between().px_2().pb_1().child(ui::label(title)).children((which == Pop::Mode).then(|| ui::kbd("Shift+Tab"))))
+                        .children((which == Pop::Effort).then(|| self.with_cli_defaults(|d| d.effort_env.clone())).flatten().map(|e| {
+                            div().flex_none().px_2().pb_1().text_xs().text_color(theme::warn()).child(format!("CLAUDE_CODE_EFFORT_LEVEL={e} is set and overrides the level picked here."))
+                        }))
+                        .child(div().relative().flex().flex_col().min_h_0().child(div().id("pop-scroll").track_scroll(&self.scrolls.pop).flex().flex_col().gap(px(2.)).min_h_0().overflow_y_scroll().children(items)).child(ui::scrollbar("pop", self.scrolls.pop.clone())))
+                        .children(ultracode)
+                        .with_animation(
+                            match which {
+                                Pop::Model => "pop-model",
+                                Pop::Effort => "pop-effort",
+                                Pop::Mode => "pop-mode",
+                            },
+                            Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
+                            |el, d| el.opacity(d).relative().top(px((1.0 - d) * 6.0)),
+                        ),
+                ),
+            )),
+        )
+    }
+}

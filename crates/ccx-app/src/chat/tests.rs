@@ -1,0 +1,546 @@
+use super::*;
+use core::prelude::v1::test; // `gpui::*` also exports a `test` macro; the harness attribute must be the std one
+use std::time::Duration;
+
+/// Typing `/re` opens the command menu, Down moves the highlight, and accepting writes `/cmd ` into the composer.
+/// Typing a non-trigger closes it again, and Enter then goes back to sending.
+#[gpui::test]
+fn slash_menu_opens_navigates_and_accepts(cx: &mut TestAppContext) {
+    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    cx.executor().allow_parking();
+    let opts = Arc::new(Options {
+        claude: exe,
+        cwd: std::env::temp_dir(),
+        env: vec![],
+        model: None,
+        mode: PermissionMode::Default,
+        auto_prompt: None,
+        load_rows: 0,
+        stats: false,
+        exit_after: None,
+        idle_exit: None,
+        started: Instant::now(),
+        hot: false,
+        resume_session: None,
+        bounds: None,
+    });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    let composer = view.read_with(cx, |v, _| v.composer.clone());
+    view.update(cx, |v, _| v.transcript.commands = vec!["init".into(), "review".into(), "security-review".into()]);
+    composer.update(cx, |c, cx| c.apply_edit("/re", 3, cx));
+    cx.run_until_parked();
+    let items = view.read_with(cx, |v, _| v.menu.as_ref().map(|m| m.items.clone()));
+    assert_eq!(items, Some(vec!["review".to_owned(), "security-review".to_owned()]));
+    assert!(composer.read_with(cx, |c, _| c.menu_open));
+    view.update(cx, |v, cx| v.menu_key(crate::composer::MenuKey::Down, cx));
+    view.update(cx, |v, cx| v.menu_key(crate::composer::MenuKey::Accept, cx));
+    cx.run_until_parked();
+    assert_eq!(composer.read_with(cx, |c, _| c.text().to_owned()), "/security-review ");
+    assert!(view.read_with(cx, |v, _| v.menu.is_none()), "a finished token closes the menu");
+    assert!(!composer.read_with(cx, |c, _| c.menu_open));
+}
+
+/// The settings modal opens and closes, its search box takes text, and the model popover applies a choice.
+#[gpui::test]
+fn settings_modal_and_chip_popovers(cx: &mut TestAppContext) {
+    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    cx.executor().allow_parking();
+    let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    view.update(cx, |v, cx| v.toggle_settings(cx));
+    let search = view.read_with(cx, |v, _| v.settings_search.clone());
+    search.update(cx, |c, cx| c.apply_edit("width", 5, cx));
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |v, _| v.settings_open));
+    view.update(cx, |v, cx| v.set_width(crate::settings::Width::Wide, cx));
+    assert_eq!(view.read_with(cx, |v, _| v.settings.width), crate::settings::Width::Wide);
+    view.update(cx, |v, cx| v.toggle_settings(cx));
+    assert!(!view.read_with(cx, |v, _| v.settings_open));
+    view.update(cx, |v, cx| {
+        v.pop = Some(Pop::Model);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    view.update(cx, |v, cx| v.set_model(Some("haiku"), cx));
+    assert_eq!(view.read_with(cx, |v, _| v.model), Some("haiku"));
+}
+
+#[test]
+fn human_sizes() {
+    assert_eq!((human(87), human(41_800), human(200_000), human(1_000_000)), ("87".into(), "41.8K".into(), "200K".into(), "1M".into()));
+}
+
+/// The run caption appears once, on the first tool of a run of two or more, and counts by kind.
+#[gpui::test]
+fn tool_runs_get_one_caption(cx: &mut TestAppContext) {
+    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    cx.executor().allow_parking();
+    let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    view.update(cx, |v, _| {
+        v.transcript.push_user("go");
+        for (i, n) in ["Read", "Read", "Grep", "Bash"].iter().enumerate() {
+            v.transcript.apply_tool_for_test(&format!("t{i}"), n);
+        }
+        assert_eq!(v.run_summary(1).map(|r| r.0), Some("Read 2 files, ran 1 search, ran 1 command".to_owned()));
+        assert_eq!(v.run_summary(2), None);
+        assert_eq!(v.run_summary(0), None);
+        // Runs start collapsed: every tool row but the first (which carries the header) is hidden.
+        assert_eq!((1..=4).map(|i| v.tool_hidden(i)).collect::<Vec<_>>(), [false, true, true, true]);
+        // Expanding the run shows them all.
+        v.runs_open.insert(1);
+        assert_eq!((1..=4).map(|i| v.tool_hidden(i)).collect::<Vec<_>>(), [false; 4]);
+        assert_eq!(v.context_fraction(), None);
+        v.transcript.context_tokens = 50_000;
+        assert_eq!(v.context_fraction(), Some(0.25));
+    });
+}
+
+/// A permission request that lands while the user is typing must not touch the half-written message or steal focus:
+/// the card only appears, and approval needs a click.
+#[gpui::test]
+fn permission_arriving_while_typing_keeps_text_and_focus(cx: &mut TestAppContext) {
+    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    assert!(exe.exists(), "build mock-claude first: cargo build -p mock-claude ({exe:?})");
+    cx.executor().allow_parking();
+    let opts = Arc::new(Options {
+        claude: exe,
+        cwd: std::env::temp_dir(),
+        env: vec![("MOCK_CLAUDE_SCENARIO".into(), "perm_edit".into())],
+        model: None,
+        mode: PermissionMode::Default,
+        auto_prompt: Some("edit it".into()),
+        load_rows: 0,
+        stats: false,
+        exit_after: None,
+        idle_exit: None,
+        started: Instant::now(),
+        hot: false,
+        resume_session: None,
+        bounds: None,
+    });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    let composer = view.read_with(cx, |v, _| v.composer.clone());
+    cx.update(|window, cx| window.focus(&composer.focus_handle(cx)));
+    composer.update(cx, |c, cx| c.set_text("half-written thought", cx));
+
+    let end = Instant::now() + Duration::from_secs(20);
+    while view.read_with(cx, |v, _| v.transcript.permissions.is_empty()) {
+        assert!(Instant::now() < end, "no permission request arrived");
+        std::thread::sleep(Duration::from_millis(20));
+        cx.run_until_parked();
+        view.update(cx, |v, cx| v.pump(cx));
+    }
+
+    assert_eq!(composer.read_with(cx, |c, _| c.text().to_owned()), "half-written thought");
+    cx.update(|window, cx| {
+        assert!(composer.focus_handle(cx).is_focused(window), "the permission card must not take focus");
+    });
+    view.read_with(cx, |v, _| {
+        assert!(!v.deny_open, "the deny-message box must stay closed");
+        assert_eq!(v.transcript.permissions.len(), 1, "still waiting for an explicit click");
+    });
+}
+
+/// Ctrl+V with only an image on the clipboard queues it as an attachment and leaves the text alone;
+/// with text on the clipboard it pastes text as before.
+#[gpui::test]
+fn renaming_a_saved_session_uses_our_own_state(cx: &mut TestAppContext) {
+    let opts = Arc::new(Options { claude: "unused".into(), cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    view.update(cx, |v, cx| {
+        v.state.names.clear();
+        v.renaming = Some("abc".into());
+        v.finish_rename("  My name ".into(), cx);
+        assert_eq!(v.state.display_title("abc", "cli title"), "My name");
+        assert!(v.renaming.is_none());
+        v.renaming = Some("abc".into());
+        v.finish_rename("".into(), cx);
+        assert_eq!(v.state.display_title("abc", "cli title"), "cli title");
+    });
+}
+
+/// The session menu archives, unarchives and deletes saved sessions (tests never touch the real history files).
+#[gpui::test]
+fn session_menu_archives_and_deletes(cx: &mut TestAppContext) {
+    let opts = Arc::new(Options { claude: "unused".into(), cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    view.update(cx, |v, cx| {
+        let info = ccx_history::SessionInfo { id: "zz-menu".into(), path: PathBuf::new(), env: ccx_history::Environment::from_path(&std::env::temp_dir()), title: "one".into(), renamed: false, last_prompt: None, modified: std::time::SystemTime::now(), bytes: 0 };
+        v.saved = vec![info];
+        v.open_session_menu(gpui::point(px(10.), px(10.)), Some("zz-menu".into()), None, "one".into(), cx);
+        assert!(v.session_menu.as_ref().is_some_and(|m| m.live.is_none()));
+        v.set_archived("zz-menu", true, cx);
+        assert!(v.state.is_archived("zz-menu"));
+        v.set_archived("zz-menu", false, cx);
+        assert!(!v.state.is_archived("zz-menu"));
+        v.state.rename("zz-menu", "Named");
+        v.state.set_archived("zz-menu", true);
+        v.delete_session("zz-menu".into(), cx);
+        assert!(v.saved.is_empty() && !v.state.is_archived("zz-menu") && !v.state.names.contains_key("zz-menu"));
+    });
+}
+
+/// Picking a model, effort, Ultracode or mode is remembered for new sessions and the next launch.
+#[gpui::test]
+fn composer_choices_are_remembered(cx: &mut TestAppContext) {
+    let opts = Arc::new(Options { claude: "unused".into(), cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    view.update(cx, |v, cx| {
+        v.set_model(Some("claude-opus-5-5"), cx);
+        v.set_effort(Some("high"), cx);
+        v.toggle_ultracode(cx);
+        v.set_mode(PermissionMode::Plan, cx);
+        let s = &v.settings;
+        assert_eq!((s.model.as_deref(), s.effort.as_deref(), s.ultracode, s.mode), (Some("claude-opus-5-5"), Some("high"), true, PermissionMode::Plan));
+        let back = crate::settings::Settings::from_bytes(&s.to_bytes());
+        assert_eq!((back.model, back.effort, back.ultracode, back.mode), (s.model.clone(), s.effort.clone(), true, PermissionMode::Plan));
+        // A new session starts with the same choices.
+        v.new_session(std::env::temp_dir(), cx);
+        assert_eq!((v.model, v.effort, v.ultracode, v.mode), (Some("claude-opus-5-5"), Some("high"), true, PermissionMode::Plan));
+    });
+}
+
+#[test]
+fn idle_exit_rule() {
+    let (m, h) = (Duration::from_secs(60), Duration::from_secs(600));
+    assert!(idle_exit_due(true, false, false, false, h, h));
+    assert!(!idle_exit_due(true, false, false, false, m, h), "not idle long enough");
+    assert!(!idle_exit_due(true, true, false, false, h, h), "never while busy");
+    assert!(!idle_exit_due(true, false, true, false, h, h), "never while a permission is pending");
+    assert!(!idle_exit_due(true, false, false, true, h, h), "never while a background task runs");
+    assert!(!idle_exit_due(false, false, false, false, h, h), "already gone");
+}
+
+/// With the mock: after a finished turn and a long idle the process is stopped, and the next message respawns it.
+#[gpui::test]
+fn idle_process_is_stopped_and_respawned(cx: &mut TestAppContext) {
+    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    assert!(exe.exists(), "build mock-claude first: cargo build -p mock-claude ({exe:?})");
+    cx.executor().allow_parking();
+    let opts = Arc::new(Options {
+        claude: exe,
+        cwd: std::env::temp_dir(),
+        env: vec![("MOCK_CLAUDE_SCENARIO".into(), "simple".into())],
+        model: None,
+        mode: PermissionMode::Default,
+        auto_prompt: Some("hi".into()),
+        load_rows: 0,
+        stats: false,
+        exit_after: None,
+        idle_exit: Some(Duration::from_secs(600)),
+        started: Instant::now(),
+        hot: false,
+        resume_session: None,
+        bounds: None,
+    });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        std::thread::sleep(Duration::from_millis(20));
+        cx.run_until_parked();
+        view.update(cx, |v, cx| v.pump(cx));
+        if view.read_with(cx, |v, _| v.session.is_some() && !v.busy() && v.turns == 1 && !v.turn_active) {
+            break;
+        }
+        assert!(Instant::now() < end, "turn never finished");
+    }
+    // Not idle long enough: the process stays.
+    view.update(cx, |v, cx| v.idle_tick(cx));
+    assert!(view.read_with(cx, |v, _| v.session.is_some()));
+    // Pretend ten minutes passed.
+    view.update(cx, |v, cx| {
+        v.last_active = Instant::now() - Duration::from_secs(601);
+        v.idle_tick(cx);
+    });
+    assert!(view.read_with(cx, |v, _| v.session.is_none()), "idle process should be stopped");
+    // The next message respawns it (resuming the same session id).
+    view.update(cx, |v, cx| v.submit("again".into(), cx));
+    assert!(view.read_with(cx, |v, _| v.session.as_ref().is_some_and(|s| s.is_alive())));
+}
+
+fn multi_opts(scenario: &str, auto: Option<&str>) -> Arc<Options> {
+    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    assert!(exe.exists(), "build mock-claude first: cargo build -p mock-claude ({exe:?})");
+    Arc::new(Options {
+        claude: exe,
+        cwd: std::env::temp_dir(),
+        env: vec![("MOCK_CLAUDE_SCENARIO".into(), scenario.into())],
+        model: None,
+        mode: PermissionMode::Default,
+        auto_prompt: auto.map(str::to_owned),
+        load_rows: 0,
+        stats: false,
+        exit_after: None,
+        idle_exit: None,
+        started: Instant::now(),
+        hot: false,
+        resume_session: None,
+        bounds: None,
+    })
+}
+
+fn folder(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("ccx-multi-{name}"));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// Pump until `done` holds (all sessions, visible and parked, are drained by `pump`).
+fn wait_for(view: &Entity<ChatView>, cx: &mut VisualTestContext, what: &str, done: impl Fn(&ChatView) -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !view.read_with(cx, |v, _| done(v)) {
+        assert!(Instant::now() < end, "timed out waiting for: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+        cx.run_until_parked();
+        view.update(cx, |v, cx| v.pump(cx));
+    }
+}
+
+/// A permission request arrives in a session the user already left: it shows as "needs permission" on its row,
+/// nothing is allowed or denied for them, and switching back shows the same card untouched.
+#[gpui::test]
+fn background_session_keeps_its_permission_card(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("perm_edit", Some("edit it"))));
+    let a = view.read_with(cx, |v, _| v.uid);
+    // Leave A before its permission request has been read.
+    view.update(cx, |v, cx| v.new_session(folder("b"), cx));
+    let b = view.read_with(cx, |v, _| v.uid);
+    assert_ne!(a, b);
+    assert_eq!(view.read_with(cx, |v, _| v.parked.len()), 1, "a running session is parked, not killed");
+    wait_for(&view, cx, "permission in the background session", |v| v.parked.iter().any(|p| p.uid == a && !p.transcript.permissions.is_empty()));
+    view.read_with(cx, |v, _| {
+        assert!(v.transcript.permissions.is_empty(), "B must not see A's request");
+        let rows = v.live_rows();
+        assert_eq!(rows.iter().find(|r| r.0 == a).unwrap().1, LiveStatus::NeedsPermission);
+        assert_eq!(v.folder_status(&v.parked[0].cwd), Some(LiveStatus::NeedsPermission));
+    });
+    view.update(cx, |v, cx| v.switch_to(a, cx));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.uid, a);
+        assert_eq!(v.transcript.permissions.len(), 1, "still pending, untouched");
+        assert!(v.busy());
+    });
+}
+
+/// Opening a saved session that is already live switches to it instead of loading it again.
+#[gpui::test]
+fn live_sessions_switch_and_close(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    let a = view.read_with(cx, |v, _| v.uid);
+    view.update(cx, |v, cx| v.submit("one".into(), cx));
+    wait_for(&view, cx, "turn A", |v| v.turns == 1 && !v.turn_active && !v.busy() && v.current_session_id().is_some());
+    let a_id = view.read_with(cx, |v, _| v.current_session_id().unwrap());
+    view.update(cx, |v, cx| v.new_session(folder("b"), cx));
+    view.update(cx, |v, cx| v.submit("two".into(), cx));
+    wait_for(&view, cx, "turn B", |v| v.turns == 1 && !v.turn_active && !v.busy());
+    assert_eq!(view.read_with(cx, |v, _| v.live_rows().len()), 2);
+    // A is idle in the background and its process is still there.
+    assert!(view.read_with(cx, |v, _| v.parked[0].alive() && v.parked[0].status() == LiveStatus::Idle));
+    view.update(cx, |v, cx| v.open_saved(ccx_history::SessionInfo { id: a_id.clone(), path: PathBuf::new(), env: ccx_history::Environment::from_path(&std::env::temp_dir()), title: "one".into(), renamed: false, last_prompt: None, modified: std::time::SystemTime::now(), bytes: 0 }, cx));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.uid, a, "already live: switched, not reloaded");
+        assert_eq!(v.live_rows().len(), 2);
+    });
+    // Closing the visible one shows the other; an idle one closes on the first press.
+    view.update(cx, |v, cx| v.close_live(a, cx));
+    view.read_with(cx, |v, _| {
+        assert_ne!(v.uid, a);
+        assert_eq!(v.live_rows().len(), 1);
+    });
+}
+
+/// The cap stops the least recently active idle session, and never a busy or permission-waiting one.
+#[gpui::test]
+fn live_cap_stops_idle_sessions_only(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    view.update(cx, |v, _| v.max_live = 2);
+    for (n, name) in ["a", "b", "c"].iter().enumerate() {
+        if n > 0 {
+            view.update(cx, |v, cx| v.new_session(folder(name), cx));
+        }
+        view.update(cx, |v, cx| v.submit(format!("hi {name}"), cx));
+        wait_for(&view, cx, "turn", |v| v.turns == 1 && !v.turn_active && !v.busy());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    view.read_with(cx, |v, _| {
+        let alive = v.parked.iter().filter(|p| p.alive()).count() + v.session.is_some() as usize;
+        assert_eq!(alive, 2, "cap of two processes");
+        assert!(!v.parked[0].alive(), "the oldest idle session was stopped");
+        assert_eq!(v.parked[0].status(), LiveStatus::Stopped);
+        assert!(v.parked[1].alive());
+    });
+
+    // Now every other process is waiting for a permission: a new one cannot start.
+    let (view2, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("perm_edit", Some("edit"))));
+    view2.update(cx, |v, _| v.max_live = 1);
+    wait_for(&view2, cx, "permission", |v| !v.transcript.permissions.is_empty());
+    view2.update(cx, |v, cx| v.new_session(folder("d"), cx));
+    view2.update(cx, |v, cx| v.submit("more".into(), cx));
+    view2.read_with(cx, |v, _| {
+        assert!(v.session.is_none(), "no process started past the cap");
+        assert!(v.parked[0].alive() && v.parked[0].status() == LiveStatus::NeedsPermission, "the waiting one is untouched");
+    });
+}
+
+#[gpui::test]
+fn pasting_an_image_queues_an_attachment(cx: &mut TestAppContext) {
+    cx.update(crate::composer::bind_keys);
+    let opts = Arc::new(Options { claude: "unused".into(), cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    let composer = view.read_with(cx, |v, _| v.composer.clone());
+    cx.update(|window, cx| window.focus(&composer.focus_handle(cx)));
+    let png = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/red.png")).unwrap();
+    cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png.clone()))));
+    cx.simulate_keystrokes("ctrl-v");
+    view.read_with(cx, |v, _| assert_eq!(v.attachments, vec![Attachment::Pasted { mime: "image/png", bytes: png, n: 1 }]));
+    assert_eq!(composer.read_with(cx, |c, _| c.text().to_owned()), "");
+    cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("plain".into())));
+    cx.simulate_keystrokes("ctrl-v");
+    assert_eq!(composer.read_with(cx, |c, _| c.text().to_owned()), "plain");
+    view.read_with(cx, |v, _| assert_eq!(v.attachments.len(), 1));
+}
+
+fn opts_with(scenario: &str, auto: &str, extra: &[(&str, String)]) -> Arc<Options> {
+    let mut o = Arc::try_unwrap(multi_opts(scenario, Some(auto))).ok().unwrap();
+    o.env.extend(extra.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))));
+    Arc::new(o)
+}
+
+/// Read on a PNG: the tool row carries the decoded image, the cache turns it into a drawable one with its real
+/// size, and the lightbox opens and closes with Esc.
+#[gpui::test]
+fn tool_result_images_are_shown(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("image", Some("look at the screenshot"))));
+    let has_image = |v: &ChatView| v.transcript.items.iter().any(|i| matches!(i, Item::Tool(t) if !t.images.is_empty()));
+    wait_for(&view, cx, "image tool result", |v| has_image(v) && !v.busy());
+    let (w, h) = view.read_with(cx, |v, _| {
+        let t = v.transcript.items.iter().find_map(|i| if let Item::Tool(t) = i { Some(t) } else { None }).unwrap();
+        let shown = v.images.get(&t.id, &t.images);
+        assert_eq!(shown.len(), 1);
+        (shown[0].w, shown[0].h)
+    });
+    assert_eq!((w, h), (240, 150));
+    view.update(cx, |v, cx| {
+        let t = v.transcript.items.iter().find_map(|i| if let Item::Tool(t) = i { Some(t) } else { None }).unwrap();
+        let s = v.images.get(&t.id, &t.images);
+        v.lightbox = Some(images::Lightbox { image: s[0].image.clone(), w, h });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.dispatch_action(Interrupt);
+    view.read_with(cx, |v, _| assert!(v.lightbox.is_none(), "Esc closes the full-size view first"));
+}
+
+/// AskUserQuestion opens the question modal (not the Allow card) and the picks go back as `updatedInput.answers`.
+#[gpui::test]
+fn ask_user_question_answers_reach_the_cli(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let log = std::env::temp_dir().join(format!("ccx-ask-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let opts = opts_with("ask", "set up the service", &[("MOCK_CLAUDE_RESPONSES_LOG", log.display().to_string())]);
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    wait_for(&view, cx, "question", |v| !v.transcript.permissions.is_empty());
+    view.update(cx, |v, cx| v.ask_sync(cx));
+    view.update_in(cx, |v, w, cx| {
+        assert!(v.ask_showing());
+        assert!(v.permission_bar(cx).is_none(), "the generic Allow card stays hidden");
+        let a = v.ask.as_mut().unwrap();
+        assert_eq!(a.qs.len(), 2);
+        assert!(a.pick(0));
+        a.tab = 1;
+        a.pick(1);
+        a.pick(2);
+        v.ask_submit(w, cx);
+    });
+    wait_for(&view, cx, "turn end", |v| !v.busy() && v.transcript.last_result.is_some());
+    let sent = std::fs::read_to_string(&log).unwrap();
+    let r: Value = serde_json::from_str(sent.lines().last().unwrap()).unwrap();
+    let resp = &r["response"]["response"];
+    assert_eq!(resp["behavior"], "allow");
+    assert_eq!(resp["updatedInput"]["answers"], serde_json::json!({"Which database should the service use?": "Postgres", "Which extras do you want?": "Metrics, Docs"}));
+    assert!(resp["updatedInput"]["questions"].is_array(), "original input kept");
+    view.read_with(cx, |v, _| assert!(v.ask.is_none()));
+}
+
+/// ExitPlanMode opens the plan card (not the Allow card); approving sends an allow that switches the session to the
+/// picked mode, and the mode picker follows.
+#[gpui::test]
+fn plan_approval_sets_the_mode(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let log = std::env::temp_dir().join(format!("ccx-plan-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let opts = opts_with("plan", "plan a health endpoint", &[("MOCK_CLAUDE_RESPONSES_LOG", log.display().to_string())]);
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    wait_for(&view, cx, "plan", |v| !v.transcript.permissions.is_empty());
+    view.update(cx, |v, cx| v.plan_sync(cx));
+    view.update_in(cx, |v, w, cx| {
+        assert!(v.plan_showing());
+        assert!(v.permission_bar(cx).is_none(), "the generic Allow card stays hidden");
+        assert!(!v.plan.as_ref().unwrap().md.is_empty());
+        v.plan_approve(PermissionMode::AcceptEdits, w, cx);
+    });
+    wait_for(&view, cx, "turn end", |v| !v.busy() && v.transcript.last_result.is_some());
+    let sent = std::fs::read_to_string(&log).unwrap();
+    let r: Value = serde_json::from_str(sent.lines().last().unwrap()).unwrap();
+    let resp = &r["response"]["response"];
+    assert_eq!(resp["behavior"], "allow");
+    assert_eq!(resp["updatedPermissions"], serde_json::json!([{"type":"setMode","mode":"acceptEdits","destination":"session"}]));
+    view.read_with(cx, |v, _| assert!(v.plan.is_none() && v.mode == PermissionMode::AcceptEdits));
+}
+
+/// "Keep planning" denies with the user's feedback and leaves the mode alone.
+#[gpui::test]
+fn plan_feedback_keeps_planning(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let log = std::env::temp_dir().join(format!("ccx-plan-fb-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let opts = opts_with("plan", "plan a health endpoint", &[("MOCK_CLAUDE_RESPONSES_LOG", log.display().to_string())]);
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    wait_for(&view, cx, "plan", |v| !v.transcript.permissions.is_empty());
+    view.update(cx, |v, cx| v.plan_sync(cx));
+    let mode = view.read_with(cx, |v, _| v.mode);
+    view.update_in(cx, |v, w, cx| v.plan_keep_planning("use /healthz instead".into(), w, cx));
+    wait_for(&view, cx, "turn end", |v| !v.busy() && v.transcript.last_result.is_some());
+    let sent = std::fs::read_to_string(&log).unwrap();
+    let r: Value = serde_json::from_str(sent.lines().last().unwrap()).unwrap();
+    let resp = &r["response"]["response"];
+    assert_eq!(resp["behavior"], "deny");
+    assert!(resp["message"].as_str().unwrap().contains("use /healthz instead"));
+    view.read_with(cx, |v, _| assert!(v.plan.is_none() && v.mode == mode));
+}
+
+/// A turn refused by a usage limit opens the modal and sends nothing by itself; once the user picks auto-continue
+/// and the reset has passed, "Continue" goes out once, and a turn that then succeeds clears the state.
+#[gpui::test]
+fn usage_limit_offers_auto_continue(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("limit,simple", Some("do the thing"))));
+    wait_for(&view, cx, "limit hit", |v| v.limit.is_some() && !v.busy());
+    view.read_with(cx, |v, _| {
+        let l = v.limit.as_ref().unwrap();
+        assert!(l.modal && !l.auto, "the modal offers, nothing is armed");
+        assert_eq!(l.hit.kind, "five_hour");
+        assert!(l.hit.resets_at.is_some());
+    });
+    for _ in 0..5 {
+        view.update(cx, |v, cx| v.pump(cx));
+    }
+    view.read_with(cx, |v, _| assert_eq!(v.turns, 1, "not armed: nothing is resent"));
+    view.update(cx, |v, cx| {
+        v.limit_arm(true, cx);
+        // Pretend the window reset a while ago.
+        let l = v.limit.as_mut().unwrap();
+        l.since -= 600;
+        l.hit.resets_at = Some(accounts::epoch(SystemTime::now()) - 300);
+    });
+    wait_for(&view, cx, "auto-continue turn", |v| v.turns == 2 && !v.busy() && v.transcript.last_result.as_ref().is_some_and(|r| !r.is_error));
+    view.read_with(cx, |v, _| {
+        assert!(v.transcript.items.iter().any(|i| matches!(i, Item::User { text } if text == limit::CONTINUE_TEXT)));
+        assert!(v.limit.is_none(), "a successful turn clears the limit");
+    });
+}

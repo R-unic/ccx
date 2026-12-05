@@ -1,0 +1,255 @@
+//! Saved sessions and environments: titles, rename, pins, search, and opening a saved session.
+
+use super::*;
+
+impl ChatView {
+    /// The session's name: ours, else the CLI's (rename or generated title), and only then the first prompt.
+    pub(super) fn title_for(&self, t: &Transcript, id: Option<String>) -> String {
+        id.and_then(|id| self.state.names.get(&id).or_else(|| self.cli_names.get(&id)).cloned())
+            .or_else(|| t.ai_title.clone())
+            .unwrap_or_else(|| title_from(t))
+    }
+
+    /// In SDK mode the CLI never names a session by itself, so ask it once per transcript, on the first message of a
+    /// session that has no name yet (a resumed session that already has one is left alone). The CLI saves the
+    /// answer to the session file, and `Transcript::ai_title` shows it right away.
+    pub(super) fn request_title(&mut self, prompt: &str) {
+        if self.transcript.title_requested || self.transcript.ai_title.is_some() {
+            return;
+        }
+        let named = self.current_session_id().is_some_and(|id| self.state.names.contains_key(&id) || self.cli_names.contains_key(&id));
+        if named || prompt.trim().is_empty() {
+            return;
+        }
+        let Some(s) = &self.session else { return };
+        // A resumed session is described by its own first prompt, not by the latest message.
+        let first = self.transcript.items.iter().find_map(|i| if let Item::User { text } = i { Some(text.clone()) } else { None });
+        let description = first.unwrap_or_else(|| prompt.to_owned());
+        match s.generate_title(&description) {
+            Ok(()) => self.transcript.title_requested = true,
+            Err(e) => ccx_log::warn!("title request failed: {e}"),
+        }
+    }
+
+    /// Re-read the CLI's name of every live session from its history file.
+    pub(super) fn refresh_cli_names(&mut self, cx: &mut Context<Self>) {
+        if cfg!(test) {
+            return; // tests must never read the real history
+        }
+        let Some(dir) = ccx_history::LocalBackend::default_dir() else { return };
+        let ids: Vec<String> = self.parked.iter().filter_map(|p| p.session_id()).chain(self.current_session_id()).collect();
+        let mut changed = false;
+        for id in ids {
+            if let Some(name) = ccx_history::session_name(&dir, &id) {
+                if self.cli_names.get(&id) != Some(&name) {
+                    self.cli_names.insert(id, name);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Id of the session shown now (a resumed one, or the one the CLI reported).
+    pub(super) fn current_session_id(&self) -> Option<String> {
+        self.resume.clone().or_else(|| self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()))
+    }
+
+    pub(super) fn start_rename(&mut self, id: String, current: String, w: &mut Window, cx: &mut Context<Self>) {
+        self.rename_composer.update(cx, |c, cx| c.set_text(&current, cx));
+        self.renaming = Some(id);
+        w.focus(&self.rename_composer.focus_handle(cx));
+        cx.notify();
+    }
+
+    /// Our own name for a session (an empty name goes back to the CLI's title). History files are never edited.
+    pub(super) fn finish_rename(&mut self, name: String, cx: &mut Context<Self>) {
+        self.rename_live = false;
+        if let Some(id) = self.renaming.take() {
+            self.state.rename(&id, &name);
+            self.save_state();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn save_state(&self) {
+        if cfg!(test) {
+            return; // tests must never touch the real %APPDATA%
+        }
+        if let Some(p) = ccx_history::State::default_path() {
+            if let Err(e) = self.state.save(&p) {
+                ccx_log::error!("could not save state: {e:?}");
+            }
+        }
+    }
+
+    pub(super) fn toggle_pin(&mut self, env: &PathBuf, cx: &mut Context<Self>) {
+        self.state.toggle_pin(&ccx_history::Environment::from_path(env));
+        self.save_state();
+        let cur = std::mem::take(&mut self.envs);
+        self.envs = self.ordered_envs(cur);
+        cx.notify();
+    }
+
+    /// Pinned folders first (in pin order), then the rest in their given order.
+    pub(super) fn ordered_envs(&self, envs: Vec<PathBuf>) -> Vec<PathBuf> {
+        let pinned = |p: &PathBuf| self.state.pinned.contains(p);
+        let mut out: Vec<PathBuf> = self.state.pinned.iter().filter(|p| p.exists()).cloned().collect();
+        for p in envs {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        // Keep unpinned entries after pinned ones without disturbing their order.
+        let (a, b): (Vec<_>, Vec<_>) = out.into_iter().partition(|p| pinned(p));
+        a.into_iter().chain(b).collect()
+    }
+
+    /// Debounced, cancellable full-text search over every saved session.
+    pub(super) fn on_search_changed(&mut self, cx: &mut Context<Self>) {
+        let q = self.search.read(cx).text().trim().to_owned();
+        self.search_cancel.store(true, Ordering::Relaxed);
+        self.search_gen += 1;
+        let gen = self.search_gen;
+        if q.is_empty() {
+            self.search_hits.clear();
+            self.searching = false;
+            self.all_sessions = None;
+            cx.notify();
+            return;
+        }
+        self.searching = true;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.search_cancel = cancel.clone();
+        let cached = self.all_sessions.clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(250)).await;
+            if this.read_with(cx, |t, _| t.search_gen != gen).unwrap_or(true) {
+                return;
+            }
+            let (hits, all) = cx
+                .background_executor()
+                .spawn(async move {
+                    let all = cached.unwrap_or_else(|| Arc::new(ccx_history::LocalBackend::default_dir().map(|d| ccx_history::scan_dir(&d)).unwrap_or_default()));
+                    (ccx_history::search(&all, &q, &cancel), all)
+                })
+                .await;
+            let _ = this.update(cx, |t, cx| {
+                if t.search_gen == gen {
+                    t.all_sessions = Some(all);
+                    t.search_hits = hits;
+                    t.searching = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// List this environment's saved sessions on a background thread (reads only file heads and tails).
+    pub(super) fn refresh_saved(&mut self, cx: &mut Context<Self>) {
+        let cwd = self.cwd.clone();
+        let archived = self.state.archived.clone();
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn({
+                    let cwd = cwd.clone();
+                    async move {
+                        use ccx_history::Backend;
+                        let Some(dir) = ccx_history::LocalBackend::default_dir() else { return Vec::new() };
+                        let all = ccx_history::LocalBackend::new(dir).sessions(Some(&ccx_history::Environment::from_path(&cwd)));
+                        // 30 recent and up to 30 archived, so archiving never empties the recent list.
+                        let (mut old, mut v): (Vec<_>, Vec<_>) = all.into_iter().partition(|s| archived.contains(&s.id));
+                        v.truncate(30);
+                        old.truncate(30);
+                        v.extend(old);
+                        v
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.cwd == cwd {
+                    this.saved = found;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Open a saved session: start clean in its folder, show its text history, and `--resume` it on the next message.
+    pub(super) fn open_saved(&mut self, info: ccx_history::SessionInfo, cx: &mut Context<Self>) {
+        if self.current_session_id().as_deref() == Some(info.id.as_str()) && self.turns > 0 {
+            return;
+        }
+        if let Some(uid) = self.parked.iter().find(|p| p.session_id().as_deref() == Some(info.id.as_str())).map(|p| p.uid) {
+            return self.switch_to(uid, cx);
+        }
+        let keep = self.saved.clone();
+        self.new_session(info.env.id.clone(), cx);
+        self.saved = keep;
+        load_history_into(&mut self.transcript, &info.path);
+        self.live_from = self.transcript.items.len();
+        self.resume = Some(info.id);
+        self.outbox = Default::default();
+        self.load_draft(cx);
+        cx.notify();
+    }
+
+    pub(super) fn pick_environment(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Open folder".into()) });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(p) = paths.into_iter().next() {
+                    let _ = this.update(cx, |this, cx| this.new_session(p, cx));
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn toggle_env_menu(&mut self, cx: &mut Context<Self>) {
+        self.env_menu = !self.env_menu;
+        if self.env_menu {
+            // Scanning every saved session is slow; show the current folder at once and fill the rest in off-thread.
+            self.envs = vec![self.cwd.clone()];
+            self.envs_loading = true;
+            let cwd = self.cwd.clone();
+            let pinned = self.state.pinned.clone();
+            cx.spawn(async move |this, cx| {
+                let envs = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let mut envs: Vec<PathBuf> = pinned.into_iter().filter(|p| p.exists()).collect();
+                        
+                        if !envs.contains(&cwd) {
+                            envs.insert(0, cwd);
+                        }
+                        if let Some(dir) = ccx_history::LocalBackend::default_dir() {
+                            for p in ccx_history::recent_dirs(&dir, 12) {
+                                if !envs.contains(&p) {
+                                    envs.push(p);
+                                }
+                            }
+                        }
+                        
+                        envs
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.env_menu {
+                        this.envs = envs;
+                    }
+                    this.envs_loading = false;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+}

@@ -1,0 +1,209 @@
+//! Several live sessions: switching, parking, closing, the process cap and idle exit.
+
+use super::*;
+
+impl ChatView {
+    /// Start over with an empty conversation in `cwd` (the next message spawns claude there). The session being left is
+    /// parked, not killed, when it has a process or conversation of its own.
+    pub(super) fn new_session(&mut self, cwd: PathBuf, cx: &mut Context<Self>) {
+        let cwd = ccx_history::canonical(&cwd);
+        self.worktree = false;
+        self.stash_draft(cx);
+        let mut fresh = self.blank_live(cwd.clone());
+        swap_live!(self, fresh);
+        self.park(fresh);
+        self.after_switch(cx);
+        cx.notify();
+    }
+
+    pub(super) fn blank_live(&mut self, cwd: PathBuf) -> LiveSession {
+        let uid = self.next_uid;
+        self.next_uid += 1;
+        let w = self.waker.clone();
+        let transcript = Transcript::new(Some(Highlighter::spawn(move || w.wake())));
+        let w = self.waker.clone();
+        let list = ListState::new(0, ListAlignment::Top, px(800.));
+        list.set_scroll_handler(|_, window, _| window.refresh());
+        LiveSession {
+            uid,
+            transcript,
+            list,
+            session: None,
+            queue: EventQueue::new(move || w.wake()),
+            model: self.model,
+            effort: self.effort,
+            ultracode: self.ultracode,
+            mode: self.mode,
+            turn_started: None,
+            resume: None,
+            snap: Vec::new(),
+            starts: vec![0],
+            checkpoints: None,
+            turns: 0,
+            open_edits: Vec::new(),
+            tracked: HashSet::new(),
+            scan_from: 0,
+            turn_active: false,
+            edited: HashMap::new(),
+            user_anchors: HashMap::new(),
+            rewind: None,
+            turn_end: HashMap::new(),
+            resume_at: None,
+            editing: None,
+            thinking_open: HashSet::new(),
+            runs_open: HashSet::new(),
+            live_from: 0,
+            copied: None,
+            previews: HashMap::new(),
+            attachments: Vec::new(),
+            deny_open: false,
+            cwd,
+            last_active: Instant::now(),
+            unread: false,
+            limit: None,
+            outbox: Default::default(),
+        }
+    }
+
+    /// Keep a session the user just left, or drop it (killing its process) when it has nothing of its own.
+    pub(super) fn park(&mut self, old: LiveSession) {
+        if old.worth_keeping() {
+            self.parked.push(old);
+        }
+    }
+
+    /// Window-level follow-up after the visible session changed.
+    pub(super) fn after_switch(&mut self, cx: &mut Context<Self>) {
+        self.unread = false;
+        select::clear();
+        self.state.last_env = Some(self.cwd.clone());
+        self.save_state();
+        self.all_sessions = None;
+        self.env_menu = false;
+        self.menu = None;
+        self.pop = None;
+        self.renaming = None;
+        self.rename_live = false;
+        self.session_menu = None;
+        self.confirm_close = None;
+        self.load_draft(cx);
+        self.refresh_saved(cx);
+    }
+
+    /// Show the live session `uid`; the one on screen is parked.
+    pub(super) fn switch_to(&mut self, uid: u64, cx: &mut Context<Self>) {
+        if uid == self.uid {
+            return;
+        }
+        let Some(ix) = self.parked.iter().position(|p| p.uid == uid) else { return };
+        self.stash_draft(cx);
+        let mut other = self.parked.remove(ix);
+        swap_live!(self, other);
+        self.park(other);
+        self.after_switch(cx);
+        cx.notify();
+    }
+
+    /// Close a live session (its process tree is killed). Busy or permission-waiting ones need a second press.
+    pub(super) fn close_live(&mut self, uid: u64, cx: &mut Context<Self>) {
+        let status = if uid == self.uid { Some(LiveStatus::of(&self.transcript, &self.session)) } else { self.parked.iter().find(|p| p.uid == uid).map(|p| p.status()) };
+        let Some(status) = status else { return };
+        if matches!(status, LiveStatus::Working | LiveStatus::NeedsPermission | LiveStatus::Background) && self.confirm_close != Some(uid) {
+            self.confirm_close = Some(uid);
+            cx.notify();
+            return;
+        }
+        self.confirm_close = None;
+        if uid == self.uid {
+            self.stash_draft(cx);
+            let mut next = match self.parked.pop() {
+                Some(p) => p,
+                None => {
+                    let cwd = self.cwd.clone();
+                    self.blank_live(cwd)
+                }
+            };
+            swap_live!(self, next); // `next` now holds the closed session and is dropped here
+            self.after_switch(cx);
+        } else {
+            self.parked.retain(|p| p.uid != uid);
+        }
+        cx.notify();
+    }
+
+    /// Dot for a session in the sidebar, like Claude Code's: needs permission, working, or finished but unread.
+    /// None for a quiet session the user has seen.
+    pub(super) fn session_dot(status: LiveStatus, unread: bool) -> Option<(Hsla, bool, &'static str)> {
+        match status {
+            LiveStatus::NeedsPermission => Some((theme::warn(), true, "Needs permission")),
+            LiveStatus::Working => Some((theme::accent(), true, "Working")),
+            _ if unread => Some((theme::link(), false, "Finished, not viewed yet")),
+            LiveStatus::Background => Some((theme::accent(), false, "Background tasks running")),
+            _ => None,
+        }
+    }
+
+    /// Status and unread flag of the live session that has saved-session id `id`, if any.
+    pub(super) fn live_by_session_id(&self, id: &str) -> Option<(LiveStatus, bool)> {
+        if self.current_session_id().as_deref() == Some(id) {
+            return Some((LiveStatus::of(&self.transcript, &self.session), false));
+        }
+        self.parked.iter().find(|p| p.session_id().as_deref() == Some(id)).map(|p| (p.status(), p.unread))
+    }
+
+    /// Every live session as (uid, status, title, folder), oldest first; the visible one is `self.uid`.
+    pub(super) fn live_rows(&self) -> Vec<(u64, LiveStatus, String, PathBuf)> {
+        let title_of = |t: &Transcript, id: Option<String>| self.title_for(t, id);
+        let mut rows: Vec<_> = self.parked.iter().map(|p| (p.uid, p.status(), title_of(&p.transcript, p.session_id()), p.cwd.clone())).collect();
+        rows.push((self.uid, LiveStatus::of(&self.transcript, &self.session), title_of(&self.transcript, self.current_session_id()), self.cwd.clone()));
+        rows.sort_by_key(|r| r.0);
+        rows
+    }
+
+    /// Most urgent status among the live sessions of `folder` that have a process (for the folder picker badge).
+    pub(super) fn folder_status(&self, folder: &PathBuf) -> Option<LiveStatus> {
+        let cur = (self.cwd == *folder).then(|| LiveStatus::of(&self.transcript, &self.session));
+        cur.into_iter().chain(self.parked.iter().filter(|p| p.cwd == *folder).map(|p| p.status())).filter(|s| *s != LiveStatus::Stopped).min()
+    }
+
+    /// Make room for one more process: stop the least recently active idle parked session until under the cap.
+    /// `false` when the cap is reached and every other process is working or waiting for a permission.
+    pub(super) fn make_room(&mut self) -> bool {
+        loop {
+            let alive = self.parked.iter().filter(|p| p.alive()).count();
+            if alive + 1 <= self.max_live {
+                return true;
+            }
+            let victim = self.parked.iter_mut().filter(|p| p.stoppable()).min_by_key(|p| p.last_active);
+            match victim {
+                Some(p) => p.session = None, // Drop kills the process; the transcript stays and resumes later
+                None => return false,
+            }
+        }
+    }
+
+    /// Stop the CLI process when it has been idle past the limit (never while busy or awaiting a permission). The
+    /// transcript and session id stay, so the next message respawns with `--resume`. Applies to every live session.
+    pub(super) fn idle_tick(&mut self, cx: &mut Context<Self>) {
+        let mut changed = self.idle_check();
+        let mut parked = std::mem::take(&mut self.parked);
+        for p in parked.iter_mut() {
+            swap_live!(self, p);
+            changed |= self.idle_check();
+            swap_live!(self, p);
+        }
+        self.parked = parked;
+        if changed {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn idle_check(&mut self) -> bool {
+        let (Some(limit), Some(s)) = (self.opts.idle_exit, self.session.as_ref()) else { return false };
+        if idle_exit_due(s.is_alive(), s.is_busy(), !self.transcript.permissions.is_empty(), !self.transcript.background.is_empty(), self.last_active.elapsed(), limit) {
+            self.session = None; // Drop kills the process tree
+            return true;
+        }
+        false
+    }
+}

@@ -1,0 +1,419 @@
+//! Left sidebar, panel resizing and the theme switch.
+
+use super::*;
+
+impl ChatView {
+    pub(super) fn set_theme(&mut self, m: theme::Mode, cx: &mut Context<Self>) {
+        self.settings.theme = m;
+        theme::set_mode(m);
+        self.settings.save();
+        cx.notify();
+    }
+
+    /// Thin drag handle on a panel edge. Straddles the border without taking layout space.
+    pub(super) fn resize_handle(&self, id: &'static str, which: Resize, cx: &mut Context<Self>) -> impl IntoElement {
+        let active = self.resizing == Some(which);
+        div()
+            .id(id)
+            .flex_none()
+            .w(px(7.))
+            .mx(px(-3.5))
+            .h_full()
+            .relative()
+            .cursor_col_resize()
+            .child(div().absolute().top_0().bottom_0().left(px(3.)).w(px(1.5)).bg(if active { theme::accent() } else { theme::border().opacity(0.0) }))
+            .hover(|s| s.bg(theme::accent().opacity(0.25)))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                this.resizing = Some(which);
+                cx.stop_propagation();
+                cx.notify();
+            }))
+    }
+
+    pub(super) fn drag_resize(&mut self, ev: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
+        use crate::settings::{CONTEXT_W, SIDEBAR_W};
+        let Some(which) = self.resizing else { return };
+        if ev.pressed_button != Some(MouseButton::Left) {
+            self.end_resize(cx);
+            return;
+        }
+        // Panel widths are stored unzoomed; window coordinates are real pixels.
+        let z = ui::zoom();
+        let total = f32::from(window.bounds().size.width) / z;
+        let x = f32::from(ev.position.x) / z;
+        // The transcript always keeps at least 360 px.
+        match which {
+            Resize::Sidebar => {
+                let other = if self.settings.context_open { self.settings.context_w } else { 0.0 };
+                self.settings.sidebar_w = x.clamp(SIDEBAR_W.0, SIDEBAR_W.2.min((total - 360.0 - other).max(SIDEBAR_W.0)));
+            }
+            Resize::Context => {
+                let other = if self.settings.sidebar_open { self.settings.sidebar_w } else { 0.0 };
+                self.settings.context_w = (total - x).clamp(CONTEXT_W.0, CONTEXT_W.2.min((total - 360.0 - other).max(CONTEXT_W.0)));
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn end_resize(&mut self, cx: &mut Context<Self>) {
+        if self.resizing.take().is_some() {
+            self.settings.save();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.settings.sidebar_open = !self.settings.sidebar_open;
+        self.settings.save();
+        cx.notify();
+    }
+
+    /// Left rail: brand, the current session (status dot: working / needs permission / idle) grouped under its
+    /// environment, and the appearance switch. Saved-session history is added by M4 through the same list shape.
+    pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = self.live_rows();
+        let waiting = rows.iter().filter(|r| r.1 == LiveStatus::NeedsPermission).count();
+        let env = self.cwd.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.cwd.display().to_string());
+        let searching = !self.search.read(cx).text().trim().is_empty();
+        // Rows for the session list: (session, optional second line). Search hits show the snippet and their folder.
+        let shown: Vec<(ccx_history::SessionInfo, Option<String>)> = if searching {
+            self.search_hits.iter().map(|h| (h.session.clone(), Some(format!("{} · {}", h.session.env.name(), h.snippet)))).collect()
+        } else {
+            self.saved.iter().filter(|s| self.state.is_archived(&s.id) == self.show_archived).map(|s| (s.clone(), None)).collect()
+        };
+        let archived_here = self.saved.iter().filter(|s| self.state.is_archived(&s.id)).count();
+        let dark = self.settings.theme == theme::Mode::Dark;
+        let cur_uid = self.uid;
+        div()
+            .children(self.session_menu_view(cx))
+            .w(px(self.settings.sidebar_w))
+            .h_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .pt_3()
+            .bg(theme::sidebar())
+            .border_r_1()
+            .border_color(theme::border())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_1()
+                    .child(div().flex().items_center().gap_2().child(ui::brand_mark(18.)).child(div().font_weight(FontWeight::BOLD).child("ccx")))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .child(
+                                ui::icon_button("sb-theme", if dark { "☾" } else { "☼" }, false)
+                                    .tooltip(ui::tip("Switch theme  ·  Ctrl+Shift+L"))
+                                    .on_click(cx.listener(move |this, _, _, cx| this.set_theme(if dark { theme::Mode::Light } else { theme::Mode::Dark }, cx))),
+                            )
+                            .child(ui::icon_button("sb-collapse", "⇤", false).tooltip(ui::tip("Hide sidebar  ·  Ctrl+B")).on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))),
+                    ),
+            )
+            .child(
+                ui::button("new-session", "+  New session", Kind::Secondary)
+                    .w_full()
+                    .justify_start()
+                    .py_1p5()
+                    .tooltip(ui::tip("New session  ·  Ctrl+N"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let cwd = this.cwd.clone();
+                        this.new_session(cwd, cx)
+                    })),
+            )
+            .child(
+                div()
+                    .id("env-toggle")
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_1p5()
+                    .rounded_lg()
+                    .cursor_pointer()
+                    .when(self.env_menu, |d| d.bg(theme::panel()))
+                    .hover(|s| s.bg(theme::panel()))
+                    .active(|s| s.opacity(0.7))
+                    .child(div().flex_1().min_w_0().flex().flex_col().child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(env)).child(div().truncate().text_xs().text_color(theme::dim()).child(self.cwd.display().to_string())))
+                    .child(div().flex_none().text_xs().text_color(theme::dim()).child(if self.env_menu { "▴" } else { "▾" }))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_env_menu(cx))),
+            )
+            .children(self.env_menu.then(|| {
+                div()
+                    .id("env-list")
+                    .w_full()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .id("env-browse")
+                            .w_full()
+                            .flex_none()
+                            .px_2()
+                            .py_1p5()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .rounded_lg()
+                            .border_1()
+                            .border_dashed()
+                            .border_color(theme::border())
+                            .text_color(theme::dim())
+                            .hover(|s| s.text_color(theme::text()).border_color(theme::accent()))
+                            .child("＋  Open another folder…")
+                            .on_click(cx.listener(|this, _, _, cx| this.pick_environment(cx))),
+                    )
+                    .child(div().relative().w_full().flex_none().child(
+                        div()
+                            .id("env-scroll").track_scroll(&self.scrolls.env)
+                            .w_full()
+                            .flex_none()
+                            .max_h(px(300.))
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .children(self.envs.iter().enumerate().map(|(i, p)| {
+                        let cur = *p == self.cwd;
+                        let pinned = self.state.pinned.contains(p);
+                        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string());
+                        let (p2, p3) = (p.clone(), p.clone());
+                        div()
+                            .w_full()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .rounded_lg()
+                            .overflow_hidden()
+                            .bg(if cur { theme::accent_bg() } else { theme::panel() })
+                            .child(
+                                div()
+                                    .id(("env", i))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .px_2()
+                                    .py_1p5()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(theme::accent_bg()))
+                                    .active(|s| s.opacity(0.7))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .children(self.folder_status(p).map(|st| ui::dot(("env-dot", i), st.color(), matches!(st, LiveStatus::Working | LiveStatus::NeedsPermission))))
+                                            .child(div().truncate().text_color(if cur { theme::accent() } else { theme::text() }).child(name)),
+                                    )
+                                    .child(div().truncate().text_xs().text_color(theme::dim()).child(p.display().to_string()))
+                                    .on_click(cx.listener(move |this, _, _, cx| this.new_session(p2.clone(), cx))),
+                            )
+                            .child(
+                                div()
+                                    .id(("env-pin", i))
+                                    .flex_none()
+                                    .px_2()
+                                    .cursor_pointer()
+                                    .text_color(if pinned { theme::accent() } else { theme::dim() })
+                                    .hover(|s| s.text_color(theme::accent()))
+                                    .child(if pinned { "★" } else { "☆" })
+                                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_pin(&p3, cx))),
+                            )
+                    }))
+                    ).child(ui::scrollbar("env", self.scrolls.env.clone())))
+                    .children(self.envs_loading.then(|| {
+                        div()
+                            .px_2()
+                            .text_xs()
+                            .text_color(theme::dim())
+                            .child("Loading recent folders…")
+                            .with_animation("env-loading", Animation::new(Duration::from_millis(1100)).repeat().with_easing(pulsating_between(0.4, 1.0)), |el, d| el.opacity(d))
+                    }))
+                    .with_animation("env-open", Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()), |el, d| el.opacity(d))
+            }))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .when(waiting > 0, |d| d.child(div().px_2().text_xs().text_color(theme::warn()).child(format!("{waiting} need{} permission", if waiting == 1 { "s" } else { "" }))))
+                    .children(rows.iter().enumerate().map(|(i, (uid, st, title, folder))| {
+                        let uid = *uid;
+                        let cur = uid == cur_uid;
+                        let folder_name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| folder.display().to_string());
+                        let shared = rows.iter().filter(|r| r.3 == *folder && r.1 != LiveStatus::Stopped).count() > 1 && *st != LiveStatus::Stopped;
+                        let closing = self.confirm_close == Some(uid);
+                        let sid = self.live_session_id(uid);
+                        if self.rename_live && sid.is_some() && self.renaming == sid {
+                            return div()
+                                .id(("live", i))
+                                .flex_none()
+                                .p_1p5()
+                                .rounded_lg()
+                                .bg(theme::panel())
+                                .border_1()
+                                .border_color(theme::accent())
+                                .child(self.rename_composer.clone())
+                                .child(div().text_xs().text_color(theme::dim()).child("Enter saves, empty resets, Esc cancels"));
+                        }
+                        let mtitle = title.clone();
+                        div()
+                            .id(("live", i))
+                            .group(format!("live-row-{i}"))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_2p5()
+                            .py_2()
+                            .rounded_lg()
+                            .cursor_pointer()
+                            .bg(if cur { theme::panel() } else { theme::sidebar() })
+                            .hover(|d| d.bg(theme::panel()))
+                            .child({
+                                let unread = !cur && self.parked.iter().any(|p| p.uid == uid && p.unread);
+                                let (c, pulse) = Self::session_dot(*st, unread).map_or((st.color(), false), |(c, p, _)| (c, p));
+                                ui::dot(("live-dot", i), c, pulse)
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(div().truncate().font_weight(if cur { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(title.clone()))
+                                    .child({
+                                        let unread = !cur && matches!(*st, LiveStatus::Idle | LiveStatus::Background) && self.parked.iter().any(|p| p.uid == uid && p.unread);
+                                        let label = if unread { "Done, unread" } else { st.label() };
+                                        div().truncate().text_xs().text_color(if shared { theme::warn() } else { theme::dim() }).child(format!("{label}  ·  {folder_name}{}", if shared { "  ·  shared folder" } else { "" }))
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id(("live-close", i))
+                                    .flex_none()
+                                    .px_1()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .text_color(if closing { theme::danger() } else { theme::dim() })
+                                    .when(!closing, |d| d.invisible().group_hover(format!("live-row-{i}"), |d| d.visible()))
+                                    .hover(|d| d.text_color(theme::danger()))
+                                    .child(if closing { "Close?" } else { "×" })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.close_live(uid, cx)
+                                    })),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| this.switch_to(uid, cx)))
+                            .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.open_session_menu(e.position, sid.clone(), Some(uid), mtitle.clone(), cx)
+                            }))
+                    })),
+            )
+            .child(div().relative().w_full().flex_1().min_h_0().flex().flex_col().child(
+                div()
+                    .id("saved-scroll").track_scroll(&self.scrolls.saved)
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().flex().items_center().gap_2().px_2().py_1p5().rounded_lg().bg(theme::panel()).child(div().text_color(theme::dim()).child("⌕")).child(div().flex_1().min_w_0().child(self.search.clone())))
+                    .child(div().flex().items_center().justify_between().px_2().pt_2().text_xs().text_color(theme::dim()).child(if searching {
+                        if self.searching { "Searching…".to_owned() } else if self.search_hits.is_empty() { "No matches".to_owned() } else { format!("{} matches, all folders", self.search_hits.len()) }
+                    } else if self.show_archived {
+                        "Archived sessions".to_owned()
+                    } else if shown.is_empty() {
+                        "No saved sessions here".to_owned()
+                    } else {
+                        "Recent sessions".to_owned()
+                    }).children((!searching && (archived_here > 0 || self.show_archived)).then(|| {
+                        div()
+                            .id("saved-archived-toggle")
+                            .cursor_pointer()
+                            .hover(|d| d.text_color(theme::accent()))
+                            .child(if self.show_archived { "← Recent".to_owned() } else { format!("Archived ({archived_here})") })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_archived = !this.show_archived;
+                                cx.notify();
+                            }))
+                    })))
+                    .children(shown.into_iter().enumerate().map(|(i, (s, extra))| {
+                        let info = s.clone();
+                        let title = self.state.display_title(&s.id, &s.title).to_owned();
+                        if !self.rename_live && self.renaming.as_deref() == Some(s.id.as_str()) {
+                            return div()
+                                .id(("saved", i))
+                                .w_full()
+                                .p_1p5()
+                                .rounded_lg()
+                                .bg(theme::panel())
+                                .border_1()
+                                .border_color(theme::accent())
+                                .child(self.rename_composer.clone())
+                                .child(div().text_xs().text_color(theme::dim()).child("Enter saves, empty resets, Esc cancels"));
+                        }
+                        let (rid, rtitle) = (s.id.clone(), title.clone());
+                        let (mid, mtitle) = (s.id.clone(), title.clone());
+                        let dot = self.live_by_session_id(&s.id).and_then(|(st, unread)| Self::session_dot(st, unread));
+                        div()
+                            .id(("saved", i))
+                            .group(format!("saved-row-{i}"))
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .rounded_lg()
+                            .hover(|d| d.bg(theme::panel()))
+                            .child(
+                                div()
+                                    .id(("saved-open", i))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .px_2()
+                                    .py_1()
+                                    .cursor_pointer()
+                                    .active(|d| d.opacity(0.7))
+                                    .child(div().flex().items_center().gap_1p5().min_w_0().children(dot.map(|(c, pulse, tip)| div().id(("saved-dot", i)).flex_none().tooltip(ui::tip(tip)).child(ui::dot(("saved-dot-in", i), c, pulse)))).child(div().flex_1().min_w_0().truncate().text_sm().child(title)))
+                                    .children(extra.map(|e| div().truncate().text_xs().text_color(theme::dim()).child(e)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.search.update(cx, |c, cx| c.clear(cx));
+                                        this.open_saved(info.clone(), cx)
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id(("saved-rename", i))
+                                    .flex_none()
+                                    .px_2()
+                                    .cursor_pointer()
+                                    .text_color(theme::dim())
+                                    .invisible()
+                                    .group_hover(format!("saved-row-{i}"), |d| d.visible())
+                                    .hover(|d| d.text_color(theme::accent()))
+                                    .child("✎")
+                                    .on_click(cx.listener(move |this, _, w, cx| this.start_rename(rid.clone(), rtitle.clone(), w, cx))),
+                            )
+                            .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.open_session_menu(e.position, Some(mid.clone()), None, mtitle.clone(), cx)
+                            }))
+                    })),
+            ).child(ui::scrollbar("saved", self.scrolls.saved.clone())))
+    }
+}

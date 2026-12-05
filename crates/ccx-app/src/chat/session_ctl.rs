@@ -1,0 +1,344 @@
+//! Session control: spawn, send, interrupt, composer choices (model, effort, mode), permission answers,
+//! and the per-frame pump that applies the CLI's events.
+
+use super::*;
+
+impl ChatView {
+    pub(super) fn busy(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.is_busy())
+    }
+
+    pub(super) fn ensure_session(&mut self) -> bool {
+        if self.session.as_ref().is_some_and(|s| s.is_alive()) {
+            return true;
+        }
+        if !self.make_room() {
+            self.transcript.push_notice(Notice::Error(format!("{} sessions are already running and none is idle. Wait for one to finish or close it, then try again.", self.max_live)));
+            return false;
+        }
+        let resume = self.resume.take().or_else(|| self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()));
+        let mut cfg = SessionConfig::new(&self.opts.claude, &self.cwd);
+        cfg.model = self.model.map(str::to_owned);
+        cfg.effort = self.effort.map(str::to_owned);
+        cfg.ultracode = self.ultracode;
+        cfg.thinking_display = self.settings.thinking_summaries.then(|| "summarized".to_owned());
+        cfg.append_system_prompt = self.settings.efficiency.then(|| crate::efficiency::PROMPT.to_owned());
+        cfg.permission_mode = self.mode;
+        cfg.resume = resume;
+        cfg.worktree = self.worktree && cfg.resume.is_none() && in_git_repo(&self.cwd);
+        cfg.resume_at = self.resume_at.take().filter(|_| cfg.resume.is_some());
+        // settings.json variables first, so `--env` and mock options override them.
+        cfg.env = self.settings.env.iter().map(|(k, v)| (k.into(), v.into())).chain(self.opts.env.iter().cloned()).collect();
+        // A fresh queue per process: late events from a replaced process can never reach the new transcript.
+        let w = self.waker.clone();
+        self.queue = EventQueue::new(move || w.wake());
+        match Session::start(cfg, self.queue.clone()) {
+            Ok(s) => {
+                let _ = s.initialize(); // slash command list for the `/` menu
+                // Remote Control was on for this session (or turned on before it started): turn it on in the new process.
+                if self.transcript.remote.wanted {
+                    match s.set_remote_control(true) {
+                        Ok(id) => self.transcript.remote.requested(id, true),
+                        Err(e) => self.transcript.remote.error = Some(format!("Could not turn on Remote Control: {e}")),
+                    }
+                }
+                self.session = Some(s);
+                true
+            }
+            Err(e) => {
+                self.transcript.push_notice(Notice::Error(format!("Could not start `{}`: {e}", self.opts.claude.display())));
+                false
+            }
+        }
+    }
+
+    pub(super) fn submit(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        if !self.ensure_session() {
+            cx.notify();
+            return;
+        }
+        self.last_active = Instant::now();
+        self.drafts_on_send();
+        self.outbox.result_ok = None;
+        ccx_log::info!("submit uid={} chars={} attachments={} turn={}", self.uid, text.chars().count(), self.attachments.len(), self.turns + 1);
+        self.turns += 1;
+        self.turn_active = true;
+        self.turn_started = Some(Instant::now());
+        let anchor = format!("u{}", self.turns);
+        if let Some(cp) = self.checkpoints_mut() {
+            if let Err(e) = cp.begin(&anchor) {
+                ccx_log::warn!("checkpoint begin failed: {e}");
+            }
+        }
+        let paths = std::mem::take(&mut self.attachments);
+        let prepared = crate::attach::prepare(&text, &paths);
+        let shown = if paths.is_empty() { text.clone() } else { format!("{text}
+📎 {}", paths.iter().map(Attachment::name).collect::<Vec<_>>().join(", ")) };
+        self.user_anchors.insert(self.transcript.items.len(), anchor);
+        self.transcript.push_user(&shown);
+        for s in &prepared.skipped {
+            self.transcript.push_notice(Notice::Error(format!("Not attached: {s}")));
+        }
+        if let Some(s) = &self.session {
+            if let Err(e) = s.send_user_with_images(&prepared.text, &prepared.images) {
+                self.transcript.push_notice(Notice::Error(format!("Send failed: {e}")));
+            }
+        }
+        self.request_title(&text);
+        cx.notify();
+    }
+
+    /// Stop the turn. Every pending permission card is denied first, so nothing can run after the stop.
+    pub(super) fn interrupt(&mut self, cx: &mut Context<Self>) {
+        ccx_log::info!("interrupt requested (busy={}, pending permissions={})", self.busy(), self.transcript.permissions.len());
+        self.outbox_on_interrupt();
+        let pending = self.transcript.take_all_permissions();
+        self.deny_open = false;
+        if let Some(s) = self.session.as_ref().filter(|s| s.is_busy()) {
+            for p in &pending {
+                let _ = s.deny_tool(&p.request_id, "Interrupted by the user.");
+            }
+            let _ = s.interrupt();
+        }
+        cx.notify();
+    }
+
+    /// Save the composer's model / effort / Ultracode / mode so new sessions and the next launch start with them.
+    pub(super) fn remember_choices(&mut self) {
+        let s = &mut self.settings;
+        (s.model, s.effort, s.ultracode, s.mode) = (self.model.map(str::to_owned), self.effort.map(str::to_owned), self.ultracode, self.mode);
+        if !cfg!(test) {
+            self.settings.save();
+        }
+    }
+
+    /// Model and permission mode are spawn-time flags: change them by restarting with `--resume` on the next send.
+    pub(super) fn restart_for_settings(&mut self, cx: &mut Context<Self>) {
+        let id = self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty());
+        if self.session.take().is_some() {
+            self.resume = id;
+            self.transcript.permissions.clear();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn set_model(&mut self, m: Option<&'static str>, cx: &mut Context<Self>) {
+        if self.busy() || self.model == m {
+            return;
+        }
+        self.model = m;
+        self.remember_choices();
+        // Live change when possible (no restart); "default" has no alias to send, so that one respawns.
+        let live = match (m, self.session.as_ref().filter(|s| s.is_alive())) {
+            (Some(name), Some(s)) => s.set_model(name).is_ok(),
+            (_, None) => true, // nothing running: the next spawn picks it up
+            _ => false,
+        };
+        if live {
+            cx.notify();
+        } else {
+            self.restart_for_settings(cx);
+        }
+    }
+
+    /// Effort and Ultracode are spawn-time settings: change them by restarting with `--resume` on the next send.
+    pub(super) fn set_effort(&mut self, e: Option<&'static str>, cx: &mut Context<Self>) {
+        if self.busy() || self.effort == e {
+            return;
+        }
+        self.effort = e;
+        self.remember_choices();
+        self.restart_for_settings(cx);
+    }
+
+    pub(super) fn toggle_ultracode(&mut self, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        self.ultracode = !self.ultracode;
+        self.remember_choices();
+        self.restart_for_settings(cx);
+    }
+
+    /// Allowed mid-turn, like Claude Code's Shift+Tab: the control request applies to the running process. A failed
+    /// write mid-turn keeps the old mode instead of respawning, which would kill the turn.
+    pub(super) fn set_mode(&mut self, m: PermissionMode, cx: &mut Context<Self>) {
+        if self.mode == m {
+            return;
+        }
+        let busy = self.busy();
+        let live = self.session.as_ref().filter(|s| s.is_alive()).is_none_or(|s| s.set_permission_mode(m).is_ok());
+        ccx_log::info!("permission mode -> {} (busy={busy}, live={live})", m.as_str());
+        if !live && busy {
+            self.transcript.push_notice(Notice::Error("Could not change the permission mode while Claude is working. Try again when the turn ends.".into()));
+            cx.notify();
+            return;
+        }
+        self.mode = m;
+        self.remember_choices();
+        if live {
+            cx.notify();
+        } else {
+            self.restart_for_settings(cx);
+        }
+    }
+
+    pub(super) fn answer_permission(&mut self, d: Decision, cx: &mut Context<Self>) {
+        let Some(p) = self.transcript.permissions.first().cloned() else { return };
+        ccx_log::info!("permission answered tool={} request={} decision={}", p.tool_name, p.request_id, match &d { Decision::Allow => "allow", Decision::AllowWith(_) => "allow-with", Decision::AllowForSession => "allow-session", Decision::AllowSetMode(_) => "allow-set-mode", Decision::Deny(_) => "deny" });
+        // Snapshot before the allow goes out: after it the tool may run at once.
+        if !matches!(d, Decision::Deny(_)) {
+            self.track_edit(&p.tool_use_id, &p.tool_name, &p.input);
+        }
+        self.transcript.resolve_permission(&p.request_id);
+        self.deny_open = false;
+        if let Some(s) = &self.session {
+            let r = match &d {
+                Decision::Allow => s.allow_tool(&p.request_id, &p.input),
+                Decision::AllowWith(v) => s.allow_tool(&p.request_id, v),
+                Decision::AllowForSession => s.allow_tool_for_session(&p.request_id, &p.input, &p.suggestions),
+                Decision::AllowSetMode(m) => s.allow_tool_for_session(&p.request_id, &p.input, &[plan::set_mode_update(*m)]),
+                Decision::Deny(m) => s.deny_tool(&p.request_id, if m.is_empty() { DENY_DEFAULT } else { m }),
+            };
+            if let Err(e) = r {
+                self.transcript.push_notice(Notice::Error(format!("Could not send the decision: {e}")));
+            }
+        }
+        if let Decision::AllowSetMode(m) = d {
+            // Plan approved: the CLI leaves plan mode for the chosen one; keep the picker (and the remembered choice) in step.
+            self.mode = m;
+            self.remember_choices();
+        }
+        if matches!(d, Decision::AllowForSession) {
+            // The CLI now runs in the mode the user just chose; show it rather than let the picker disagree.
+            for m in p.suggestions.iter().filter_map(suggestion_mode).filter_map(PermissionMode::from_str) {
+                self.mode = m;
+            }
+        }
+        self.deny_composer.update(cx, |c, cx| c.clear(cx));
+        cx.notify();
+    }
+
+    /// Once per frame: take everything the reader threads queued, apply it, and sync the list with one `splice`.
+    pub(super) fn pump(&mut self, cx: &mut Context<Self>) {
+        self.pump_accounts();
+        if let Some(p) = self.pending_auto.take() {
+            self.submit(p, cx);
+        }
+        let was_active = self.turn_active;
+        self.pump_session();
+        let ended = was_active && !self.turn_active;
+        self.pump_parked();
+        self.drain_outboxes(cx);
+        self.shell_tick();
+        self.limit_tick(cx);
+        if std::mem::take(&mut self.saved_new) {
+            self.saved_stale = true;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(1500)).await;
+                let _ = this.update(cx, |t, cx| t.refresh_saved(cx));
+            })
+            .detach();
+        }
+        if std::mem::take(&mut self.saved_stale) {
+            self.refresh_saved(cx);
+        }
+        if ended {
+            // A turn spent usage: re-read cswap too (live figures already arrived via `rate_limit_event`).
+            self.accounts.refresh_if_older(Duration::from_secs(30));
+            self.hot_check(cx);
+        }
+    }
+
+    /// Drain the parked sessions too: events must not pile up, and a background turn keeps going. Each one is swapped
+    /// in for the duration of the call, so it runs exactly the code the visible session runs.
+    pub(super) fn pump_parked(&mut self) {
+        if self.parked.is_empty() {
+            return;
+        }
+        let mut parked = std::mem::take(&mut self.parked);
+        for p in parked.iter_mut() {
+            swap_live!(self, p);
+            let was = self.turn_active;
+            self.pump_session();
+            // A background turn ended: the sidebar shows an unread dot until the user opens the session.
+            if was && !self.turn_active {
+                self.unread = true;
+            }
+            swap_live!(self, p);
+        }
+        self.parked = parked;
+    }
+
+    /// The per-session half of `pump`: apply queued events, sync checkpoints, finish the turn, splice the list.
+    pub(super) fn pump_session(&mut self) {
+        let had_id = self.transcript.init.as_ref().is_some_and(|i| !i.session_id.is_empty());
+        for ev in self.queue.drain() {
+            self.last_active = Instant::now();
+            if let SessionEvent::Proto(p) = &ev {
+                if let (Event::Assistant(_), None, Some(u)) = (&p.event, &p.parent_tool_use_id, &p.uuid) {
+                    self.turn_end.insert(self.turns, u.clone());
+                }
+                // Plan usage is per account: any session's figures update the panel at once, except a session that
+                // still runs under the previous account after a switch.
+                if let Event::RateLimit(r) = &p.event {
+                    if !self.accounts.on_old_account(self.uid) {
+                        self.accounts.observe(r);
+                    }
+                }
+            }
+            self.outbox_observe(&ev);
+            self.transcript.apply(&ev);
+        }
+        if !had_id && self.transcript.init.as_ref().is_some_and(|i| !i.session_id.is_empty()) {
+            self.saved_new = true;
+        }
+        self.sync_checkpoints();
+        if self.turn_active && !self.busy() {
+            self.finalize_turn();
+            self.outbox.ended = true;
+        }
+        self.limit_observe();
+        self.restart_if_due();
+        if let Some(s) = self.transcript.end_frame() {
+            let mut d = s.old.start;
+            // A new tool row can add the run caption to the tool row before it: re-measure that one too.
+            if d < self.transcript.items.len() && matches!(self.transcript.items[d], Item::Tool(_)) {
+                while d > 0 && matches!(self.transcript.items[d - 1], Item::Tool(_) | Item::Thinking { .. }) {
+                    d -= 1;
+                }
+            }
+            let old_total = *self.starts.last().unwrap();
+            // Committed blocks of the first dirty text item never change; keep their measured rows.
+            let keep = match (self.snap.get(d), self.transcript.items.get(d)) {
+                (Some(&(rows, committed)), Some(Item::Text { .. })) => committed.min(rows),
+                _ => 0,
+            };
+            // The old last row carried the tail padding; re-measure it too.
+            let from = (self.starts.get(d).copied().unwrap_or(old_total) + keep).min(old_total.saturating_sub(1));
+            self.snap.truncate(d);
+            self.starts.truncate(d + 1);
+            for it in &self.transcript.items[d..] {
+                let r = rows_for(it);
+                self.snap.push(r);
+                self.starts.push(self.starts.last().unwrap() + r.0);
+            }
+            let new_total = *self.starts.last().unwrap();
+            // Top-aligned lists don't follow the tail by themselves: keep following if we were at the bottom.
+            let at_end = self.list.max_offset_for_scrollbar().height + self.list.scroll_px_offset_for_scrollbar().y <= px(4.);
+            self.list.splice(from..old_total, new_total - from);
+            if at_end {
+                self.list.scroll_to(ListOffset { item_ix: usize::MAX, offset_in_item: px(0.) });
+            }
+        }
+    }
+
+    pub(super) fn cycle_mode(&mut self, cx: &mut Context<Self>) {
+        let all = PermissionMode::ALL;
+        let i = all.iter().position(|m| *m == self.mode).unwrap_or(0);
+        self.set_mode(all[(i + 1) % all.len()], cx);
+    }
+}

@@ -1,0 +1,575 @@
+//! Transcript rows: one virtualized list row per Markdown block or tool call, tool runs, and the empty state.
+
+use super::*;
+
+impl ChatView {
+    /// Diff for an Edit/Write/MultiEdit input, cached per tool call.
+    pub(super) fn preview(&mut self, id: &str, name: &str, input: &Value) -> Option<Rc<EditPreview>> {
+        self.previews.entry(id.to_owned()).or_insert_with(|| preview_for_tool(name, input).map(Rc::new)).clone()
+    }
+
+    pub(super) fn render_row(&mut self, ix: usize, _w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let item_ix = self.starts.partition_point(|&s| s <= ix) - 1;
+        let block_ix = ix - self.starts[item_ix];
+        // Cached per tool call; the cache hit path allocates nothing (no input JSON clone, no id String).
+        let preview = match &self.transcript.items[item_ix] {
+            Item::Tool(t) if t.expanded => match (self.previews.get(t.id.as_str()), &t.input) {
+                (Some(p), _) => p.clone(),
+                (None, Some(input)) => {
+                    let p = preview_for_tool(&t.name, input).map(Rc::new);
+                    self.previews.insert(t.id.clone(), p.clone());
+                    p
+                }
+                (None, None) => None,
+            },
+            _ => None,
+        };
+        if self.tool_hidden(item_ix) {
+            return div().into_any_element();
+        }
+        let inner: AnyElement = match &self.transcript.items[item_ix] {
+            Item::User { text } => {
+                let anchor = self.user_anchors.get(&item_ix).cloned();
+                let g = format!("user-{item_ix}");
+                let copied = self.copied.is_some_and(|(i, t)| i == item_ix && t.elapsed() < Duration::from_millis(1500));
+                let action = |id: (&'static str, usize), label: &'static str| {
+                    div()
+                        .id(id)
+                        .flex_none()
+                        .px_2()
+                        .py(px(2.))
+                        .rounded_md()
+                        .text_xs()
+                        .text_color(theme::dim())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme::panel()).text_color(theme::text()))
+                        .active(|s| s.opacity(0.7))
+                        .child(label)
+                };
+                let t_copy = text.clone();
+                let mut actions = div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .invisible()
+                    .group_hover(g.clone(), |s| s.visible())
+                    .when(copied, |d| d.visible())
+                    .child(action(("copy-msg", item_ix), if copied { "✓ Copied" } else { "⧉ Copy" }).when(copied, |d| d.text_color(theme::ok())).on_click(cx.listener(move |this, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(t_copy.clone()));
+                        this.copied = Some((item_ix, Instant::now()));
+                        cx.notify();
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(Duration::from_millis(1600)).await;
+                            let _ = this.update(cx, |_, cx| cx.notify());
+                        })
+                        .detach();
+                    })));
+                if let Some(a) = anchor {
+                    let (a1, t) = (a.clone(), text.clone());
+                    actions = actions
+                        .child(action(("edit", item_ix), "✎ Edit").on_click(cx.listener(move |this, _, w, cx| this.open_edit(&a1, &t, w, cx))))
+                        .child(action(("rewind", item_ix), "↺ Rewind").on_click(cx.listener(move |this, _, _, cx| this.open_rewind(&a, cx))));
+                }
+                div()
+                    .group(g)
+                    .w_full()
+                    .pt_3()
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .gap_1()
+                    .child(
+                        div()
+                            .max_w(relative(0.85))
+                            .px_4()
+                            .py_2p5()
+                            .rounded_2xl()
+                            .bg(theme::user_bg())
+                            .child(select::text((ix, 0), StyledText::new(text.clone()), text.clone().into())),
+                    )
+                    .child(actions)
+                    .into_any_element()
+            }
+            Item::Text { md, nested, .. } => {
+                let nested = *nested;
+                let c = md.committed().len();
+                let block = if block_ix < c { Some(&*md.committed()[block_ix]) } else { md.tail().get(block_ix - c) };
+                match block {
+                    Some(b) => div().w_full().px_1().when(nested, |d| d.text_color(theme::dim())).child(render_one(b, ix)).into_any_element(),
+                    None => div().into_any_element(),
+                }
+            }
+            Item::Thinking { text } => {
+                let live = self.busy() && item_ix + 1 == self.transcript.items.len();
+                let open = self.thinking_open.contains(&item_ix);
+                // Summaries arrive as light markdown ("**Heading**" then prose); show them as plain prose.
+                let shown = SharedString::from(text.replace("**", "").trim().to_owned());
+                let words = shown.split_whitespace().count();
+                // The API can omit thinking text (only a signature arrives): then there is nothing to open.
+                let empty = words == 0;
+                let open = open && !empty;
+                let tail: String = shown.chars().rev().take(120).collect::<Vec<_>>().into_iter().rev().collect();
+                let t = shown.clone();
+                let label: AnyElement = if live {
+                    ui::breathing(div().flex_none().child("Thinking…"), ("think-live", item_ix)).into_any_element()
+                } else if empty {
+                    div().flex_none().child("Thought").into_any_element()
+                } else {
+                    div().flex_none().child(format!("Thought  ·  {words} word{}", if words == 1 { "" } else { "s" })).into_any_element()
+                };
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(theme::dim())
+                    .child(
+                        div()
+                            .id(("think", item_ix))
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .py_1()
+                            .rounded_lg()
+                            .when(!empty, |d| d.cursor_pointer().hover(|s| s.bg(theme::panel()).text_color(theme::text())))
+                            .child(label)
+                            .children((live && !open).then(|| div().flex_1().min_w_0().truncate().italic().child(tail.replace('\n', " "))))
+                            .children((!empty).then(|| div().flex_none().w(px(10.)).child(if open { "▾" } else { "▸" })))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if empty {
+                                    return;
+                                }
+                                if !this.thinking_open.remove(&item_ix) {
+                                    this.thinking_open.insert(item_ix);
+                                }
+                                // Re-measure this row.
+                                let r = this.starts[item_ix];
+                                this.list.splice(r..r + 1, 1);
+                                cx.notify();
+                            })),
+                    )
+                    .children(open.then(|| {
+                        // The bar is exactly as tall as the text: no vertical padding, a line height that fits text_xs.
+                        div().ml_3().pl_3().border_l_2().border_color(theme::border()).italic().line_height(rems(1.15)).child(select::text((ix, 0), StyledText::new(t.clone()), t))
+                    }))
+                    .into_any_element()
+            }
+            Item::Tool(t) => {
+                let row = self.tool_row(item_ix, t, preview.as_deref(), cx);
+                match self.run_header(item_ix, cx) {
+                    Some(h) => {
+                        let collapsed = !self.runs_open.contains(&item_ix);
+                        // A collapsed run still shows what its tools looked at, like the official app.
+                        let strip = collapsed.then(|| {
+                            let (a, b) = self.run_bounds(item_ix);
+                            let tools = self.transcript.items[a..=b].iter().filter_map(|i| if let Item::Tool(t) = i { Some(t) } else { None });
+                            self.image_strip(item_ix, tools, 24., cx)
+                        }).flatten();
+                        div().w_full().flex().flex_col().gap_1().child(h).children((!collapsed).then_some(row)).children(strip).into_any_element()
+                    }
+                    None => row,
+                }
+            }
+            Item::Edited { anchor } => {
+                let a = anchor.clone();
+                self.edited_card(item_ix, &a, cx)
+            }
+            Item::Notice(Notice::Error(_)) if self.limit_row() == Some(item_ix) => self.limit_card(cx),
+            Item::Notice(n) => {
+                let (t, c, glyph) = match n {
+                    Notice::Info(t) => (t.clone(), theme::dim(), "ℹ"),
+                    Notice::Error(t) => (t.clone(), theme::danger(), "⚠"),
+                };
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .py_1()
+                    .child(
+                        div()
+                            .max_w_full()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .px_3()
+                            .py(px(3.))
+                            .rounded_lg()
+                            .bg(c.opacity(0.1))
+                            .border_1()
+                            .border_color(c.opacity(0.35))
+                            .text_xs()
+                            .text_color(c)
+                            .child(div().flex_none().child(glyph))
+                            .child(t),
+                    )
+                    .into_any_element()
+            }
+        };
+        let item = &self.transcript.items[item_ix];
+        let nested = match item {
+            Item::Text { nested, .. } => *nested,
+            Item::Tool(t) => t.nested,
+            _ => false,
+        };
+        // The first row of each reply gets a small "ccx" byline.
+        let byline = block_ix == 0
+            && !nested
+            && item_ix > 0
+            && matches!(self.transcript.items[item_ix - 1], Item::User { .. })
+            && matches!(item, Item::Text { .. } | Item::Thinking { .. } | Item::Tool(_));
+        let stamp = (block_ix == 0 && !nested && !matches!(item, Item::Tool(_) | Item::Edited { .. }))
+            .then(|| self.transcript.times.get(item_ix).map(|t| ccx_log::local_hm(*t)))
+            .flatten();
+        let row = div()
+            .w_full()
+            .max_w(px(self.settings.width.px()))
+            .when(nested, |d| d.pl_6().border_l_2().border_color(theme::border()))
+            .when(byline, |d| d.pt_1())
+            .child(inner);
+        // Times sit in a gutter at the far left of the transcript, level with the row's first line, so they never push
+        // the message down. The gutter is mirrored on the right to keep the column centred.
+        let user = matches!(item, Item::User { .. });
+        let outer = div()
+            .relative()
+            .w_full()
+            .flex()
+            .justify_center()
+            .px(px(STAMP_GUTTER))
+            .py(px(3.))
+            // Breathing room between the end of the conversation and the composer (and whatever sits above it).
+            .when(ix + 1 == *self.starts.last().unwrap(), |d| d.pb(px(TAIL_PAD)))
+            .children(stamp.map(|t| div().absolute().left_3().top(px(if user { 22. } else { 6. })).text_xs().text_color(theme::dim()).opacity(0.8).child(t)));
+        if item_ix >= self.live_from && item_ix + 4 >= self.transcript.items.len() {
+            outer.child(ui::enter(row, ("row-in", ix), 360, 8.)).into_any_element()
+        } else {
+            outer.child(row).into_any_element()
+        }
+    }
+
+    /// First and last item index of the run of consecutive tool calls that item `ix` belongs to.
+    pub(super) fn run_bounds(&self, ix: usize) -> (usize, usize) {
+        let items = &self.transcript.items;
+        // Thinking between tool calls belongs to the run; a run starts and ends on a tool.
+        let is_tool = |i: usize| matches!(items.get(i), Some(Item::Tool(_)));
+        let in_run = |i: usize| matches!(items.get(i), Some(Item::Tool(_) | Item::Thinking { .. }));
+        let mut a = ix;
+        while a > 0 && in_run(a - 1) {
+            a -= 1;
+        }
+        while !is_tool(a) {
+            a += 1;
+        }
+        let mut b = ix;
+        while in_run(b + 1) {
+            b += 1;
+        }
+        while !is_tool(b) {
+            b -= 1;
+        }
+        (a, b)
+    }
+
+    /// True for a tool or thinking row inside a collapsed run (every row of the run but its header row).
+    pub(super) fn tool_hidden(&self, ix: usize) -> bool {
+        if !matches!(self.transcript.items.get(ix), Some(Item::Tool(_) | Item::Thinking { .. })) {
+            return false;
+        }
+        let items = &self.transcript.items;
+        let in_run = |i: usize| matches!(items.get(i), Some(Item::Tool(_) | Item::Thinking { .. }));
+        let mut s = ix;
+        while s > 0 && in_run(s - 1) {
+            s -= 1;
+        }
+        // First tool of the block; thinking before it stays visible.
+        let Some(first) = (s..=ix).find(|&i| matches!(items[i], Item::Tool(_))) else { return false };
+        if first >= ix || self.runs_open.contains(&first) {
+            return false;
+        }
+        let (_, last) = self.run_bounds(first);
+        ix <= last
+    }
+
+    /// Summary of a run of tool calls: "Read 4 files, ran 2 commands", in the present tense with a spinner while
+    /// a call is still running. None unless `ix` is the first tool of a run of two or more.
+    pub(super) fn run_summary(&self, ix: usize) -> Option<(String, bool)> {
+        if !matches!(self.transcript.items.get(ix), Some(Item::Tool(_))) {
+            return None;
+        }
+        let (a, b) = self.run_bounds(ix);
+        if a != ix || b == a {
+            return None;
+        }
+        let (mut reads, mut searches, mut cmds, mut edits, mut other) = (0, 0, 0, 0, 0);
+        let mut live = false;
+        for it in &self.transcript.items[a..=b] {
+            let Item::Tool(t) = it else { continue };
+            live |= matches!(t.status, ToolStatus::Running) && self.busy();
+            match t.name.as_str() {
+                "Read" => reads += 1,
+                "Grep" | "Glob" | "WebSearch" | "ToolSearch" => searches += 1,
+                "Bash" | "PowerShell" => cmds += 1,
+                "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => edits += 1,
+                _ => other += 1,
+            }
+        }
+        let plural = |c: usize, one: &str, many: &str| format!("{c} {}", if c == 1 { one } else { many });
+        let (read, search, run, edit, used) = if live { ("Reading", "running", "running", "making", "using") } else { ("Read", "ran", "ran", "made", "used") };
+        let mut parts = Vec::new();
+        if reads > 0 { parts.push(format!("{read} {}", plural(reads, "file", "files"))); }
+        if searches > 0 { parts.push(format!("{search} {}", plural(searches, "search", "searches"))); }
+        if cmds > 0 { parts.push(format!("{run} {}", plural(cmds, "command", "commands"))); }
+        if edits > 0 { parts.push(format!("{edit} {}", plural(edits, "edit", "edits"))); }
+        if other > 0 { parts.push(format!("{used} {}", plural(other, "other tool", "other tools"))); }
+        let mut text = parts.join(", ");
+        if let Some(c) = text.get(..1) { text = c.to_uppercase() + &text[1..]; }
+        if live { text.push('…'); }
+        Some((text, live))
+    }
+
+    /// The clickable header above a run of tool calls; clicking collapses or expands the run's cards.
+    pub(super) fn run_header(&self, ix: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (text, live) = self.run_summary(ix)?;
+        let (_, end) = self.run_bounds(ix);
+        let collapsed = !self.runs_open.contains(&ix);
+        let lead: AnyElement = if live {
+            ui::spinner(("run-spin", ix), theme::accent()).into_any_element()
+        } else {
+            div().flex_none().child("✓").text_color(theme::ok()).into_any_element()
+        };
+        Some(
+            div()
+                .id(("run-head", ix))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .rounded_lg()
+                .text_xs()
+                .text_color(theme::dim())
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::panel()).text_color(theme::text()))
+                .child(lead)
+                .child(div().flex_1().min_w_0().truncate().child(text))
+                .child(div().flex_none().w(px(10.)).child(if collapsed { "▸" } else { "▾" }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.runs_open.remove(&ix) {
+                        this.runs_open.insert(ix);
+                    }
+                    // Re-measure every row of the run: the cards after the header appear or vanish.
+                    let (from, to) = (this.starts[ix], this.starts[(end + 1).min(this.starts.len() - 1)]);
+                    this.list.splice(from..to, to - from);
+                    cx.notify();
+                }))
+                .into_any_element(),
+        )
+    }
+
+    pub(super) fn jump_pill(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.list.item_count() == 0 {
+            return None;
+        }
+        let away = self.list.max_offset_for_scrollbar().height + self.list.scroll_px_offset_for_scrollbar().y;
+        (away > px(240.)).then(|| {
+            div().absolute().bottom_3().w_full().flex().justify_center().child(ui::enter(
+                div()
+                    .id("jump-latest")
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .px_4()
+                    .py_1p5()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_xs()
+                    .bg(theme::surface())
+                    .border_1()
+                    .border_color(theme::border())
+                    .text_color(theme::text())
+                    .shadow(theme::elevation(2))
+                    .hover(|s| s.border_color(theme::accent()))
+                    .active(|s| s.opacity(0.8))
+                    .child("↓")
+                    .child("Jump to latest")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let n = this.list.item_count();
+                        this.list.scroll_to_reveal_item(n.saturating_sub(1));
+                        cx.notify();
+                    })),
+                "jump-in",
+                260,
+                10.,
+            ))
+        })
+    }
+
+    /// Context window size: what the CLI reported at the end of a turn (`modelUsage.contextWindow`, often 1M), else
+    /// the last size any session reported, else a guess from the model id. A hard-coded 200K made 293K look "over".
+    pub(super) fn context_window(&self) -> u64 {
+        if self.transcript.context_window > 0 {
+            LAST_WINDOW.with(|w| w.set(self.transcript.context_window));
+            return self.transcript.context_window;
+        }
+        let known = LAST_WINDOW.with(|w| w.get());
+        if known > 0 {
+            return known;
+        }
+        let m = self.transcript.init.as_ref().map_or("", |i| i.model.as_str());
+        if m.contains("[1m]") || m.contains("-1m") { 1_000_000 } else { 200_000 }
+    }
+
+    /// Share of the context window the latest prompt filled, 0.0 to 1.0 (None before the first reply).
+    pub(super) fn context_fraction(&self) -> Option<f32> {
+        (self.transcript.context_tokens > 0).then(|| (self.transcript.context_tokens as f32 / self.context_window() as f32).min(1.0))
+    }
+
+    pub(super) fn tool_row(&self, item_ix: usize, t: &ToolItem, preview: Option<&EditPreview>, cx: &mut Context<Self>) -> AnyElement {
+        let (label, color) = match t.status {
+            ToolStatus::Running => ("Running", theme::accent()),
+            ToolStatus::AwaitingPermission if t.name == ask::ASK_TOOL => ("Needs your answer", theme::warn()),
+            ToolStatus::AwaitingPermission if t.name == plan::PLAN_TOOL => ("Plan ready for review", theme::warn()),
+            ToolStatus::AwaitingPermission => ("Needs approval", theme::warn()),
+            ToolStatus::Done => ("Done", theme::ok()),
+            ToolStatus::Error => ("Error", theme::danger()),
+            ToolStatus::Aborted => ("Stopped", theme::dim()),
+        };
+        let (glyph, gcolor) = tool_glyph(&t.name);
+        let status: AnyElement = match t.status {
+            ToolStatus::Running if self.busy() => div().flex().flex_none().items_center().gap_1().text_xs().text_color(color).child(ui::spinner(("tool-spin", item_ix), color)).child(label).into_any_element(),
+            ToolStatus::AwaitingPermission => div().flex_none().text_xs().text_color(color).child(label).into_any_element(),
+            ToolStatus::Done => div().flex_none().text_xs().text_color(color).child("✓").into_any_element(),
+            _ => div().flex_none().px_1p5().rounded_md().bg(color.opacity(0.12)).text_xs().text_color(color).child(label).into_any_element(),
+        };
+        let detail = t.result.as_deref().filter(|_| t.status == ToolStatus::Error && !t.expanded).and_then(|r| r.lines().next()).map(str::to_owned);
+        // Collapsed calls are one slim line, like the "Thought" and run-summary rows; the card frame only appears when
+        // the call is open or waiting for a decision.
+        let framed = t.expanded || t.status == ToolStatus::AwaitingPermission;
+        let header = div()
+            .id(("tool", item_ix))
+            .flex()
+            .items_center()
+            .gap_2()
+            .cursor_pointer()
+            .child(div().w(px(if framed { 22. } else { 16. })).flex_none().flex().justify_center().text_color(gcolor).child(glyph))
+            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).when(!framed, |d| d.text_color(theme::text())).child(t.name.clone()))
+            .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::dim()).font_family(ui::MONO).child(t.summary.clone()))
+            .children(preview.map(|p| tool_card::counts(&p.diff)))
+            .child(status)
+            .child(div().flex_none().w(px(10.)).text_xs().text_color(theme::dim()).child(if t.expanded { "▾" } else { "▸" }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.transcript.toggle_tool(item_ix);
+                cx.notify();
+            }));
+        let body = t.expanded.then(|| {
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .pt_1()
+                .pl(px(30.))
+                .child(tool_card::input_body(&t.name, t.input.as_ref(), preview))
+                .children(t.result.as_deref().map(|r| tool_card::result_body(r, t.status == ToolStatus::Error)))
+        });
+        let card = div().id(("tool-card", item_ix)).w_full().flex().flex_col();
+        let card = if framed {
+            card.gap_1()
+                .pl_1p5()
+                .pr_3()
+                .py(px(5.))
+                .rounded_xl()
+                .border_1()
+                .text_sm()
+                .bg(theme::panel())
+                .border_color(if t.status == ToolStatus::AwaitingPermission { theme::warn().opacity(0.5) } else { theme::border() })
+                .hover(|s| s.bg(theme::surface()))
+        } else {
+            card.px_2().py(px(2.)).rounded_lg().text_xs().text_color(theme::dim()).hover(|s| s.bg(theme::panel()))
+        };
+        let strip = self.image_strip(item_ix, [t], if framed { 30. } else { 24. }, cx);
+        card.child(header)
+            .children(detail.map(|d| div().pl(px(if framed { 30. } else { 24. })).text_xs().text_color(theme::danger()).truncate().child(d)))
+            .children(body)
+            .children(strip)
+            .into_any_element()
+    }
+
+    /// Home state before the first message: the mark, a greeting, the folder, starter prompts and the main shortcuts.
+    pub(super) fn empty_state(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let env = self.cwd.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.cwd.display().to_string());
+        let starters: [(&'static str, &'static str, &'static str, Hsla); 4] = [
+            ("◧", "Explain this codebase", "Give me a tour of how this project is put together and where to start reading.", theme::dim()),
+            ("⌕", "Hunt for bugs", "Look through the code I changed recently for likely bugs and explain each one.", theme::dim()),
+            ("✎", "Write tests", "Find the least-tested module in this project and add focused tests for it.", theme::dim()),
+            ("✦", "Review my changes", "Review my uncommitted changes and suggest concrete improvements.", theme::dim()),
+        ];
+        let cards = starters.into_iter().enumerate().map(|(i, (glyph, title, prompt, color))| {
+            ui::enter_staggered(
+                div()
+                    .id(("starter", i))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .rounded_xl()
+                    .cursor_pointer()
+                    .bg(theme::panel())
+                    .border_1()
+                    .border_color(theme::border())
+                    .hover(|s| s.bg(theme::surface()))
+                    .active(|s| s.opacity(0.8))
+                    .min_w_0()
+                    // The title takes the row's remaining width so it wraps inside the card instead of being clipped
+                    // by its own single-line measurement; the glyph never shrinks.
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_start()
+                            .gap_2()
+                            .child(div().flex_none().text_color(color).child(glyph))
+                            .child(div().flex_1().min_w_0().line_height(rems(1.35)).font_weight(FontWeight::SEMIBOLD).child(title)),
+                    )
+                    .child(div().text_xs().text_color(theme::dim()).child(prompt))
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.composer.update(cx, |c, cx| c.set_text(prompt, cx));
+                        w.focus(&this.composer.focus_handle(cx));
+                    })),
+                ("starter-in", i),
+                700,
+                0.25 + i as f32 * 0.1,
+                10.,
+            )
+        });
+        let home = div()
+            .id("home")
+            .size_full()
+            .track_scroll(&self.scrolls.home)
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_6()
+            .px_6()
+            .py_6()
+            .child(ui::enter(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_3()
+                    .child(ui::brand_mark(40.))
+                    .child(div().pt_2().text_xl().font_weight(FontWeight::SEMIBOLD).child("What are we building today?"))
+                    .child(div().text_color(theme::dim()).child(format!("in {env}"))),
+                "home-hero",
+                560,
+                14.,
+            ))
+            .child(div().w_full().max_w(px(600.)).grid().grid_cols(2).gap_2().children(cards));
+        div().relative().size_full().child(home).child(ui::scrollbar("home", self.scrolls.home.clone()))
+    }
+}
