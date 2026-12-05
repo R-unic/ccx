@@ -325,6 +325,7 @@ impl ChatView {
         self.queue = EventQueue::new(move || w.wake());
         self.transcript.truncate_items(ix);
         self.user_anchors.retain(|k, _| *k < ix);
+        self.user_images.retain(|k, _| *k < ix);
         self.edited.retain(|a, _| a.trim_start_matches('u').parse::<u64>().is_ok_and(|k| k < n));
         self.turn_end.retain(|k, _| *k < n);
         self.open_edits.clear();

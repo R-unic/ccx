@@ -54,6 +54,11 @@ fn shown(r: &ResultImage) -> Option<Shown> {
     (w > 0 && h > 0).then(|| Shown { image: Arc::new(Image::from_bytes(format, r.data.to_vec())), w, h })
 }
 
+/// An image the user attached, ready to draw in their message.
+pub(super) fn attached(mime: &str, bytes: Vec<u8>) -> Option<Shown> {
+    shown(&ResultImage { media_type: mime.to_owned(), data: bytes.into() })
+}
+
 /// Thumbnail size for a `w`×`h` image: never upscaled, fits [`THUMB_W`]×[`THUMB_H`], aspect kept.
 pub(super) fn thumb_size(w: u32, h: u32) -> (f32, f32) {
     let s = (THUMB_H / h as f32).min(THUMB_W / w as f32).min(1.0);

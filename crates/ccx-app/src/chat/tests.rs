@@ -423,6 +423,24 @@ fn pasting_an_image_queues_an_attachment(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert_eq!(v.attachments.len(), 1));
 }
 
+#[gpui::test]
+fn sent_attachments_show_in_the_user_message(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    let png = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/red.png")).unwrap();
+    view.update(cx, |v, cx| {
+        v.attachments.push(Attachment::Path(PathBuf::from("notes.md")));
+        v.attachments.push(Attachment::Pasted { mime: "image/png", bytes: png, n: 1 });
+        v.submit("look".into(), cx);
+        let ix = v.transcript.items.iter().position(|i| matches!(i, Item::User { .. })).unwrap();
+        let Item::User { text } = &v.transcript.items[ix] else { unreachable!() };
+        assert!(text.starts_with("look
+") && text.contains("notes.md") && text.contains("pasted-image-1.png"));
+        assert_eq!(v.user_images.get(&ix).map(|s| s.len()), Some(1), "the pasted image is drawn in the message");
+        assert!(v.attachments.is_empty());
+    });
+}
+
 fn opts_with(scenario: &str, auto: &str, extra: &[(&str, String)]) -> Arc<Options> {
     let mut o = Arc::try_unwrap(multi_opts(scenario, Some(auto))).ok().unwrap();
     o.env.extend(extra.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))));

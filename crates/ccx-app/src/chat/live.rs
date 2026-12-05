@@ -46,6 +46,7 @@ impl ChatView {
             turn_active: false,
             edited: HashMap::new(),
             user_anchors: HashMap::new(),
+            user_images: HashMap::new(),
             rewind: None,
             turn_end: HashMap::new(),
             resume_at: None,

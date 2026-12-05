@@ -82,6 +82,10 @@ impl ChatView {
         let shown = if paths.is_empty() { text.clone() } else { format!("{text}
 📎 {}", paths.iter().map(Attachment::name).collect::<Vec<_>>().join(", ")) };
         self.user_anchors.insert(self.transcript.items.len(), anchor);
+        let thumbs: Vec<_> = prepared.previews.iter().filter_map(|(m, b)| super::images::attached(m, b.clone())).collect();
+        if !thumbs.is_empty() {
+            self.user_images.insert(self.transcript.items.len(), Rc::new(thumbs));
+        }
         self.transcript.push_user(&shown);
         for s in &prepared.skipped {
             self.transcript.push_notice(Notice::Error(format!("Not attached: {s}")));

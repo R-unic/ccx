@@ -317,6 +317,8 @@ pub struct ChatView {
     edited: HashMap<String, EditedCard>,
     /// Item index of each user message sent from here -> its checkpoint anchor.
     user_anchors: HashMap<usize, String>,
+    /// Item index of a user message -> the images attached to it (thumbnails above the text).
+    user_images: HashMap<usize, Rc<Vec<images::Shown>>>,
     rewind: Option<RewindMenu>,
     /// Last assistant uuid seen in each turn (turn number -> uuid): the points `--resume-session-at` can continue from.
     turn_end: HashMap<u64, String>,
@@ -402,6 +404,7 @@ struct LiveSession {
     turn_active: bool,
     edited: HashMap<String, EditedCard>,
     user_anchors: HashMap<usize, String>,
+    user_images: HashMap<usize, Rc<Vec<images::Shown>>>,
     rewind: Option<RewindMenu>,
     turn_end: HashMap<u64, String>,
     resume_at: Option<String>,
@@ -425,7 +428,7 @@ struct LiveSession {
 /// Exchange every per-session field of `$a` and `$b` (same names on both).
 macro_rules! swap_live {
     ($a:expr, $b:expr) => {
-        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, mode, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, edited, user_anchors, rewind, turn_end, resume_at, editing, thinking_open, runs_open, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox)
+        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, mode, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, edited, user_anchors, user_images, rewind, turn_end, resume_at, editing, thinking_open, runs_open, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox)
     };
     (@ $a:expr, $b:expr; $($f:ident),*) => { $( std::mem::swap(&mut $a.$f, &mut $b.$f); )* };
 }
@@ -821,6 +824,7 @@ impl ChatView {
             turn_active: false,
             edited: HashMap::new(),
             user_anchors: HashMap::new(),
+            user_images: HashMap::new(),
             rewind: None,
             turn_end: HashMap::new(),
             resume_at: None,

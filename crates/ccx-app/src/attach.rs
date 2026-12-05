@@ -110,6 +110,8 @@ impl Attachment {
 #[derive(Debug, Default, PartialEq)]
 pub struct Prepared {
     pub images: Vec<(String, String)>,
+    /// The same images as sent (mime, bytes), for showing them in the transcript.
+    pub previews: Vec<(String, Vec<u8>)>,
     pub text: String,
     /// Attachments that could not be used, with the reason (shown as a notice).
     pub skipped: Vec<String>,
@@ -122,12 +124,18 @@ pub fn prepare(text: &str, items: &[Attachment]) -> Prepared {
         let name = item.name();
         match item {
             Attachment::Pasted { mime, bytes, .. } => match fit(mime, bytes.clone()) {
-                Ok((mt, b)) => p.images.push((mt, ccx_proto::base64_encode(&b))),
+                Ok((mt, b)) => {
+                    p.images.push((mt.clone(), ccx_proto::base64_encode(&b)));
+                    p.previews.push((mt, b));
+                }
                 Err(e) => p.skipped.push(format!("{name}: {e}")),
             },
             Attachment::Path(path) => match classify(path) {
                 Kind::Image(mt) => match std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| fit(mt, b)) {
-                    Ok((mt, b)) => p.images.push((mt, ccx_proto::base64_encode(&b))),
+                    Ok((mt, b)) => {
+                        p.images.push((mt.clone(), ccx_proto::base64_encode(&b)));
+                        p.previews.push((mt, b));
+                    }
                     Err(e) => p.skipped.push(format!("{name}: {e}")),
                 },
                 Kind::File => {
