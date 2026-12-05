@@ -1,0 +1,140 @@
+use super::*;
+use std::path::PathBuf;
+
+fn w(s: &str) -> Vec<String> {
+    split_words(s).unwrap()
+}
+
+#[test]
+fn classify_git_and_cargo() {
+    assert_eq!(classify(&w("git status")), Some(FilterId::GitStatus));
+    assert_eq!(classify(&w("git -C sub --no-pager log -n 5")), Some(FilterId::GitLog));
+    assert_eq!(classify(&w("git -c core.pager=cat show HEAD")), Some(FilterId::GitDiff));
+    assert_eq!(classify(&w("C:/Program\\ Files/Git/cmd/git.exe diff")), Some(FilterId::GitDiff));
+    assert_eq!(classify(&w("cargo +nightly test -p x")), Some(FilterId::CargoTest));
+    assert_eq!(classify(&w("cargo clippy --all")), Some(FilterId::CargoBuild));
+    assert_eq!(classify(&w("git commit -m x")), None);
+    assert_eq!(classify(&w("cargo run")), None);
+    // Git Bash's own tools are never wrapped (argument path conversion).
+    assert_eq!(classify(&w("grep -r foo .")), None);
+    assert_eq!(classify(&w("ls")), None);
+}
+
+#[test]
+fn wrap_target_only_takes_simple_commands() {
+    assert_eq!(wrap_target("git status"), Some(FilterId::GitStatus));
+    assert_eq!(wrap_target("  cargo test -p ccx-filter -- --nocapture "), Some(FilterId::CargoTest));
+    assert_eq!(wrap_target("git log --format='%h %s' -n 3"), Some(FilterId::GitLog));
+    for c in [
+        "git status | head",
+        "cargo build && cargo test",
+        "git diff > out.txt",
+        "git log $REF",
+        "git show $(git rev-parse HEAD)",
+        "CCX_RAW=1 git status",
+        "rtk git status",
+        "ccx filter -- git status",
+        "'C:/x/ccx.exe' filter -- git status",
+        "git status; ls",
+        "cargo test 2>&1",
+        "git log -n 1\ngit status",
+        "git commit -m 'unterminated",
+        "",
+    ] {
+        assert_eq!(wrap_target(c), None, "{c}");
+    }
+}
+
+#[test]
+fn split_words_quotes() {
+    assert_eq!(w(r#"a 'b c' "d \"e\" \q" f\ g"#), vec!["a", "b c", r#"d "e" \q"#, "f g"]);
+    assert_eq!(split_words("a 'b"), None);
+    assert_eq!(w("''"), vec![""]);
+}
+
+#[test]
+fn generic_strips_ansi_redraws_and_folds_repeats() {
+    let raw = "\x1b[32mok\x1b[0m\r\nprogress 10%\rprogress 50%\rprogress 100%\n\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\\nsame\nsame\nsame\nsame\n\n\n\nend   \n\n";
+    let f = filter(FilterId::Generic, raw, 0);
+    assert_eq!(f.text, "ok\nprogress 100%\nlink\nsame (×4)\n\nend\n");
+    assert!(!f.lossy);
+}
+
+#[test]
+fn long_output_keeps_head_tail_and_errors() {
+    let mut raw = String::new();
+    for i in 0..1000 {
+        if i == 500 {
+            raw.push_str("ERROR: disk full\n");
+        } else {
+            raw.push_str(&format!("line {i}\n"));
+        }
+    }
+    let f = filter(FilterId::Generic, &raw, 0);
+    assert!(f.lossy);
+    assert!(f.text.starts_with("line 0\n"));
+    assert!(f.text.ends_with("line 999\n"));
+    assert!(f.text.contains("line 498\nline 499\nERROR: disk full\nline 501\nline 502\n"));
+    assert!(f.text.contains("… 398 lines elided …"));
+    assert!(f.text.contains("… 417 lines elided …"));
+    // A failing command keeps twice as much.
+    let failed = filter(FilterId::Generic, &raw, 1);
+    assert!(failed.text.lines().count() > f.text.lines().count());
+}
+
+#[test]
+fn short_output_is_never_capped() {
+    let raw: String = (0..150).map(|i| format!("{i}\n")).collect();
+    assert_eq!(filter(FilterId::Generic, &raw, 0).text, raw);
+}
+
+#[test]
+fn empty_output_stays_empty() {
+    assert_eq!(filter(FilterId::CargoTest, "", 0), Filtered { text: String::new(), lossy: false });
+}
+
+#[test]
+fn every_filter_name_round_trips() {
+    for f in ALL {
+        assert_eq!(FilterId::from_name(f.name()), Some(f));
+    }
+}
+
+/// Golden files: `fixtures/filter/<case>/{cmd.txt, raw.txt, expected.txt}`. `cmd.txt` holds the command line and the
+/// exit code it had. `UPDATE_GOLDEN=1 cargo test -p ccx-filter` rewrites the expected files (review the diff).
+#[test]
+fn golden_fixtures() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/filter");
+    let update = std::env::var_os("UPDATE_GOLDEN").is_some();
+    let mut cases = 0;
+    let mut report = Vec::new();
+    for entry in std::fs::read_dir(&root).expect("fixtures/filter") {
+        let dir = entry.unwrap().path();
+        let cmd = std::fs::read_to_string(dir.join("cmd.txt")).unwrap();
+        let mut it = cmd.lines();
+        let line = it.next().unwrap();
+        let exit: i32 = it.next().unwrap().trim().parse().unwrap();
+        let raw = std::fs::read_to_string(dir.join("raw.txt")).unwrap();
+        let id = classify(&w(line)).unwrap_or(FilterId::Generic);
+        let got = filter(id, &raw, exit);
+        let expected_path = dir.join("expected.txt");
+        if update {
+            std::fs::write(&expected_path, &got.text).unwrap();
+        } else {
+            let want = std::fs::read_to_string(&expected_path).unwrap_or_else(|_| panic!("{} missing; run with UPDATE_GOLDEN=1", expected_path.display()));
+            assert_eq!(got.text, want.replace("\r\n", "\n"), "{}", dir.display());
+        }
+        // Zero lost errors: every error line of the cleaned raw output is still there.
+        for l in generic::clean(&raw) {
+            if l.to_ascii_lowercase().contains("error") {
+                assert!(got.text.contains(&l), "{}: lost error line {l:?}", dir.display());
+            }
+        }
+        // Exit-code-independent sanity: filtering never grows the output.
+        assert!(got.text.len() <= raw.len(), "{}", dir.display());
+        report.push(format!("{:<20} {:<12} raw {:>6} B  filtered {:>6} B", dir.file_name().unwrap().to_string_lossy(), id.name(), raw.len(), got.text.len()));
+        cases += 1;
+    }
+    assert!(cases >= 6, "expected the recorded fixtures, found {cases}");
+    eprintln!("{}", report.join("\n"));
+}

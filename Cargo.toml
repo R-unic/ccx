@@ -2,6 +2,8 @@
 resolver = "2"
 members = [
     "crates/ccx-log",
+    "crates/ccx-filter",
+    "crates/ccx-usage",
     "crates/ccx-proto",
     "crates/ccx-accounts",
     "crates/ccx-proc",
@@ -27,6 +29,8 @@ publish = false
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ccx-log = { path = "crates/ccx-log" }
+ccx-filter = { path = "crates/ccx-filter" }
+ccx-usage = { path = "crates/ccx-usage" }
 ccx-accounts = { path = "crates/ccx-accounts" }
 ccx-proto = { path = "crates/ccx-proto" }
 ccx-proc = { path = "crates/ccx-proc" }

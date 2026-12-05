@@ -23,6 +23,10 @@ impl ChatView {
         cfg.ultracode = self.ultracode;
         cfg.thinking_display = self.settings.thinking_summaries.then(|| "summarized".to_owned());
         cfg.append_system_prompt = self.settings.efficiency.then(|| crate::efficiency::PROMPT.to_owned());
+        cfg.bash_hook = crate::filter_cmd::hook_command(&self.settings);
+        // Real sessions only: mock runs and tests must not add lines to the user's ledger.
+        let mock = self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude");
+        cfg.ledger = ccx_usage::default_path().filter(|_| !cfg!(test) && !mock);
         cfg.permission_mode = self.mode;
         cfg.resume = resume;
         cfg.worktree = self.worktree && cfg.resume.is_none() && in_git_repo(&self.cwd);

@@ -1,7 +1,8 @@
 # Token saving and built-in RTK (plan)
 
-Status: **mostly plan.** Built so far: attachment hygiene (image downscale to the API's own full-detail limits),
-idle-exit with `--resume`, and trimmed compiler errors for hot rebuilds. These were audited on 2026-12-05 (section 8). Slots in after M3 (needs the permission path and tool cards). Items marked
+Status: **partly built.** Built so far: attachment hygiene (image downscale to the API's own full-detail limits),
+idle-exit with `--resume`, trimmed compiler errors for hot rebuilds, the output filter R1-R3 for git and cargo
+(section 2.6) and the token ledger with its Context-card rows (section 3, "As built"). These were audited on 2026-12-05 (section 8). Slots in after M3 (needs the permission path and tool cards). Items marked
 *(verify)* need a recorded fixture before we rely on them (see hard rule 3 in `00-milestones.md`).
 
 ## 1. Goal and constraints
@@ -87,6 +88,32 @@ real command output, not from memory.
 | R3 | Remaining filters, tee, escape hatches, coexistence setting | no unrecoverable output; opt-out works per session |
 | R4 | Per-segment pipelines, user TOML filters (like rtk's trusted project filters) | optional |
 
+### 2.6 As built (2026-12-05)
+
+- `crates/ccx-filter` (pure): `wrap_target`, `classify`, `filter`, and `perm` (when wrapping is allowed). Filters:
+  `git status` (hints out), `git log` default format (one line per commit, 3 body lines, `[+N lines omitted]`),
+  `git diff` / `show` (`index` lines out), `cargo build|check|clippy` (progress lines out), `cargo test` (passing-test
+  lines and empty test binaries out), and the generic pass on all of them (ANSI, `` redraws, `line (×N)`, head and
+  tail window with every error-like line of the middle kept, doubled on failure). Golden tests over recorded real output
+  in `fixtures/filter/<case>/{cmd,raw,expected}.txt` (`UPDATE_GOLDEN=1` rewrites); each also checks no error line is lost.
+- Only **native** programs are wrapped (git, cargo): Git Bash rewrites POSIX-looking arguments when it starts a native
+  exe, so wrapping its own `grep` / `find` / `ls` in `ccx.exe` would change their arguments.
+- `ccx.exe filter -- <argv>` and `ccx.exe hook pre-tool` (`crates/ccx-app/src/filter_cmd.rs`), dispatched before any
+  GUI setup. Exit codes preserved (checked: 0, 1, 127 for a missing program); `CCX_RAW=1` passes through; raw output
+  teed to `%APPDATA%\ccx	ee` (newest 100 kept) and named in a `[full output: <path>]` line when anything with
+  information was dropped; a filter panic falls back to the raw output.
+- Hook injected through the one inline `--settings` object (merged with `ultracode`). **Verified with real haiku runs:**
+  the CLI checks permissions against the *rewritten* command, so a plain rewrite made `Bash(git log:*)` stop matching
+  and blocked a call that read-only git otherwise runs unprompted. Owner's decision: the hook wraps only what would
+  be allowed anyway and answers `allow` for exactly that: read-only git (`status`, `log`, `diff`, `show`, listing-only
+  `branch`; no global options, no `--output` / `--ext-diff` / `--textconv`), or a command one of the user's allow rules
+  (managed, user, project, local settings) matches with no deny or ask rule that could match. Everything else is left
+  untouched, so permissions are as without ccx. Not filtered as a result: cargo without an allow rule, and calls allowed
+  only by an "allow for this session" answer (not in any file).
+- Settings: `output_filter` (default on) and `filter_over_rtk` (default off). With the global `rtk` hook present in
+  `~/.claude/settings.json`, ccx leaves Bash to rtk unless `filter_over_rtk` is set (two rewriting hooks would race).
+  No Settings page toggle yet (settings.json only).
+
 ## 3. The token ledger
 
 **Decision (owner): filters first.** The ledger follows the filters. R1 only needs a minimal ledger line per
@@ -99,6 +126,15 @@ lands after R3.
 - Filter ledger: raw bytes, filtered bytes, estimated tokens saved (bytes/4, always labelled *estimate*), per filter.
 - UI: small meter in the composer area (context %, cache hit %, session cost) and a "savings" popover.
 - Uses only data the CLI already emits, so it needs no credentials.
+
+**As built (2026-12-05).** `crates/ccx-usage`: `TurnUsage` (input, cache write, cache read, output, cost, duration
+from each `result`; per turn, not cumulative, checked on the recorded fixtures), `SessionLedger` (totals, cache hit
+rate), `FilterRun` / `FilterSummary` (savings, `bytes / 4` estimate). One file, `%APPDATA%\ccx\ledger.jsonl`, rotated
+to `ledger.1.jsonl` past 4 MB: `kind:"turn"` lines from the session reader thread (real sessions only, never mock or
+tests) and `kind:"filter"` lines from each `ccx filter` run. The Context card shows session tokens, cache hits, session
+cost (exact) and the filter's savings over the last 24 h (labelled as an estimate), plus the filter state (on, off, left
+to rtk). Not built yet: the composer meter and savings popover, per-tool breakdown (3b A), limit share (3b B), and the
+rules engine moving from `tips.rs` onto the ledger (3b C).
 
 ## 3b. Usage breakdown, limit share and suggestions
 

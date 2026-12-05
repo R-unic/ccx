@@ -5,3 +5,8 @@ pub mod transcript;
 
 pub use session::{EventQueue, PermissionMode, Session, SessionConfig, SessionEvent};
 pub use transcript::{Item, Notice, PendingPermission, RemoteControl, Splice, ToolItem, ToolStatus, Transcript};
+
+/// The token-ledger record of one turn's `result`.
+pub fn turn_usage(r: &ccx_proto::TurnResult) -> ccx_usage::TurnUsage {
+    ccx_usage::TurnUsage { input: r.input_tokens, output: r.output_tokens, cache_write: r.cache_write_tokens, cache_read: r.cache_read_tokens, cost_usd: r.total_cost_usd, duration_ms: r.duration_ms }
+}

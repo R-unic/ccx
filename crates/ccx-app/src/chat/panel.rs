@@ -33,7 +33,9 @@ impl ChatView {
             .child(row("Model", self.transcript.init.as_ref().map_or("not started".into(), |i| crate::cli_defaults::model_name(&i.model))))
             .child(row("Effort", self.effective_effort().0.map_or("model default".into(), |e| effort_name(&e))))
             .child(row("Mode", self.mode.label().to_owned()))
-            .children(self.transcript.last_result.as_ref().map(|r| row("Last turn", format!("${:.3} · {:.1}s", r.total_cost_usd, r.duration_ms as f64 / 1000.0))));
+            .children(self.transcript.last_result.as_ref().map(|r| row("Last turn", format!("${:.3} · {:.1}s", r.total_cost_usd, r.duration_ms as f64 / 1000.0))))
+            // Token ledger: session tokens, cache hits, cost, output-filter savings (`ledger_view.rs`).
+            .children(self.ledger_rows());
         let panel = div()
             .id("context-panel")
             .size_full()

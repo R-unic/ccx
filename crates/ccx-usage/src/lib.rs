@@ -1,0 +1,284 @@
+//! The token ledger (docs/03-token-saving.md, section 3).
+//!
+//! Two sources, both local and free: the `usage` / `total_cost_usd` of each `result` line the CLI already sends
+//! ([`TurnUsage`], summed per session in [`SessionLedger`]), and the byte counts of every `ccx filter` run
+//! ([`FilterRun`]). Both are appended to `%APPDATA%\ccx\ledger.jsonl`, one JSON object per line, so later views
+//! (history, suggestions) read the same file. Token savings of the output filter are estimates (bytes / 4) and are
+//! always labelled so; turn figures are exactly what the CLI reported.
+
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// Usage of one turn, from the CLI's `result` line. Verified on recorded fixtures: `usage` and `total_cost_usd`
+/// cover that turn only, not the whole process (a second turn's cost is below what its cache reads alone cost).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TurnUsage {
+    /// Fresh (uncached) input tokens.
+    pub input: u64,
+    pub output: u64,
+    /// `cache_creation_input_tokens`: written to the prompt cache (billed above the input price).
+    pub cache_write: u64,
+    /// `cache_read_input_tokens`: read from the cache (billed at a tenth of the input price).
+    pub cache_read: u64,
+    pub cost_usd: f64,
+    pub duration_ms: u64,
+}
+
+impl TurnUsage {
+    /// Every prompt token sent: fresh input plus cache writes and reads.
+    pub fn prompt_tokens(&self) -> u64 {
+        self.input + self.cache_write + self.cache_read
+    }
+
+    fn add(&mut self, o: &TurnUsage) {
+        self.input += o.input;
+        self.output += o.output;
+        self.cache_write += o.cache_write;
+        self.cache_read += o.cache_read;
+        self.cost_usd += o.cost_usd;
+        self.duration_ms += o.duration_ms;
+    }
+
+    fn to_json(self) -> Value {
+        json!({ "input": self.input, "output": self.output, "cache_write": self.cache_write, "cache_read": self.cache_read, "cost_usd": self.cost_usd, "duration_ms": self.duration_ms })
+    }
+
+    fn from_json(v: &Value) -> Self {
+        let n = |k: &str| v[k].as_u64().unwrap_or(0);
+        TurnUsage { input: n("input"), output: n("output"), cache_write: n("cache_write"), cache_read: n("cache_read"), cost_usd: v["cost_usd"].as_f64().unwrap_or(0.0), duration_ms: n("duration_ms") }
+    }
+}
+
+/// The turns of one session process, in order.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SessionLedger {
+    pub turns: Vec<TurnUsage>,
+}
+
+impl SessionLedger {
+    pub fn push(&mut self, t: TurnUsage) {
+        self.turns.push(t);
+    }
+
+    pub fn totals(&self) -> TurnUsage {
+        let mut t = TurnUsage::default();
+        for u in &self.turns {
+            t.add(u);
+        }
+        t
+    }
+
+    /// Share of prompt tokens served from the cache, 0.0-1.0. `None` before any prompt tokens.
+    pub fn cache_hit_rate(&self) -> Option<f64> {
+        let t = self.totals();
+        let all = t.prompt_tokens();
+        (all > 0).then(|| t.cache_read as f64 / all as f64)
+    }
+}
+
+/// One run of `ccx filter`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterRun {
+    /// Unix seconds.
+    pub ts: u64,
+    /// [`ccx_filter::FilterId::name`]-style id (`git-status`, `cargo-test`, ...).
+    pub filter: String,
+    pub raw_bytes: u64,
+    pub filtered_bytes: u64,
+    pub exit: i32,
+}
+
+/// Estimated tokens for a byte count (bytes / 4). An estimate: show it labelled as one.
+pub fn est_tokens(bytes: u64) -> u64 {
+    bytes / 4
+}
+
+/// A ledger line.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Entry {
+    Filter(FilterRun),
+    Turn { ts: u64, session: String, model: String, usage: TurnUsage },
+}
+
+impl Entry {
+    pub fn to_line(&self) -> String {
+        let v = match self {
+            Entry::Filter(f) => json!({ "kind": "filter", "ts": f.ts, "filter": f.filter, "raw": f.raw_bytes, "filtered": f.filtered_bytes, "exit": f.exit }),
+            Entry::Turn { ts, session, model, usage } => {
+                let mut v = usage.to_json();
+                v["kind"] = "turn".into();
+                v["ts"] = (*ts).into();
+                v["session"] = session.as_str().into();
+                v["model"] = model.as_str().into();
+                v
+            }
+        };
+        v.to_string()
+    }
+
+    /// `None` for blank, broken or unknown lines (a later version may add kinds).
+    pub fn parse(line: &str) -> Option<Entry> {
+        let v: Value = serde_json::from_str(line.trim()).ok()?;
+        let ts = v["ts"].as_u64().unwrap_or(0);
+        match v["kind"].as_str()? {
+            "filter" => Some(Entry::Filter(FilterRun {
+                ts,
+                filter: v["filter"].as_str()?.to_owned(),
+                raw_bytes: v["raw"].as_u64().unwrap_or(0),
+                filtered_bytes: v["filtered"].as_u64().unwrap_or(0),
+                exit: v["exit"].as_i64().unwrap_or(0) as i32,
+            })),
+            "turn" => Some(Entry::Turn { ts, session: v["session"].as_str().unwrap_or("").to_owned(), model: v["model"].as_str().unwrap_or("").to_owned(), usage: TurnUsage::from_json(&v) }),
+            _ => None,
+        }
+    }
+}
+
+/// Output-filter savings over a set of runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FilterSummary {
+    pub runs: u64,
+    pub raw_bytes: u64,
+    pub filtered_bytes: u64,
+    /// Per filter id: (runs, raw bytes, filtered bytes).
+    pub per_filter: BTreeMap<String, (u64, u64, u64)>,
+}
+
+impl FilterSummary {
+    pub fn add(&mut self, f: &FilterRun) {
+        self.runs += 1;
+        self.raw_bytes += f.raw_bytes;
+        self.filtered_bytes += f.filtered_bytes;
+        let e = self.per_filter.entry(f.filter.clone()).or_default();
+        e.0 += 1;
+        e.1 += f.raw_bytes;
+        e.2 += f.filtered_bytes;
+    }
+
+    pub fn saved_bytes(&self) -> u64 {
+        self.raw_bytes.saturating_sub(self.filtered_bytes)
+    }
+
+    /// Estimated tokens kept out of the context (bytes / 4).
+    pub fn est_tokens_saved(&self) -> u64 {
+        est_tokens(self.saved_bytes())
+    }
+}
+
+/// `%APPDATA%\ccx\ledger.jsonl`.
+pub fn default_path() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("ccx").join("ledger.jsonl"))
+}
+
+/// Past this size the file is moved to `ledger.1.jsonl` (replacing an older one) and a new file is started.
+pub const ROTATE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Append one line. Lines are short and written with one `write_all` in append mode, so concurrent writers (several
+/// `ccx filter` runs, the app) do not interleave inside a line.
+pub fn append(path: &Path, e: &Entry) -> std::io::Result<()> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > ROTATE_BYTES) {
+        let _ = std::fs::rename(path, path.with_extension("1.jsonl"));
+    }
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    let mut line = e.to_line();
+    line.push('\n');
+    f.write_all(line.as_bytes())
+}
+
+/// Every entry in the file (missing file = none), oldest first.
+pub fn read(path: &Path) -> Vec<Entry> {
+    std::fs::read_to_string(path).map(|s| s.lines().filter_map(Entry::parse).collect()).unwrap_or_default()
+}
+
+/// Filter savings of the runs at or after `since` (unix seconds; 0 = all).
+pub fn filter_summary(entries: &[Entry], since: u64) -> FilterSummary {
+    let mut s = FilterSummary::default();
+    for e in entries {
+        if let Entry::Filter(f) = e {
+            if f.ts >= since {
+                s.add(f);
+            }
+        }
+    }
+    s
+}
+
+/// Unix seconds now.
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn turn(input: u64, write: u64, read: u64, out: u64, cost: f64) -> TurnUsage {
+        TurnUsage { input, output: out, cache_write: write, cache_read: read, cost_usd: cost, duration_ms: 100 }
+    }
+
+    #[test]
+    fn session_totals_and_cache_rate() {
+        let mut l = SessionLedger::default();
+        assert_eq!(l.cache_hit_rate(), None);
+        // The two results of fixtures/claude/background_task.jsonl.
+        l.push(turn(4, 17_843, 45_120, 153, 0.0040967));
+        l.push(turn(4, 419, 33_042, 37, 0.00452982));
+        let t = l.totals();
+        assert_eq!((t.input, t.cache_write, t.cache_read, t.output), (8, 18_262, 78_162, 190));
+        assert!((t.cost_usd - 0.00862652).abs() < 1e-9);
+        assert_eq!(t.prompt_tokens(), 96_432);
+        let r = l.cache_hit_rate().unwrap();
+        assert!((r - 78_162.0 / 96_432.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn entries_round_trip() {
+        let es = [
+            Entry::Filter(FilterRun { ts: 5, filter: "git-log".into(), raw_bytes: 2725, filtered_bytes: 963, exit: 0 }),
+            Entry::Filter(FilterRun { ts: 6, filter: "cargo-test".into(), raw_bytes: 10, filtered_bytes: 10, exit: -1 }),
+            Entry::Turn { ts: 7, session: "s".into(), model: "claude-haiku-5-5".into(), usage: turn(1, 2, 3, 4, 0.5) },
+        ];
+        for e in es {
+            assert_eq!(Entry::parse(&e.to_line()), Some(e));
+        }
+        assert_eq!(Entry::parse(""), None);
+        assert_eq!(Entry::parse("{\"kind\":\"later\"}"), None);
+        assert_eq!(Entry::parse("not json"), None);
+    }
+
+    #[test]
+    fn file_append_read_and_summary() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("sub").join("ledger.jsonl");
+        assert!(read(&p).is_empty());
+        let run = |ts, f: &str, raw, filtered| Entry::Filter(FilterRun { ts, filter: f.into(), raw_bytes: raw, filtered_bytes: filtered, exit: 0 });
+        append(&p, &run(10, "git-log", 4000, 1000)).unwrap();
+        append(&p, &Entry::Turn { ts: 11, session: "s".into(), model: "m".into(), usage: turn(1, 0, 0, 1, 0.0) }).unwrap();
+        append(&p, &run(20, "git-log", 400, 400)).unwrap();
+        append(&p, &run(30, "cargo-test", 2000, 200)).unwrap();
+        std::fs::write(&p, std::fs::read_to_string(&p).unwrap() + "garbage\n").unwrap();
+        let es = read(&p);
+        assert_eq!(es.len(), 4);
+        let all = filter_summary(&es, 0);
+        assert_eq!((all.runs, all.raw_bytes, all.filtered_bytes), (3, 6400, 1600));
+        assert_eq!(all.est_tokens_saved(), 1200);
+        assert_eq!(all.per_filter["git-log"], (2, 4400, 1400));
+        let recent = filter_summary(&es, 20);
+        assert_eq!((recent.runs, recent.saved_bytes()), (2, 1800));
+    }
+
+    #[test]
+    fn rotates_when_large() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("ledger.jsonl");
+        std::fs::write(&p, vec![b'x'; ROTATE_BYTES as usize + 1]).unwrap();
+        append(&p, &Entry::Filter(FilterRun { ts: 1, filter: "generic".into(), raw_bytes: 1, filtered_bytes: 1, exit: 0 })).unwrap();
+        assert_eq!(read(&p).len(), 1);
+        assert!(d.path().join("ledger.1.jsonl").is_file());
+    }
+}

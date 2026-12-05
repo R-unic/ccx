@@ -435,6 +435,7 @@ mod hot_reload;
 mod sidebar;
 mod chips;
 mod tips_view;
+mod ledger_view;
 mod cards;
 mod panel;
 mod settings_view;

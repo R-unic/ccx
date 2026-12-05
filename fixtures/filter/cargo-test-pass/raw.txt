@@ -1,0 +1,23 @@
+    Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.92s
+     Running unittests src\lib.rs (D:/ccx-target\debug\deps\ccx_diff-35566066d32196ad.exe)
+
+running 9 tests
+test tests::crlf_is_trimmed_from_display_text ... ok
+test tests::identical_has_no_hunks ... ok
+test tests::non_edit_tools_and_bad_input_give_none ... ok
+test tests::single_line_change_has_context_and_counts ... ok
+test tests::distant_changes_make_separate_hunks ... ok
+test tests::unrelated_lines_are_not_word_highlighted ... ok
+test tests::edit_write_and_multiedit_previews ... ok
+test tests::word_level_highlight_marks_only_the_changed_word ... ok
+test tests::oversized_input_is_not_diffed ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+   Doc-tests ccx_diff
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

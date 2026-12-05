@@ -13,6 +13,7 @@ mod cli_defaults;
 mod composer;
 mod editor;
 mod efficiency;
+mod filter_cmd;
 mod hot;
 mod md_view;
 mod menu;
@@ -154,6 +155,10 @@ fn install_panic_hook() {
 }
 
 fn main() {
+    // `ccx filter -- <cmd>` and `ccx hook pre-tool` (the output filter) run headless and exit before anything else.
+    if let Some(code) = filter_cmd::dispatch() {
+        std::process::exit(code);
+    }
     hot::init();
     let started = Instant::now();
     let args: Vec<String> = std::env::args().skip(1).collect();

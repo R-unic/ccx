@@ -1,0 +1,73 @@
+//! Token-ledger rows of the Context card: this session's tokens, cache hit rate and cost (exact, from the CLI's
+//! `result` lines) and the output filter's savings (an estimate, from `%APPDATA%\ccx\ledger.jsonl`).
+
+use super::*;
+
+/// Filter savings read from the ledger file at most this often (the panel renders every frame while open).
+const REFRESH: Duration = Duration::from_secs(5);
+
+/// The last 24 hours of filter runs, cached across frames and windows.
+fn filter_summary_24h() -> ccx_usage::FilterSummary {
+    static CACHE: std::sync::Mutex<Option<(Instant, ccx_usage::FilterSummary)>> = std::sync::Mutex::new(None);
+    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, s)) = g.as_ref() {
+        if at.elapsed() < REFRESH {
+            return s.clone();
+        }
+    }
+    let s = if cfg!(test) {
+        ccx_usage::FilterSummary::default() // tests must never read the real %APPDATA%
+    } else {
+        ccx_usage::default_path().map(|p| ccx_usage::filter_summary(&ccx_usage::read(&p), ccx_usage::now().saturating_sub(24 * 3600))).unwrap_or_default()
+    };
+    *g = Some((Instant::now(), s.clone()));
+    s
+}
+
+/// `(label, value)` pairs for the Context card.
+pub(super) fn ledger_lines(ledger: &ccx_usage::SessionLedger, filter_status: &str, saved: &ccx_usage::FilterSummary) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    if !ledger.turns.is_empty() {
+        let t = ledger.totals();
+        out.push(("Session tokens", format!("{} in · {} cached · {} out", human(t.input + t.cache_write), human(t.cache_read), human(t.output))));
+        if let Some(r) = ledger.cache_hit_rate() {
+            out.push(("Cache hits", format!("{:.0}%", r * 100.0)));
+        }
+        out.push(("Session cost", format!("${:.3} · {} turn{}", t.cost_usd, ledger.turns.len(), if ledger.turns.len() == 1 { "" } else { "s" })));
+    }
+    let filter = if saved.runs == 0 {
+        filter_status.to_owned()
+    } else {
+        format!("{filter_status} · ~{} tokens saved (est., 24 h, {} runs)", human(saved.est_tokens_saved()), saved.runs)
+    };
+    out.push(("Output filter", filter));
+    out
+}
+
+impl ChatView {
+    pub(super) fn ledger_rows(&self) -> Vec<Div> {
+        let row = |k: &str, v: String| div().flex().items_baseline().justify_between().gap_2().child(div().flex_none().text_color(theme::dim()).child(k.to_owned())).child(div().min_w_0().truncate().child(v));
+        ledger_lines(&self.transcript.ledger, crate::filter_cmd::status(&self.settings), &filter_summary_24h()).into_iter().map(|(k, v)| row(k, v)).collect()
+    }
+}
+
+#[cfg(test)]
+mod ledger_tests {
+    use super::*;
+    use core::prelude::v1::test; // `gpui::*` also exports a `test` macro
+
+    #[test]
+    fn rows_show_exact_session_figures_and_estimated_savings() {
+        let mut l = ccx_usage::SessionLedger::default();
+        let none = ccx_usage::FilterSummary::default();
+        assert_eq!(ledger_lines(&l, "on", &none), vec![("Output filter", "on".to_owned())]);
+        l.push(ccx_usage::TurnUsage { input: 4, output: 153, cache_write: 17_843, cache_read: 45_120, cost_usd: 0.0041, duration_ms: 1 });
+        let mut saved = ccx_usage::FilterSummary::default();
+        saved.add(&ccx_usage::FilterRun { ts: 0, filter: "git-log".into(), raw_bytes: 40_000, filtered_bytes: 8_000, exit: 0 });
+        let rows = ledger_lines(&l, "on", &saved);
+        let get = |k: &str| rows.iter().find(|r| r.0 == k).map(|r| r.1.clone()).unwrap();
+        assert_eq!(get("Cache hits"), "72%");
+        assert_eq!(get("Session cost"), "$0.004 · 1 turn");
+        assert!(get("Output filter").contains("tokens saved (est."), "{}", get("Output filter"));
+    }
+}

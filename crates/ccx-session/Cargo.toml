@@ -9,6 +9,7 @@ ccx-proto.workspace = true
 ccx-log.workspace = true
 ccx-proc.workspace = true
 ccx-md.workspace = true
+ccx-usage.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

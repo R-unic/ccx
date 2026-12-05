@@ -153,6 +153,9 @@ pub struct TurnResult {
     pub output_tokens: u64,
     /// Largest `modelUsage.*.contextWindow` the CLI reported (0 when absent). The real window: 1M for many models.
     pub context_window: u64,
+    /// `usage.cache_creation_input_tokens` / `cache_read_input_tokens` of this turn (the token ledger).
+    pub cache_write_tokens: u64,
+    pub cache_read_tokens: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -238,6 +241,8 @@ pub fn parse_line(line: &str) -> Result<Option<Parsed>, ParseError> {
             input_tokens: v["usage"]["input_tokens"].as_u64().unwrap_or(0),
             output_tokens: v["usage"]["output_tokens"].as_u64().unwrap_or(0),
             context_window: v["modelUsage"].as_object().map_or(0, |m| m.values().filter_map(|u| u["contextWindow"].as_u64()).max().unwrap_or(0)),
+            cache_write_tokens: v["usage"]["cache_creation_input_tokens"].as_u64().unwrap_or(0),
+            cache_read_tokens: v["usage"]["cache_read_input_tokens"].as_u64().unwrap_or(0),
         }),
         "control_request" => parse_control_request(&v),
         "control_response" => {
@@ -534,5 +539,17 @@ mod context_tests {
             Event::MessageStart { context_tokens, .. } => assert_eq!(context_tokens, 43_003),
             e => panic!("{e:?}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod ledger_tests {
+    use super::*;
+
+    #[test]
+    fn result_reports_cache_tokens() {
+        let l = r#"{"type":"result","subtype":"success","total_cost_usd":0.0045,"usage":{"input_tokens":4,"cache_creation_input_tokens":419,"cache_read_input_tokens":33042,"output_tokens":37}}"#;
+        let Event::Result(r) = parse_line(l).unwrap().unwrap().event else { panic!() };
+        assert_eq!((r.input_tokens, r.cache_write_tokens, r.cache_read_tokens, r.output_tokens), (4, 419, 33_042, 37));
     }
 }

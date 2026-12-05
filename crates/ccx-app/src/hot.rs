@@ -34,6 +34,11 @@ fn exe() -> Option<&'static PathBuf> {
     EXE.get()
 }
 
+/// This binary's path as it was at start (a running build renames the file, see [`init`]).
+pub fn exe_path() -> Option<PathBuf> {
+    exe().cloned().or_else(|| std::env::current_exe().ok())
+}
+
 /// The workspace this binary was built from, if its sources are still on disk.
 pub fn workspace_root() -> Option<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent()?.parent()?.to_path_buf();

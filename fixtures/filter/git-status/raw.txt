@@ -1,0 +1,21 @@
+On branch master
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   crates/ccx-app/src/chat.rs
+	modified:   crates/ccx-app/src/chat/chips.rs
+	modified:   crates/ccx-app/src/chat/panel.rs
+	modified:   crates/ccx-app/src/chat/render.rs
+	modified:   crates/ccx-app/src/chat/session_ctl.rs
+	modified:   crates/ccx-history/src/state.rs
+	modified:   crates/ccx-history/tests/history.rs
+	modified:   crates/ccx-proto/src/lib.rs
+	modified:   crates/ccx-proto/tests/fixtures.rs
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	crates/ccx-app/src/chat/env_vars.rs
+	crates/ccx-filter/
+	fixtures/filter/
+
+no changes added to commit (use "git add" and/or "git commit -a")

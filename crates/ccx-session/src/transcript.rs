@@ -99,6 +99,8 @@ pub struct Transcript {
     pub permissions: Vec<PendingPermission>,
     pub rate_limits: HashMap<String, RateLimit>,
     pub last_result: Option<TurnResult>,
+    /// Usage of every turn this transcript saw (the token ledger, per session).
+    pub ledger: ccx_usage::SessionLedger,
     /// When `last_result` arrived (for "the prompt cache has gone cold" guidance).
     pub last_result_at: Option<std::time::Instant>,
     /// The last turn failed on a plan usage limit (see [`LimitHit`]); cleared when the next turn is sent.
@@ -144,6 +146,7 @@ impl Transcript {
             permissions: Vec::new(),
             rate_limits: HashMap::new(),
             last_result: None,
+            ledger: ccx_usage::SessionLedger::default(),
             last_result_at: None,
             limit_hit: None,
             rejected: None,
@@ -465,6 +468,7 @@ impl Transcript {
                 if let Some(l) = &self.limit_hit {
                     ccx_log::info!("turn ended on a usage limit kind={} resets_at={:?}", l.kind, l.resets_at);
                 }
+                self.ledger.push(crate::turn_usage(r));
                 self.last_result = Some(r.clone());
                 self.last_result_at = Some(std::time::Instant::now());
                 self.status.clear();

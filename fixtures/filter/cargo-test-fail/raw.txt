@@ -1,0 +1,37 @@
+[1m[92m   Compiling[0m bad v0.1.0 (C:\work\bad)
+[1m[93mwarning[0m[1m[97m: unused variable: `x`[0m
+ [1m[96m--> [0msrc\lib.rs:2:27
+  [1m[96m|[0m
+[1m[96m2[0m [1m[96m|[0m pub fn unused_var() { let x = 5; }
+  [1m[96m|[0m                           [1m[93m^[0m [1m[93mhelp: if this is intentional, prefix it with an underscore: `_x`[0m
+  [1m[96m|[0m
+  [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m: `bad` (lib) generated 1 warning (run `cargo fix --lib -p bad` to apply 1 suggestion)
+[1m[93mwarning[0m: `bad` (lib test) generated 1 warning (1 duplicate)
+[1m[92m    Finished[0m ]8;;https://doc.rust-lang.org/cargo/reference/profiles.html#default-profiles\`test` profile [unoptimized + debuginfo]]8;;\ target(s) in 1.73s
+[1m[92m     Running[0m unittests src\lib.rs (target\debug\deps\bad-8553afe767705cec.exe)
+
+running 4 tests
+test tests::slow ... ignored
+test tests::two ... ok
+test tests::one ... ok
+test tests::three ... FAILED
+
+failures:
+
+---- tests::three stdout ----
+
+thread 'tests::three' (8992) panicked at src\lib.rs:8:26:
+assertion `left == right` failed: math is hard
+  left: 5
+ right: 6
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::three
+
+test result: FAILED. 2 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[91merror[0m: test failed, to rerun pass `--lib`

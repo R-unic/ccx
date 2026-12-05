@@ -1,0 +1,59 @@
+commit ccb679e126a233ba5bdfb97933e2f856e3598bb4
+Author: Dev <dev@example.com>
+Date:   Sat Dec 5 13:46:29 2026 -0500
+
+    Split accounts.rs, transcript.rs and composer.rs
+    
+    Pure moves along existing seams, no behaviour change:
+    
+    - chat/accounts.rs (924 -> 364): the cswap state machine stays; the
+      Accounts card, auto-switch controls and Settings > Accounts rows go to
+      accounts/view.rs, the tests to accounts/tests.rs.
+    - ccx-session transcript.rs (898 -> 591): RemoteControl, the usage-limit
+      helpers and the row/permission label helpers move to transcript/
+      {remote,limits,labels}.rs, re-exported at the same paths; tests to
+      transcript/tests.rs. summarize gets back its doc comment, which had
+      ended up above LimitHit.
+    - composer.rs (847 -> 614): the custom GPUI element (shaping, painting,
+      hit-test Layout) moves to composer/element.rs.
+    
+    Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+
+commit 6095ddd822490001994db8c644cb766aed87a2c4
+Author: Dev <dev@example.com>
+Date:   Sat Dec 5 13:39:48 2026 -0500
+
+    Split chat.rs (5,445 lines) into chat/ modules
+    
+    Pure move, no behaviour change: the impl ChatView methods are grouped by
+    area into chat/<area>.rs (each `use super::*; impl ChatView { .. }`, the
+    pattern ask.rs and plan.rs already use), impl Render goes to render.rs
+    and the tests to tests.rs. Moved methods become pub(super) so siblings
+    can call each other. chat.rs keeps the types, ChatView::new and helpers
+    (965 lines). Modules are declared after swap_live! so they can use it.
+    
+    Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+
+commit a139cdea5930f4b538075deca965a325ca23329f
+Author: Dev <dev@example.com>
+Date:   Sat Dec 5 13:37:02 2026 -0500
+
+    Baseline: ccx workspace as of 2026-12-05
+    
+    First commit of the existing tree: GPUI front end for the claude CLI and
+    cswap (milestones 2-4b), plus this session's work:
+    
+    - Fix the first-message crash: a transcript row asked the GPUI list for
+      its item count while the list was laying out (RefCell double borrow).
+    - Remote Control toggle in the Environment card (remote_control control
+      request, bridge_state / bridge_status events).
+    - Plan mode review card for ExitPlanMode: rendered plan, approve into a
+      chosen mode (setMode), or keep planning with feedback.
+    - Background auto-update of claude and cswap (claude update / cswap
+      upgrade, every 12 h, Settings > Window).
+    - Scrub the account email from two fixtures.
+    
+    Also includes the in-progress workflow work (ccx-workflow, improve.rs)
+    from another session.
+    
+    Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>

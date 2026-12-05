@@ -79,11 +79,16 @@ pub struct SessionConfig {
     pub thinking_display: Option<String>,
     /// `--append-system-prompt`: ccx's efficiency guidance (see `ccx-app` `efficiency.rs`). `None` = nothing added.
     pub append_system_prompt: Option<String>,
+    /// A PreToolUse hook command for Bash (ccx's output filter, `ccx-app` `filter_cmd.rs`), passed in the inline
+    /// `--settings` together with `ultracode`. `None` = no hook of ours.
+    pub bash_hook: Option<String>,
+    /// Append each turn's usage to this token ledger (`ccx-usage`, `%APPDATA%\ccx\ledger.jsonl`). `None` = no file.
+    pub ledger: Option<PathBuf>,
 }
 
 impl SessionConfig {
     pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
-        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, thinking_display: None, append_system_prompt: None }
+        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, thinking_display: None, append_system_prompt: None, bash_hook: None, ledger: None }
     }
 
     /// The exact argument list. There is no code path that adds `--dangerously-skip-permissions`.
@@ -112,9 +117,9 @@ impl SessionConfig {
             a.push("--effort".into());
             a.push(e.into());
         }
-        if self.ultracode {
+        if let Some(s) = self.inline_settings() {
             a.push("--settings".into());
-            a.push(r#"{"ultracode":true}"#.into());
+            a.push(s.into());
         }
         if let Some(d) = &self.thinking_display {
             a.push("--thinking-display".into());
@@ -136,6 +141,18 @@ impl SessionConfig {
             }
         }
         a
+    }
+
+    /// The `--settings` JSON: one object, since the flag is given once.
+    fn inline_settings(&self) -> Option<String> {
+        let mut s = serde_json::Map::new();
+        if self.ultracode {
+            s.insert("ultracode".into(), true.into());
+        }
+        if let Some(cmd) = &self.bash_hook {
+            s.insert("hooks".into(), serde_json::json!({ "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": cmd }] }] }));
+        }
+        (!s.is_empty()).then(|| serde_json::Value::Object(s).to_string())
     }
 
     fn spec(&self) -> SpawnSpec {
@@ -233,7 +250,9 @@ impl Session {
         });
 
         let sh = shared.clone();
+        let ledger = config.ledger.clone();
         std::thread::Builder::new().name("ccx-stdout".into()).spawn(move || {
+            let (mut session_id, mut model) = (String::new(), String::new());
             let mut r = BufReader::with_capacity(64 * 1024, stdout);
             let mut buf = Vec::new();
             loop {
@@ -246,8 +265,18 @@ impl Session {
                 match parse_line(&line) {
                     Ok(None) => {}
                     Ok(Some(p)) => {
-                        if matches!(p.event, Event::Result(_)) {
-                            sh.busy.store(false, Ordering::SeqCst);
+                        match &p.event {
+                            Event::Init(i) => (session_id, model) = (i.session_id.clone(), i.model.clone()),
+                            Event::Result(r) => {
+                                sh.busy.store(false, Ordering::SeqCst);
+                                if let Some(path) = &ledger {
+                                    let e = ccx_usage::Entry::Turn { ts: ccx_usage::now(), session: session_id.clone(), model: model.clone(), usage: crate::turn_usage(r) };
+                                    if let Err(err) = ccx_usage::append(path, &e) {
+                                        ccx_log::warn!("ledger append failed path={} err={err}", path.display());
+                                    }
+                                }
+                            }
+                            _ => {}
                         }
                         sh.queue.push(SessionEvent::Proto(p));
                     }
@@ -419,5 +448,23 @@ mod tests {
         let i = a.iter().position(|x| x == "--resume").unwrap();
         assert_eq!(&a[i..], ["--resume", "sid", "--resume-session-at", "uuid-1", "--fork-session"]);
         assert!(!a.iter().any(|x| x.contains("dangerously")));
+    }
+
+    #[test]
+    fn ultracode_and_bash_hook_share_one_settings_flag() {
+        let settings = |c: &SessionConfig| -> Vec<serde_json::Value> {
+            let a: Vec<String> = c.args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
+            a.windows(2).filter(|w| w[0] == "--settings").map(|w| serde_json::from_str(&w[1]).unwrap()).collect()
+        };
+        let mut c = SessionConfig::new("claude", ".");
+        assert!(settings(&c).is_empty());
+        c.ultracode = true;
+        assert_eq!(settings(&c), [serde_json::json!({ "ultracode": true })]);
+        c.bash_hook = Some("'C:/x/ccx.exe' hook pre-tool".into());
+        let s = settings(&c);
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0]["ultracode"], true);
+        assert_eq!(s[0]["hooks"]["PreToolUse"][0]["matcher"], "Bash");
+        assert_eq!(s[0]["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "'C:/x/ccx.exe' hook pre-tool");
     }
 }
