@@ -17,7 +17,7 @@ impl ChatView {
     pub(super) fn background_card(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         const SHOWN: usize = 4;
         let tasks = &self.transcript.background;
-        if tasks.is_empty() || !self.session.as_ref().is_some_and(|s| s.is_alive()) {
+        if tasks.is_empty() {
             return None;
         }
         let n = tasks.len();
