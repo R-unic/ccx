@@ -81,10 +81,23 @@ impl Strategy {
             Strategy::PriorityConsumeFirst => "priority-consume-first",
         }
     }
-    /// The next value in [`Strategy::ALL`], wrapping (for a cycle button).
-    pub fn next(self) -> Strategy {
-        let i = Self::ALL.iter().position(|s| *s == self).unwrap_or(0);
-        Self::ALL[(i + 1) % Self::ALL.len()]
+    /// Short name for a menu.
+    pub fn label(self) -> &'static str {
+        match self {
+            Strategy::Best => "Most quota left",
+            Strategy::WeeklyFirst => "Soonest weekly reset",
+            Strategy::ConsumeFirst => "Use up expiring quota first",
+            Strategy::PriorityConsumeFirst => "Priority, then soonest reset",
+        }
+    }
+    /// What the strategy does, in plain words (from `cswap auto --help`).
+    pub fn describe(self) -> &'static str {
+        match self {
+            Strategy::Best => "Switch at the threshold, onto the account with the most quota left. The default.",
+            Strategy::WeeklyFirst => "Switch at the threshold too, but onto the account whose weekly window resets soonest.",
+            Strategy::ConsumeFirst => "Don't wait for the threshold: keep moving onto the account whose weekly window resets soonest, so quota that is about to renew gets used.",
+            Strategy::PriorityConsumeFirst => "Like use-up-first, but the account with the highest priority wins, then the soonest weekly reset. Only picks accounts below every switch line.",
+        }
     }
 }
 
@@ -245,6 +258,6 @@ mod tests {
         assert_eq!(o.args(), ["auto", "--json", "--interval", "120", "--threshold", "95", "--dry-run"]);
         let o = AutoOptions { weekly_threshold: Some(90.0), strategy: Some(Strategy::WeeklyFirst), cooldown: Some(600), ..Default::default() };
         assert_eq!(o.args(), ["auto", "--json", "--weekly-threshold", "90", "--cooldown", "600", "--strategy", "weekly-first"]);
-        assert_eq!(Strategy::PriorityConsumeFirst.next(), Strategy::Best);
+        assert!(Strategy::ALL.iter().all(|s| !s.label().is_empty() && !s.describe().is_empty()));
     }
 }

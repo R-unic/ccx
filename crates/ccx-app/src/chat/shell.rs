@@ -210,9 +210,13 @@ impl ChatView {
         let min = ui::segmented(vec![("set-min-on", "On", s.minimize_to_tray), ("set-min-off", "Off", !s.minimize_to_tray)], false, |i| {
             Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_window_setting(|s| s.minimize_to_tray = i == 0, cx)))
         });
+        let rpc = ui::segmented(vec![("set-rpc-on", "On", s.discord_rpc), ("set-rpc-off", "Off", !s.discord_rpc)], false, |i| {
+            Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_window_setting(|s| s.discord_rpc = i == 0, cx)))
+        });
         vec![
             ("Close button", "Hide to tray keeps sessions running; quit from the tray icon or Ctrl+Q.", close.into_any_element()),
             ("Minimise to tray", "Minimising hides the window; click the tray icon to bring it back.", min.into_any_element()),
+            ("Discord Rich Presence", "Shows \"Coding with Claude in ccx\" and the elapsed time on your Discord profile (needs CCX_DISCORD_APP_ID).", rpc.into_any_element()),
         ]
     }
 

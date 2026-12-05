@@ -438,6 +438,11 @@ impl ChatView {
     /// Context window size: what the CLI reported at the end of a turn (`modelUsage.contextWindow`, often 1M), else
     /// the last size any session reported, else a guess from the model id. A hard-coded 200K made 293K look "over".
     pub(super) fn context_window(&self) -> u64 {
+        let cap = self.settings.context_limit.map_or(u64::MAX, u64::from);
+        self.model_window().min(cap)
+    }
+
+    fn model_window(&self) -> u64 {
         if self.transcript.context_window > 0 {
             LAST_WINDOW.with(|w| w.set(self.transcript.context_window));
             return self.transcript.context_window;

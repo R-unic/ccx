@@ -325,6 +325,18 @@ impl ChatView {
                 .child(ui::button("set-live-up", "+", ui::Kind::Ghost).py(px(1.)).when(cap >= hi, |b| b.opacity(0.4)).on_click(cx.listener(move |t, _, _, cx| t.set_max_live(cap + 1, cx))))
                 .into_any_element(),
         };
+        const LIMIT_IDS: [&str; 4] = ["set-ctxlim-100", "set-ctxlim-200", "set-ctxlim-400", "set-ctxlim-600"];
+        const LIMIT_LABELS: [&str; 4] = ["100K", "200K", "400K", "600K"];
+        let mut limit_opts: Vec<(&'static str, &'static str, bool)> = vec![("set-ctxlim-off", "Model", s.context_limit.is_none())];
+        limit_opts.extend(crate::settings::CONTEXT_LIMITS.iter().enumerate().map(|(i, n)| (LIMIT_IDS[i], LIMIT_LABELS[i], s.context_limit == Some(*n))));
+        let limit_ctl = ui::segmented(limit_opts, false, |i| {
+            let v = i.checked_sub(1).map(|j| crate::settings::CONTEXT_LIMITS[j]);
+            Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| {
+                t.settings.context_limit = v;
+                t.settings.save();
+                cx.notify();
+            }))
+        });
         let env_keys: Vec<String> = s.env.iter().map(|(k, _)| k.clone()).collect();
         let env = div()
             .flex()
@@ -340,6 +352,7 @@ impl ChatView {
         vec![
             ("New session defaults", "The last model, effort and mode picked in the composer start every new session. --model / --mode override them.", defaults.into_any_element()),
             ("Live session limit", "Most claude processes at once (1-8). Starting another stops the least recently used idle one.", stepper),
+            ("Context window limit", "Caps the context window Claude Code works with (it compacts near the cap) and the meter. New sessions; Model = the model's own window.", limit_ctl.into_any_element()),
             ("Efficiency guidance", "A short guide in Claude's system prompt: trust output over misleading exit codes, fetch cut-off output, get line ranges right. New sessions.", eff),
             ("Thinking summaries", "Show what Claude thought in the Thought rows (otherwise the API sends no thinking text). New sessions.", think),
             ("Environment variables", "For every session, from \"env\" in settings.json (values not shown). Per-folder variables are in the context panel.", env.into_any_element()),

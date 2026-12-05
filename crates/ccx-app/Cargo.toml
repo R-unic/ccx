@@ -24,6 +24,7 @@ ccx-workflow.workspace = true
 ccx-filter.workspace = true
 ccx-usage.workspace = true
 raw-window-handle = "0.6"
+discord-rich-presence = "1"
 serde_json.workspace = true
 async-channel = "2"
 unicode-segmentation = "1"

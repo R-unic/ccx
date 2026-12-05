@@ -12,6 +12,7 @@ mod chat;
 mod cli_defaults;
 mod composer;
 mod editor;
+mod discord;
 mod efficiency;
 mod filter_cmd;
 mod hot;
@@ -188,6 +189,9 @@ fn main() {
     if !has("--mock") {
         let cswap = std::env::var_os("CCX_CSWAP").map(std::path::PathBuf::from).or_else(|| ccx_proc::resolve_program("cswap"));
         updates::start(opts.claude.clone(), cswap, || settings::Settings::load().auto_update);
+    }
+    if !has("--mock") {
+        discord::start(|| settings::Settings::load().discord_rpc);
     }
     let s = settings::Settings::load();
     theme::set_mode(s.theme);

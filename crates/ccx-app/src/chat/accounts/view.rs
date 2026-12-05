@@ -329,9 +329,6 @@ pub(in crate::chat) fn step_cooldown(o: &mut AutoOptions, up: bool) {
     let c = o.cooldown.unwrap_or(300);
     o.cooldown = Some(if up { (c + 60).min(hi) } else { c.saturating_sub(60).max(lo) });
 }
-pub(in crate::chat) fn cycle_strategy(o: &mut AutoOptions) {
-    o.strategy = Some(o.strategy.map_or(Strategy::Best, Strategy::next));
-}
 
 /// One line for the confirmation box.
 pub(super) fn describe(o: &AutoOptions) -> String {
@@ -355,6 +352,56 @@ pub(super) fn describe(o: &AutoOptions) -> String {
 }
 
 impl ChatView {
+    /// A dropdown of the auto-switch strategies, each with a one-line explanation. The list opens in the flow of the
+    /// row (not floating) so the settings page's scroll area never clips it.
+    fn strategy_dropdown(&self, current: Option<Strategy>, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.strategy_open;
+        let shown = current.unwrap_or(Strategy::Best);
+        let head = div()
+            .id("set-acc-strat")
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .rounded_lg()
+            .bg(theme::panel())
+            .border_1()
+            .border_color(theme::border())
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.strategy_open = !this.strategy_open;
+                cx.notify();
+            }))
+            .child(format!("{}{}", shown.label(), if current.is_none() { " (default)" } else { "" }))
+            .child(div().text_color(theme::dim()).child(if open { "▴" } else { "▾" }));
+        let list = open.then(|| {
+            div().flex().flex_col().mt_1().rounded_lg().border_1().border_color(theme::border()).bg(theme::panel()).overflow_hidden().children(Strategy::ALL.into_iter().enumerate().map(|(i, s)| {
+                let on = s == shown;
+                div()
+                    .id(("set-acc-strat-opt", i))
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .px_2()
+                    .py_1p5()
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(theme::border()))
+                    .hover(|d| d.bg(theme::border()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings.auto.strategy = Some(s);
+                        this.strategy_open = false;
+                        this.settings.save();
+                        cx.notify();
+                    }))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{}{}", if on { "✓ " } else { "" }, s.label())))
+                    .child(div().text_xs().text_color(theme::dim()).child(s.describe()))
+            }))
+        });
+        div().w(px(320.)).flex().flex_col().child(head).children(list).into_any_element()
+    }
+
     /// Rows of the Settings > Accounts page: label, description, control.
     pub(in crate::chat) fn accounts_settings_rows(&self, cx: &mut Context<Self>) -> Vec<(&'static str, &'static str, AnyElement)> {
         let o = self.settings.auto.clone();
@@ -381,18 +428,15 @@ impl ChatView {
             ("Cooldown", "Minimum time between automatic switches (60-3600 s). Default 300.", stepper("set-acc-cd", o.cooldown.map_or_else(dflt, |v| format!("{v} s")), step_cooldown, cx)),
             (
                 "Strategy",
-                "How the next account is chosen. Click to cycle: best, weekly-first, consume-first, priority-consume-first.",
-                ui::button("set-acc-strat", o.strategy.map_or("default (best)", Strategy::flag), Kind::Ghost).on_click(cx.listener(|this, _, _, cx| {
-                    cycle_strategy(&mut this.settings.auto);
-                    this.settings.save();
-                    cx.notify();
-                })).into_any_element(),
+                "Which account auto-switch moves to (and, for the use-up strategies, when). Pick one from the list.",
+                self.strategy_dropdown(o.strategy, cx),
             ),
             (
                 "Reset to cswap defaults",
                 "Auto-switch itself is always off at start. These only apply when you turn it on.",
                 ui::button("set-acc-reset", "Reset", Kind::Secondary).on_click(cx.listener(|this, _, _, cx| {
                     this.settings.auto = AutoOptions::default();
+                    this.strategy_open = false;
                     this.settings.save();
                     cx.notify();
                 })).into_any_element(),

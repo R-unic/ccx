@@ -101,10 +101,11 @@ impl ChatView {
                     div()
                         .flex_1()
                         .min_w_0()
+                        .overflow_hidden()
                         .flex()
                         .flex_col()
-                        .child(div().min_w_0().truncate().text_color(if acc.active { theme::accent() } else { theme::text() }).child(account_name(acc)))
-                        .children((!sub.is_empty()).then(|| div().min_w_0().truncate().text_xs().text_color(tint).child(sub))),
+                        .child(div().w_full().min_w_0().truncate().text_color(if acc.active { theme::accent() } else { theme::text() }).child(account_name(acc)))
+                        .children((!sub.is_empty()).then(|| div().w_full().min_w_0().truncate().text_xs().text_color(tint).child(sub))),
                 )
                 .child(div().flex_none().text_xs().text_color(if acc.active { theme::ok() } else { theme::warn() }).child(tag))
         }).collect::<Vec<_>>();

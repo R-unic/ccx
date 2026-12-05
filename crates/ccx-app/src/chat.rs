@@ -317,7 +317,7 @@ pub struct ChatView {
     edited: HashMap<String, EditedCard>,
     /// Item index of each user message sent from here -> its checkpoint anchor.
     user_anchors: HashMap<usize, String>,
-    /// Item index of a user message -> the images attached to it (thumbnails above the text).
+    /// Item index of a user message -> the images attached to it (thumbnails under the text).
     user_images: HashMap<usize, Rc<Vec<images::Shown>>>,
     rewind: Option<RewindMenu>,
     /// Last assistant uuid seen in each turn (turn number -> uuid): the points `--resume-session-at` can continue from.
@@ -331,6 +331,8 @@ pub struct ChatView {
     /// What the CLI picks for model and effort when ccx leaves them unset: (read at, for cwd, result). Re-read every few seconds.
     cli_defaults: std::cell::RefCell<Option<(Instant, PathBuf, crate::cli_defaults::CliDefaults)>>,
     settings_open: bool,
+    /// The auto-switch strategy dropdown in Settings > Accounts is expanded.
+    strategy_open: bool,
     /// Which page of the settings modal is showing.
     settings_page: SettingsPage,
     settings_search: Entity<Composer>,
@@ -837,6 +839,7 @@ impl ChatView {
             live_from,
             copied: None,
             settings_open: false,
+            strategy_open: false,
             settings_page: SettingsPage::Appearance,
             settings_search,
             privacy_files: Default::default(),

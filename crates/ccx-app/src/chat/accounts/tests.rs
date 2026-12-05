@@ -128,8 +128,7 @@ fn steppers_stay_in_range_and_describe() {
     assert_eq!((o.interval, o.threshold, o.cooldown), (Some(15), Some(99.0), Some(3600)));
     step_weekly(&mut o, false);
     assert_eq!(o.weekly_threshold, Some(94.0)); // starts from the 5h threshold (99) when unset
-    cycle_strategy(&mut o);
-    assert_eq!(o.strategy, Some(Strategy::Best));
+    o.strategy = Some(Strategy::Best);
     assert_eq!(describe(&AutoOptions::default()), "cswap defaults");
     assert!(describe(&o).contains("every 15 s") && describe(&o).contains("best"));
 }

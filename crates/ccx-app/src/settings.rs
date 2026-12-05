@@ -40,6 +40,8 @@ pub struct Settings {
     pub output_filter: bool,
     /// Filter even when the global `rtk` hook is on (otherwise Bash is left to rtk; two rewriting hooks would race).
     pub filter_over_rtk: bool,
+    /// Discord Rich Presence (`discord.rs`); off unless the user turns it on.
+    pub discord_rpc: bool,
     /// Last model, effort, Ultracode and permission mode picked in the composer, used for every new session and
     /// window (whichever account is active). `None` = the CLI's default. `--model` / `--mode` override them.
     pub model: Option<String>,
@@ -48,6 +50,8 @@ pub struct Settings {
     pub mode: PermissionMode,
     /// Most `claude` processes alive at once (Settings > Code), within [`MAX_LIVE`]. `CCX_MAX_LIVE` overrides it.
     pub max_live: u32,
+    /// Context window cap in tokens (Settings > Code), one of [`CONTEXT_LIMITS`]; `None` = the model's own window.
+    pub context_limit: Option<u32>,
 }
 
 /// (min, max, step) for the UI zoom, in percent.
@@ -56,6 +60,8 @@ pub const ZOOM: (u32, u32, u32) = (50, 200, 10);
 pub const FPS: [u32; 4] = [30, 60, 120, 144];
 /// (min, default, max) live `claude` processes.
 pub const MAX_LIVE: (u32, u32, u32) = (1, 4, 8);
+/// Choices for the context window cap, in tokens.
+pub const CONTEXT_LIMITS: [u32; 4] = [100_000, 200_000, 400_000, 600_000];
 
 /// Snap a zoom (percent) to the step grid and clamp it into range.
 pub fn clamp_zoom(z: f64) -> u32 {
@@ -97,7 +103,7 @@ pub const CONTEXT_W: (f32, f32, f32) = (220.0, 280.0, 520.0);
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), zoom: 100, fps: 60, efficiency: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, notify_done: false, auto_update: true, output_filter: true, filter_over_rtk: false, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1 }
+        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), zoom: 100, fps: 60, efficiency: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, notify_done: false, auto_update: true, output_filter: true, filter_over_rtk: false, discord_rpc: false, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, context_limit: None }
     }
 }
 
@@ -131,19 +137,21 @@ impl Settings {
             auto_update: v.get("auto_update").and_then(Value::as_bool).unwrap_or(d.auto_update),
             output_filter: v.get("output_filter").and_then(Value::as_bool).unwrap_or(d.output_filter),
             filter_over_rtk: v.get("filter_over_rtk").and_then(Value::as_bool).unwrap_or(d.filter_over_rtk),
+            discord_rpc: v.get("discord_rpc").and_then(Value::as_bool).unwrap_or(d.discord_rpc),
             model: v.get("model").and_then(Value::as_str).filter(|m| !m.is_empty()).map(str::to_owned),
             effort: v.get("effort").and_then(Value::as_str).filter(|e| !e.is_empty()).map(str::to_owned),
             ultracode: v.get("ultracode").and_then(Value::as_bool).unwrap_or(d.ultracode),
             // Only the modes the picker offers (never a skip-permissions mode, hard rule 5).
             mode: v.get("mode").and_then(Value::as_str).and_then(PermissionMode::from_str).filter(|m| PermissionMode::ALL.contains(m)).unwrap_or(d.mode),
             max_live: v.get("max_live").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).filter(|n| (MAX_LIVE.0..=MAX_LIVE.2).contains(n)).unwrap_or(d.max_live),
+            context_limit: v.get("context_limit").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).filter(|n| CONTEXT_LIMITS.contains(n)),
             fps: v.get("fps").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).filter(|n| FPS.contains(n)).unwrap_or(d.fps),
             env: v.get("env").and_then(Value::as_object).map(|m| m.iter().filter(|(k, _)| !k.is_empty() && !k.contains('=')).filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect()).unwrap_or_default(),
         }
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        serde_json::to_vec_pretty(&json!({ "version": 1, "theme": self.theme.name(), "sidebar_open": self.sidebar_open, "context_open": self.context_open, "width": self.width.name(), "sidebar_w": self.sidebar_w, "context_w": self.context_w, "auto": auto_json(&self.auto), "zoom": self.zoom, "fps": self.fps, "efficiency": self.efficiency, "thinking_summaries": self.thinking_summaries, "close_to_tray": self.close_to_tray, "minimize_to_tray": self.minimize_to_tray, "notify_done": self.notify_done, "auto_update": self.auto_update, "output_filter": self.output_filter, "filter_over_rtk": self.filter_over_rtk, "model": self.model, "effort": self.effort, "ultracode": self.ultracode, "mode": self.mode.as_str(), "max_live": self.max_live, "env": self.env.iter().map(|(k, v)| (k.clone(), Value::from(v.as_str()))).collect::<serde_json::Map<String, Value>>() })).unwrap_or_default()
+        serde_json::to_vec_pretty(&json!({ "version": 1, "theme": self.theme.name(), "sidebar_open": self.sidebar_open, "context_open": self.context_open, "width": self.width.name(), "sidebar_w": self.sidebar_w, "context_w": self.context_w, "auto": auto_json(&self.auto), "zoom": self.zoom, "fps": self.fps, "efficiency": self.efficiency, "thinking_summaries": self.thinking_summaries, "close_to_tray": self.close_to_tray, "minimize_to_tray": self.minimize_to_tray, "notify_done": self.notify_done, "auto_update": self.auto_update, "output_filter": self.output_filter, "filter_over_rtk": self.filter_over_rtk, "discord_rpc": self.discord_rpc, "model": self.model, "effort": self.effort, "ultracode": self.ultracode, "mode": self.mode.as_str(), "max_live": self.max_live, "context_limit": self.context_limit, "env": self.env.iter().map(|(k, v)| (k.clone(), Value::from(v.as_str()))).collect::<serde_json::Map<String, Value>>() })).unwrap_or_default()
     }
 
     /// Atomic write; failures are ignored (settings are a convenience, never a reason to interrupt the user).
@@ -188,7 +196,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_tolerates_junk() {
-        let s = Settings { theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, zoom: 130, fps: 120, efficiency: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, notify_done: true, auto_update: false, output_filter: false, filter_over_rtk: true, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6 };
+        let s = Settings { theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, zoom: 130, fps: 120, efficiency: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, notify_done: true, auto_update: false, output_filter: false, filter_over_rtk: true, discord_rpc: true, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, context_limit: Some(200_000) };
         assert_eq!(Settings::from_bytes(&s.to_bytes()), s);
         assert_eq!(Settings::from_bytes(b"{ nope"), Settings::default());
         assert_eq!(Settings::from_bytes(br#"{"theme":"neon"}"#), Settings::default());
@@ -202,5 +210,6 @@ mod tests {
         let bad = Settings::from_bytes(br#"{"max_live":0}"#);
         assert_eq!(bad.max_live, MAX_LIVE.1);
         assert_eq!(Settings::from_bytes(br#"{"max_live":99}"#).max_live, MAX_LIVE.1);
+        assert_eq!(Settings::from_bytes(br#"{"context_limit":12345}"#).context_limit, None);
     }
 }

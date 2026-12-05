@@ -35,9 +35,9 @@ impl ChatView {
         self.state.env_vars(&ccx_history::Environment::from_path(&self.cwd))
     }
 
-    /// Every extra variable for a `claude` started here: settings.json, then the folder's, then `--env` (later wins).
+    /// Every extra variable for a `claude` started here: the context limit, settings.json, then the folder's, then `--env` (later wins).
     pub(super) fn spawn_env(&self) -> Vec<(String, String)> {
-        self.settings.env.iter().cloned().chain(self.folder_env_vars()).chain(self.opts.env.iter().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()))).collect()
+        self.settings.context_limit.map(|n| ("CLAUDE_CODE_AUTO_COMPACT_WINDOW".to_owned(), n.to_string())).into_iter().chain(self.settings.env.iter().cloned()).chain(self.folder_env_vars()).chain(self.opts.env.iter().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()))).collect()
     }
 
     pub(super) fn start_env_edit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
