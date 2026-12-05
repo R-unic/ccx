@@ -9,6 +9,7 @@ use ccx_md::Token;
 use crate::ui::px;
 use gpui::{linear_color_stop, linear_gradient, point, rgb, rgba, Background, BoxShadow, Hsla};
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::RwLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -33,6 +34,7 @@ impl Mode {
 }
 
 /// Colours as 0xRRGGBB; `selection` is 0xRRGGBBAA.
+#[derive(Clone, Copy)]
 pub struct Theme {
     pub bg: u32,
     pub panel: u32,
@@ -123,10 +125,23 @@ pub fn mode() -> Mode {
     if MODE.load(Ordering::Relaxed) == 0 { Mode::Dark } else { Mode::Light }
 }
 
-pub fn current() -> &'static Theme {
-    match mode() {
-        Mode::Dark => &DARK,
-        Mode::Light => &LIGHT,
+/// The user's theme (`theme_file.rs`): [dark, light], resolved from `theme.json`. `None` = the built-in palettes.
+static CUSTOM: RwLock<Option<[Theme; 2]>> = RwLock::new(None);
+
+pub fn set_custom(t: Option<[Theme; 2]>) {
+    if let Ok(mut g) = CUSTOM.write() {
+        *g = t;
+    }
+}
+
+pub fn current() -> Theme {
+    let m = mode();
+    if let Some(c) = CUSTOM.read().ok().and_then(|g| *g) {
+        return c[m as usize];
+    }
+    match m {
+        Mode::Dark => DARK,
+        Mode::Light => LIGHT,
     }
 }
 
@@ -179,7 +194,7 @@ pub fn elevation(level: u8) -> Vec<BoxShadow> {
 
 
 pub fn token(t: Token) -> Hsla {
-    let s = &current().syntax;
+    let (s, cur) = (current().syntax, current());
     c(match t {
         Token::Keyword => s[0],
         Token::Function => s[1],
@@ -189,8 +204,8 @@ pub fn token(t: Token) -> Hsla {
         Token::Number | Token::Constant => s[5],
         Token::Property | Token::Operator => s[6],
         Token::Punctuation => s[7],
-        Token::Variable => current().text,
-        Token::Tag => current().danger,
+        Token::Variable => cur.text,
+        Token::Tag => cur.danger,
     })
 }
 

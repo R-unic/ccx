@@ -29,8 +29,7 @@ impl ChatView {
             "failed" => theme::danger(),
             _ => theme::dim(),
         };
-        let switch = ui::button("remote-toggle", if on { "Turn off" } else { "Turn on" }, if on { ui::Kind::Secondary } else { ui::Kind::Ghost })
-            .text_xs()
+        let switch = ui::toggle("remote-toggle", on)
             .tooltip(ui::tip("Continue this session from claude.ai or the Claude phone app"))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_remote(cx)));
         div()

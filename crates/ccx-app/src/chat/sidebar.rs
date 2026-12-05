@@ -10,6 +10,26 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Appearance > Accent colour: write it to `theme.json` (`None` = back to the built-in accent) and apply it now.
+    pub(super) fn set_accent(&mut self, accent: Option<u32>, cx: &mut Context<Self>) {
+        self.apply_theme_file(crate::theme_file::write_accent(accent), cx);
+    }
+
+    /// Appearance > Reset theme: delete `theme.json`.
+    pub(super) fn reset_theme(&mut self, cx: &mut Context<Self>) {
+        self.apply_theme_file(crate::theme_file::reset(), cx);
+    }
+
+    fn apply_theme_file(&mut self, written: Result<(), String>, cx: &mut Context<Self>) {
+        let r = written.and_then(|()| crate::theme_file::reload());
+        if let Err(e) = r {
+            self.transcript.push_notice(Notice::Error(e));
+        }
+        // The watcher would see the new mtime on its next tick; record it so the change is not applied twice.
+        self.theme_stamp = crate::theme_file::path().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
+        cx.notify();
+    }
+
     /// Thin drag handle on a panel edge. Straddles the border without taking layout space.
     pub(super) fn resize_handle(&self, id: &'static str, which: Resize, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.resizing == Some(which);

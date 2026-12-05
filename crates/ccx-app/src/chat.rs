@@ -112,6 +112,10 @@ enum Resize {
 struct EditedCard {
     /// (path, lines added, lines removed) per changed file.
     files: Vec<(PathBuf, usize, usize)>,
+    /// The change to each file (same order as `files`), with context lines, for the expandable rows.
+    diffs: Vec<ccx_diff::EditPreview>,
+    /// Indexes into `files` whose diff is shown.
+    open: std::collections::HashSet<usize>,
     state: CardState,
 }
 
@@ -184,6 +188,10 @@ struct HotState {
     fixes: u8,
     /// Window rectangle, refreshed every frame, for the next process to reopen at.
     bounds: Option<[f32; 4]>,
+    /// Claude asked for a rebuild (`reload` file); it starts once the turn has ended.
+    requested: bool,
+    /// That request came from Claude, so a failed build goes back to it like with `--hot`.
+    from_claude: bool,
 }
 
 /// Pages of the settings modal, in nav order (`settings_pages.rs`).
@@ -203,6 +211,8 @@ enum SettingsPage {
 pub struct ChatView {
     opts: Arc<Options>,
     hot: HotState,
+    /// Modification time of `theme.json` as last applied.
+    theme_stamp: Option<std::time::SystemTime>,
     menu: Option<MenuState>,
     /// Project file index for `@` mentions, filled by a background thread.
     files: Arc<std::sync::Mutex<Vec<String>>>,
@@ -522,7 +532,7 @@ impl LiveSession {
     }
     /// Stopping is allowed only for a quiet process: never one that is working or waiting for a permission.
     fn stoppable(&self) -> bool {
-        self.alive() && self.status() == LiveStatus::Idle
+        self.alive() && self.status() == LiveStatus::Idle && !has_running_work(&self.transcript)
     }
 }
 
@@ -559,7 +569,9 @@ fn load_history_into(t: &mut Transcript, path: &std::path::Path) {
         }
     }
     // Tasks the session started elsewhere (e.g. plain Claude Code) and that have not reported finishing.
-    for p in ccx_history::pending_tasks(path) {
+    let pending = ccx_history::pending_tasks(path);
+    ccx_log::info!("history {}: {} unfinished background task(s)", path.display(), pending.len());
+    for p in pending {
         t.task_outputs.insert(p.task_id.clone(), p.output_path);
         t.background.push(ccx_proto::BackgroundTask { task_id: p.task_id, task_type: "local_bash".into(), description: p.description });
     }
@@ -581,6 +593,12 @@ struct Scrolls {
     pop: ScrollHandle,
     context: ScrollHandle,
     settings: ScrollHandle,
+}
+
+/// Anything a stopped process would cut off: a pending permission, a background task, or a tool call still running.
+/// Pruning (idle exit and the live-session cap) checks this on top of the status, so no task is ever killed with it.
+fn has_running_work(t: &Transcript) -> bool {
+    !t.permissions.is_empty() || !t.background.is_empty() || t.items.iter().rev().take(64).any(|i| matches!(i, Item::Tool(c) if matches!(c.status, ToolStatus::Running | ToolStatus::AwaitingPermission)))
 }
 
 /// The idle-exit rule: only a live, quiet process (not mid-turn, no permission waiting, no background task running,
@@ -731,6 +749,13 @@ impl ChatView {
             })
             .detach();
         }
+        cx.spawn(async move |this, cx| loop {
+            if this.update(cx, |this, cx| this.watch_files(cx)).is_err() {
+                break;
+            }
+            cx.background_executor().timer(Duration::from_millis(700)).await;
+        })
+        .detach();
         cx.spawn(async move |this, cx| loop {
             if this.update(cx, |this, cx| this.refresh_cli_names(cx)).is_err() {
                 break;
@@ -895,7 +920,8 @@ impl ChatView {
             shell: Default::default(),
             improve: improve::Improve::load(),
             max_live: settings_pages::max_live_env().unwrap_or(crate::settings::Settings::load().max_live as usize),
-            hot: HotState { building: false, stamp: std::time::SystemTime::now(), fixes: 0, bounds: None },
+            theme_stamp: None,
+            hot: HotState { building: false, stamp: std::time::SystemTime::now(), fixes: 0, bounds: None, requested: false, from_claude: false },
             opts,
         };
         if !cfg!(test) {

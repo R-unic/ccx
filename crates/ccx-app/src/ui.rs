@@ -255,6 +255,26 @@ pub fn brand_mark(size: f32) -> Div {
         .child(div().absolute().bottom_0().right_0().size(px(sq)).rounded(px(r)).border(px((size * 0.055).max(1.5))).border_color(theme::text()))
 }
 
+/// On/off switch (a pill with a sliding knob). Attach `on_click` to flip it; the caller owns the state.
+pub fn toggle(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .w(px(34.))
+        .h(px(20.))
+        .p(px(2.))
+        .rounded_full()
+        .cursor_pointer()
+        .border_1()
+        .when(on, |d| d.justify_end().bg(theme::accent()).border_color(theme::accent()))
+        .when(!on, |d| d.justify_start().bg(theme::panel()).border_color(theme::dim().opacity(0.6)))
+        .hover(|s| s.opacity(0.85))
+        .active(|s| s.opacity(0.7))
+        .child(div().size(px(14.)).rounded_full().bg(if on { theme::on_accent() } else { theme::dim() }))
+}
+
 /// Segmented control: `options` are (id, label, selected); `stretch` fills the width. Clicks go to `on_select(index)`.
 pub fn segmented<F>(options: Vec<(&'static str, &'static str, bool)>, stretch: bool, on_select: F) -> Div
 where

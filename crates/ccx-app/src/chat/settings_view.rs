@@ -124,17 +124,45 @@ impl ChatView {
             },
         );
         let open = self.settings.context_open;
-        let panel_ctl = ui::segmented(vec![("set-ctx-on", "Shown", open), ("set-ctx-off", "Hidden", !open)], false, |i| {
-            Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| {
-                if t.settings.context_open != (i == 0) {
-                    t.toggle_context(cx)
+        let panel_ctl = ui::toggle("set-ctx", open).on_click(cx.listener(|t, _, _, cx| t.toggle_context(cx)));
+        let current = crate::theme_file::accent();
+        let swatches = div().flex().flex_wrap().justify_end().gap_1p5().max_w(px(260.)).children(crate::theme_file::PRESETS.iter().enumerate().map(|(i, (name, rgb))| {
+            let (name, rgb) = (*name, *rgb);
+            let on = current == Some(rgb) || (current.is_none() && i == 0);
+            div()
+                .id(("set-accent", i))
+                .size(px(22.))
+                .rounded_full()
+                .bg(gpui::rgb(rgb))
+                .cursor_pointer()
+                .border_2()
+                .border_color(if on { theme::text() } else { theme::border() })
+                .hover(|s| s.opacity(0.85))
+                .tooltip(ui::tip(name))
+                .on_click(cx.listener(move |t, _, _, cx| t.set_accent((i != 0).then_some(rgb), cx)))
+        }));
+        let file_ctl = div()
+            .flex()
+            .gap_2()
+            .child(ui::button("set-theme-open", "Show file", ui::Kind::Secondary).text_xs().on_click(cx.listener(|_, _, _, _| {
+                if let Some(p) = crate::theme_file::path() {
+                    // The file may not exist yet: open its folder then.
+                    ccx_tray::files::reveal(&p).or_else(|_| p.parent().map_or(Ok(()), ccx_tray::files::reveal)).ok();
                 }
-            }))
-        });
+            })))
+            .child(ui::button("set-theme-reset", "Reset", ui::Kind::Ghost).text_xs().when(current.is_none(), |b| b.opacity(0.5)).on_click(cx.listener(|t, _, _, cx| t.reset_theme(cx))));
+        let customize_ctl = ui::toggle("set-customize", self.settings.claude_customize).on_click(cx.listener(|t, _, _, cx| {
+            t.settings.claude_customize = !t.settings.claude_customize;
+            t.settings.save();
+            cx.notify();
+        }));
         let page = self.settings_page;
         let rows: Vec<(&str, &str, AnyElement)> = match page {
             SettingsPage::Appearance => vec![
                 ("Theme", "Dark is the default. Ctrl+Shift+L switches.", theme_ctl.into_any_element()),
+                ("Accent colour", "Buttons, links and highlights. Orange is the default.", swatches.into_any_element()),
+                ("Theme file", "theme.json in the data folder sets any colour and applies live. Claude can write it: ask \"make my theme pink\".", file_ctl.into_any_element()),
+                ("Claude can restyle ccx", "Tells Claude where theme.json is and how to ask ccx to rebuild itself (\"hot reload ccx\"). Costs about 250 cached tokens per request. New sessions.", customize_ctl.into_any_element()),
                 ("Zoom", "Scales the whole interface. Ctrl+= / Ctrl+- / Ctrl+0.", zoom_ctl.into_any_element()),
                 ("Transcript width", "How wide the conversation column is.", width_ctl.into_any_element()),
                 ("Animation frame rate", "Frames per second for spinners and the activity glow while Claude works.", fps_ctl.into_any_element()),

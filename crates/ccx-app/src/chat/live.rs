@@ -201,7 +201,7 @@ impl ChatView {
 
     pub(super) fn idle_check(&mut self) -> bool {
         let (Some(limit), Some(s)) = (self.opts.idle_exit, self.session.as_ref()) else { return false };
-        if idle_exit_due(s.is_alive(), s.is_busy(), !self.transcript.permissions.is_empty(), !self.transcript.background.is_empty(), self.last_active.elapsed(), limit) {
+        if idle_exit_due(s.is_alive(), s.is_busy(), !self.transcript.permissions.is_empty(), has_running_work(&self.transcript), self.last_active.elapsed(), limit) {
             self.session = None; // Drop kills the process tree
             return true;
         }

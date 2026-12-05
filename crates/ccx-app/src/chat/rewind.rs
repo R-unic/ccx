@@ -88,19 +88,19 @@ impl ChatView {
             }
         }
         let Some(cp) = self.checkpoints.as_ref() else { return };
-        let files: Vec<(PathBuf, usize, usize)> = cp
+        let (files, diffs): (Vec<(PathBuf, usize, usize)>, Vec<ccx_diff::EditPreview>) = cp
             .files_of(&anchor)
             .into_iter()
             .filter(|f| f.after.as_ref().is_some_and(|a| *a != f.before))
             .map(|f| {
                 let old = cp.read_text(&f.before).unwrap_or_default();
                 let new = f.after.as_ref().and_then(|a| cp.read_text(a)).unwrap_or_default();
-                let d = diff_text(&old, &new, 0);
-                (f.path.clone(), d.added, d.removed)
+                let d = diff_text(&old, &new, 3);
+                ((f.path.clone(), d.added, d.removed), ccx_diff::EditPreview { path: f.path.display().to_string(), diff: d, is_write: false })
             })
-            .collect();
+            .unzip();
         if !files.is_empty() {
-            self.edited.insert(anchor.clone(), EditedCard { files, state: CardState::Ready });
+            self.edited.insert(anchor.clone(), EditedCard { files, diffs, open: Default::default(), state: CardState::Ready });
             self.transcript.push_edited(&anchor);
         }
     }
@@ -126,6 +126,17 @@ impl ChatView {
         };
         if let Some(c) = self.edited.get_mut(anchor) {
             c.state = state;
+        }
+        self.transcript.touch_item(item_ix);
+        cx.notify();
+    }
+
+    /// Show or hide one file's diff in the Edited-files card.
+    pub(super) fn toggle_edit_diff(&mut self, anchor: &str, file_ix: usize, item_ix: usize, cx: &mut Context<Self>) {
+        if let Some(c) = self.edited.get_mut(anchor) {
+            if !c.open.remove(&file_ix) {
+                c.open.insert(file_ix);
+            }
         }
         self.transcript.touch_item(item_ix);
         cx.notify();
@@ -194,16 +205,32 @@ impl ChatView {
                     )
                     .children(action),
             )
-            .children(card.files.iter().map(|(p, a, r)| {
+            .children(card.files.iter().enumerate().map(|(i, (p, a, r))| {
+                let open = card.open.contains(&i);
+                let anchor = anchor.to_owned();
                 div()
+                    .w_full()
                     .flex()
-                    .items_center()
-                    .gap_2()
-                    .pl(px(30.))
-                    .text_xs()
-                    .child(div().flex_1().min_w_0().truncate().font_family(ui::MONO).text_color(theme::dim()).child(name(p)))
-                    .child(div().w(px(34.)).text_right().font_family(ui::MONO).text_color(theme::ok()).child(format!("+{a}")))
-                    .child(div().w(px(34.)).text_right().font_family(ui::MONO).text_color(theme::danger()).child(format!("−{r}")))
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id(("edit-file", item_ix * 1000 + i))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .pl(px(30.))
+                            .text_xs()
+                            .cursor_pointer()
+                            .hover(|s| s.opacity(0.8))
+                            .tooltip(ui::tip(if open { "Hide changes" } else { "Show changes" }))
+                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_edit_diff(&anchor, i, item_ix, cx)))
+                            .child(div().w(px(10.)).flex_none().text_color(theme::dim()).child(if open { "▾" } else { "▸" }))
+                            .child(div().flex_1().min_w_0().truncate().font_family(ui::MONO).text_color(if open { theme::text() } else { theme::dim() }).child(name(p)))
+                            .child(div().w(px(34.)).text_right().font_family(ui::MONO).text_color(theme::ok()).child(format!("+{a}")))
+                            .child(div().w(px(34.)).text_right().font_family(ui::MONO).text_color(theme::danger()).child(format!("−{r}"))),
+                    )
+                    .children(open.then(|| div().w_full().pl(px(30.)).child(crate::tool_card::diff_view(&card.diffs[i]))))
             }))
             .children(note.map(|(t, c)| div().pl(px(30.)).text_xs().text_color(c).child(t)))
             .into_any_element()

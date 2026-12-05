@@ -277,18 +277,17 @@ impl ChatView {
 
     /// Settings > Code: how new sessions start.
     pub(super) fn code_settings_rows(&self, cx: &mut Context<Self>) -> Vec<(&'static str, &'static str, AnyElement)> {
-        let switch = |id_on: &'static str, id_off: &'static str, on: bool, set: fn(&mut crate::settings::Settings, bool), cx: &mut Context<Self>| {
-            ui::segmented(vec![(id_on, "On", on), (id_off, "Off", !on)], false, move |i| {
-                Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| {
-                    set(&mut t.settings, i == 0);
+        let switch = |id: &'static str, on: bool, set: fn(&mut crate::settings::Settings), cx: &mut Context<Self>| {
+            ui::toggle(id, on)
+                .on_click(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| {
+                    set(&mut t.settings);
                     t.settings.save();
                     cx.notify();
                 }))
-            })
-            .into_any_element()
+                .into_any_element()
         };
-        let eff = switch("set-eff-on", "set-eff-off", self.settings.efficiency, |s, v| s.efficiency = v, cx);
-        let think = switch("set-think-on", "set-think-off", self.settings.thinking_summaries, |s, v| s.thinking_summaries = v, cx);
+        let eff = switch("set-eff", self.settings.efficiency, |s| s.efficiency = !s.efficiency, cx);
+        let think = switch("set-think", self.settings.thinking_summaries, |s| s.thinking_summaries = !s.thinking_summaries, cx);
         let s = &self.settings;
         let remembered = s.model.is_some() || s.effort.is_some() || s.ultracode || s.mode != PermissionMode::Default;
         let defaults = div()

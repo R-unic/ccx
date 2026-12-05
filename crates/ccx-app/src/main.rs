@@ -11,6 +11,7 @@ mod attach;
 mod chat;
 mod cli_defaults;
 mod composer;
+mod customize;
 mod editor;
 mod discord;
 mod efficiency;
@@ -21,6 +22,7 @@ mod menu;
 mod select;
 mod settings;
 mod theme;
+mod theme_file;
 mod tips;
 mod tool_card;
 mod ui;
@@ -195,6 +197,9 @@ fn main() {
     }
     let s = settings::Settings::load();
     theme::set_mode(s.theme);
+    if let Err(e) = theme_file::reload() {
+        ccx_log::warn!("{e}");
+    }
     ui::set_zoom(s.zoom as f32 / 100.0);
     ui::set_fps(s.fps);
     Application::new().run(move |cx: &mut App| {

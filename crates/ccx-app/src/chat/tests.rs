@@ -221,6 +221,17 @@ fn composer_choices_are_remembered(cx: &mut TestAppContext) {
 }
 
 #[test]
+fn pruning_never_cuts_off_running_work() {
+    let mut t = Transcript::new(None);
+    assert!(!has_running_work(&t));
+    t.background.push(ccx_proto::BackgroundTask { task_id: "b1".into(), task_type: "local_bash".into(), description: "dev server".into() });
+    assert!(has_running_work(&t), "a background task counts");
+    t.background.clear();
+    t.apply_tool_for_test("t1", "Bash");
+    assert!(has_running_work(&t), "a tool call still running counts");
+}
+
+#[test]
 fn idle_exit_rule() {
     let (m, h) = (Duration::from_secs(60), Duration::from_secs(600));
     assert!(idle_exit_due(true, false, false, false, h, h));
@@ -580,4 +591,24 @@ fn usage_limit_offers_auto_continue(cx: &mut TestAppContext) {
         assert!(v.transcript.items.iter().any(|i| matches!(i, Item::User { text } if text == limit::CONTINUE_TEXT)));
         assert!(v.limit.is_none(), "a successful turn clears the limit");
     });
+}
+
+/// A saved session whose transcript has an unfinished background task lists it right after opening.
+#[gpui::test]
+fn opening_a_saved_session_lists_its_unfinished_tasks(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("t1.output");
+    std::fs::write(&out, "").unwrap();
+    let o = out.to_string_lossy().replace('\\', "\\\\");
+    let text = [
+        r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"u1","name":"Bash","input":{"command":"x","description":"gate","run_in_background":true}}]}}"#.to_owned(),
+        format!(r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"u1","content":"Command running in background with ID: t1. Output is being written to: {o}"}}]}}}}"#),
+    ]
+    .join("\n");
+    let path = dir.path().join("s.jsonl");
+    std::fs::write(&path, text).unwrap();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    view.update(cx, |v, cx| v.open_saved(ccx_history::SessionInfo { id: "s".into(), path, env: ccx_history::Environment::from_path(&std::env::temp_dir()), title: "t".into(), renamed: false, last_prompt: None, modified: std::time::SystemTime::now(), bytes: 0 }, cx));
+    view.read_with(cx, |v, _| assert_eq!(v.transcript.background.len(), 1));
 }

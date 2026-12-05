@@ -22,7 +22,7 @@ impl ChatView {
         cfg.effort = self.effort.map(str::to_owned);
         cfg.ultracode = self.ultracode;
         cfg.thinking_display = self.settings.thinking_summaries.then(|| "summarized".to_owned());
-        cfg.append_system_prompt = self.settings.efficiency.then(|| crate::efficiency::PROMPT.to_owned());
+        cfg.append_system_prompt = crate::customize::system_prompt(self.settings.efficiency, self.settings.claude_customize);
         cfg.bash_hook = crate::filter_cmd::hook_command(&self.settings);
         // Real sessions only: mock runs and tests must not add lines to the user's ledger.
         let mock = self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude");

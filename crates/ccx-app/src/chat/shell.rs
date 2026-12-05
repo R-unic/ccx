@@ -207,12 +207,8 @@ impl ChatView {
         let close = ui::segmented(vec![("set-close-tray", "Hide to tray", s.close_to_tray), ("set-close-quit", "Quit", !s.close_to_tray)], false, |i| {
             Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_window_setting(|s| s.close_to_tray = i == 0, cx)))
         });
-        let min = ui::segmented(vec![("set-min-on", "On", s.minimize_to_tray), ("set-min-off", "Off", !s.minimize_to_tray)], false, |i| {
-            Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_window_setting(|s| s.minimize_to_tray = i == 0, cx)))
-        });
-        let rpc = ui::segmented(vec![("set-rpc-on", "On", s.discord_rpc), ("set-rpc-off", "Off", !s.discord_rpc)], false, |i| {
-            Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_window_setting(|s| s.discord_rpc = i == 0, cx)))
-        });
+        let min = ui::toggle("set-min", s.minimize_to_tray).on_click(cx.listener(|t, _, _, cx| t.set_window_setting(|s| s.minimize_to_tray = !s.minimize_to_tray, cx)));
+        let rpc = ui::toggle("set-rpc", s.discord_rpc).on_click(cx.listener(|t, _, _, cx| t.set_window_setting(|s| s.discord_rpc = !s.discord_rpc, cx)));
         vec![
             ("Close button", "Hide to tray keeps sessions running; quit from the tray icon or Ctrl+Q.", close.into_any_element()),
             ("Minimise to tray", "Minimising hides the window; click the tray icon to bring it back.", min.into_any_element()),
@@ -223,10 +219,7 @@ impl ChatView {
     /// Settings > Notifications: the turn-finished switch.
     pub(super) fn notify_done_control(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.notify_done;
-        ui::segmented(vec![("set-done-on", "On", on), ("set-done-off", "Off", !on)], false, |i| {
-            Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_window_setting(|s| s.notify_done = i == 0, cx)))
-        })
-        .into_any_element()
+        ui::toggle("set-done", on).on_click(cx.listener(|t, _, _, cx| t.set_window_setting(|s| s.notify_done = !s.notify_done, cx))).into_any_element()
     }
 
     /// A balloon from the tray icon, to check that notifications reach the user. `false` without a tray (tests, or
@@ -240,9 +233,7 @@ impl ChatView {
     /// Settings > About: the auto-update switch, Check now, and the last results.
     pub(super) fn updates_control(&self, cx: &mut Context<Self>) -> AnyElement {
         let s = &self.settings;
-        let upd = ui::segmented(vec![("set-upd-on", "On", s.auto_update), ("set-upd-off", "Off", !s.auto_update)], false, |i| {
-            Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_window_setting(|s| s.auto_update = i == 0, cx)))
-        });
+        let upd = ui::toggle("set-upd", s.auto_update).on_click(cx.listener(|t, _, _, cx| t.set_window_setting(|s| s.auto_update = !s.auto_update, cx)));
         let status = crate::updates::status();
         let running = status.as_ref().is_some_and(|s| s.running);
         let lines: Vec<String> = match &status {

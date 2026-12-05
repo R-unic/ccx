@@ -39,6 +39,11 @@ pub fn exe_path() -> Option<PathBuf> {
     exe().cloned().or_else(|| std::env::current_exe().ok())
 }
 
+/// The file Claude creates to ask for a rebuild ("add X, then hot reload ccx"): `reload` next to settings.json.
+pub fn reload_request_path() -> Option<PathBuf> {
+    crate::settings::Settings::path().and_then(|p| p.parent().map(|d| d.join("reload")))
+}
+
 /// The workspace this binary was built from, if its sources are still on disk.
 pub fn workspace_root() -> Option<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent()?.parent()?.to_path_buf();

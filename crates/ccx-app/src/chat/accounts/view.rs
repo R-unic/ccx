@@ -294,7 +294,7 @@ impl ChatView {
                     .justify_between()
                     .cursor_pointer()
                     .child(div().text_color(if on { theme::accent() } else { theme::text() }).child(label))
-                    .child(div().text_color(theme::dim()).child(if on { "Turn off" } else { "Turn on…" }))
+                    .child(ui::toggle("acc-auto-switch", on))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.accounts.auto.is_some() {
                             this.accounts.stop_auto();

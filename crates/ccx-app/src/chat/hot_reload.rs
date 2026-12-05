@@ -13,6 +13,40 @@ impl ChatView {
         }
     }
 
+    /// Every ~0.7 s: apply a changed `theme.json`, and pick up a rebuild request from Claude. Two `stat` calls.
+    pub(super) fn watch_files(&mut self, cx: &mut Context<Self>) {
+        if cfg!(test) {
+            return;
+        }
+        let stamp = crate::theme_file::path().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
+        if stamp != self.theme_stamp {
+            self.theme_stamp = stamp;
+            match crate::theme_file::reload() {
+                Ok(notes) => {
+                    if !notes.is_empty() {
+                        self.transcript.push_notice(Notice::Info(format!("Theme applied. {}", notes.join(" "))));
+                    }
+                }
+                Err(e) => self.transcript.push_notice(Notice::Error(format!("{e}. Keeping the current theme."))),
+            }
+            cx.notify();
+        }
+        if let Some(p) = hot::reload_request_path().filter(|p| p.is_file()) {
+            let _ = std::fs::remove_file(p);
+            if hot::workspace_root().is_some() {
+                self.hot.requested = true;
+                self.hot.from_claude = true;
+            } else {
+                self.transcript.push_notice(Notice::Error("Claude asked for a rebuild, but ccx's source folder is not on disk.".into()));
+                cx.notify();
+            }
+        }
+        if self.hot.requested && !self.hot.building && !self.busy() {
+            self.hot.requested = false;
+            self.rebuild(cx);
+        }
+    }
+
     /// Build in the background; on success start the new exe resuming this session and quit, on failure keep running.
     pub(super) fn rebuild(&mut self, cx: &mut Context<Self>) {
         if self.hot.building {
@@ -50,9 +84,10 @@ impl ChatView {
             Err(errors) => {
                 self.transcript.push_notice(Notice::Error(format!("Rebuild failed; still running the old build.
 {errors}")));
-                if self.opts.hot && !self.busy() {
+                if (self.opts.hot || self.hot.from_claude) && !self.busy() {
                     if self.hot.fixes < hot::MAX_AUTO_FIXES {
                         self.hot.fixes += 1;
+                        self.hot.requested = self.hot.from_claude;
                         self.submit(hot::fix_prompt(&errors), cx);
                     } else {
                         self.transcript.push_notice(Notice::Info(format!("Stopped after {} failed builds. Fix the errors or press Ctrl+Shift+R to retry.", hot::MAX_AUTO_FIXES)));
