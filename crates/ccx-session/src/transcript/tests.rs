@@ -1,0 +1,89 @@
+use super::*;
+use serde_json::json;
+
+fn feed(t: &mut Transcript, line: &str) {
+    let p = ccx_proto::parse_line(line).unwrap().unwrap();
+    t.apply(&SessionEvent::Proto(p));
+}
+
+#[test]
+fn background_output_path_is_read_from_the_tool_result() {
+    let t = r"Command running in background with ID: b911i4y5s. Output is being written to: C:\Temp\claude\x\tasks\b911i4y5s.output. You will be notified when it completes.";
+    assert_eq!(background_output(t), Some(("b911i4y5s".into(), r"C:\Temp\claude\x\tasks\b911i4y5s.output".into())));
+    assert_eq!(background_output("plain output"), None);
+}
+
+#[test]
+fn background_tasks_outlive_the_turn_and_end_with_the_process() {
+    let mut t = Transcript::new(None);
+    feed(&mut t, r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","run_id":"r","task_type":"local_bash","description":"Dev server"}]}"#);
+    feed(&mut t, r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s"}"#);
+    assert_eq!(t.background.len(), 1, "a turn ending does not end its background tasks");
+    assert_eq!(t.background[0].description, "Dev server");
+    feed(&mut t, r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#);
+    assert!(t.background.is_empty());
+    feed(&mut t, r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b2","task_type":"local_agent","description":"x"}]}"#);
+    t.apply(&SessionEvent::Exited { code: None });
+    assert!(t.background.is_empty(), "killing the process kills its tasks");
+}
+
+#[test]
+fn a_rejected_window_marks_the_turn_as_limited() {
+    let mut t = Transcript::new(None);
+    t.push_user("hi");
+    feed(&mut t, r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","utilization":1.0,"resetsAt":1800000000,"unifiedWindows":{"five_hour":{"utilization":1.0,"resetsAt":1800000000,"status":"rejected"},"seven_day":{"utilization":0.4,"resetsAt":1900000000,"status":"allowed"}}}}"#);
+    feed(&mut t, r#"{"type":"result","subtype":"success","is_error":true,"result":"You've hit your session limit · resets 3pm (Europe/London)","session_id":"s"}"#);
+    let l = t.limit_hit.clone().expect("limit");
+    assert_eq!((l.kind.as_str(), l.resets_at, l.label().as_str()), ("five_hour", Some(1_800_000_000), "5-hour limit"));
+    assert!(l.message.starts_with("You've hit your session limit"));
+    t.push_user("Continue");
+    assert!(t.limit_hit.is_none());
+}
+
+#[test]
+fn limit_text_alone_is_enough_and_other_errors_are_not_limits() {
+    let r = |text: &str| TurnResult { is_error: true, result: Some(text.into()), ..Default::default() };
+    let none = HashMap::new();
+    let l = limit_failure(&r("Claude AI usage limit reached|1733432400"), None, &none).unwrap();
+    assert_eq!((l.resets_at, l.message.as_str()), (Some(1_733_432_400), "Claude AI usage limit reached"));
+    assert!(limit_failure(&r("API Error: 500 Internal Server Error"), None, &none).is_none());
+    let ok = TurnResult { is_error: false, ..Default::default() };
+    assert!(limit_failure(&ok, None, &none).is_none());
+    assert_eq!(LimitHit { kind: "seven_day_opus".into(), resets_at: None, message: String::new() }.label(), "weekly Opus limit");
+}
+
+#[test]
+fn truncate_drops_rows_and_reports_one_splice() {
+    let mut t = Transcript::new(None);
+    t.begin_frame();
+    t.push_user("one");
+    t.push_history_text("reply one");
+    t.push_user("two");
+    t.push_history_text("reply two");
+    assert_eq!(t.end_frame(), Some(Splice { old: 0..0, new_count: 4 }));
+    t.begin_frame();
+    t.truncate_items(2);
+    assert_eq!(t.items.len(), 2);
+    assert_eq!(t.end_frame(), Some(Splice { old: 2..4, new_count: 0 }));
+    t.begin_frame();
+    t.push_user("two, edited");
+    assert_eq!(t.end_frame(), Some(Splice { old: 2..2, new_count: 1 }));
+}
+
+#[test]
+fn bypass_suggestions_are_never_usable() {
+    let raw = vec![json!({"type":"setMode","mode":"bypassPermissions"}), json!({"type":"setMode","mode":"acceptEdits"})];
+    let u = usable_suggestions(&raw);
+    assert_eq!(u, vec![json!({"type":"setMode","mode":"acceptEdits"})]);
+    assert_eq!(suggestion_mode(&u[0]), Some("acceptEdits"));
+    assert_eq!(suggestion_mode(&json!({"type":"addRules"})), None);
+}
+
+#[test]
+fn labels_say_exactly_what_will_change() {
+    assert_eq!(suggestions_label(&[]), "Allow for this session");
+    assert_eq!(suggestions_label(&[json!({"type":"setMode","mode":"acceptEdits"})]), "Allow for this session: accept edits");
+    let rules = json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"npm test:*"},{"toolName":"Read"}]});
+    assert_eq!(suggestions_label(&[rules]), "Allow for this session: Bash(npm test:*), Read");
+    assert_eq!(suggestions_label(&[json!({"type":"addDirectories","directories":["a","b"]})]), "Allow for this session: 2 folders");
+}
