@@ -71,6 +71,11 @@ fn lists_then_switches_and_flags_the_change() {
     wait(&mut a, |a| a.list.as_ref().is_some_and(|l| l.active == Some(2)));
     assert!(a.active_changed, "a changed active account must trigger session restarts");
     assert!(a.last_switch.as_deref().is_some_and(|s| s.contains("#2")));
+    // The chip names the account each session runs on: the old one until it restarts, else the active one.
+    a.needs_restart.insert(7);
+    assert_eq!(a.previous, Some(1));
+    assert_eq!(a.session_account(7).map(|x| x.number), Some(1));
+    assert_eq!(a.session_account(8).map(|x| x.number), Some(2));
     // Only the commands we mean to run (never add/remove/purge/...).
     let calls = std::fs::read_to_string(dir.path().join("calls.jsonl")).unwrap();
     for l in calls.lines() {

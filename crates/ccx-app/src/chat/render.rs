@@ -216,6 +216,7 @@ impl Render for ChatView {
             .children(self.outbox_view(cx))
             .children(self.menu_view(cx))
             .children(self.pop_view(cx))
+            .children(self.account_pop(cx))
             .child(
                 div().w_full().flex().justify_center().px_6().pt_4().pb_4().child(
                     div()

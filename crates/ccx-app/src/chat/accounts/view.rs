@@ -242,7 +242,7 @@ impl ChatView {
             .child(div().text_color(if stale { theme::warn() } else { theme::dim() }).child(meta))
     }
 
-    fn confirm_box(&self, c: Confirm, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn confirm_box(&self, c: Confirm, cx: &mut Context<Self>) -> impl IntoElement {
         let (text, yes): (String, Box<dyn Fn(&mut ChatView)>) = match c {
             Confirm::Switch(n) => (
                 format!("Switch the active account to #{n}? This runs `cswap switch {n}` and changes the login for every terminal and every ccx session, not just this window."),

@@ -98,6 +98,8 @@ pub struct AccountsState {
     needs_restart: HashSet<u64>,
     /// Set by `drain` when the active account changed; `pump_accounts` turns it into restarts.
     active_changed: bool,
+    /// The account that was active before the last switch: what sessions in `needs_restart` still run under.
+    previous: Option<u32>,
     need_refresh: bool,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
@@ -138,6 +140,7 @@ impl AccountsState {
             auto_last: None,
             needs_restart: HashSet::new(),
             active_changed: false,
+            previous: None,
             need_refresh: false,
             tx,
             rx,
@@ -227,6 +230,7 @@ impl AccountsState {
                             ccx_log::info!("accounts: active account changed {b} -> {a}");
                             self.last_switch = Some(format!("Switched from #{b} to #{a} at {}", clock()));
                             self.active_changed = true;
+                            self.previous = Some(b);
                             self.live.clear();
                         }
                     }
@@ -243,6 +247,9 @@ impl AccountsState {
                         Ok(()) => {
                             ccx_log::info!("accounts: switch to #{n} finished");
                             self.active_changed = true;
+                            if let Some(b) = self.active_number().filter(|b| *b != n) {
+                                self.previous = Some(b);
+                            }
                             self.live.clear();
                             self.last_switch = Some(format!("Switched to #{n} at {}", clock()));
                             self.refresh_force();
@@ -342,6 +349,15 @@ impl AccountsState {
     pub(super) fn active_number(&self) -> Option<u32> {
         self.list.as_ref().and_then(|l| l.active_account()).map(|a| a.number)
     }
+
+    /// The account a session runs under: the previous one while it waits to restart after a switch, else the active one.
+    pub(super) fn session_account(&self, uid: u64) -> Option<&Account> {
+        let l = self.list.as_ref()?;
+        match self.previous.filter(|_| self.on_old_account(uid)) {
+            Some(p) => l.accounts.iter().find(|a| a.number == p),
+            None => l.active_account(),
+        }
+    }
 }
 
 fn clock() -> String {
@@ -357,6 +373,7 @@ fn age_label(secs: f64) -> String {
     }
 }
 
+mod chip;
 mod view;
 
 #[cfg(test)]

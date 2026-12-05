@@ -85,6 +85,7 @@ impl ChatView {
             .child(self.chip("chip-effort", "◔", if self.ultracode { theme::accent() } else { theme::dim() }, effort_label, self.pop == Some(Pop::Effort), !busy).tooltip(ui::tip("Effort and Ultracode")).on_click(cx.listener(toggle(Pop::Effort))))
             .child(self.chip("chip-mode", mg, mc, self.mode.label().to_owned(), self.pop == Some(Pop::Mode), true).tooltip(ui::tip("Permission mode  ·  Shift+Tab")).on_click(cx.listener(toggle(Pop::Mode))))
             .children(self.worktree_chip(cx))
+            .children(self.account_chip(cx))
     }
 
     /// The Worktree toggle. Offered for a session that has not started yet, in a git repository; afterwards it only
@@ -110,7 +111,7 @@ impl ChatView {
     /// The open model / effort / mode popover, shown just above the composer.
     pub(super) fn pop_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         // The mode picker stays usable mid-turn; model and effort wait for the turn to end.
-        let which = self.pop.filter(|p| *p == Pop::Mode || !self.busy())?;
+        let which = self.pop.filter(|p| *p == Pop::Mode || !self.busy()).filter(|p| *p != Pop::Account)?;
         type Act = Box<dyn Fn(&mut ChatView, &mut Context<ChatView>)>;
         // (glyph, glyph colour, label, second line, selected, action)
         let rows: Vec<(&'static str, Hsla, String, Option<String>, bool, Act)> = match which {
@@ -154,11 +155,13 @@ impl ChatView {
                     (g, c, mm.label().to_string(), Some(mm.hint().to_string()), self.mode == mm, Box::new(move |t: &mut Self, cx: &mut Context<Self>| t.set_mode(mm, cx)) as Act)
                 })
                 .collect(),
+            Pop::Account => return None, // `account_pop`
         };
         let title = match which {
             Pop::Model => "Model",
             Pop::Effort => "Effort",
             Pop::Mode => "Permission mode",
+            Pop::Account => "Account",
         };
         let items = rows.into_iter().enumerate().map(|(i, (g, c, label, sub, on, act))| {
             div()
@@ -235,7 +238,7 @@ impl ChatView {
                             match which {
                                 Pop::Model => "pop-model",
                                 Pop::Effort => "pop-effort",
-                                Pop::Mode => "pop-mode",
+                                Pop::Mode | Pop::Account => "pop-mode",
                             },
                             Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
                             |el, d| el.opacity(d).relative().top(px((1.0 - d) * 6.0)),

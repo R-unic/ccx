@@ -516,6 +516,7 @@ enum Pop {
     Model,
     Effort,
     Mode,
+    Account,
 }
 
 /// True when `dir` or a parent has a `.git` entry (a folder, or a file for a worktree). No git process is spawned.

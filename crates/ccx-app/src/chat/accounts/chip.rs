@@ -1,0 +1,161 @@
+//! The account chip in the composer toolbar (which account this session runs on) and its popover: every account with
+//! its usage, and a switch that goes through the same confirmation as the Accounts card.
+
+use super::*;
+
+/// "#2 · alice@example.com".
+fn account_name(a: &Account) -> String {
+    format!("#{}  {}", a.number, a.email)
+}
+
+/// "5h 12% · 7d 40%" from cswap's figures (the active account uses the freshest one instead).
+fn usage_short(five: Option<Limit>, week: Option<Limit>) -> Option<(String, f64)> {
+    let now = SystemTime::now();
+    let pct = |l: Option<Limit>| l.map(|l| if l.has_reset(now) { 0.0 } else { l.pct });
+    let (f, w) = (pct(five), pct(week));
+    let worst = f.into_iter().chain(w).reduce(f64::max)?;
+    let part = |k: &str, p: Option<f64>| p.map(|p| format!("{k} {p:.0}%"));
+    Some((part("5h", f).into_iter().chain(part("7d", w)).collect::<Vec<_>>().join(" · "), worst))
+}
+
+impl ChatView {
+    /// Which account this session runs on. Hidden without cswap or before its first list. Turns amber while the
+    /// session still runs under the previous account after a switch.
+    pub(in crate::chat) fn account_chip(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let a = &self.accounts;
+        a.cswap.as_ref()?;
+        let acc = a.session_account(self.uid)?;
+        let old = a.on_old_account(self.uid);
+        let on = self.pop == Some(Pop::Account);
+        let (label, color, tip) = match (a.switching, old) {
+            (Some(n), _) => (format!("#{} → #{n}…", acc.number), theme::accent(), "Switching account".to_owned()),
+            (None, true) => (
+                format!("#{} → #{}", acc.number, a.active_number().unwrap_or(acc.number)),
+                theme::warn(),
+                format!("This session still runs on account #{} ({}) and moves to the active account on its next message", acc.number, acc.email),
+            ),
+            (None, false) => (format!("#{}", acc.number), theme::ok(), format!("Running on account #{} ({})  ·  click to switch", acc.number, acc.email)),
+        };
+        let chip = self.chip("chip-account", "◉", color, label, on, true).tooltip(ui::tip_owned(tip)).on_click(cx.listener(|this, _, _, cx| {
+            this.pop = if this.pop == Some(Pop::Account) { None } else { Some(Pop::Account) };
+            if this.pop.is_some() {
+                this.accounts.refresh_if_older(Duration::from_secs(60));
+            }
+            cx.notify();
+        }));
+        Some(if old { chip.text_color(theme::warn()) } else { chip })
+    }
+
+    /// The account popover above the composer: the accounts with their usage; a click on another one asks to switch.
+    pub(in crate::chat) fn account_pop(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.pop != Some(Pop::Account) {
+            return None;
+        }
+        let a = &self.accounts;
+        let list = a.list.as_ref()?;
+        let mine = a.session_account(self.uid).map(|x| x.number);
+        let rows = list.accounts.iter().map(|acc| {
+            let n = acc.number;
+            let (five, week) = if acc.active {
+                (a.limit(FIVE_HOUR), a.limit(SEVEN_DAY))
+            } else {
+                let now = SystemTime::now();
+                let l = |w: Option<&ccx_accounts::UsageWindow>| w.map(|w| Limit { pct: w.pct, resets_at: w.resets_epoch(), seen: now, live: false });
+                (l(acc.five_hour.as_ref()), l(acc.seven_day.as_ref()))
+            };
+            let usage = usage_short(five, week);
+            let tint = usage.as_ref().map_or(theme::dim(), |(_, w)| if *w >= 90.0 { theme::danger() } else if *w >= 75.0 { theme::warn() } else { theme::dim() });
+            let mut sub = acc.plan.clone();
+            if let Some((u, _)) = &usage {
+                sub = if sub.is_empty() { u.clone() } else { format!("{sub} · {u}") };
+            }
+            if acc.stale() {
+                sub = format!("{sub}{}stale", if sub.is_empty() { "" } else { " · " });
+            }
+            let tag = match (acc.active, mine == Some(n)) {
+                (true, true) => "Active",
+                (true, false) => "Active · next message",
+                (false, true) => "This session",
+                (false, false) => "",
+            };
+            let pending = a.confirm == Some(Confirm::Switch(n)) || a.switching == Some(n);
+            div()
+                .id(("acc-pop", n as usize))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py(px(6.))
+                .rounded_lg()
+                .when(acc.active, |d| d.bg(theme::accent_bg()))
+                .when(pending, |d| d.border_1().border_color(theme::warn().opacity(0.6)))
+                .when(!acc.active && a.switching.is_none(), |d| {
+                    d.cursor_pointer().hover(|s| s.bg(theme::accent_bg())).active(|s| s.opacity(0.7)).on_click(cx.listener(move |this, _, _, cx| {
+                        this.accounts.confirm = Some(Confirm::Switch(n));
+                        cx.notify();
+                    }))
+                })
+                .child(div().w(px(16.)).flex_none().child(ui::dot(("acc-pop-dot", n as usize), if acc.active { theme::ok() } else { theme::dim() }, false)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().min_w_0().truncate().text_color(if acc.active { theme::accent() } else { theme::text() }).child(account_name(acc)))
+                        .children((!sub.is_empty()).then(|| div().min_w_0().truncate().text_xs().text_color(tint).child(sub))),
+                )
+                .child(div().flex_none().text_xs().text_color(if acc.active { theme::ok() } else { theme::warn() }).child(tag))
+        }).collect::<Vec<_>>();
+        let switch_box = a.confirm.filter(|c| matches!(c, Confirm::Switch(_))).map(|c| self.confirm_box(c, cx));
+        let status = a.switching.map(|n| format!("Switching to #{n}…")).or_else(|| a.on_old_account(self.uid).then(|| "This session moves to the active account on its next message (a working turn finishes first).".to_owned())).or_else(|| a.last_switch.clone());
+        let manage = div()
+            .id("acc-pop-manage")
+            .flex_none()
+            .mt_1()
+            .px_2()
+            .py(px(6.))
+            .rounded_lg()
+            .border_t_1()
+            .border_color(theme::border())
+            .text_xs()
+            .text_color(theme::dim())
+            .cursor_pointer()
+            .hover(|s| s.bg(theme::accent_bg()).text_color(theme::text()))
+            .child("Usage details and auto-switch…")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.pop = None;
+                if !this.settings.context_open {
+                    this.toggle_context(cx);
+                }
+                cx.notify();
+            }));
+        Some(
+            div().w_full().h_0().relative().child(div().absolute().bottom_0().left_0().right_0().flex().justify_center().px_6().pb_1().child(
+                div().w_full().max_w(px(self.settings.width.px())).flex().child(
+                    div()
+                        .id("acc-pop-card")
+                        .occlude()
+                        .w(px(340.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .p_1p5()
+                        .rounded_xl()
+                        .bg(theme::surface())
+                        .border_1()
+                        .border_color(theme::border())
+                        .shadow(theme::elevation(2))
+                        .child(div().flex_none().px_2().pb_1().child(ui::label("Account")))
+                        .children(a.error.as_ref().map(|e| div().px_2().pb_1().text_xs().text_color(theme::danger()).child(ccx_log::clip(e, 160))))
+                        .children(rows)
+                        .children(status.map(|s| div().px_2().pt_1().text_xs().text_color(if a.on_old_account(self.uid) { theme::warn() } else { theme::dim() }).child(s)))
+                        .children(switch_box.map(|b| div().pt_1().text_xs().child(b)))
+                        .child(manage)
+                        .with_animation("pop-account", Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()), |el, d| el.opacity(d).relative().top(px((1.0 - d) * 6.0))),
+                ),
+            )),
+        )
+    }
+}
