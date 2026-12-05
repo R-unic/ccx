@@ -558,6 +558,11 @@ fn load_history_into(t: &mut Transcript, path: &std::path::Path) {
             ccx_history::HistoryEntry::Tool { id, name, input, result, is_error } => t.push_history_tool(&id, &name, input, result, is_error),
         }
     }
+    // Tasks the session started elsewhere (e.g. plain Claude Code) and that have not reported finishing.
+    for p in ccx_history::pending_tasks(path) {
+        t.task_outputs.insert(p.task_id.clone(), p.output_path);
+        t.background.push(ccx_proto::BackgroundTask { task_id: p.task_id, task_type: "local_bash".into(), description: p.description });
+    }
 }
 
 fn rows_for(it: &Item) -> (usize, usize) {

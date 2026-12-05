@@ -383,9 +383,91 @@ pub fn load_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
     out.into()
 }
 
+/// A background Bash task a saved session started that has no completion notice yet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingTask {
+    pub task_id: String,
+    pub description: String,
+    pub output_path: String,
+}
+
+/// Background tasks a session started and never saw finish, read from its file: a Bash result "Command running in
+/// background with ID: <id>. Output is being written to: <path>" opens one, a `<task-id>` in a task-notification turn
+/// closes it. This is how tasks of a session started in another Claude Code (whose process ccx cannot attach to) can
+/// still be listed. A task whose output file is gone is dropped (its process tree was cleaned up).
+pub fn pending_tasks(path: &Path) -> Vec<PendingTask> {
+    let Ok(f) = File::open(path) else { return Vec::new() };
+    let mut described: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut open: Vec<PendingTask> = Vec::new();
+    for line in BufReader::new(f).lines().map_while(Result::ok) {
+        if line.contains("<task-id>") {
+            // A notification turn; the id sits between the tags (the text is JSON-escaped but the tags are plain).
+            let mut rest = line.as_str();
+            while let Some(i) = rest.find("<task-id>") {
+                rest = &rest[i + "<task-id>".len()..];
+                let id = rest.split("</task-id>").next().unwrap_or_default();
+                open.retain(|t| t.task_id != id);
+            }
+            continue;
+        }
+        if line.contains("\"run_in_background\":true") {
+            let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+            for b in v.get("message").and_then(|m| m.get("content")).and_then(Value::as_array).into_iter().flatten() {
+                let (Some(id), Some(input)) = (b.get("id").and_then(Value::as_str), b.get("input")) else { continue };
+                let d = input.get("description").or_else(|| input.get("command")).and_then(Value::as_str).unwrap_or("Background task");
+                described.insert(id.to_owned(), one_line(d, 80));
+            }
+        } else if line.contains("running in background with ID: ") {
+            let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+            for b in v.get("message").and_then(|m| m.get("content")).and_then(Value::as_array).into_iter().flatten() {
+                if b.get("type").and_then(Value::as_str) != Some("tool_result") {
+                    continue;
+                }
+                let text = match b.get("content") {
+                    Some(Value::String(s)) => s.clone(),
+                    Some(Value::Array(a)) => a.iter().filter_map(|x| x.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
+                    _ => continue,
+                };
+                let Some(after) = text.split("with ID: ").nth(1) else { continue };
+                let task_id: String = after.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
+                let Some(rest) = text.split("written to: ").nth(1) else { continue };
+                let output_path = rest.find(".output").map_or_else(|| rest.lines().next().unwrap_or(rest), |i| &rest[..i + ".output".len()]).trim().to_owned();
+                if task_id.is_empty() || output_path.is_empty() {
+                    continue;
+                }
+                let tool_use = b.get("tool_use_id").and_then(Value::as_str).unwrap_or_default();
+                let description = described.get(tool_use).cloned().unwrap_or_else(|| "Background task".to_owned());
+                open.push(PendingTask { task_id, description, output_path });
+            }
+        }
+    }
+    open.retain(|t| Path::new(&t.output_path).exists());
+    open
+}
+
 #[cfg(test)]
 mod load_tests {
     use super::*;
+
+    #[test]
+    fn pending_tasks_are_started_minus_notified() {
+        let dir = tempfile::tempdir().unwrap();
+        let (o1, o2) = (dir.path().join("a.output"), dir.path().join("b.output"));
+        std::fs::write(&o1, "").unwrap();
+        std::fs::write(&o2, "").unwrap();
+        let use_line = |id: &str, d: &str| format!(r#"{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"tool_use","id":"{id}","name":"Bash","input":{{"command":"x","description":"{d}","run_in_background":true}}}}]}}}}"#);
+        let res_line = |id: &str, t: &str, o: &std::path::Path| {
+            let out = o.to_string_lossy().replace('\\', "\\\\");
+            format!(r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"{id}","content":"Command running in background with ID: {t}. Output is being written to: {out}"}}]}}}}"#)
+        };
+        let done = r#"{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>t1</task-id>\n</task-notification>"}}"#;
+        let text = [use_line("u1", "first"), res_line("u1", "t1", &o1), use_line("u2", "second"), res_line("u2", "t2", &o2), done.to_owned()].join("\n");
+        let p = dir.path().join("s.jsonl");
+        std::fs::write(&p, text).unwrap();
+        let got = pending_tasks(&p);
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].task_id.as_str(), got[0].description.as_str()), ("t2", "second"));
+    }
 
     #[test]
     fn loads_text_only_and_bounds() {

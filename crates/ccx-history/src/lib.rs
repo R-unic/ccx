@@ -12,7 +12,7 @@ mod index;
 mod drafts;
 mod state;
 
-pub use index::{load_history, load_messages, HistoryEntry, recent_dirs, scan_dir, search, session_name, session_path, Role, SearchHit, SessionInfo};
+pub use index::{load_history, load_messages, pending_tasks, HistoryEntry, PendingTask, recent_dirs, scan_dir, search, session_name, session_path, Role, SearchHit, SessionInfo};
 pub use drafts::{new_session_key, Draft, Drafts, QueuedDraft};
 pub use state::{State, StateError};
 
