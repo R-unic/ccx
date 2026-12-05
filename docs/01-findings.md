@@ -299,3 +299,25 @@ Logging:
   limit reached|<epoch>") and the stream's `rate_limit_event` window has `status: "rejected"` with `resetsAt`.
   `transcript::limit_failure` accepts either signal. **Not recorded from a real limit hit** (the `limit` mock scenario
   is synthetic); record one, scrubbed, the next time a real limit is hit.
+
+## M6 notes (2026-12-05)
+
+First slice: `tools/measure.ps1` (release build, `--mock`, no tokens, no real account). Built into a separate target dir
+because the running ccx locks `release\ccx.exe`. Same PC as the M2 numbers; ccx at commit f2797fb plus the script.
+
+| Metric | M2 | Now | Target |
+|---|---|---|---|
+| Cold start to first frame (8 runs, warm exe) | median ~0.8 s | median 0.74 s (0.54 to 0.85) | < 1 s: met |
+| Private working set, 2,000 rows, idle | 22 to 24 MB | 32.1 MB | < 150 MB: met |
+| Idle CPU, 2,000 rows, 15 s | ~0.8% of one core | 1.46% of one core | ~0 %: **miss, and up from M2** |
+| Child processes at idle | n/a | 1 | report |
+
+Open:
+- **Idle CPU doubled since M2.** Not yet bisected. Suspects: the per-frame/timer work added since (0.7 s file watcher,
+  3 s `refresh_cli_names`, Discord and update threads, animation timers). Next step: sample with `--stats` and toggle
+  each timer off to find the source.
+- Not measured yet: session switch with 2,000 messages, scroll and streaming fps, total idle memory with a real `claude`
+  child under the idle-exit policy.
+- **Official Claude desktop app comparison not started.** It needs the app launched on this PC (it is installed under
+  `%LOCALAPPDATA%\AnthropicClaude`); waiting for the owner's OK to launch it.
+- Installer not started.
