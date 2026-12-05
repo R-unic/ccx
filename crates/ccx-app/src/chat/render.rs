@@ -150,6 +150,8 @@ impl Render for ChatView {
                     this.limit_dismiss(cx);
                 } else if this.session_menu.take().is_some() {
                     cx.notify();
+                } else if this.env_editing.is_some() {
+                    this.cancel_env_edit(cx);
                 } else if this.renaming.take().is_some() {
                     this.rename_live = false;
                     cx.notify();

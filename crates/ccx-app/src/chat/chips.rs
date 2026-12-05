@@ -30,7 +30,7 @@ impl ChatView {
     pub(super) fn with_cli_defaults<R>(&self, f: impl FnOnce(&crate::cli_defaults::CliDefaults) -> R) -> R {
         let mut c = self.cli_defaults.borrow_mut();
         if !c.as_ref().is_some_and(|(at, cwd, _)| at.elapsed() < Duration::from_secs(3) && *cwd == self.cwd) {
-            let extra: Vec<(String, String)> = self.settings.env.iter().cloned().chain(self.opts.env.iter().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()))).collect();
+            let extra = self.spawn_env();
             let d = crate::cli_defaults::CliDefaults::load(&self.cwd, &crate::cli_defaults::Env { extra: &extra });
             *c = Some((Instant::now(), self.cwd.clone(), d));
         }

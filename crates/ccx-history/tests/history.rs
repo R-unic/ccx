@@ -69,10 +69,13 @@ fn state_round_trips_pins_names_and_survives_missing_or_corrupt_files() {
     st.last_env = Some(env.id.clone());
     st.rename("s1", "  My name ");
     st.set_archived("s1", true);
+    st.set_env_vars(&env, [("FOO".to_owned(), "bar".to_owned())]);
     st.save(&path).unwrap();
     let back = State::load(&path).unwrap();
     assert!(back.is_pinned(&env));
     assert!(back.is_archived("s1") && !back.is_archived("s2"));
+    assert_eq!(back.env_vars(&env), vec![("FOO".to_owned(), "bar".to_owned())]);
+    assert!(back.env_vars(&Environment::from_path(d.path().join("other"))).is_empty());
     let mut f = back.clone();
     f.forget("s1");
     assert!(f.names.is_empty() && f.archived.is_empty());
@@ -81,7 +84,8 @@ fn state_round_trips_pins_names_and_survives_missing_or_corrupt_files() {
     let mut back = back;
     back.toggle_pin(&env);
     back.rename("s1", "");
-    assert!(!back.is_pinned(&env) && back.names.is_empty());
+    back.set_env_vars(&env, []);
+    assert!(!back.is_pinned(&env) && back.names.is_empty() && back.env_vars.is_empty());
     std::fs::write(&path, "{ nope").unwrap();
     assert!(State::load(&path).is_err());
 }

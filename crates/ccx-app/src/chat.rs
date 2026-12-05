@@ -221,6 +221,10 @@ pub struct ChatView {
     /// The rename box shows in the live list (the session is not in the saved list yet).
     rename_live: bool,
     rename_composer: Entity<Composer>,
+    /// Folder whose variables are open in the panel editor (`env_vars.rs`), the editor, and its last parse error.
+    env_editing: Option<PathBuf>,
+    env_composer: Entity<Composer>,
+    env_error: Option<String>,
     /// Open right-click menu on a sidebar session.
     session_menu: Option<session_menu::SessionMenu>,
     /// The saved list shows archived sessions instead of recent ones.
@@ -438,6 +442,7 @@ mod render;
 mod outbox;
 mod shell;
 mod improve;
+mod env_vars;
 
 // After `swap_live!`, which it uses.
 mod limit;
@@ -681,6 +686,13 @@ impl ChatView {
             }
         })
         .detach();
+        let env_composer = cx.new(|cx| Composer::new(cx, "KEY=value"));
+        cx.subscribe(&env_composer, |this, _, ev: &ComposerEvent, cx| {
+            if let ComposerEvent::Submit(text) = ev {
+                this.finish_env_edit(text.clone(), cx)
+            }
+        })
+        .detach();
         let search = cx.new(|cx| Composer::new(cx, "Search sessions"));
         cx.subscribe(&search, |this, _, ev: &ComposerEvent, cx| {
             if matches!(ev, ComposerEvent::Changed) {
@@ -823,6 +835,9 @@ impl ChatView {
             search,
             renaming: None,
             rename_live: false,
+            env_editing: None,
+            env_composer,
+            env_error: None,
             rename_composer,
             session_menu: None,
             show_archived: false,

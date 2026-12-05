@@ -28,6 +28,9 @@ pub struct State {
     pub names: BTreeMap<String, String>,
     /// Session ids hidden from the sidebar's recent list (still found by search, and shown under "Archived").
     pub archived: BTreeSet<String>,
+    /// Environment folder (canonical) -> extra variables for every `claude` process started there. They go on top of
+    /// the global `env` in settings.json.
+    pub env_vars: BTreeMap<PathBuf, BTreeMap<String, String>>,
 }
 
 impl State {
@@ -97,6 +100,21 @@ impl State {
     pub fn forget(&mut self, session_id: &str) {
         self.names.remove(session_id);
         self.archived.remove(session_id);
+    }
+
+    /// The folder's own variables, sorted by name (empty when it has none).
+    pub fn env_vars(&self, env: &Environment) -> Vec<(String, String)> {
+        self.env_vars.get(&env.id).map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default()
+    }
+
+    /// Replace the folder's variables; an empty list removes the entry.
+    pub fn set_env_vars(&mut self, env: &Environment, vars: impl IntoIterator<Item = (String, String)>) {
+        let m: BTreeMap<String, String> = vars.into_iter().collect();
+        if m.is_empty() {
+            self.env_vars.remove(&env.id);
+        } else {
+            self.env_vars.insert(canonical(&env.id), m);
+        }
     }
 
     /// Our name wins over the CLI's.

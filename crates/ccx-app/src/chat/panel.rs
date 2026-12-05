@@ -56,6 +56,7 @@ impl ChatView {
                             // Wraps rather than truncating: `truncate()` here collapsed the name to just "…".
                             .child(div().w_full().min_w_0().text_sm().font_weight(FontWeight::SEMIBOLD).child(env))
                             .child(div().w_full().min_w_0().text_color(theme::dim()).child(self.cwd.display().to_string()))
+                            .child(self.env_vars_row(cx))
                             .child(self.remote_row(cx)),
                     )
                     .child(ctx)

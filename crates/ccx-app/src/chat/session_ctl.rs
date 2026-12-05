@@ -27,8 +27,8 @@ impl ChatView {
         cfg.resume = resume;
         cfg.worktree = self.worktree && cfg.resume.is_none() && in_git_repo(&self.cwd);
         cfg.resume_at = self.resume_at.take().filter(|_| cfg.resume.is_some());
-        // settings.json variables first, so `--env` and mock options override them.
-        cfg.env = self.settings.env.iter().map(|(k, v)| (k.into(), v.into())).chain(self.opts.env.iter().cloned()).collect();
+        // settings.json, then this folder's own variables, then `--env` and mock options (later ones override).
+        cfg.env = self.spawn_env().into_iter().map(|(k, v)| (k.into(), v.into())).collect();
         // A fresh queue per process: late events from a replaced process can never reach the new transcript.
         let w = self.waker.clone();
         self.queue = EventQueue::new(move || w.wake());
