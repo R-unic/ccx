@@ -186,12 +186,18 @@ struct HotState {
     bounds: Option<[f32; 4]>,
 }
 
-/// Pages of the settings modal that have content.
+/// Pages of the settings modal, in nav order (`settings_pages.rs`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SettingsPage {
     Appearance,
     Accounts,
     Window,
+    Usage,
+    Notifications,
+    Privacy,
+    Plugins,
+    Code,
+    About,
 }
 
 pub struct ChatView {
@@ -326,6 +332,8 @@ pub struct ChatView {
     /// Which page of the settings modal is showing.
     settings_page: SettingsPage,
     settings_search: Entity<Composer>,
+    /// Settings > Privacy: what ccx keeps on disk, (read at, rows); re-read at most every few seconds while shown.
+    privacy_files: std::cell::RefCell<Option<(Instant, Vec<settings_pages::StoredItem>)>>,
     /// Thinking rows (by item index) the user expanded.
     thinking_open: HashSet<usize>,
     /// Tool runs (by item index of their first tool) the user expanded; runs start collapsed to their summary header.
@@ -444,6 +452,7 @@ mod outbox;
 mod shell;
 mod improve;
 mod env_vars;
+mod settings_pages;
 
 // After `swap_live!`, which it uses.
 mod limit;
@@ -826,6 +835,7 @@ impl ChatView {
             settings_open: false,
             settings_page: SettingsPage::Appearance,
             settings_search,
+            privacy_files: Default::default(),
             cwd: opts.cwd.clone(),
             env_menu: false,
             envs_loading: false,
@@ -872,7 +882,7 @@ impl ChatView {
             drafts_flush_pending: false,
             shell: Default::default(),
             improve: improve::Improve::load(),
-            max_live: std::env::var("CCX_MAX_LIVE").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(4),
+            max_live: settings_pages::max_live_env().unwrap_or(crate::settings::Settings::load().max_live as usize),
             hot: HotState { building: false, stamp: std::time::SystemTime::now(), fixes: 0, bounds: None },
             opts,
         };

@@ -52,6 +52,25 @@ fn settings_modal_and_chip_popovers(cx: &mut TestAppContext) {
     search.update(cx, |c, cx| c.apply_edit("width", 5, cx));
     cx.run_until_parked();
     assert!(view.read_with(cx, |v, _| v.settings_open));
+    // Every nav page has rows and draws (search cleared, so nothing is filtered out).
+    search.update(cx, |c, cx| c.clear(cx));
+    for p in super::settings_view::SETTINGS_PAGES {
+        view.update(cx, |v, cx| {
+            v.settings_page = p;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let rows = view.update(cx, |v, cx| match p {
+            SettingsPage::Usage => v.usage_settings_rows(cx).len(),
+            SettingsPage::Notifications => v.notification_settings_rows(cx).len(),
+            SettingsPage::Privacy => v.privacy_settings_rows(cx).len(),
+            SettingsPage::Plugins => v.plugin_settings_rows(cx).len(),
+            SettingsPage::Code => v.code_settings_rows(cx).len(),
+            SettingsPage::About => v.about_settings_rows(cx).len(),
+            _ => 1,
+        });
+        assert!(rows > 0);
+    }
     view.update(cx, |v, cx| v.set_width(crate::settings::Width::Wide, cx));
     assert_eq!(view.read_with(cx, |v, _| v.settings.width), crate::settings::Width::Wide);
     view.update(cx, |v, cx| v.toggle_settings(cx));

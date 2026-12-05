@@ -59,6 +59,27 @@ pub struct InitInfo {
     pub model: String,
     pub permission_mode: String,
     pub version: String,
+    /// Tool names offered to the model (built-in and MCP).
+    pub tools: Vec<String>,
+    pub mcp_servers: Vec<NamedItem>,
+    pub plugins: Vec<NamedItem>,
+    pub skills: Vec<String>,
+    pub agents: Vec<String>,
+    pub slash_commands: Vec<String>,
+    pub output_style: String,
+    /// Where the API key comes from (`none` = signed in with an account).
+    pub api_key_source: String,
+    /// Claude Code's own telemetry switches, as reported (`None` when the CLI did not say).
+    pub analytics_disabled: Option<bool>,
+    pub product_feedback_disabled: Option<bool>,
+}
+
+/// An MCP server (`status`, `source`) or a plugin (`source`; `status` empty) listed by `system/init`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct NamedItem {
+    pub name: String,
+    pub status: String,
+    pub source: String,
 }
 
 /// One running background task, as listed by `background_tasks_changed`.
@@ -270,6 +291,14 @@ fn s(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_owned()
 }
 
+fn strs(v: Option<&Value>) -> Vec<String> {
+    v.and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default()
+}
+
+fn items(v: Option<&Value>) -> Vec<NamedItem> {
+    v.and_then(Value::as_array).map(|a| a.iter().filter(|i| i["name"].is_string()).map(|i| NamedItem { name: s(&i["name"]), status: s(&i["status"]), source: s(&i["source"]) }).collect()).unwrap_or_default()
+}
+
 fn parse_system(o: &serde_json::Map<String, Value>) -> Event {
     let sub = o.get("subtype").and_then(Value::as_str).unwrap_or("");
     let g = |k: &str| o.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -280,6 +309,16 @@ fn parse_system(o: &serde_json::Map<String, Value>) -> Event {
             model: g("model"),
             permission_mode: g("permissionMode"),
             version: g("claude_code_version"),
+            tools: strs(o.get("tools")),
+            mcp_servers: items(o.get("mcp_servers")),
+            plugins: items(o.get("plugins")),
+            skills: strs(o.get("skills")),
+            agents: strs(o.get("agents")),
+            slash_commands: strs(o.get("slash_commands")),
+            output_style: g("output_style"),
+            api_key_source: g("apiKeySource"),
+            analytics_disabled: o.get("analytics_disabled").and_then(Value::as_bool),
+            product_feedback_disabled: o.get("product_feedback_disabled").and_then(Value::as_bool),
         }),
         "status" => Event::Status(g("status")),
         "post_turn_summary" => Event::PostTurnSummary { category: g("status_category"), detail: g("status_detail") },

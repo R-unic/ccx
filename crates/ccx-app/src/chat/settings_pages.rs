@@ -1,0 +1,405 @@
+//! Settings pages beyond Appearance, Accounts and Window: Usage, Notifications, Privacy, Plugins (read-only), Code and
+//! About. Each returns rows of (label, description, control) for `settings_modal`.
+
+use super::*;
+use std::path::Path;
+
+/// Re-read the Privacy page's disk sizes at most this often (walking `checkpoints\` is not free).
+const STORED_TTL: Duration = Duration::from_secs(10);
+/// Stop counting a folder after this many entries (the size then shows as "at least").
+const WALK_CAP: usize = 20_000;
+
+/// One thing ccx keeps on disk, for Settings > Privacy.
+#[derive(Debug, Clone)]
+pub(super) struct StoredItem {
+    pub label: &'static str,
+    /// `None` when it does not exist yet.
+    pub bytes: Option<u64>,
+    /// The folder walk stopped at [`WALK_CAP`] entries.
+    pub partial: bool,
+}
+
+/// `CCX_MAX_LIVE`, when set to a positive number, overrides Settings > Code.
+pub(super) fn max_live_env() -> Option<usize> {
+    std::env::var("CCX_MAX_LIVE").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0)
+}
+
+/// `%APPDATA%\ccx`.
+fn data_dir() -> Option<PathBuf> {
+    crate::settings::Settings::path().and_then(|p| p.parent().map(Path::to_path_buf))
+}
+
+/// Total size of a file or folder, and whether the walk hit [`WALK_CAP`].
+fn size_of(p: &Path) -> Option<(u64, bool)> {
+    let meta = std::fs::symlink_metadata(p).ok()?;
+    if !meta.is_dir() {
+        return Some((meta.len(), false));
+    }
+    let (mut total, mut seen, mut stack) = (0u64, 0usize, vec![p.to_path_buf()]);
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            seen += 1;
+            if seen > WALK_CAP {
+                return Some((total, true));
+            }
+            match e.metadata() {
+                Ok(m) if m.is_dir() => stack.push(e.path()),
+                Ok(m) => total += m.len(),
+                Err(_) => {}
+            }
+        }
+    }
+    Some((total, false))
+}
+
+pub(super) fn fmt_bytes(n: u64) -> String {
+    match n {
+        n if n >= 1 << 30 => format!("{:.1} GB", n as f64 / (1u64 << 30) as f64),
+        n if n >= 1 << 20 => format!("{:.1} MB", n as f64 / (1u64 << 20) as f64),
+        n if n >= 1 << 10 => format!("{:.0} KB", n as f64 / 1024.0),
+        n => format!("{n} B"),
+    }
+}
+
+/// Everything under `%APPDATA%\ccx` that ccx writes, with its size.
+fn stored_items(dir: &Path, logs: Option<PathBuf>) -> Vec<StoredItem> {
+    let mut items: Vec<(&'static str, PathBuf)> = vec![
+        ("Settings", dir.join("settings.json")),
+        ("Folders, names, pins", dir.join("state.json")),
+        ("Unsent drafts and queues", dir.join("drafts.json")),
+        ("File checkpoints (rewind)", dir.join("checkpoints")),
+        ("Improvements inbox", dir.join("improvements.json")),
+        ("Dismissed tips", dir.join("dismissed-tips.json")),
+        ("Update checks", dir.join("updates.json")),
+    ];
+    items.push(("Logs", logs.unwrap_or_else(|| dir.join("logs"))));
+    items
+        .into_iter()
+        .map(|(label, path)| {
+            let s = size_of(&path);
+            StoredItem { label, bytes: s.map(|s| s.0), partial: s.is_some_and(|s| s.1) }
+        })
+        .collect()
+}
+
+/// Log files other than the one being written (`ccx.log`), for "Clear old logs".
+fn old_logs(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_file() && p.file_name().is_some_and(|n| n != "ccx.log")).collect()).unwrap_or_default()
+}
+
+/// A short list of names for a read-only row: the first few, then "+N more".
+fn name_list(names: &[String], show: usize) -> String {
+    let mut s = names.iter().take(show).cloned().collect::<Vec<_>>().join(", ");
+    if names.len() > show {
+        s.push_str(&format!(", +{} more", names.len() - show));
+    }
+    s
+}
+
+impl ChatView {
+    pub(super) fn set_max_live(&mut self, n: u32, cx: &mut Context<Self>) {
+        let n = n.clamp(crate::settings::MAX_LIVE.0, crate::settings::MAX_LIVE.2);
+        self.settings.max_live = n;
+        if max_live_env().is_none() {
+            self.max_live = n as usize;
+        }
+        self.settings.save();
+        cx.notify();
+    }
+
+    /// Forget the composer's remembered model, effort, Ultracode and mode, so new sessions use the CLI's defaults.
+    pub(super) fn reset_session_defaults(&mut self, cx: &mut Context<Self>) {
+        let s = &mut self.settings;
+        (s.model, s.effort, s.ultracode, s.mode) = (None, None, false, PermissionMode::Default);
+        s.save();
+        cx.notify();
+    }
+
+    fn stored(&self) -> Vec<StoredItem> {
+        let mut cache = self.privacy_files.borrow_mut();
+        if let Some((at, rows)) = cache.as_ref() {
+            if at.elapsed() < STORED_TTL {
+                return rows.clone();
+            }
+        }
+        let rows = data_dir().map(|d| stored_items(&d, ccx_log::default_dir())).unwrap_or_default();
+        *cache = Some((Instant::now(), rows.clone()));
+        rows
+    }
+
+    /// Text block for a control column: wraps inside a fixed width so long values do not push the label away.
+    fn info(lines: Vec<String>) -> AnyElement {
+        div().w(px(300.)).flex().flex_col().items_end().gap_0p5().children(lines.into_iter().map(|l| div().max_w_full().text_xs().text_right().child(l))).into_any_element()
+    }
+
+    fn reveal(p: &Path) {
+        if let Err(e) = ccx_tray::files::reveal(p) {
+            ccx_log::warn!("could not open Explorer: {e}");
+        }
+    }
+
+    /// Settings > Usage.
+    pub(super) fn usage_settings_rows(&self, cx: &mut Context<Self>) -> Vec<(&'static str, &'static str, AnyElement)> {
+        let _ = cx;
+        let ctx = match self.context_fraction() {
+            Some(f) => format!("{:.0}%  ·  {} of {} tokens", f * 100.0, human(self.transcript.context_tokens), human(self.context_window())),
+            None => "No turn yet in this session".into(),
+        };
+        let last = self.transcript.last_result.as_ref().map_or_else(
+            || vec!["No turn yet in this session".into()],
+            |r| vec![format!("${:.3}  ·  {:.1} s  ·  {} API calls", r.total_cost_usd, r.duration_ms as f64 / 1000.0, r.num_turns), format!("{} in  ·  {} out tokens", human(r.input_tokens), human(r.output_tokens))],
+        );
+        let live = self.live_rows().len();
+        vec![
+            ("Plan limits", "The active account's 5-hour and weekly windows, updated live from any running session.", div().w(px(300.)).child(self.plan_usage()).into_any_element()),
+            ("Context window", "How full the current session's context is. Claude Code compacts it near the limit.", Self::info(vec![ctx])),
+            ("Last turn", "Cost as the CLI reports it (an API-price estimate; plan usage is not billed per turn), time, and tokens.", Self::info(last)),
+            ("Messages sent", "User messages sent in the current session from this window.", Self::info(vec![self.turns.to_string()])),
+            ("Live sessions", "Running claude processes, against the limit in Settings > Code.", Self::info(vec![format!("{live} of {}", self.max_live)])),
+        ]
+    }
+
+    /// Settings > Notifications.
+    pub(super) fn notification_settings_rows(&self, cx: &mut Context<Self>) -> Vec<(&'static str, &'static str, AnyElement)> {
+        let has_tray = self.shell.tray.is_some();
+        let test = ui::button("set-notify-test", "Send a test", ui::Kind::Secondary)
+            .text_xs()
+            .when(!has_tray, |b| b.opacity(0.5).cursor_default())
+            .on_click(cx.listener(|this, _, _, cx| {
+                if !this.test_notification() {
+                    this.transcript.push_notice(Notice::Info("No tray icon in this run, so notifications are off.".into()));
+                }
+                cx.notify();
+            }));
+        vec![
+            ("Notify when Claude finishes", "A notification when a turn ends while you are elsewhere (window hidden or in the background).", self.notify_done_control(cx)),
+            ("Permission requests", "Always notify when a session waits for your OK, so a background turn never stalls unseen.", Self::info(vec!["Always on".into()])),
+            ("Updates", "A notification when claude or cswap was updated in the background (Settings > About).", Self::info(vec![if self.settings.auto_update { "On with auto-update" } else { "Auto-update is off" }.into()])),
+            ("Test", "Shows a notification from the tray icon. Windows Focus Assist can hide them.", test.into_any_element()),
+        ]
+    }
+
+    /// Settings > Privacy.
+    pub(super) fn privacy_settings_rows(&self, cx: &mut Context<Self>) -> Vec<(&'static str, &'static str, AnyElement)> {
+        let items = self.stored();
+        let total: u64 = items.iter().filter_map(|i| i.bytes).sum();
+        let list = div()
+            .w(px(300.))
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .text_xs()
+            .children(items.iter().map(|i| {
+                let size = match i.bytes {
+                    None => "none".to_owned(),
+                    Some(b) if i.partial => format!("≥ {}", fmt_bytes(b)),
+                    Some(b) => fmt_bytes(b),
+                };
+                div().flex().justify_between().gap_2().child(div().text_color(theme::dim()).child(i.label)).child(div().font_family(ui::MONO).child(size))
+            }))
+            .child(div().flex().justify_between().gap_2().pt_1().font_weight(FontWeight::SEMIBOLD).child("Total").child(div().font_family(ui::MONO).child(fmt_bytes(total))));
+        let open = ui::button("set-priv-open", "Open folder", ui::Kind::Secondary).text_xs().on_click(cx.listener(|_, _, _, _| {
+            if let Some(p) = crate::settings::Settings::path() {
+                Self::reveal(&p);
+            }
+        }));
+        let logs = ccx_log::default_dir();
+        let old = logs.as_deref().map(old_logs).unwrap_or_default();
+        let n = old.len();
+        let clear = ui::button("set-priv-logs", if n == 0 { "No old logs".to_owned() } else { format!("Move {n} to Recycle Bin") }, ui::Kind::Secondary)
+            .text_xs()
+            .when(n == 0, |b| b.opacity(0.5).cursor_default())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let old = logs.as_deref().map(old_logs).unwrap_or_default();
+                if old.is_empty() {
+                    return;
+                }
+                let paths: Vec<&Path> = old.iter().map(PathBuf::as_path).collect();
+                match ccx_tray::files::recycle(&paths) {
+                    Ok(()) => ccx_log::info!("recycled {} old log files", paths.len()),
+                    Err(e) => this.transcript.push_notice(Notice::Error(format!("Could not move the old logs: {e}"))),
+                }
+                *this.privacy_files.borrow_mut() = None;
+                cx.notify();
+            }));
+        let telemetry = match self.transcript.init.as_ref() {
+            None => vec!["Start a session to see".into()],
+            Some(i) => {
+                let on_off = |v: Option<bool>| v.map_or("not reported", |off| if off { "off" } else { "on" });
+                vec![format!("Analytics: {}", on_off(i.analytics_disabled)), format!("Product feedback: {}", on_off(i.product_feedback_disabled))]
+            }
+        };
+        vec![
+            ("Stored by ccx", "Everything ccx writes, all under %APPDATA%\\ccx on this computer. Nothing is sent anywhere by ccx itself.", list.into_any_element()),
+            ("Data folder", "Opens %APPDATA%\\ccx in Explorer.", open.into_any_element()),
+            ("Old logs", "Rotated log files. The current ccx.log stays. They go to the Recycle Bin, so they can be restored.", clear.into_any_element()),
+            ("Credentials", "ccx never stores credentials and never opens ~/.claude.json. Account switching goes through cswap.", Self::info(vec!["None stored".into()])),
+            ("Claude Code telemetry", "As the current session reports it. Claude Code decides this, not ccx: change it in Claude Code's own settings.", Self::info(telemetry)),
+        ]
+    }
+
+    /// Settings > Plugins: what the current session loaded, read-only (from `system/init`).
+    pub(super) fn plugin_settings_rows(&self, cx: &mut Context<Self>) -> Vec<(&'static str, &'static str, AnyElement)> {
+        let _ = cx;
+        let Some(i) = self.transcript.init.as_ref() else {
+            return vec![("Nothing loaded yet", "Plugins, MCP servers and skills show here once the current session has started. Send a message first.", Self::info(vec![]))];
+        };
+        let none = || "None".to_owned();
+        let plugins: Vec<String> = i.plugins.iter().map(|p| p.name.clone()).collect();
+        let mcp = div()
+            .w(px(300.))
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap_0p5()
+            .text_xs()
+            .children(i.mcp_servers.iter().map(|m| {
+                let color = match m.status.as_str() {
+                    "connected" => theme::ok(),
+                    "failed" | "error" => theme::danger(),
+                    _ => theme::dim(),
+                };
+                div().flex().items_center().gap_1p5().max_w_full().child(div().truncate().child(m.name.clone())).child(div().flex_none().text_color(color).child(if m.status.is_empty() { "?".to_owned() } else { m.status.clone() }))
+            }))
+            .children(i.mcp_servers.is_empty().then(|| div().child(none())));
+        let mcp_tools = i.tools.iter().filter(|t| t.starts_with("mcp__")).count();
+        vec![
+            ("Plugins", "Claude Code plugins in this session. Manage them with `claude plugin` in a terminal.", Self::info(vec![if plugins.is_empty() { none() } else { name_list(&plugins, 8) }])),
+            ("MCP servers", "Status when the session started. Add or remove with `claude mcp add` / `claude mcp remove`.", mcp.into_any_element()),
+            ("Skills", "From ~/.claude/skills, the project's .claude/skills, and plugins.", Self::info(vec![format!("{} loaded", i.skills.len()), name_list(&i.skills, 6)])),
+            ("Agents", "Subagent types Claude can start.", Self::info(vec![if i.agents.is_empty() { none() } else { name_list(&i.agents, 8) }])),
+            ("Tools", "Tools offered to the model, built-in and from MCP servers.", Self::info(vec![format!("{} tools, {mcp_tools} from MCP", i.tools.len())])),
+            ("Slash commands", "Type / in the composer to use them.", Self::info(vec![format!("{} available", i.slash_commands.len())])),
+            ("Output style", "Set in Claude Code's settings (`outputStyle`).", Self::info(vec![if i.output_style.is_empty() { "default".into() } else { i.output_style.clone() }])),
+        ]
+    }
+
+    /// Settings > Code: how new sessions start.
+    pub(super) fn code_settings_rows(&self, cx: &mut Context<Self>) -> Vec<(&'static str, &'static str, AnyElement)> {
+        let switch = |id_on: &'static str, id_off: &'static str, on: bool, set: fn(&mut crate::settings::Settings, bool), cx: &mut Context<Self>| {
+            ui::segmented(vec![(id_on, "On", on), (id_off, "Off", !on)], false, move |i| {
+                Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| {
+                    set(&mut t.settings, i == 0);
+                    t.settings.save();
+                    cx.notify();
+                }))
+            })
+            .into_any_element()
+        };
+        let eff = switch("set-eff-on", "set-eff-off", self.settings.efficiency, |s, v| s.efficiency = v, cx);
+        let think = switch("set-think-on", "set-think-off", self.settings.thinking_summaries, |s, v| s.thinking_summaries = v, cx);
+        let s = &self.settings;
+        let remembered = s.model.is_some() || s.effort.is_some() || s.ultracode || s.mode != PermissionMode::Default;
+        let defaults = div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap_1()
+            .child(Self::info(vec![
+                format!("Model: {}", s.model.as_deref().map_or("CLI default".into(), crate::cli_defaults::model_name)),
+                format!("Effort: {}{}", s.effort.as_deref().map_or("model default".into(), effort_name), if s.ultracode { "  ·  Ultracode" } else { "" }),
+                format!("Mode: {}", s.mode.label()),
+            ]))
+            .child(
+                ui::button("set-code-reset", "Use CLI defaults", ui::Kind::Ghost)
+                    .text_xs()
+                    .when(!remembered, |b| b.opacity(0.5).cursor_default())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if remembered {
+                            this.reset_session_defaults(cx)
+                        }
+                    })),
+            );
+        let fixed = max_live_env();
+        let cap = s.max_live;
+        let (lo, hi) = (crate::settings::MAX_LIVE.0, crate::settings::MAX_LIVE.2);
+        let stepper = match fixed {
+            Some(n) => Self::info(vec![format!("{n}, set by CCX_MAX_LIVE")]),
+            None => div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(ui::button("set-live-dn", "-", ui::Kind::Ghost).py(px(1.)).when(cap <= lo, |b| b.opacity(0.4)).on_click(cx.listener(move |t, _, _, cx| t.set_max_live(cap.saturating_sub(1), cx))))
+                .child(div().min_w(px(32.)).flex().justify_center().child(cap.to_string()))
+                .child(ui::button("set-live-up", "+", ui::Kind::Ghost).py(px(1.)).when(cap >= hi, |b| b.opacity(0.4)).on_click(cx.listener(move |t, _, _, cx| t.set_max_live(cap + 1, cx))))
+                .into_any_element(),
+        };
+        let env_keys: Vec<String> = s.env.iter().map(|(k, _)| k.clone()).collect();
+        let env = div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap_1()
+            .child(Self::info(vec![if env_keys.is_empty() { "None".into() } else { name_list(&env_keys, 6) }]))
+            .child(ui::button("set-code-env", "Show settings.json", ui::Kind::Ghost).text_xs().on_click(cx.listener(|_, _, _, _| {
+                if let Some(p) = crate::settings::Settings::path() {
+                    Self::reveal(&p);
+                }
+            })));
+        vec![
+            ("New session defaults", "The last model, effort and mode picked in the composer start every new session. --model / --mode override them.", defaults.into_any_element()),
+            ("Live session limit", "Most claude processes at once (1-8). Starting another stops the least recently used idle one.", stepper),
+            ("Efficiency guidance", "A short guide in Claude's system prompt: trust output over misleading exit codes, fetch cut-off output, get line ranges right. New sessions.", eff),
+            ("Thinking summaries", "Show what Claude thought in the Thought rows (otherwise the API sends no thinking text). New sessions.", think),
+            ("Environment variables", "For every session, from \"env\" in settings.json (values not shown). Per-folder variables are in the context panel.", env.into_any_element()),
+        ]
+    }
+
+    /// Settings > About.
+    pub(super) fn about_settings_rows(&self, cx: &mut Context<Self>) -> Vec<(&'static str, &'static str, AnyElement)> {
+        let claude = self.transcript.init.as_ref().map(|i| i.version.clone()).filter(|v| !v.is_empty()).unwrap_or_else(|| "start a session to see".into());
+        let path_row = |id: &'static str, p: Option<PathBuf>, cx: &mut Context<Self>| {
+            let shown = p.as_ref().map_or("not available".into(), |p| p.display().to_string());
+            div()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap_1()
+                .child(Self::info(vec![shown]))
+                .children(p.map(|p| ui::button(id, "Show in Explorer", ui::Kind::Ghost).text_xs().on_click(cx.listener(move |_, _, _, _| Self::reveal(&p)))))
+                .into_any_element()
+        };
+        let log = ccx_log::default_dir().map(|d| d.join("ccx.log"));
+        vec![
+            ("ccx", "This app: a native front end for the claude CLI and cswap.", Self::info(vec![format!("Version {}{}", env!("CARGO_PKG_VERSION"), if cfg!(debug_assertions) { " (debug build)" } else { "" })])),
+            ("Claude Code", "The CLI version the current session runs.", Self::info(vec![claude])),
+            ("Keep claude and cswap updated", "Runs `claude update` and `cswap upgrade` in the background every 12 hours. Running sessions keep their version; new ones use the update.", self.updates_control(cx)),
+            ("Settings file", "Applied when ccx changes it. Hand edits apply at the next start.", path_row("set-about-settings", crate::settings::Settings::path(), cx)),
+            ("Log file", "Raise the detail with --log debug or CCX_LOG=debug.", path_row("set-about-log", log, cx)),
+        ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: that brings in `gpui::test`, which would replace `#[test]`.
+    use super::{fmt_bytes, name_list, old_logs, stored_items};
+
+    #[test]
+    fn sizes_lists_and_logs() {
+        assert_eq!(fmt_bytes(512), "512 B");
+        assert_eq!(fmt_bytes(2048), "2 KB");
+        assert_eq!(fmt_bytes(3 << 20), "3.0 MB");
+        assert_eq!(name_list(&["a".into(), "b".into(), "c".into()], 2), "a, b, +1 more");
+        assert_eq!(name_list(&["a".into()], 2), "a");
+
+        let dir = std::env::temp_dir().join(format!("ccx-settings-pages-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("logs")).unwrap();
+        std::fs::create_dir_all(dir.join("checkpoints").join("s1")).unwrap();
+        std::fs::write(dir.join("settings.json"), b"{}").unwrap();
+        std::fs::write(dir.join("checkpoints").join("s1").join("blob"), [0u8; 100]).unwrap();
+        std::fs::write(dir.join("logs").join("ccx.log"), b"now").unwrap();
+        std::fs::write(dir.join("logs").join("ccx.log.1"), b"old").unwrap();
+        let items = stored_items(&dir, Some(dir.join("logs")));
+        let get = |l: &str| items.iter().find(|i| i.label == l).unwrap().bytes;
+        assert_eq!(get("Settings"), Some(2));
+        assert_eq!(get("File checkpoints (rewind)"), Some(100));
+        assert_eq!(get("Logs"), Some(6));
+        assert_eq!(get("Unsent drafts and queues"), None);
+        // The log being written is never offered for clearing.
+        assert_eq!(old_logs(&dir.join("logs")), vec![dir.join("logs").join("ccx.log.1")]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

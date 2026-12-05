@@ -39,6 +39,14 @@ fn every_fixture_line_parses() {
 fn simple_turn() {
     let evs = load("simple");
     assert!(matches!(&evs[0].event, Event::Init(i) if i.model == "claude-haiku-5-5" && i.permission_mode == "default" && !i.session_id.is_empty()));
+    // What the Settings > Plugins page lists.
+    let Event::Init(i) = &evs[0].event else { unreachable!() };
+    assert!(i.tools.iter().any(|t| t == "Bash"));
+    assert!(i.mcp_servers.iter().any(|m| m.name == "claude.ai Gmail" && m.status == "pending" && m.source == "claudeai"));
+    assert!(!i.plugins.is_empty() && i.plugins.iter().all(|p| !p.name.is_empty()));
+    assert!(i.agents.iter().any(|a| a == "Explore"));
+    assert!(!i.skills.is_empty() && !i.slash_commands.is_empty());
+    assert_eq!((i.api_key_source.as_str(), i.analytics_disabled), ("none", Some(false)));
     assert_eq!(text_of(&evs), "pong");
     let r = result_of(&evs);
     assert_eq!(r.subtype, "success");

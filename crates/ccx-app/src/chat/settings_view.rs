@@ -2,6 +2,33 @@
 
 use super::*;
 
+/// Nav order of the settings modal.
+pub(super) const SETTINGS_PAGES: [SettingsPage; 9] = [
+    SettingsPage::Appearance,
+    SettingsPage::Accounts,
+    SettingsPage::Window,
+    SettingsPage::Usage,
+    SettingsPage::Notifications,
+    SettingsPage::Privacy,
+    SettingsPage::Plugins,
+    SettingsPage::Code,
+    SettingsPage::About,
+];
+
+fn page_title(p: SettingsPage) -> &'static str {
+    match p {
+        SettingsPage::Appearance => "Appearance",
+        SettingsPage::Accounts => "Accounts",
+        SettingsPage::Window => "Window",
+        SettingsPage::Usage => "Usage",
+        SettingsPage::Notifications => "Notifications",
+        SettingsPage::Privacy => "Privacy",
+        SettingsPage::Plugins => "Plugins",
+        SettingsPage::Code => "Code",
+        SettingsPage::About => "About",
+    }
+}
+
 impl ChatView {
     pub(super) fn toggle_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_open = !self.settings_open;
@@ -48,7 +75,7 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Settings modal: left nav (only Appearance has content yet) with a search box, rows of label + description + control.
+    /// Settings modal: left nav with a search box, rows of label + description + control.
     pub(super) fn settings_modal(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if !self.settings_open {
             return None;
@@ -104,29 +131,24 @@ impl ChatView {
                 }
             }))
         });
-        // On/off switches stored in settings.json; they apply to sessions started afterwards.
-        let switch = |id_on: &'static str, id_off: &'static str, on: bool, set: fn(&mut crate::settings::Settings, bool)| {
-            let c: &Context<Self> = &*cx;
-            ui::segmented(vec![(id_on, "On", on), (id_off, "Off", !on)], false, move |i| {
-                Box::new(c.listener(move |t: &mut Self, _: &ClickEvent, _, cx| {
-                    set(&mut t.settings, i == 0);
-                    t.settings.save();
-                    cx.notify();
-                }))
-            })
-        };
-        let eff_ctl = switch("set-eff-on", "set-eff-off", self.settings.efficiency, |s, v| s.efficiency = v);
-        let think_ctl = switch("set-think-on", "set-think-off", self.settings.thinking_summaries, |s, v| s.thinking_summaries = v);
         let page = self.settings_page;
-        let rows: Vec<(&str, &str, AnyElement)> = if page == SettingsPage::Accounts { self.accounts_settings_rows(cx) } else if page == SettingsPage::Window { self.window_settings_rows(cx) } else { vec![
-            ("Theme", "Dark is the default. Ctrl+Shift+L switches.", theme_ctl.into_any_element()),
-            ("Zoom", "Scales the whole interface. Ctrl+= / Ctrl+- / Ctrl+0.", zoom_ctl.into_any_element()),
-            ("Transcript width", "How wide the conversation column is.", width_ctl.into_any_element()),
-            ("Animation frame rate", "Frames per second for spinners and the activity glow while Claude works.", fps_ctl.into_any_element()),
-            ("Context panel", "Environment and usage on the right. Ctrl+Shift+B toggles.", panel_ctl.into_any_element()),
-            ("Efficiency guidance", "A short guide in Claude's system prompt: trust output over misleading exit codes, fetch cut-off output, get line ranges right. New sessions.", eff_ctl.into_any_element()),
-            ("Thinking summaries", "Show what Claude thought in the Thought rows (otherwise the API sends no thinking text). New sessions.", think_ctl.into_any_element()),
-        ] };
+        let rows: Vec<(&str, &str, AnyElement)> = match page {
+            SettingsPage::Appearance => vec![
+                ("Theme", "Dark is the default. Ctrl+Shift+L switches.", theme_ctl.into_any_element()),
+                ("Zoom", "Scales the whole interface. Ctrl+= / Ctrl+- / Ctrl+0.", zoom_ctl.into_any_element()),
+                ("Transcript width", "How wide the conversation column is.", width_ctl.into_any_element()),
+                ("Animation frame rate", "Frames per second for spinners and the activity glow while Claude works.", fps_ctl.into_any_element()),
+                ("Context panel", "Environment and usage on the right. Ctrl+Shift+B toggles.", panel_ctl.into_any_element()),
+            ],
+            SettingsPage::Accounts => self.accounts_settings_rows(cx),
+            SettingsPage::Window => self.window_settings_rows(cx),
+            SettingsPage::Usage => self.usage_settings_rows(cx),
+            SettingsPage::Notifications => self.notification_settings_rows(cx),
+            SettingsPage::Privacy => self.privacy_settings_rows(cx),
+            SettingsPage::Plugins => self.plugin_settings_rows(cx),
+            SettingsPage::Code => self.code_settings_rows(cx),
+            SettingsPage::About => self.about_settings_rows(cx),
+        };
         let shown: Vec<AnyElement> = rows
             .into_iter()
             .filter(|(l, d, _)| q.is_empty() || l.to_lowercase().contains(&q) || d.to_lowercase().contains(&q))
@@ -145,8 +167,9 @@ impl ChatView {
             })
             .collect();
         let empty = shown.is_empty();
-        let nav = |label: &'static str, p: Option<SettingsPage>, cx: &mut Context<Self>| {
-            let on = p == Some(page);
+        let nav = |p: SettingsPage, cx: &mut Context<Self>| {
+            let label = page_title(p);
+            let on = p == page;
             div()
                 .id(label)
                 .flex()
@@ -157,11 +180,11 @@ impl ChatView {
                 .rounded_lg()
                 .when(on, |d| d.bg(theme::panel()).text_color(theme::text()).font_weight(FontWeight::SEMIBOLD))
                 .when(!on, |d| d.text_color(theme::dim()))
-                .when(p.is_none(), |d| d.opacity(0.55))
-                .when(p.is_some(), |d| d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings_page = p.unwrap();
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings_page = p;
                     cx.notify();
-                })))
+                }))
                 .child(label)
         };
         let scrim = if theme::mode() == theme::Mode::Dark { hsla(0., 0., 0., 0.5) } else { hsla(0., 0., 0., 0.22) };
@@ -208,10 +231,7 @@ impl ChatView {
                                 .border_r_1()
                                 .border_color(theme::border())
                                 .child(div().mb_2().flex().items_center().gap_2().px_2().py_1p5().rounded_lg().bg(theme::panel()).border_1().border_color(theme::border()).child(div().text_color(theme::dim()).child("⌕")).child(div().flex_1().min_w_0().child(self.settings_search.clone())))
-                                .child(nav("Appearance", Some(SettingsPage::Appearance), cx))
-                                .child(nav("Accounts", Some(SettingsPage::Accounts), cx))
-                                .child(nav("Window", Some(SettingsPage::Window), cx))
-                                .children(["Usage", "Notifications", "Privacy", "Plugins", "Code", "About"].map(|l| nav(l, None, cx))),
+                                .children(SETTINGS_PAGES.map(|p| nav(p, cx))),
                         )
                         .child(
                             div()
@@ -229,7 +249,7 @@ impl ChatView {
                                         .items_center()
                                         .px_5()
                                         .pb_2()
-                                        .child(div().text_xl().font_weight(FontWeight::BOLD).child(match page { SettingsPage::Accounts => "Accounts", SettingsPage::Window => "Window", SettingsPage::Appearance => "Appearance" }))
+                                        .child(div().text_xl().font_weight(FontWeight::BOLD).child(page_title(page)))
                                         .child(ui::icon_button("settings-close", "✕", false).tooltip(ui::tip("Close  ·  Esc")).on_click(cx.listener(|this, _, _, cx| this.toggle_settings(cx)))),
                                 )
                                 .child(

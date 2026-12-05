@@ -6,7 +6,7 @@
 //! the version it started with; sessions started after an update use the new one.
 //!
 //! One updater per ccx process ([`start`] from `main`, never with `--mock` and never in tests), at most one check
-//! every [`INTERVAL`] across restarts (the last check is kept in `%APPDATA%\ccx\updates.json`). Settings > Window turns
+//! every [`INTERVAL`] across restarts (the last check is kept in `%APPDATA%\ccx\updates.json`). Settings > About turns
 //! it off (`auto_update`) or asks for a check now ([`check_now`]).
 
 use ccx_proc::{spawn_hidden, SpawnSpec};
@@ -154,7 +154,7 @@ pub fn set_waker(w: impl Fn() + Send + 'static) {
     }
 }
 
-/// Run a check now (Settings > Window). No-op when the updater is not running (`--mock`, tests).
+/// Run a check now (Settings > About). No-op when the updater is not running (`--mock`, tests).
 pub fn check_now() {
     if let Some(u) = UPDATER.get() {
         let _ = u.now.send(());

@@ -210,9 +210,32 @@ impl ChatView {
         let min = ui::segmented(vec![("set-min-on", "On", s.minimize_to_tray), ("set-min-off", "Off", !s.minimize_to_tray)], false, |i| {
             Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_window_setting(|s| s.minimize_to_tray = i == 0, cx)))
         });
-        let done = ui::segmented(vec![("set-done-on", "On", s.notify_done), ("set-done-off", "Off", !s.notify_done)], false, |i| {
+        vec![
+            ("Close button", "Hide to tray keeps sessions running; quit from the tray icon or Ctrl+Q.", close.into_any_element()),
+            ("Minimise to tray", "Minimising hides the window; click the tray icon to bring it back.", min.into_any_element()),
+        ]
+    }
+
+    /// Settings > Notifications: the turn-finished switch.
+    pub(super) fn notify_done_control(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.notify_done;
+        ui::segmented(vec![("set-done-on", "On", on), ("set-done-off", "Off", !on)], false, |i| {
             Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_window_setting(|s| s.notify_done = i == 0, cx)))
-        });
+        })
+        .into_any_element()
+    }
+
+    /// A balloon from the tray icon, to check that notifications reach the user. `false` without a tray (tests, or
+    /// the icon could not be created).
+    pub(super) fn test_notification(&self) -> bool {
+        let Some(tray) = &self.shell.tray else { return false };
+        tray.notify("Notifications work", "ccx shows these when Claude needs a permission or, if switched on, finishes a turn.");
+        true
+    }
+
+    /// Settings > About: the auto-update switch, Check now, and the last results.
+    pub(super) fn updates_control(&self, cx: &mut Context<Self>) -> AnyElement {
+        let s = &self.settings;
         let upd = ui::segmented(vec![("set-upd-on", "On", s.auto_update), ("set-upd-off", "Off", !s.auto_update)], false, |i| {
             Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_window_setting(|s| s.auto_update = i == 0, cx)))
         });
@@ -252,12 +275,7 @@ impl ChatView {
                 })),
             )
             .children(lines.into_iter().map(|l| div().text_xs().text_color(theme::dim()).child(l)));
-        vec![
-            ("Close button", "Hide to tray keeps sessions running; quit from the tray icon or Ctrl+Q.", close.into_any_element()),
-            ("Minimise to tray", "Minimising hides the window; click the tray icon to bring it back.", min.into_any_element()),
-            ("Notify when Claude finishes", "A notification when a turn ends while you are elsewhere. Permission requests always notify.", done.into_any_element()),
-            ("Keep claude and cswap updated", "Runs `claude update` and `cswap upgrade` in the background every 12 hours. Running sessions keep their version; new ones use the update.", updates.into_any_element()),
-        ]
+        updates.into_any_element()
     }
 
     /// Processes card: each live session's `claude` tree with its process count and private bytes.
