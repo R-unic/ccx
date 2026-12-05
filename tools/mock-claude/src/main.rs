@@ -1,0 +1,534 @@
+//! A stand-in for `claude -p --input-format stream-json --output-format stream-json`.
+//!
+//! It replays the recorded fixtures in `fixtures/claude/` and speaks enough of the control protocol
+//! (initialize, interrupt, can_use_tool round trip) to test the app without spending tokens.
+//!
+//! Environment:
+//! * `MOCK_CLAUDE_SCENARIO`   comma list, one entry per user turn (cycled). Names: `simple`, `perm_allow`, `perm_deny`,
+//!                            `interrupt` (streams, then waits for an interrupt), `stream:<N>` (N synthetic markdown deltas),
+//!                            `image` (Read returns a PNG), `ask` (AskUserQuestion), `plan` (ExitPlanMode), `limit` (turn refused by the 5-hour limit), `error` (ends with an error result).
+//!                            Default: `simple`.
+//! * `MOCK_CLAUDE_DELAY_MS`   pause between replayed lines (default 0).
+//! * `MOCK_CLAUDE_FIXTURES`   fixture dir (default: the repo's `fixtures/claude`).
+//! * `MOCK_CLAUDE_ARGS_LOG`   if set, the argv is appended to this file as one JSON array per line.
+//! * `MOCK_CLAUDE_RESPONSES_LOG` if set, every `control_response` the client sends (permission decisions) is appended
+//!                            to this file, one JSON object per line.
+//! * `MOCK_CLAUDE_EXIT_AFTER` exit(3) after this many user turns (simulates a crash).
+
+use serde_json::{json, Value};
+use std::io::{BufRead, Write};
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
+
+struct Mock {
+    rx: Receiver<Value>,
+    session_id: String,
+    model: String,
+    mode: String,
+    cwd: String,
+    fixtures: std::path::PathBuf,
+    delay: Duration,
+    inited: bool,
+    scenario: Vec<String>,
+    turn: usize,
+    out: std::io::Stdout,
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Ok(p) = std::env::var("MOCK_CLAUDE_ARGS_LOG") {
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+            let _ = writeln!(f, "{}", json!(args));
+        }
+    }
+    let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    // One-shot structured run (`-p --output-format json --json-schema …`), as the W6 retro uses: read the prompt, answer
+    // with one result object in the shape of fixtures/claude/retro_json_schema.json.
+    if args.iter().any(|a| a == "--json-schema") && flag("--output-format").as_deref() == Some("json") {
+        let mut prompt = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut prompt);
+        let proposals = if prompt.contains("1. [") {
+            json!([
+                {"kind":"claude_md","text":"Run cargo commands through `rtk` (mock proposal).","why":"Mock: the evidence shows a correction.","evidence":[1]},
+                {"kind":"note","text":"Mock note: consider plan mode for multi-file changes.","why":"Mock.","evidence":[1]}
+            ])
+        } else {
+            json!([])
+        };
+        let out = json!({"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.0012,"session_id":new_id(),"result":json!({"proposals":proposals}).to_string(),"structured_output":{"proposals":proposals}});
+        println!("{out}");
+        return;
+    }
+    let (tx, rx) = mpsc::channel::<Value>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if let Ok(v) = serde_json::from_str::<Value>(line.trim_start_matches('\u{feff}')) {
+                if tx.send(v).is_err() {
+                    break;
+                }
+            }
+        }
+        // dropping tx = stdin EOF
+    });
+    let mut m = Mock {
+        rx,
+        session_id: flag("--resume").or_else(|| flag("--session-id")).unwrap_or_else(new_id),
+        model: flag("--model").unwrap_or_else(|| "claude-mock".into()),
+        mode: flag("--permission-mode").unwrap_or_else(|| "default".into()),
+        cwd: std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default(),
+        fixtures: std::env::var("MOCK_CLAUDE_FIXTURES")
+            .map(Into::into)
+            .unwrap_or_else(|_| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude")),
+        delay: Duration::from_millis(std::env::var("MOCK_CLAUDE_DELAY_MS").ok().and_then(|s| s.parse().ok()).unwrap_or(0)),
+        inited: false,
+        scenario: std::env::var("MOCK_CLAUDE_SCENARIO").unwrap_or_else(|_| "simple".into()).split(',').map(|s| s.trim().to_owned()).collect(),
+        turn: 0,
+        out: std::io::stdout(),
+    };
+    let exit_after: Option<usize> = std::env::var("MOCK_CLAUDE_EXIT_AFTER").ok().and_then(|s| s.parse().ok());
+    while let Ok(msg) = m.rx.recv() {
+        match msg["type"].as_str() {
+            Some("control_request") => m.handle_control(&msg),
+            Some("user") => {
+                m.ensure_init();
+                m.run_turn();
+                m.turn += 1;
+                if exit_after == Some(m.turn) {
+                    std::process::exit(3);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn new_id() -> String {
+    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(1);
+    let h = format!("{:032x}", n ^ ((std::process::id() as u128) << 96));
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+
+impl Mock {
+    fn emit(&mut self, line: &str) {
+        let mut o = self.out.lock();
+        let _ = writeln!(o, "{line}");
+        let _ = o.flush();
+    }
+
+    fn pause(&self) {
+        if !self.delay.is_zero() {
+            std::thread::sleep(self.delay);
+        }
+    }
+
+    fn load(&self, name: &str) -> Vec<String> {
+        let p = self.fixtures.join(format!("{name}.jsonl"));
+        std::fs::read_to_string(&p)
+            .unwrap_or_else(|e| panic!("mock-claude: cannot read {}: {e}", p.display()))
+            .lines()
+            .map(|l| l.trim_start_matches('\u{feff}').trim().to_owned())
+            .filter(|l| !l.is_empty())
+            .collect()
+    }
+
+    fn ensure_init(&mut self) {
+        if self.inited {
+            return;
+        }
+        self.inited = true;
+        let simple = self.load("simple");
+        let mut v: Value = serde_json::from_str(&simple[0]).expect("init line");
+        v["session_id"] = json!(self.session_id);
+        v["model"] = json!(self.model);
+        v["permissionMode"] = json!(self.mode);
+        v["cwd"] = json!(self.cwd);
+        let s = v.to_string();
+        self.emit(&s);
+    }
+
+    fn handle_control(&mut self, msg: &Value) {
+        let id = msg["request_id"].as_str().unwrap_or("").to_owned();
+        match msg["request"]["subtype"].as_str() {
+            Some("initialize") => {
+                self.ensure_init();
+                let cmds = json!([{"name":"mock-skill","description":"mock","argumentHint":""}]);
+                let r = json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"commands":cmds}}});
+                self.emit(&r.to_string());
+            }
+            Some("interrupt") => {
+                // idle interrupt: acknowledge only
+                let r = json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"still_queued":[]}}});
+                self.emit(&r.to_string());
+            }
+            _ => {
+                let r = json!({"type":"control_response","response":{"subtype":"error","request_id":id,"error":"mock: unsupported"}});
+                self.emit(&r.to_string());
+            }
+        }
+    }
+
+    fn fix(&self, line: &str, old_sid: &str) -> String {
+        line.replace(old_sid, &self.session_id)
+    }
+
+    fn run_turn(&mut self) {
+        let name = self.scenario[self.turn % self.scenario.len()].clone();
+        if let Some(n) = name.strip_prefix("stream:") {
+            return self.run_stream(n.parse().unwrap_or(200));
+        }
+        if let Some(n) = name.strip_prefix("todos:") {
+            // A TodoWrite checklist (one done, one in progress, two pending), then a streamed reply.
+            let todos = json!([
+                {"content":"Read the existing code","status":"completed","activeForm":"Reading the existing code"},
+                {"content":"Add the resize handles","status":"in_progress","activeForm":"Adding the resize handles"},
+                {"content":"Wire up the effort picker","status":"pending","activeForm":"Wiring up the effort picker"},
+                {"content":"Run the tests","status":"pending","activeForm":"Running the tests"}
+            ]);
+            let msg = json!({"type":"assistant","message":{"id":"msg_todo","model":self.model,"role":"assistant","content":[{"type":"tool_use","id":"toolu_todo","name":"TodoWrite","input":{"todos":todos}}]},"parent_tool_use_id":null,"session_id":self.session_id});
+            self.emit(&msg.to_string());
+            return self.run_stream(n.parse().unwrap_or(200));
+        }
+        match name.as_str() {
+            "perm_allow" | "perm_deny" => self.run_permission(&name),
+            "perm_edit" => self.run_perm_edit(),
+            "interrupt" => self.run_interrupt(),
+            "image" => self.run_image(),
+            "ask" => self.run_ask(),
+            "plan" => self.run_plan(),
+            "limit" => self.run_limit(),
+            "error" => self.run_error(),
+            other => self.replay_plain(other),
+        }
+    }
+
+    /// Lines of a recorded turn, without the init / commands / initialize-response noise.
+    fn turn_lines(&self, name: &str) -> (Vec<String>, String) {
+        let all = self.load(name);
+        let sid = all
+            .iter()
+            .find_map(|l| serde_json::from_str::<Value>(l).ok().filter(|v| v["subtype"] == "init").and_then(|v| v["session_id"].as_str().map(str::to_owned)))
+            .unwrap_or_default();
+        let lines = all
+            .into_iter()
+            .filter(|l| {
+                let v: Value = serde_json::from_str(l).unwrap_or(Value::Null);
+                let skip_sys = v["type"] == "system" && (v["subtype"] == "init" || v["subtype"] == "commands_changed");
+                !(skip_sys || (v["type"] == "control_response" && v["response"]["request_id"] == "init1"))
+            })
+            .collect();
+        (lines, sid)
+    }
+
+    fn replay_plain(&mut self, name: &str) {
+        let (lines, sid) = self.turn_lines(name);
+        for l in lines {
+            let l = self.fix(&l, &sid);
+            self.emit(&l);
+            self.pause();
+        }
+    }
+
+    /// Replay up to and including the first `can_use_tool`, wait for the client's decision, then continue from the
+    /// fixture that matches the decision (allow → perm_allow, deny → perm_deny).
+    fn run_permission(&mut self, name: &str) {
+        let (lines, sid) = self.turn_lines(name);
+        let req_ix = lines.iter().position(|l| l.contains("\"can_use_tool\"")).expect("fixture has no can_use_tool");
+        for l in &lines[..=req_ix] {
+            let l = self.fix(l, &sid);
+            self.emit(&l);
+            self.pause();
+        }
+        let req: Value = serde_json::from_str(&lines[req_ix]).unwrap();
+        let req_id = req["request_id"].as_str().unwrap_or("").to_owned();
+        loop {
+            let Ok(msg) = self.rx.recv() else { std::process::exit(0) };
+            match msg["type"].as_str() {
+                Some("control_response") if msg["response"]["request_id"] == req_id => {
+                    let allow = msg["response"]["response"]["behavior"] == "allow";
+                    let (cont_name, ix_marker) = if allow { ("perm_allow", "can_use_tool") } else { ("perm_deny", "can_use_tool") };
+                    let (cl, csid) = self.turn_lines(cont_name);
+                    let ix = cl.iter().position(|l| l.contains(ix_marker)).unwrap();
+                    // The continuation was recorded with its own tool_use_id; keep the one we already announced.
+                    let old_tool = serde_json::from_str::<Value>(&cl[ix]).ok().and_then(|v| v["request"]["tool_use_id"].as_str().map(str::to_owned)).unwrap_or_default();
+                    let new_tool = req["request"]["tool_use_id"].as_str().unwrap_or("").to_owned();
+                    for l in &cl[ix + 1..] {
+                        let l = self.fix(l, &csid);
+                        let l = if old_tool.is_empty() { l } else { l.replace(&old_tool, &new_tool) };
+                        self.emit(&l);
+                        self.pause();
+                    }
+                    return;
+                }
+                Some("control_request") if msg["request"]["subtype"] == "interrupt" => {
+                    self.emit_interrupt_tail(msg["request_id"].as_str().unwrap_or("int"));
+                    return;
+                }
+                Some("control_request") => self.handle_control(&msg),
+                _ => {}
+            }
+        }
+    }
+
+    fn log_response(&self, msg: &Value) {
+        if let Ok(p) = std::env::var("MOCK_CLAUDE_RESPONSES_LOG") {
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+                let _ = writeln!(f, "{msg}");
+            }
+        }
+    }
+
+    /// A streamed `Edit` tool call (input arrives as partial JSON), then a `can_use_tool` request carrying suggestions
+    /// (one of them a `bypassPermissions` switch the client must never forward), then the outcome of the decision.
+    fn run_perm_edit(&mut self) {
+        let sid = self.session_id.clone();
+        let ev = |e: Value| json!({"type":"stream_event","event":e,"session_id":sid,"parent_tool_use_id":null}).to_string();
+        let tool_id = "toolu_mock_edit";
+        let input = json!({"file_path":"src/lib.rs","old_string":"let value = compute(a, b);
+","new_string":"let value = compute(a, c);
+"});
+        let full = input.to_string();
+        let (h1, h2) = full.split_at(full.len() / 2);
+        self.emit(&ev(json!({"type":"message_start","message":{"id":"msg_mock_edit","model":self.model,"role":"assistant","content":[],"usage":{"input_tokens":3,"cache_creation_input_tokens":1200,"cache_read_input_tokens":41800,"output_tokens":1}}})));
+        self.emit(&ev(json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":tool_id,"name":"Edit","input":{}}})));
+        self.emit(&ev(json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":h1}})));
+        self.emit(&ev(json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":h2}})));
+        self.emit(&ev(json!({"type":"content_block_stop","index":0})));
+        self.emit(&json!({"type":"assistant","message":{"id":"msg_mock_edit","model":self.model,"role":"assistant","content":[{"type":"tool_use","id":tool_id,"name":"Edit","input":input}]},"parent_tool_use_id":null,"session_id":sid}).to_string());
+        self.emit(&ev(json!({"type":"message_delta","delta":{"stop_reason":"tool_use"}})));
+        self.emit(&ev(json!({"type":"message_stop"})));
+        let req_id = format!("perm-edit-{}", self.turn);
+        self.emit(&json!({"type":"control_request","request_id":req_id,"request":{"subtype":"can_use_tool","tool_name":"Edit","display_name":"Edit","input":input,
+            "description":"src/lib.rs","decision_reason":"Edits need approval in this mode.",
+            "permission_suggestions":[
+                {"type":"setMode","mode":"acceptEdits","destination":"session"},
+                {"type":"setMode","mode":"bypassPermissions","destination":"session"}],
+            "tool_use_id":tool_id}}).to_string());
+        loop {
+            let Ok(msg) = self.rx.recv() else { std::process::exit(0) };
+            match msg["type"].as_str() {
+                Some("control_response") if msg["response"]["request_id"] == req_id.as_str() => {
+                    self.log_response(&msg);
+                    let allow = msg["response"]["response"]["behavior"] == "allow";
+                    if allow && std::env::var_os("MOCK_CLAUDE_APPLY_EDITS").is_some() {
+                        // Opt-in: really write the file (replace old_string with new_string, or create it), so checkpoint
+                        // tests see a genuine change on disk.
+                        if let Some(p) = input["file_path"].as_str() {
+                            let old = std::fs::read_to_string(p).unwrap_or_default();
+                            let new = match (input["old_string"].as_str(), input["new_string"].as_str()) {
+                                (Some(o), Some(n)) if old.contains(o) => old.replacen(o, n, 1),
+                                (_, Some(n)) => n.to_owned(),
+                                _ => old,
+                            };
+                            let _ = std::fs::write(p, new);
+                        }
+                    }
+                    let (text, is_error) = if allow {
+                        ("The file src/lib.rs has been updated.".to_owned(), false)
+                    } else {
+                        (msg["response"]["response"]["message"].as_str().unwrap_or("denied").to_owned(), true)
+                    };
+                    self.emit(&json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":tool_id,"is_error":is_error,"content":text}]},"parent_tool_use_id":null,"session_id":sid}).to_string());
+                    self.emit(&json!({"type":"result","subtype":"success","is_error":false,"session_id":sid,"total_cost_usd":0.0,"duration_ms":1,"num_turns":1,"result":"done","usage":{"input_tokens":1,"output_tokens":1}}).to_string());
+                    return;
+                }
+                Some("control_response") => self.log_response(&msg),
+                Some("control_request") if msg["request"]["subtype"] == "interrupt" => {
+                    self.emit_interrupt_tail(msg["request_id"].as_str().unwrap_or("int"));
+                    return;
+                }
+                Some("control_request") => self.handle_control(&msg),
+                _ => {}
+            }
+        }
+    }
+
+    fn tool_call(&mut self, msg_id: &str, tool_id: &str, name: &str, input: &Value) {
+        let msg = json!({"type":"assistant","message":{"id":msg_id,"model":self.model,"role":"assistant","content":[{"type":"tool_use","id":tool_id,"name":name,"input":input}]},"parent_tool_use_id":null,"session_id":self.session_id});
+        self.emit(&msg.to_string());
+    }
+
+    fn reply_and_finish(&mut self, text: &str, is_error: bool) {
+        let sid = self.session_id.clone();
+        if !is_error {
+            self.emit(&json!({"type":"assistant","message":{"id":format!("msg_end_{}", self.turn),"model":self.model,"role":"assistant","content":[{"type":"text","text":text}]},"parent_tool_use_id":null,"session_id":sid}).to_string());
+        }
+        let subtype = if is_error { "error_during_execution" } else { "success" };
+        self.emit(&json!({"type":"result","subtype":subtype,"is_error":is_error,"session_id":sid,"total_cost_usd":0.0,"duration_ms":1,"num_turns":1,"result":text,"usage":{"input_tokens":1,"output_tokens":1}}).to_string());
+    }
+
+    /// Read on an image file: the tool result carries a base64 PNG block, as the real Read tool's does.
+    fn run_image(&mut self) {
+        let tool_id = format!("toolu_img_{}", self.turn);
+        self.tool_call("msg_img", &tool_id, "Read", &json!({"file_path":"docs/screenshot.png"}));
+        let png = include_str!("demo.png.b64").trim();
+        self.emit(&json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":tool_id,"content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":png}}]}]},"parent_tool_use_id":null,"session_id":self.session_id}).to_string());
+        self.reply_and_finish("That screenshot shows a gradient over a checkerboard.", false);
+    }
+
+    /// `AskUserQuestion` through `can_use_tool`, as CLI 2.1.336 does: the answer is an allow whose `updatedInput`
+    /// carries `answers`. The response is logged (`MOCK_CLAUDE_RESPONSES_LOG`) and echoed in the tool result.
+    fn run_ask(&mut self) {
+        let tool_id = format!("toolu_ask_{}", self.turn);
+        let input = json!({"questions":[
+            {"question":"Which database should the service use?","header":"Database","multiSelect":false,"options":[
+                {"label":"Postgres","description":"Relational, runs as its own server"},
+                {"label":"SQLite","description":"A single file next to the app"}]},
+            {"question":"Which extras do you want?","header":"Extras","multiSelect":true,"options":[
+                {"label":"Auth","description":"Sign-in with sessions"},
+                {"label":"Metrics","description":"Prometheus endpoint"},
+                {"label":"Docs","description":"Generated API docs"}]}
+        ]});
+        self.tool_call("msg_ask", &tool_id, "AskUserQuestion", &input);
+        let req_id = format!("ask-{}", self.turn);
+        self.emit(&json!({"type":"control_request","request_id":req_id,"request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":input,"tool_use_id":tool_id,"permission_suggestions":[]}}).to_string());
+        loop {
+            let Ok(msg) = self.rx.recv() else { std::process::exit(0) };
+            match msg["type"].as_str() {
+                Some("control_response") if msg["response"]["request_id"] == req_id.as_str() => {
+                    self.log_response(&msg);
+                    let r = &msg["response"]["response"];
+                    let (text, is_error) = if r["behavior"] == "allow" {
+                        let answers = r["updatedInput"]["answers"].as_object().map(|a| a.iter().map(|(q, v)| format!("\"{q}\"=\"{}\"", v.as_str().unwrap_or(""))).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+                        (format!("User has answered your questions: {answers}. You can now continue with the user's answers in mind."), false)
+                    } else {
+                        (r["message"].as_str().unwrap_or("declined").to_owned(), true)
+                    };
+                    self.emit(&json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":tool_id,"is_error":is_error,"content":text}]},"parent_tool_use_id":null,"session_id":self.session_id}).to_string());
+                    self.reply_and_finish("Thanks, going with that.", false);
+                    return;
+                }
+                Some("control_response") => self.log_response(&msg),
+                Some("control_request") if msg["request"]["subtype"] == "interrupt" => {
+                    self.emit_interrupt_tail(msg["request_id"].as_str().unwrap_or("int"));
+                    return;
+                }
+                Some("control_request") => self.handle_control(&msg),
+                _ => {}
+            }
+        }
+    }
+
+    /// Plan mode's `ExitPlanMode` through `can_use_tool`: approving is an allow (its `updatedPermissions` setMode picks
+    /// the next mode), keep planning is a deny with feedback. The response is logged (`MOCK_CLAUDE_RESPONSES_LOG`).
+    fn run_plan(&mut self) {
+        let tool_id = format!("toolu_plan_{}", self.turn);
+        let input = json!({"plan":"# Add a health endpoint
+
+1. Add `GET /health` in `src/server.rs` returning `200 OK`.
+2. Register the route next to `/metrics`.
+3. Add a test in `tests/http.rs`.
+
+```rust
+async fn health() -> &'static str { \"ok\" }
+```"});
+        self.tool_call("msg_plan", &tool_id, "ExitPlanMode", &input);
+        let req_id = format!("plan-{}", self.turn);
+        self.emit(&json!({"type":"control_request","request_id":req_id,"request":{"subtype":"can_use_tool","tool_name":"ExitPlanMode","input":input,"tool_use_id":tool_id,"permission_suggestions":[]}}).to_string());
+        loop {
+            let Ok(msg) = self.rx.recv() else { std::process::exit(0) };
+            match msg["type"].as_str() {
+                Some("control_response") if msg["response"]["request_id"] == req_id.as_str() => {
+                    self.log_response(&msg);
+                    let r = &msg["response"]["response"];
+                    let (text, is_error, reply) = if r["behavior"] == "allow" {
+                        ("User has approved your plan. You can now start coding.".to_owned(), false, "Plan approved, starting on the health endpoint.")
+                    } else {
+                        (r["message"].as_str().unwrap_or("rejected").to_owned(), true, "Understood, I'll revise the plan.")
+                    };
+                    self.emit(&json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":tool_id,"is_error":is_error,"content":text}]},"parent_tool_use_id":null,"session_id":self.session_id}).to_string());
+                    self.reply_and_finish(reply, false);
+                    return;
+                }
+                Some("control_response") => self.log_response(&msg),
+                Some("control_request") if msg["request"]["subtype"] == "interrupt" => {
+                    self.emit_interrupt_tail(msg["request_id"].as_str().unwrap_or("int"));
+                    return;
+                }
+                Some("control_request") => self.handle_control(&msg),
+                _ => {}
+            }
+        }
+    }
+
+    /// A turn refused by the plan's 5-hour limit: a `rejected` window, then the CLI's failure line. Reset is
+    /// `MOCK_CLAUDE_LIMIT_RESET_SECS` from now (default 3600; 0 = already reset). Synthetic: shaped after the strings in
+    /// the CLI 2.1.336 bundle, not recorded from a real limit hit.
+    fn run_limit(&mut self) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let secs: u64 = std::env::var("MOCK_CLAUDE_LIMIT_RESET_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(3600);
+        let at = now + secs;
+        self.emit(&json!({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","utilization":1.0,"resetsAt":at,
+            "unifiedWindows":{"five_hour":{"utilization":1.0,"resetsAt":at,"status":"rejected"},"seven_day":{"utilization":0.62,"resetsAt":now + 4 * 86_400,"status":"allowed"}}},"session_id":self.session_id}).to_string());
+        self.reply_and_finish("You've hit your session limit · resets soon", true);
+    }
+
+    /// Stream the recorded head of the interrupt fixture, then wait for an interrupt request.
+    fn run_interrupt(&mut self) {
+        let (lines, sid) = self.turn_lines("interrupt");
+        let ack = lines.iter().position(|l| l.contains("\"still_queued\"")).expect("no interrupt ack in fixture");
+        for l in &lines[..ack] {
+            let l = self.fix(l, &sid);
+            self.emit(&l);
+            self.pause();
+        }
+        loop {
+            let Ok(msg) = self.rx.recv() else { std::process::exit(0) };
+            if msg["type"] == "control_request" && msg["request"]["subtype"] == "interrupt" {
+                self.emit_interrupt_tail(msg["request_id"].as_str().unwrap_or("int"));
+                return;
+            }
+        }
+    }
+
+    /// A turn that fails: a short reply, then an `error_during_execution` result.
+    fn run_error(&mut self) {
+        let sid = self.session_id.clone();
+        self.emit(&json!({"type":"assistant","message":{"id":"msg_err","model":self.model,"role":"assistant","content":[{"type":"text","text":"Something went wrong."}]},"parent_tool_use_id":null,"session_id":sid}).to_string());
+        self.emit(&json!({"type":"result","subtype":"error_during_execution","is_error":true,"session_id":sid,"total_cost_usd":0.0,"duration_ms":1,"num_turns":1,"usage":{"input_tokens":1,"output_tokens":1}}).to_string());
+    }
+
+    fn emit_interrupt_tail(&mut self, request_id: &str) {
+        let (lines, sid) = self.turn_lines("interrupt");
+        let ack = lines.iter().position(|l| l.contains("\"still_queued\"")).unwrap();
+        for l in &lines[ack..] {
+            let mut l = self.fix(l, &sid);
+            if l.contains("\"still_queued\"") {
+                l = json!({"type":"control_response","response":{"subtype":"success","request_id":request_id,"response":{"still_queued":[]}}}).to_string();
+            }
+            self.emit(&l);
+            self.pause();
+        }
+    }
+
+    /// Synthetic long reply made of `n` deltas of varied markdown. Honours interrupts between deltas.
+    fn run_stream(&mut self, n: usize) {
+        let sid = self.session_id.clone();
+        let ev = |e: Value| json!({"type":"stream_event","event":e,"session_id":sid,"parent_tool_use_id":null}).to_string();
+        self.emit(&ev(json!({"type":"message_start","message":{"id":"msg_mock","model":self.model,"role":"assistant","content":[],"usage":{"input_tokens":3,"cache_creation_input_tokens":1200,"cache_read_input_tokens":41800,"output_tokens":1}}})));
+        self.emit(&ev(json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}})));
+        let pieces = [
+            "## Section\n\n", "Some **bold** text, ", "`inline_code()` ", "and a [link](https://example.com).\n\n",
+            "- item one\n", "- item *two*\n", "- item three\n\n",
+            "```rust\n", "fn main() {\n", "    let v: Vec<u32> = (0..10).collect();\n", "    println!(\"{}\", v.len());\n", "}\n", "```\n\n",
+            "A closing sentence that is long enough to wrap onto more than one line when the window is narrow. ", "\n\n",
+        ];
+        let mut full = String::new();
+        for i in 0..n {
+            if let Ok(msg) = self.rx.try_recv() {
+                if msg["type"] == "control_request" && msg["request"]["subtype"] == "interrupt" {
+                    return self.emit_interrupt_tail(msg["request_id"].as_str().unwrap_or("int"));
+                }
+            }
+            let p = pieces[i % pieces.len()];
+            full.push_str(p);
+            self.emit(&ev(json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":p}})));
+            self.pause();
+        }
+        self.emit(&json!({"type":"assistant","message":{"id":"msg_mock","model":self.model,"role":"assistant","content":[{"type":"text","text":full}]},"parent_tool_use_id":null,"session_id":sid}).to_string());
+        self.emit(&ev(json!({"type":"content_block_stop","index":0})));
+        self.emit(&ev(json!({"type":"message_delta","delta":{"stop_reason":"end_turn"}})));
+        self.emit(&ev(json!({"type":"message_stop"})));
+        self.emit(&json!({"type":"result","subtype":"success","is_error":false,"session_id":sid,"total_cost_usd":0.0,"duration_ms":1,"num_turns":1,"result":"ok","usage":{"input_tokens":1,"output_tokens":n}}).to_string());
+    }
+}

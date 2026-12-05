@@ -1,0 +1,479 @@
+//! W1 message queue and W2 drafts (`docs/07-automation-and-shell.md`).
+//!
+//! * Enter while a turn runs queues the message. When the turn ends the next one is sent, but only after a clean
+//!   `success` result: an error, an interrupt, a usage limit or a pending permission **pauses** the queue instead, so a
+//!   failed turn is never followed by an automatic send.
+//! * Unsent composer text, attached files and the queue are kept per session in `%APPDATA%\ccx\drafts.json`
+//!   (`ccx_history::Drafts`), keyed by session id, or `new:<folder>` before a session exists. Pasted images are never
+//!   written to disk.
+
+use super::*;
+use ccx_history::{Draft, QueuedDraft};
+
+/// One message waiting for the current turn to end.
+#[derive(Clone)]
+pub(super) struct Queued {
+    pub text: String,
+    pub attachments: Vec<Attachment>,
+}
+
+/// Per-session queue state (swapped with the rest of `LiveSession`).
+#[derive(Default)]
+pub(super) struct Outbox {
+    pub items: Vec<Queued>,
+    /// Why the queue is not sending (shown on its banner with Resume).
+    pub paused: Option<&'static str>,
+    /// Outcome of the turn in flight, from its `result` event: `Some(true)` = success.
+    pub result_ok: Option<bool>,
+    /// A turn ended since the last check.
+    pub ended: bool,
+    /// "Send now" interrupted the turn: send the first item even though the turn ends as interrupted.
+    pub force: bool,
+    /// The saved queue has been loaded into this session once (it is not loaded again on later switches).
+    pub restored: bool,
+}
+
+/// Seconds between the last change and writing `drafts.json`.
+const FLUSH_AFTER: Duration = Duration::from_secs(1);
+
+fn paths_of(a: &[Attachment]) -> (Vec<PathBuf>, usize) {
+    let files = a.iter().filter_map(|a| if let Attachment::Path(p) = a { Some(p.clone()) } else { None }).collect();
+    let pasted = a.iter().filter(|a| matches!(a, Attachment::Pasted { .. })).count();
+    (files, pasted)
+}
+
+fn to_draft(q: &Queued) -> QueuedDraft {
+    let (files, lost_images) = paths_of(&q.attachments);
+    QueuedDraft { text: q.text.clone(), files, lost_images }
+}
+
+/// Why the queue must not send after this turn, if anything.
+pub(super) fn pause_reason(result_ok: Option<bool>, limit_hit: bool, permission_pending: bool, force: bool) -> Option<&'static str> {
+    if limit_hit {
+        Some("The last turn hit a usage limit")
+    } else if permission_pending {
+        Some("A permission is waiting")
+    } else if force {
+        None
+    } else {
+        match result_ok {
+            Some(true) => None,
+            Some(false) => Some("The last turn ended with an error"),
+            None => Some("The session stopped before the turn finished"),
+        }
+    }
+}
+
+impl ChatView {
+    // ---- queue ---------------------------------------------------------------------------------------------------
+
+    /// Enter while busy: queue the text with the attachments staged for it.
+    pub(super) fn enqueue(&mut self, text: String, cx: &mut Context<Self>) {
+        if text.trim().is_empty() && self.attachments.is_empty() {
+            return;
+        }
+        let attachments = std::mem::take(&mut self.attachments);
+        self.outbox.items.push(Queued { text, attachments });
+        ccx_log::info!("queued message uid={} queue={}", self.uid, self.outbox.items.len());
+        self.schedule_flush(cx);
+        cx.notify();
+    }
+
+    /// Record a turn's `result` (called for every event while draining).
+    pub(super) fn outbox_observe(&mut self, ev: &SessionEvent) {
+        if let SessionEvent::Proto(p) = ev {
+            if let Event::Result(r) = &p.event {
+                self.outbox.result_ok = Some(!r.is_error);
+            }
+        }
+    }
+
+    /// The user stopped the turn: the queue waits for them.
+    pub(super) fn outbox_on_interrupt(&mut self) {
+        if !self.outbox.items.is_empty() && !self.outbox.force {
+            self.outbox.paused = Some("You stopped the last turn");
+        }
+    }
+
+    /// After every pump: send the next queued message of every session whose turn just ended cleanly.
+    pub(super) fn drain_outboxes(&mut self, cx: &mut Context<Self>) {
+        self.drain_outbox(cx);
+        if self.parked.iter().any(|p| p.outbox.ended) {
+            let mut parked = std::mem::take(&mut self.parked);
+            for p in parked.iter_mut().filter(|p| p.outbox.ended) {
+                swap_live!(self, p);
+                self.drain_outbox(cx);
+                swap_live!(self, p);
+            }
+            // `submit` may have parked nothing new, but keep anything that was added meanwhile.
+            parked.append(&mut self.parked);
+            self.parked = parked;
+        }
+    }
+
+    fn drain_outbox(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.outbox.ended) {
+            return;
+        }
+        let ok = self.outbox.result_ok.take();
+        let force = std::mem::take(&mut self.outbox.force);
+        if self.outbox.items.is_empty() || self.outbox.paused.is_some() || self.busy() {
+            return;
+        }
+        if let Some(r) = pause_reason(ok, self.transcript.limit_hit.is_some(), !self.transcript.permissions.is_empty(), force) {
+            ccx_log::info!("queue paused uid={}: {r}", self.uid);
+            self.outbox.paused = Some(r);
+            cx.notify();
+            return;
+        }
+        self.send_next_queued(cx);
+    }
+
+    /// Send the first queued message now (the session must not be busy).
+    pub(super) fn send_next_queued(&mut self, cx: &mut Context<Self>) {
+        if self.busy() || self.outbox.items.is_empty() {
+            return;
+        }
+        let q = self.outbox.items.remove(0);
+        // The composer's own staged attachments belong to the next typed message, not to this one.
+        let staged = std::mem::replace(&mut self.attachments, q.attachments.clone());
+        self.turn_active = false;
+        self.submit(q.text.clone(), cx);
+        if !self.turn_active {
+            // Could not start (cap reached or spawn failed): keep the message and wait for the user.
+            self.attachments = staged;
+            self.outbox.items.insert(0, q);
+            self.outbox.paused = Some("The session could not start");
+        } else {
+            self.attachments = staged;
+        }
+        self.schedule_flush(cx);
+        cx.notify();
+    }
+
+    fn resume_queue(&mut self, cx: &mut Context<Self>) {
+        self.outbox.paused = None;
+        if !self.busy() {
+            self.send_next_queued(cx);
+        }
+        cx.notify();
+    }
+
+    /// Put item `i` first and send it now, stopping the current turn if one is running.
+    fn send_now(&mut self, i: usize, cx: &mut Context<Self>) {
+        if i >= self.outbox.items.len() {
+            return;
+        }
+        let q = self.outbox.items.remove(i);
+        self.outbox.items.insert(0, q);
+        self.outbox.paused = None;
+        if self.busy() {
+            self.outbox.force = true;
+            self.interrupt(cx);
+        } else {
+            self.send_next_queued(cx);
+        }
+    }
+
+    /// Take item `i` back into the composer for editing (any text already there stays, below it).
+    fn edit_queued(&mut self, i: usize, cx: &mut Context<Self>) {
+        if i >= self.outbox.items.len() {
+            return;
+        }
+        let q = self.outbox.items.remove(i);
+        let cur = self.composer.read(cx).text().to_owned();
+        let text = if cur.trim().is_empty() { q.text } else { format!("{}\n\n{cur}", q.text) };
+        self.composer.update(cx, |c, cx| c.set_text(&text, cx));
+        for a in q.attachments {
+            if !self.attachments.contains(&a) {
+                self.attachments.push(a);
+            }
+        }
+        self.schedule_flush(cx);
+        cx.notify();
+    }
+
+    fn move_queued_up(&mut self, i: usize, cx: &mut Context<Self>) {
+        if i > 0 && i < self.outbox.items.len() {
+            self.outbox.items.swap(i - 1, i);
+            self.schedule_flush(cx);
+            cx.notify();
+        }
+    }
+
+    fn remove_queued(&mut self, i: usize, cx: &mut Context<Self>) {
+        if i < self.outbox.items.len() {
+            self.outbox.items.remove(i);
+            if self.outbox.items.is_empty() {
+                self.outbox.paused = None;
+            }
+            self.schedule_flush(cx);
+            cx.notify();
+        }
+    }
+
+    /// The queue card above the composer: one row per message, with a pause banner when it is held.
+    pub(super) fn outbox_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let n = self.outbox.items.len();
+        if n == 0 {
+            return None;
+        }
+        let paused = self.outbox.paused;
+        let head = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(if n == 1 { "1 queued message".to_owned() } else { format!("{n} queued messages") }))
+            .child(div().flex_1().text_xs().text_color(if paused.is_some() { theme::warn() } else { theme::dim() }).child(match paused {
+                Some(r) => format!("Paused: {r}."),
+                None if self.busy() => "Sends when this turn ends.".to_owned(),
+                None => "Sending…".to_owned(),
+            }))
+            .children(paused.map(|_| ui::button("queue-resume", "Resume", Kind::Primary).on_click(cx.listener(|this, _, _, cx| this.resume_queue(cx)))));
+        let rows = self.outbox.items.iter().enumerate().map(|(i, q)| {
+            let first = q.text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_owned();
+            let extra = if q.attachments.is_empty() { String::new() } else { format!("  📎 {}", q.attachments.len()) };
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .py(px(2.))
+                .child(div().w(px(18.)).flex_none().text_xs().text_color(theme::dim()).child(format!("{}.", i + 1)))
+                .child(div().flex_1().min_w_0().truncate().child(format!("{first}{extra}")))
+                .child(ui::icon_button(("queue-up", i), "↑", false).tooltip(ui::tip("Move up")).on_click(cx.listener(move |this, _, _, cx| this.move_queued_up(i, cx))))
+                .child(ui::icon_button(("queue-edit", i), "✎", false).tooltip(ui::tip("Edit (back into the message box)")).on_click(cx.listener(move |this, _, _, cx| this.edit_queued(i, cx))))
+                .child(ui::icon_button(("queue-now", i), "➤", false).tooltip(ui::tip("Send now (stops the current turn)")).on_click(cx.listener(move |this, _, _, cx| this.send_now(i, cx))))
+                .child(ui::icon_button(("queue-rm", i), "×", false).tooltip(ui::tip("Remove")).on_click(cx.listener(move |this, _, _, cx| this.remove_queued(i, cx))))
+        });
+        Some(bottom_card(
+            self.settings.width.px(),
+            "queue-in",
+            if paused.is_some() { theme::warn() } else { theme::accent() },
+            div().flex().flex_col().gap_1().text_sm().child(head).children(rows),
+        ))
+    }
+
+    // ---- drafts --------------------------------------------------------------------------------------------------
+
+    /// Drafts key of the session on screen.
+    pub(super) fn draft_key(&self) -> String {
+        self.current_session_id().unwrap_or_else(|| ccx_history::new_session_key(&self.cwd))
+    }
+
+    /// The draft of the session on screen, read from the composer and its staged attachments.
+    fn current_draft(&self, cx: &App) -> Draft {
+        let c = self.composer.read(cx);
+        let (files, lost_images) = paths_of(&self.attachments);
+        Draft { text: c.text().to_owned(), cursor: c.cursor_index(), files, queued: self.outbox.items.iter().map(to_draft).collect(), lost_images }
+    }
+
+    /// Before the session on screen is swapped out: write its draft to the store.
+    pub(super) fn stash_draft(&mut self, cx: &mut Context<Self>) {
+        let d = self.current_draft(cx);
+        let key = self.draft_key();
+        if self.drafts.put(&key, d) {
+            self.schedule_flush(cx);
+        }
+    }
+
+    /// After a session came on screen: fill the composer from its draft (empty if none). A fresh session also gets
+    /// the draft's files and, once, its saved queue (paused, since it was not sent before the restart).
+    pub(super) fn load_draft(&mut self, cx: &mut Context<Self>) {
+        let d = self.drafts.get(&self.draft_key()).cloned().unwrap_or_default();
+        let (text, cursor) = (d.text.clone(), d.cursor.min(d.text.len()));
+        self.composer.update(cx, |c, cx| {
+            let cursor = if text.is_char_boundary(cursor) { cursor } else { text.len() };
+            c.apply_edit(&text, cursor, cx)
+        });
+        if self.attachments.is_empty() && !d.files.is_empty() {
+            self.attachments = d.files.iter().filter(|p| p.exists()).cloned().map(Attachment::Path).collect();
+        }
+        if !self.outbox.restored {
+            self.outbox.restored = true;
+            if self.outbox.items.is_empty() && !d.queued.is_empty() {
+                self.outbox.items = d.queued.iter().map(|q| Queued { text: q.text.clone(), attachments: q.files.iter().cloned().map(Attachment::Path).collect() }).collect();
+                self.outbox.paused = Some("Restored from your last run");
+            }
+            let lost = d.lost_images + d.queued.iter().map(|q| q.lost_images).sum::<usize>();
+            if lost > 0 {
+                self.transcript.push_notice(Notice::Info(format!("{lost} pasted image{} in your unsent draft could not be kept (pasted images are never saved to disk).", if lost == 1 { "" } else { "s" })));
+            }
+        }
+    }
+
+    /// The first message of a new session was sent: its `new:<folder>` draft is used up.
+    pub(super) fn drafts_on_send(&mut self) {
+        if self.turns == 0 && self.current_session_id().is_none() {
+            let key = ccx_history::new_session_key(&self.cwd);
+            self.drafts.take(&key);
+        }
+    }
+
+    /// Write `drafts.json` about a second after the last change (one pending write at a time).
+    pub(super) fn schedule_flush(&mut self, cx: &mut Context<Self>) {
+        if self.drafts_flush_pending {
+            return;
+        }
+        self.drafts_flush_pending = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FLUSH_AFTER).await;
+            let _ = this.update(cx, |this, cx| this.flush_drafts(cx));
+        })
+        .detach();
+    }
+
+    /// Bring the store up to date with every live session and write it.
+    pub(super) fn flush_drafts(&mut self, cx: &mut Context<Self>) {
+        self.drafts_flush_pending = false;
+        let d = self.current_draft(cx);
+        let key = self.draft_key();
+        self.drafts.put(&key, d);
+        for p in &self.parked {
+            let key = p.session_id().unwrap_or_else(|| ccx_history::new_session_key(&p.cwd));
+            let mut d = self.drafts.get(&key).cloned().unwrap_or_default();
+            d.queued = p.outbox.items.iter().map(to_draft).collect();
+            self.drafts.put(&key, d);
+        }
+        if cfg!(test) {
+            return; // tests must never touch the real %APPDATA%
+        }
+        if let Some(path) = ccx_history::Drafts::default_path() {
+            if let Err(e) = self.drafts.save(&path) {
+                ccx_log::warn!("could not save drafts: {e}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::*;
+    use super::pause_reason;
+    use core::prelude::v1::test;
+    use gpui::{TestAppContext, VisualTestContext};
+
+    fn opts(scenario: &str) -> Arc<Options> {
+        let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+        assert!(exe.exists(), "build mock-claude first: cargo build -p mock-claude ({exe:?})");
+        Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![("MOCK_CLAUDE_SCENARIO".into(), scenario.into())], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None })
+    }
+
+    fn wait(view: &Entity<ChatView>, cx: &mut VisualTestContext, what: &str, done: impl Fn(&ChatView) -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            cx.run_until_parked();
+            view.update(cx, |v, cx| v.pump(cx));
+            if view.read_with(cx, |v, _| done(v)) {
+                return;
+            }
+            assert!(Instant::now() < end, "timed out waiting for: {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn users(v: &ChatView) -> Vec<String> {
+        v.transcript.items.iter().filter_map(|i| if let Item::User { text } = i { Some(text.clone()) } else { None }).collect()
+    }
+
+    /// A message queued behind a turn that succeeds is sent by itself when the turn ends.
+    #[gpui::test]
+    fn queued_message_follows_a_successful_turn(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts("stream:40,simple")));
+        view.update(cx, |v, cx| {
+            v.enqueue("second".into(), cx);
+            v.submit("first".into(), cx);
+        });
+        wait(&view, cx, "both turns done", |v| v.turns == 2 && !v.busy() && !v.turn_active);
+        view.read_with(cx, |v, _| {
+            assert_eq!(users(v), ["first", "second"]);
+            assert!(v.outbox.items.is_empty() && v.outbox.paused.is_none());
+        });
+    }
+
+    /// An error result pauses the queue; nothing is sent until Resume.
+    #[gpui::test]
+    fn error_pauses_the_queue_until_resume(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts("error,simple")));
+        view.update(cx, |v, cx| {
+            v.enqueue("second".into(), cx);
+            v.submit("first".into(), cx);
+        });
+        wait(&view, cx, "queue paused", |v| v.outbox.paused.is_some());
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.turns, 1, "nothing sent after the error");
+            assert_eq!(v.outbox.items.len(), 1);
+        });
+        view.update(cx, |v, cx| v.resume_queue(cx));
+        wait(&view, cx, "second turn done", |v| v.turns == 2 && !v.busy() && !v.turn_active);
+        view.read_with(cx, |v, _| assert!(v.outbox.items.is_empty()));
+    }
+
+    /// A turn refused by a usage limit pauses the queue (a failed-on-limit turn is never followed automatically).
+    #[gpui::test]
+    fn usage_limit_pauses_the_queue(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts("limit,simple")));
+        view.update(cx, |v, cx| {
+            v.enqueue("second".into(), cx);
+            v.submit("first".into(), cx);
+        });
+        wait(&view, cx, "queue paused", |v| v.outbox.paused.is_some());
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.turns, 1);
+            assert_eq!(v.outbox.paused, Some("The last turn hit a usage limit"));
+        });
+    }
+
+    /// Text typed before a session exists is kept per folder across switching folders.
+    #[gpui::test]
+    fn new_session_drafts_are_kept_per_folder(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts("simple")));
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let composer = view.read_with(cx, |v, _| v.composer.clone());
+        view.update(cx, |v, cx| v.new_session(a.path().to_path_buf(), cx));
+        composer.update(cx, |c, cx| c.set_text("draft for A", cx));
+        view.update(cx, |v, cx| v.new_session(b.path().to_path_buf(), cx));
+        assert_eq!(composer.read_with(cx, |c, _| c.text().to_owned()), "", "folder B starts empty");
+        composer.update(cx, |c, cx| c.set_text("draft for B", cx));
+        view.update(cx, |v, cx| v.new_session(a.path().to_path_buf(), cx));
+        assert_eq!(composer.read_with(cx, |c, _| c.text().to_owned()), "draft for A");
+        view.update(cx, |v, cx| v.new_session(b.path().to_path_buf(), cx));
+        assert_eq!(composer.read_with(cx, |c, _| c.text().to_owned()), "draft for B");
+        // Sending uses the draft up.
+        composer.update(cx, |c, cx| c.clear(cx));
+        view.update(cx, |v, cx| v.submit("draft for B".into(), cx));
+        let key = ccx_history::new_session_key(b.path());
+        view.read_with(cx, |v, _| assert!(v.drafts.get(&key).is_none()));
+    }
+
+    /// A live session's draft survives switching to another live session and back.
+    #[gpui::test]
+    fn live_session_draft_survives_a_switch(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts("simple")));
+        let composer = view.read_with(cx, |v, _| v.composer.clone());
+        view.update(cx, |v, cx| v.submit("hello".into(), cx));
+        wait(&view, cx, "first session has an id", |v| v.current_session_id().is_some() && !v.busy());
+        let first = view.read_with(cx, |v, _| v.uid);
+        composer.update(cx, |c, cx| c.set_text("unfinished thought", cx));
+        let other = tempfile::tempdir().unwrap();
+        view.update(cx, |v, cx| v.new_session(other.path().to_path_buf(), cx));
+        assert_eq!(composer.read_with(cx, |c, _| c.text().to_owned()), "");
+        view.update(cx, |v, cx| v.switch_to(first, cx));
+        assert_eq!(composer.read_with(cx, |c, _| c.text().to_owned()), "unfinished thought");
+    }
+
+    #[test]
+    fn queue_sends_only_after_a_clean_success() {
+        assert_eq!(pause_reason(Some(true), false, false, false), None);
+        assert!(pause_reason(Some(false), false, false, false).is_some(), "error pauses");
+        assert!(pause_reason(None, false, false, false).is_some(), "no result (crash) pauses");
+        assert!(pause_reason(Some(true), true, false, false).is_some(), "usage limit pauses");
+        assert!(pause_reason(Some(true), false, true, false).is_some(), "pending permission pauses");
+        assert_eq!(pause_reason(Some(false), false, false, true), None, "send now overrides the interrupt's error");
+        assert!(pause_reason(Some(false), true, false, true).is_some(), "but never a usage limit");
+    }
+}

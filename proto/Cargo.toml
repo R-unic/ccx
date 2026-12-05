@@ -1,0 +1,13 @@
+﻿[package]
+name = "ccx-proto"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+gpui = "0.2.2"
+pulldown-cmark = { version = "0.13", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 16

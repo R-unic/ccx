@@ -1,0 +1,13 @@
+[package]
+name = "ccx-accounts"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ccx-proc.workspace = true
+ccx-log.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

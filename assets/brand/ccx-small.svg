@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Simplified variant for 16-32 px: bigger shapes, thicker outline, no border. -->
+  <rect x="4" y="4" width="248" height="248" rx="56" fill="#1d1c1a"/>
+  <rect x="30" y="30" width="128" height="128" rx="30" fill="#e8884a"/>
+  <rect x="98" y="98" width="128" height="128" rx="30" fill="none" stroke="#d8d3ca" stroke-width="24"/>
+</svg>

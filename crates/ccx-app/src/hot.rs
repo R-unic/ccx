@@ -1,0 +1,291 @@
+﻿//! Rebuild and relaunch: let Claude edit ccx's own source from inside ccx, then swap in the new build.
+//!
+//! GPUI is native code, so there is no true hot-swap. The loop is: build in the background (the old window keeps
+//! running), and only if the build succeeded start the new exe with `--resume-session` and quit. A failed build leaves
+//! the running app untouched and hands the compiler errors back to the caller.
+//!
+//! Windows will not let the linker overwrite a running exe, but it does let a running exe be renamed. So before a build
+//! the running exe (and its hard-linked twin in `deps/`) is renamed aside, and renamed back if the build fails.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+use std::time::SystemTime;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const DETACHED_PROCESS: u32 = 0x0000_0008;
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+/// Consecutive failed builds Claude is asked to fix before the loop stops and waits for the user.
+pub const MAX_AUTO_FIXES: u8 = 3;
+
+static EXE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Call first thing in `main`. Remembers the exe path (it changes name while a build runs) and deletes leftovers.
+pub fn init() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    if let Some(dir) = exe.parent() {
+        sweep_old(dir);
+        sweep_old(&dir.join("deps"));
+    }
+    let _ = EXE.set(exe);
+}
+
+fn exe() -> Option<&'static PathBuf> {
+    EXE.get()
+}
+
+/// The workspace this binary was built from, if its sources are still on disk.
+pub fn workspace_root() -> Option<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent()?.parent()?.to_path_buf();
+    root.join("Cargo.toml").is_file().then_some(root)
+}
+
+/// Newest modification time among the workspace's Rust sources and manifests. Cheap (a few dozen files).
+pub fn source_stamp(root: &Path) -> SystemTime {
+    fn walk(dir: &Path, newest: &mut SystemTime) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if p.is_dir() {
+                if !matches!(&*name, "target" | ".git" | "ref" | "fixtures" | "docs") {
+                    walk(&p, newest);
+                }
+            } else if name.ends_with(".rs") || name == "Cargo.toml" {
+                if let Some(m) = e.metadata().ok().and_then(|m| m.modified().ok()) {
+                    *newest = (*newest).max(m);
+                }
+            }
+        }
+    }
+    let mut newest = SystemTime::UNIX_EPOCH;
+    walk(&root.join("crates"), &mut newest);
+    walk(&root.join("tools"), &mut newest);
+    if let Ok(m) = std::fs::metadata(root.join("Cargo.toml")).and_then(|m| m.modified()) {
+        newest = newest.max(m);
+    }
+    newest
+}
+
+fn sweep_old(dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        if e.file_name().to_string_lossy().contains(".exe.old-") {
+            let _ = std::fs::remove_file(e.path()); // still locked = the previous process is exiting; next start gets it
+        }
+    }
+}
+
+/// Files renamed out of the linker's way.
+struct Moved(Vec<(PathBuf, PathBuf)>);
+
+impl Moved {
+    fn aside(exe: &Path) -> Moved {
+        let tag = std::process::id();
+        let mut m = Vec::new();
+        let mut candidates = vec![exe.to_path_buf()];
+        if let (Some(dir), Some(stem)) = (exe.parent(), exe.file_stem().and_then(|s| s.to_str())) {
+            if let Ok(rd) = std::fs::read_dir(dir.join("deps")) {
+                let prefix = format!("{}-", stem.replace('-', "_"));
+                let prefix_dash = format!("{stem}-");
+                candidates.extend(rd.flatten().map(|e| e.path()).filter(|p| {
+                    let n = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    n.ends_with(".exe") && (n.starts_with(&prefix) || n.starts_with(&prefix_dash))
+                }));
+            }
+        }
+        for from in candidates {
+            let mut to = from.clone().into_os_string();
+            to.push(format!(".old-{tag}"));
+            let to = PathBuf::from(to);
+            if std::fs::rename(&from, &to).is_ok() {
+                m.push((from, to));
+            }
+        }
+        Moved(m)
+    }
+
+    /// Build failed: put the originals back where nothing new was written.
+    fn restore(self) {
+        for (from, to) in self.0 {
+            if from.exists() {
+                let _ = std::fs::remove_file(&to);
+            } else {
+                let _ = std::fs::rename(&to, &from);
+            }
+        }
+    }
+}
+
+/// Run `cargo build` for the app. `Err` carries the compiler errors, trimmed to what a person (or Claude) needs.
+pub fn build(root: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let exe = exe().ok_or("exe path unknown")?.clone();
+    let release = !exe.components().any(|c| c.as_os_str() == "debug");
+    let moved = Moved::aside(&exe);
+    let mut cmd = Command::new("cargo");
+    // Human format, not `short`: short drops the span labels and help lines, and a vaguer error costs another fix round.
+    cmd.current_dir(root).args(["build", "-p", "ccx-app", "--color", "never"]);
+    if release {
+        cmd.arg("--release");
+    }
+    let out = cmd.stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW).output();
+    match out {
+        Ok(o) if o.status.success() && exe.is_file() => Ok(()),
+        Ok(o) => {
+            moved.restore();
+            Err(trim_errors(&String::from_utf8_lossy(&o.stderr)))
+        }
+        Err(e) => {
+            moved.restore();
+            Err(format!("could not run cargo: {e}"))
+        }
+    }
+}
+
+/// Most error diagnostics and characters sent back to Claude.
+const MAX_ERRORS: usize = 12;
+const MAX_CHARS: usize = 12_000;
+
+/// Keep every *error* diagnostic in full (rustc's human format: the message plus its source snippet, span labels such
+/// as "expected `u32`, found `&str`", and `note:`/`help:` lines, which are what a fix needs) and drop warnings and
+/// cargo's progress lines. Capped at [`MAX_ERRORS`] diagnostics / [`MAX_CHARS`]; the rest is counted, not silently lost.
+pub fn trim_errors(stderr: &str) -> String {
+    // A diagnostic starts at an unindented `error`/`warning` line and runs until the next one.
+    let mut blocks: Vec<(bool, Vec<&str>)> = Vec::new();
+    for l in stderr.lines() {
+        if l.starts_with("error") || l.starts_with("warning") {
+            blocks.push((l.starts_with("error"), vec![l]));
+        } else if let Some(b) = blocks.last_mut() {
+            b.1.push(l);
+        }
+    }
+    let errors: Vec<String> = blocks.into_iter().filter(|(e, _)| *e).map(|(_, b)| b.join("\n").trim_end().to_owned()).collect();
+    if errors.is_empty() {
+        // Not a compiler error (cargo itself failed, a linker error, ...): the tail says why.
+        return stderr.lines().rev().take(30).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+    }
+    // cargo's closing "could not compile" line is short and always kept, last.
+    let (summary, diags): (Vec<String>, Vec<String>) = errors.into_iter().partition(|e| e.starts_with("error: could not compile"));
+    let mut out = String::new();
+    let mut kept = 0;
+    for d in &diags {
+        if kept == MAX_ERRORS || (kept > 0 && out.len() + d.len() > MAX_CHARS) {
+            break;
+        }
+        out.push_str(d);
+        out.push_str("\n\n");
+        kept += 1;
+    }
+    if kept < diags.len() {
+        out.push_str(&format!("… and {} more errors (not shown)\n\n", diags.len() - kept));
+    }
+    out.push_str(&summary.join("\n"));
+    out.trim_end().to_owned()
+}
+
+/// Where the next process should open: the folder, the session to resume and the window rectangle.
+pub struct Handoff {
+    pub cwd: PathBuf,
+    pub session: Option<String>,
+    /// x, y, width, height in logical pixels.
+    pub bounds: Option<[f32; 4]>,
+}
+
+/// Arguments for the new process: this process's own, minus the ones the hand-off replaces.
+pub fn relaunch_args(own: impl Iterator<Item = String>, h: &Handoff) -> Vec<String> {
+    const REPLACED: [&str; 4] = ["--cwd", "--resume-session", "--bounds", "--auto-prompt"];
+    let mut out = Vec::new();
+    let mut own = own;
+    while let Some(a) = own.next() {
+        if REPLACED.contains(&a.as_str()) {
+            own.next();
+        } else {
+            out.push(a);
+        }
+    }
+    out.push("--cwd".into());
+    out.push(h.cwd.display().to_string());
+    if let Some(s) = &h.session {
+        out.push("--resume-session".into());
+        out.push(s.clone());
+    }
+    if let Some([x, y, w, ht]) = h.bounds {
+        out.push("--bounds".into());
+        out.push(format!("{x},{y},{w},{ht}"));
+    }
+    out
+}
+
+/// Start the freshly built exe, detached, so it outlives this process.
+pub fn relaunch(h: &Handoff) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let exe = exe().ok_or("exe path unknown")?;
+    let args = relaunch_args(std::env::args().skip(1), h);
+    Command::new(exe)
+        .args(args)
+        .stdin(Stdio::null())
+        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not start {}: {e}", exe.display()))
+}
+
+/// The message that sends a failed build back to Claude.
+pub fn fix_prompt(errors: &str) -> String {
+    format!("The ccx rebuild failed. Fix these compiler errors in the source (change nothing else), then stop; ccx rebuilds on its own when you finish.\n\n```\n{errors}\n```")
+}
+
+pub fn parse_bounds(s: &str) -> Option<[f32; 4]> {
+    let v: Vec<f32> = s.split(',').map(|p| p.trim().parse().ok()).collect::<Option<_>>()?;
+    (v.len() == 4 && v[2] >= 200.0 && v[3] >= 200.0).then(|| [v[0], v[1], v[2], v[3]])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relaunch_args_replace_handoff_flags_and_keep_the_rest() {
+        let own = ["--mock", "--cwd", "C:/old", "--resume-session", "x", "--scenario", "a,b", "--auto-prompt", "hi", "--hot"].map(String::from);
+        let h = Handoff { cwd: "C:/new".into(), session: Some("abc".into()), bounds: Some([1.0, 2.0, 800.0, 600.0]) };
+        assert_eq!(
+            relaunch_args(own.into_iter(), &h),
+            ["--mock", "--scenario", "a,b", "--hot", "--cwd", "C:/new", "--resume-session", "abc", "--bounds", "1,2,800,600"]
+        );
+    }
+
+    #[test]
+    fn keeps_full_error_diagnostics_and_drops_warnings() {
+        let s = "   Compiling ccx-app v0.2.0\n\
+warning: unused variable: `x`\n --> src/b.rs:2:9\n  |\n2 |     let x = 1;\n  |         ^ help: prefix it with an underscore: `_x`\n\n\
+error[E0308]: mismatched types\n --> src/a.rs:3:18\n  |\n3 |     let n: u32 = \"x\";\n  |            ---   ^^^ expected `u32`, found `&str`\n  |            |\n  |            expected due to this\n\n\
+warning: `ccx-app` (bin \"ccx\") generated 1 warning\n\
+error: could not compile `ccx-app` (bin \"ccx\") due to 1 previous error; 1 warning emitted\n";
+        let t = trim_errors(s);
+        assert!(t.starts_with("error[E0308]: mismatched types"), "{t}");
+        assert!(t.contains("expected `u32`, found `&str`"), "span labels are kept: {t}");
+        assert!(t.ends_with("due to 1 previous error; 1 warning emitted"), "{t}");
+        assert!(!t.contains("unused variable") && !t.contains("Compiling"), "{t}");
+    }
+
+    #[test]
+    fn caps_long_error_lists_and_says_so() {
+        let one = |i: usize| format!("error[E0425]: cannot find value `v{i}`\n --> src/a.rs:{i}:1\n  |\n");
+        let s: String = (0..30).map(one).collect::<String>() + "error: could not compile `ccx-app`\n";
+        let t = trim_errors(&s);
+        assert_eq!(t.matches("error[E0425]").count(), MAX_ERRORS);
+        assert!(t.contains("… and 18 more errors"), "{t}");
+        assert!(t.ends_with("error: could not compile `ccx-app`"));
+        // Not compiler output at all: the tail is passed through.
+        assert_eq!(trim_errors("linker `link.exe` not found\n"), "linker `link.exe` not found");
+    }
+
+    #[test]
+    fn bounds_parse() {
+        assert_eq!(parse_bounds("1,2,800,600"), Some([1.0, 2.0, 800.0, 600.0]));
+        assert_eq!(parse_bounds("1,2,8,6"), None);
+        assert_eq!(parse_bounds("a"), None);
+    }
+}

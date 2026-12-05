@@ -1,0 +1,287 @@
+//! Friction signals (W6.P0): what went wrong in a session, computed locally from its saved history. No tokens.
+//!
+//! Each signal keeps a short excerpt as evidence, so a retro can be given the moments that matter instead of the whole
+//! transcript, and so the inbox can show why a proposal was made.
+//!
+//! Patterns are checked against real history (CLI 2.1.x): an interrupt is a user text block starting with
+//! `[Request interrupted by user`; a denial from ccx is a tool result with `is_error` whose text is ccx's deny message
+//! (`"The user denied this tool use."`, or the text typed in "deny with message"); the terminal CLI's denial starts
+//! with `"The user doesn't want to proceed"`.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use ccx_history::{HistoryEntry, Role};
+use serde::{Deserialize, Serialize};
+
+/// Longest excerpt kept per piece of evidence.
+const EXCERPT_CHARS: usize = 300;
+/// Evidence items kept per kind (counts are exact; excerpts are capped).
+const MAX_EVIDENCE: usize = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// The user pushed back on what Claude just did ("no", "don't", "actually", "instead", ...).
+    Correction,
+    /// The user stopped a turn.
+    Interrupt,
+    /// A tool call the user denied.
+    Denial,
+    /// A tool call that failed for another reason (bad command, wrong path, misleading exit code).
+    ToolError,
+    /// The same failing call made again with identical input: a wasted turn.
+    RepeatedFailure,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Evidence {
+    pub kind: Kind,
+    /// What happened, shortened.
+    pub excerpt: String,
+    /// What came just before (the assistant text a correction answered, the tool input that was denied or failed).
+    pub context: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SessionSignals {
+    pub session_id: String,
+    pub user_turns: u32,
+    pub tool_calls: u32,
+    pub counts: HashMap<Kind, u32>,
+    pub evidence: Vec<Evidence>,
+    /// Tool names whose calls were denied, with counts (candidate deny/allow rule discussions).
+    pub denied_tools: HashMap<String, u32>,
+}
+
+impl SessionSignals {
+    pub fn count(&self, k: Kind) -> u32 {
+        self.counts.get(&k).copied().unwrap_or(0)
+    }
+
+    /// Friction per session used by the before/after metric: corrections + interrupts + denials + repeated failures.
+    pub fn friction(&self) -> u32 {
+        self.count(Kind::Correction) + self.count(Kind::Interrupt) + self.count(Kind::Denial) + self.count(Kind::RepeatedFailure)
+    }
+
+    /// Worth a retro: at least 2 corrections/interrupts, 3 denials, 2 repeated failures or 5 failed tool calls.
+    pub fn worth_a_retro(&self) -> bool {
+        self.count(Kind::Correction) + self.count(Kind::Interrupt) >= 2
+            || self.count(Kind::Denial) >= 3
+            || self.count(Kind::RepeatedFailure) >= 2
+            || self.count(Kind::ToolError) >= 5
+    }
+
+    fn add(&mut self, kind: Kind, excerpt: &str, context: &str) {
+        *self.counts.entry(kind).or_default() += 1;
+        if self.evidence.iter().filter(|e| e.kind == kind).count() < MAX_EVIDENCE {
+            self.evidence.push(Evidence { kind, excerpt: short(excerpt), context: short(context) });
+        }
+    }
+}
+
+/// Signals of one session file.
+pub fn from_file(path: &Path) -> SessionSignals {
+    let id = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    from_history(&id, &ccx_history::load_history(path, usize::MAX))
+}
+
+pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignals {
+    let mut s = SessionSignals { session_id: session_id.into(), ..Default::default() };
+    let mut last_assistant = String::new();
+    let mut failed: HashSet<(String, String)> = HashSet::new();
+    for e in entries {
+        match e {
+            HistoryEntry::Message(Role::Assistant, t) => last_assistant = t.clone(),
+            HistoryEntry::Message(Role::User, t) => {
+                if is_interrupt(t) {
+                    s.add(Kind::Interrupt, t, &last_assistant);
+                    continue;
+                }
+                s.user_turns += 1;
+                if !last_assistant.is_empty() && is_correction(t) {
+                    s.add(Kind::Correction, t, &last_assistant);
+                }
+            }
+            HistoryEntry::Tool { name, input, result, is_error, .. } => {
+                s.tool_calls += 1;
+                if !is_error {
+                    continue;
+                }
+                let r = result.as_deref().unwrap_or("");
+                let call = format!("{name} {}", one_line_input(input));
+                if is_denial(r) {
+                    *s.denied_tools.entry(name.clone()).or_default() += 1;
+                    s.add(Kind::Denial, r, &call);
+                    continue;
+                }
+                let key = (name.clone(), input.to_string());
+                if !failed.insert(key) {
+                    s.add(Kind::RepeatedFailure, r, &call);
+                } else {
+                    s.add(Kind::ToolError, r, &call);
+                }
+            }
+        }
+    }
+    s
+}
+
+fn is_interrupt(t: &str) -> bool {
+    t.trim_start().starts_with("[Request interrupted by user")
+}
+
+fn is_denial(r: &str) -> bool {
+    let r = r.trim_start();
+    r.starts_with("The user denied")
+        || r.starts_with("User denied")
+        || r.starts_with("The user doesn't want to proceed")
+        || r.starts_with("Permission to use")
+        || r.starts_with("Interrupted by the user")
+}
+
+/// A user turn that pushes back. Only the start of the message counts, so "no worries" inside a longer request does not.
+pub fn is_correction(t: &str) -> bool {
+    let first: String = t.trim_start().chars().take(60).collect::<String>().to_lowercase();
+    let first = first.trim_start_matches(|c: char| !c.is_alphanumeric());
+    const STARTS: [&str; 14] = [
+        "no,", "no.", "no ", "nope", "don't", "dont ", "do not", "actually", "instead", "stop", "wrong", "that's not",
+        "thats not", "not what",
+    ];
+    if first == "no" || STARTS.iter().any(|p| first.starts_with(p)) {
+        // "no worries", "no problem", "no rush" are politeness, not corrections.
+        return !["no worries", "no problem", "no rush", "no need to rush"].iter().any(|p| first.starts_with(p));
+    }
+    ["you didn't", "you forgot", "i said", "i told you", "why did you", "that broke", "revert"].iter().any(|p| first.starts_with(p))
+}
+
+fn one_line_input(v: &serde_json::Value) -> String {
+    // The field that says what the call did, when there is one; else the whole input.
+    for k in ["command", "file_path", "path", "pattern", "url", "query"] {
+        if let Some(s) = v.get(k).and_then(|x| x.as_str()) {
+            return s.to_owned();
+        }
+    }
+    v.to_string()
+}
+
+fn short(s: &str) -> String {
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.chars().count() <= EXCERPT_CHARS {
+        s
+    } else {
+        format!("{}…", s.chars().take(EXCERPT_CHARS).collect::<String>())
+    }
+}
+
+/// Instructions the user typed in several sessions of one folder: the strongest hint that something belongs in
+/// CLAUDE.md. `sessions` is the user turns of each session. A sentence counts once per session; returns sentences seen
+/// in at least `min_sessions` sessions, most frequent first.
+pub fn repeated_instructions(sessions: &[Vec<String>], min_sessions: usize) -> Vec<(String, usize)> {
+    let mut seen: HashMap<String, (String, usize)> = HashMap::new();
+    for turns in sessions {
+        let mut here = HashSet::new();
+        for t in turns {
+            for sentence in t.split(['.', '!', '?', '\n']) {
+                let original = sentence.trim();
+                let norm = normalise(original);
+                if norm.split(' ').count() < 4 || norm.len() > 200 || !here.insert(norm.clone()) {
+                    continue;
+                }
+                seen.entry(norm).or_insert_with(|| (original.to_owned(), 0)).1 += 1;
+            }
+        }
+    }
+    let mut v: Vec<(String, usize)> = seen.into_values().filter(|(_, n)| *n >= min_sessions.max(2)).collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    v
+}
+
+fn normalise(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '`' || c == '-' { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The user turns of a session file (typed prompts only), for [`repeated_instructions`].
+pub fn user_turns(path: &Path) -> Vec<String> {
+    ccx_history::load_messages(path, usize::MAX)
+        .into_iter()
+        .filter(|(r, t)| *r == Role::User && !is_interrupt(t))
+        .map(|(_, t)| t)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn user(t: &str) -> HistoryEntry {
+        HistoryEntry::Message(Role::User, t.into())
+    }
+    fn asst(t: &str) -> HistoryEntry {
+        HistoryEntry::Message(Role::Assistant, t.into())
+    }
+    fn tool(name: &str, cmd: &str, result: &str, err: bool) -> HistoryEntry {
+        HistoryEntry::Tool { id: "t".into(), name: name.into(), input: json!({ "command": cmd }), result: Some(result.into()), is_error: err }
+    }
+
+    #[test]
+    fn counts_corrections_interrupts_denials_and_repeats() {
+        let h = vec![
+            user("build it"),
+            asst("I ran cargo build."),
+            user("No, use rtk cargo build instead."),
+            asst("Running again."),
+            tool("Bash", "cargo tst", "error: no such command", true),
+            tool("Bash", "cargo tst", "error: no such command", true),
+            tool("Bash", "rm -rf target", "The user denied this tool use.", true),
+            tool("Bash", "ls", "ok", false),
+            user("[Request interrupted by user]"),
+            user("no worries, carry on"),
+            user("Actually, skip the tests."),
+        ];
+        let s = from_history("abc", &h);
+        assert_eq!(s.count(Kind::Correction), 2, "{s:#?}");
+        assert_eq!(s.count(Kind::Interrupt), 1);
+        assert_eq!(s.count(Kind::Denial), 1);
+        assert_eq!(s.count(Kind::ToolError), 1);
+        assert_eq!(s.count(Kind::RepeatedFailure), 1);
+        assert_eq!(s.denied_tools.get("Bash"), Some(&1));
+        assert_eq!(s.user_turns, 4);
+        assert_eq!(s.tool_calls, 4);
+        let c = s.evidence.iter().find(|e| e.kind == Kind::Correction).unwrap();
+        assert_eq!(c.context, "I ran cargo build.");
+        assert!(s.worth_a_retro());
+        assert_eq!(s.friction(), 5);
+    }
+
+    #[test]
+    fn first_prompt_is_never_a_correction() {
+        let s = from_history("x", &[user("No tests yet; add some.")]);
+        assert_eq!(s.count(Kind::Correction), 0);
+        assert!(!s.worth_a_retro());
+    }
+
+    #[test]
+    fn deny_fixture_is_seen_as_a_denial() {
+        // The recorded stream (not a history file) has the same tool_result shape.
+        let line = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/claude/perm_deny.jsonl")).unwrap();
+        assert!(line.contains("\"content\":\"User denied in probe\",\"is_error\":true"));
+        assert!(is_denial("User denied in probe"));
+    }
+
+    #[test]
+    fn repeated_instructions_need_several_sessions() {
+        let a = vec!["Please run cargo through rtk. Then fix it.".to_owned()];
+        let b = vec!["please run cargo through RTK!".to_owned(), "please run cargo through rtk".to_owned()];
+        let c = vec!["Then fix it".to_owned()];
+        let r = repeated_instructions(&[a, b, c], 2);
+        assert_eq!(r, vec![("Please run cargo through rtk".to_owned(), 2)]);
+    }
+}

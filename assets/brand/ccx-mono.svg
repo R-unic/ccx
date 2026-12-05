@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Single-colour variant (currentColor) for themed in-app use. -->
+  <rect x="30" y="30" width="128" height="128" rx="30" fill="currentColor"/>
+  <rect x="98" y="98" width="128" height="128" rx="30" fill="none" stroke="currentColor" stroke-width="18"/>
+</svg>

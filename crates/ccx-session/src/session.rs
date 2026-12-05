@@ -1,0 +1,423 @@
+//! `Session`: owns one `claude` child, a reader thread that parses its stdout, and the stdin writer.
+//!
+//! No async runtime: three small threads per live session (stdout, stderr, exit watch) and a queue the UI drains once
+//! per frame. The UI never blocks on I/O.
+
+use ccx_proc::{spawn_hidden, ChildProcess, SpawnSpec};
+use ccx_proto::{out, parse_line, Event, Parsed};
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::ChildStdin;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Modes the picker offers. `bypassPermissions` is deliberately not here (hard rule 5).
+/// `Auto` is the CLI's classifier-checked mode: it is not a bypass, actions it judges risky still come back as
+/// `can_use_tool` prompts. Verified live in CLI 2.1.336 (`fixtures/claude/set_auto.jsonl`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PermissionMode {
+    #[default]
+    Default,
+    AcceptEdits,
+    Plan,
+    Auto,
+}
+
+impl PermissionMode {
+    pub const ALL: [PermissionMode; 4] = [PermissionMode::Default, PermissionMode::AcceptEdits, PermissionMode::Plan, PermissionMode::Auto];
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PermissionMode::Default => "default",
+            PermissionMode::AcceptEdits => "acceptEdits",
+            PermissionMode::Plan => "plan",
+            PermissionMode::Auto => "auto",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            PermissionMode::Default => "Ask before edits",
+            PermissionMode::AcceptEdits => "Accept edits",
+            PermissionMode::Plan => "Plan mode",
+            PermissionMode::Auto => "Auto mode",
+        }
+    }
+    /// One line for the picker.
+    pub fn hint(self) -> &'static str {
+        match self {
+            PermissionMode::Default => "Asks before every edit and command",
+            PermissionMode::AcceptEdits => "File edits run without asking",
+            PermissionMode::Plan => "Read-only: plans, never edits",
+            PermissionMode::Auto => "A safety check approves routine actions; risky ones still ask",
+        }
+    }
+    pub fn from_str(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.as_str() == s)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionConfig {
+    pub program: PathBuf,
+    pub cwd: PathBuf,
+    pub model: Option<String>,
+    pub permission_mode: PermissionMode,
+    pub resume: Option<String>,
+    /// With `resume`: continue from this assistant message uuid, in a new forked session (the original is untouched).
+    pub resume_at: Option<String>,
+    pub env: Vec<(OsString, OsString)>,
+    /// Start in a new git worktree (`claude --worktree`, the CLI's own mechanism, under `<cwd>\.claude\worktrees`).
+    /// Ignored when resuming: a resumed session already knows its folder.
+    pub worktree: bool,
+    /// `--effort` level (`low`, `medium`, `high`, `xhigh`, `max`); `None` = the CLI's own default.
+    pub effort: Option<String>,
+    /// Ultracode on: passed as inline settings (`{"ultracode":true}`), the same switch `/effort ultracode` flips.
+    pub ultracode: bool,
+    /// `--thinking-display` (`summarized`, `omitted`, `highlights`; hidden flag, verified on CLI 2.1.336). Without
+    /// it newer models send thinking blocks with no text, so the transcript only ever showed "Thought, 0 words".
+    pub thinking_display: Option<String>,
+    /// `--append-system-prompt`: ccx's efficiency guidance (see `ccx-app` `efficiency.rs`). `None` = nothing added.
+    pub append_system_prompt: Option<String>,
+}
+
+impl SessionConfig {
+    pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
+        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, thinking_display: None, append_system_prompt: None }
+    }
+
+    /// The exact argument list. There is no code path that adds `--dangerously-skip-permissions`.
+    pub fn args(&self) -> Vec<OsString> {
+        let mut a: Vec<OsString> = [
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--permission-prompt-tool",
+            "stdio",
+            "--permission-mode",
+            self.permission_mode.as_str(),
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect();
+        if let Some(m) = &self.model {
+            a.push("--model".into());
+            a.push(m.into());
+        }
+        if let Some(e) = &self.effort {
+            a.push("--effort".into());
+            a.push(e.into());
+        }
+        if self.ultracode {
+            a.push("--settings".into());
+            a.push(r#"{"ultracode":true}"#.into());
+        }
+        if let Some(d) = &self.thinking_display {
+            a.push("--thinking-display".into());
+            a.push(d.into());
+        }
+        if let Some(p) = self.append_system_prompt.as_ref().filter(|p| !p.trim().is_empty()) {
+            a.push("--append-system-prompt".into());
+            a.push(p.into());
+        }
+        if self.worktree && self.resume.is_none() {
+            a.push("--worktree".into());
+        }
+        if let Some(id) = &self.resume {
+            a.push("--resume".into());
+            a.push(id.into());
+            if let Some(at) = &self.resume_at {
+                // Verified with a real run: the fork knows nothing after `at`, and the original history is unchanged.
+                a.extend(["--resume-session-at".into(), at.into(), "--fork-session".into()]);
+            }
+        }
+        a
+    }
+
+    fn spec(&self) -> SpawnSpec {
+        let mut s = SpawnSpec::new(&self.program).args(self.args()).cwd(&self.cwd);
+        s.env = self.env.clone();
+        s
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum SessionEvent {
+    Proto(Parsed),
+    /// A stdout line that was not valid protocol JSON (first 200 chars, error).
+    BadLine { head: String, error: String },
+    Stderr(String),
+    Exited { code: Option<i32> },
+}
+
+/// Events from the reader threads. The UI calls [`EventQueue::drain`] once per frame; the `waker` fires only for the
+/// first push after a drain, so a burst of deltas costs one wake-up.
+pub struct EventQueue {
+    inner: Mutex<(Vec<SessionEvent>, bool)>,
+    waker: Box<dyn Fn() + Send + Sync>,
+}
+
+impl EventQueue {
+    pub fn new(waker: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
+        Arc::new(Self { inner: Mutex::new((Vec::new(), false)), waker: Box::new(waker) })
+    }
+    pub fn push(&self, ev: SessionEvent) {
+        let wake = {
+            let mut g = self.inner.lock().unwrap();
+            g.0.push(ev);
+            !std::mem::replace(&mut g.1, true)
+        };
+        if wake {
+            (self.waker)();
+        }
+    }
+    pub fn drain(&self) -> Vec<SessionEvent> {
+        let mut g = self.inner.lock().unwrap();
+        g.1 = false;
+        std::mem::take(&mut g.0)
+    }
+}
+
+struct Shared {
+    queue: Arc<EventQueue>,
+    stdin: Mutex<Option<ChildStdin>>,
+    child: Mutex<ChildProcess>,
+    busy: AtomicBool,
+    alive: AtomicBool,
+    next_id: AtomicU64,
+    stderr_tail: Mutex<Vec<String>>,
+}
+
+pub struct Session {
+    shared: Arc<Shared>,
+    pid: u32,
+    pub config: SessionConfig,
+}
+
+impl Session {
+    pub fn start(config: SessionConfig, queue: Arc<EventQueue>) -> std::io::Result<Session> {
+        let mut child = match spawn_hidden(&config.spec()) {
+            Ok(c) => c,
+            Err(e) => {
+                ccx_log::error!("spawn failed program={} cwd={} err={e}", config.program.display(), config.cwd.display());
+                return Err(e);
+            }
+        };
+        ccx_log::info!(
+            "spawn pid={} program={} cwd={} resume={} worktree={} model={:?} mode={}",
+            child.id(),
+            config.program.display(),
+            config.cwd.display(),
+            config.resume.as_deref().unwrap_or("-"),
+            config.worktree && config.resume.is_none(),
+            config.model,
+            config.permission_mode.as_str()
+        );
+        ccx_log::debug!("spawn args={:?}", config.args());
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take().expect("piped");
+        let stderr = child.stderr.take().expect("piped");
+        let pid = child.id();
+        let shared = Arc::new(Shared {
+            queue,
+            stdin: Mutex::new(stdin),
+            child: Mutex::new(child),
+            busy: AtomicBool::new(false),
+            alive: AtomicBool::new(true),
+            next_id: AtomicU64::new(1),
+            stderr_tail: Mutex::new(Vec::new()),
+        });
+
+        let sh = shared.clone();
+        std::thread::Builder::new().name("ccx-stdout".into()).spawn(move || {
+            let mut r = BufReader::with_capacity(64 * 1024, stdout);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match r.read_until(b'\n', &mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                let line = String::from_utf8_lossy(&buf);
+                match parse_line(&line) {
+                    Ok(None) => {}
+                    Ok(Some(p)) => {
+                        if matches!(p.event, Event::Result(_)) {
+                            sh.busy.store(false, Ordering::SeqCst);
+                        }
+                        sh.queue.push(SessionEvent::Proto(p));
+                    }
+                    Err(e) => {
+                        ccx_log::warn!("pid={pid} bad stdout line: {e}; head={}", ccx_log::clip(line.trim_end(), 200));
+                        sh.queue.push(SessionEvent::BadLine { head: line.chars().take(200).collect(), error: e.to_string() })
+                    }
+                }
+            }
+            // stdout closed: the process is exiting. Wait briefly for the code without holding the lock.
+            let mut code = None;
+            for _ in 0..100 {
+                if let Some(st) = sh.child.lock().unwrap().try_wait().ok().flatten() {
+                    code = st.code();
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            ccx_log::info!("pid={pid} exited code={code:?}");
+            sh.alive.store(false, Ordering::SeqCst);
+            sh.busy.store(false, Ordering::SeqCst);
+            sh.queue.push(SessionEvent::Exited { code });
+        })?;
+
+        let sh = shared.clone();
+        std::thread::Builder::new().name("ccx-stderr".into()).spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                let line: String = line.chars().take(2000).collect();
+                ccx_log::debug!("pid={pid} stderr: {}", ccx_log::clip(&line, 300));
+                {
+                    let mut t = sh.stderr_tail.lock().unwrap();
+                    t.push(line.clone());
+                    if t.len() > 50 {
+                        t.remove(0);
+                    }
+                }
+                sh.queue.push(SessionEvent::Stderr(line));
+            }
+        })?;
+
+        Ok(Session { shared, pid, config })
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+    pub fn is_alive(&self) -> bool {
+        self.shared.alive.load(Ordering::SeqCst)
+    }
+    /// True from `send_user_text` until the turn's `result` (or process exit).
+    pub fn is_busy(&self) -> bool {
+        self.shared.busy.load(Ordering::SeqCst)
+    }
+    pub fn stderr_tail(&self) -> Vec<String> {
+        self.shared.stderr_tail.lock().unwrap().clone()
+    }
+
+    fn next_request_id(&self, prefix: &str) -> String {
+        format!("{prefix}-{}", self.shared.next_id.fetch_add(1, Ordering::SeqCst))
+    }
+
+    fn write_line(&self, line: &str) -> std::io::Result<()> {
+        ccx_log::trace!("pid={} -> {}", self.pid, ccx_log::clip(line, 200));
+        let mut g = self.shared.stdin.lock().unwrap();
+        let w = g.as_mut().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "stdin closed"))?;
+        w.write_all(line.as_bytes())?;
+        w.write_all(b"\n")?;
+        w.flush()
+    }
+
+    pub fn send_user_text(&self, text: &str) -> std::io::Result<()> {
+        self.shared.busy.store(true, Ordering::SeqCst);
+        self.write_line(&out::user_message(text)).inspect_err(|_| self.shared.busy.store(false, Ordering::SeqCst))
+    }
+
+    /// A user turn with images (`(media_type, base64)` pairs) in front of the text.
+    pub fn send_user_with_images(&self, text: &str, images: &[(String, String)]) -> std::io::Result<()> {
+        self.shared.busy.store(true, Ordering::SeqCst);
+        self.write_line(&out::user_message_with_images(text, images)).inspect_err(|_| self.shared.busy.store(false, Ordering::SeqCst))
+    }
+
+    pub fn interrupt(&self) -> std::io::Result<()> {
+        ccx_log::info!("pid={} interrupt", self.pid);
+        self.write_line(&out::interrupt(&self.next_request_id("int")))
+    }
+
+    /// Ask for the slash-command list etc. The answer arrives as `Event::ControlResponse`.
+    pub fn initialize(&self) -> std::io::Result<String> {
+        let id = self.next_request_id("init");
+        self.write_line(&out::initialize(&id))?;
+        Ok(id)
+    }
+
+    /// Ask the CLI to generate (and save) the session's name from `description`, normally the first prompt. The answer
+    /// arrives as an `Event::ControlResponse` carrying `title`.
+    pub fn generate_title(&self, description: &str) -> std::io::Result<()> {
+        let description: String = description.chars().take(1000).collect();
+        self.write_line(&out::generate_session_title(&self.next_request_id("title"), &description, true))
+    }
+
+    /// Change model / permission mode on the live process (no restart). `None` model = no-op.
+    pub fn set_model(&self, model: &str) -> std::io::Result<()> {
+        self.write_line(&out::set_model(&self.next_request_id("model"), model))
+    }
+
+    /// Turn Remote Control on or off. Returns the request id; the answer arrives as `Event::ControlResponse`.
+    pub fn set_remote_control(&self, enabled: bool) -> std::io::Result<String> {
+        let id = self.next_request_id("rc");
+        ccx_log::info!("pid={} remote control -> {enabled}", self.pid);
+        self.write_line(&out::remote_control(&id, enabled))?;
+        Ok(id)
+    }
+
+    pub fn set_permission_mode(&self, mode: PermissionMode) -> std::io::Result<()> {
+        self.write_line(&out::set_permission_mode(&self.next_request_id("mode"), mode.as_str()))
+    }
+
+    pub fn allow_tool(&self, request_id: &str, original_input: &serde_json::Value) -> std::io::Result<()> {
+        self.write_line(&out::permission_allow(request_id, original_input))
+    }
+
+    /// Allow and apply the CLI's own permission suggestions ("allow for this session"). The suggestions are forwarded
+    /// untouched; callers pass them through [`crate::transcript::usable_suggestions`] first.
+    pub fn allow_tool_for_session(&self, request_id: &str, original_input: &serde_json::Value, suggestions: &[serde_json::Value]) -> std::io::Result<()> {
+        self.write_line(&out::permission_allow_with(request_id, original_input, suggestions))
+    }
+
+    pub fn deny_tool(&self, request_id: &str, message: &str) -> std::io::Result<()> {
+        self.write_line(&out::permission_deny(request_id, message))
+    }
+
+    /// Close stdin (clean EOF), then kill the whole tree. Idempotent.
+    pub fn shutdown(&self) {
+        ccx_log::info!("pid={} shutdown", self.pid);
+        self.shared.stdin.lock().unwrap().take();
+        self.shared.alive.store(false, Ordering::SeqCst);
+        self.shared.child.lock().unwrap().kill_tree();
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worktree_flag_only_on_fresh_sessions() {
+        let mut c = SessionConfig::new("claude", ".");
+        let has = |c: &SessionConfig| c.args().iter().any(|a| a == "--worktree");
+        assert!(!has(&c));
+        c.worktree = true;
+        assert!(has(&c));
+        c.resume = Some("sid".into());
+        assert!(!has(&c), "a resumed session must not create another worktree");
+    }
+
+    #[test]
+    fn resume_at_forks_and_needs_a_resume_id() {
+        let mut c = SessionConfig::new("claude", ".");
+        c.resume_at = Some("uuid-1".into());
+        assert!(!c.args().iter().any(|a| a == "--resume-session-at"), "resume_at alone must not leak into the args");
+        c.resume = Some("sid".into());
+        let a: Vec<String> = c.args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        let i = a.iter().position(|x| x == "--resume").unwrap();
+        assert_eq!(&a[i..], ["--resume", "sid", "--resume-session-at", "uuid-1", "--fork-session"]);
+        assert!(!a.iter().any(|x| x.contains("dangerously")));
+    }
+}

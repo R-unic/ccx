@@ -1,0 +1,89 @@
+//! Lines we write to the CLI's stdin. Each returns one JSON line without the trailing newline.
+
+use serde_json::{json, Value};
+
+/// A user turn. `{"type":"user","message":{"role":"user","content":[{"type":"text","text":"…"}]}}`
+pub fn user_message(text: &str) -> String {
+    json!({"type":"user","message":{"role":"user","content":[{"type":"text","text":text}]}}).to_string()
+}
+
+/// A user turn with image attachments: image blocks first (the API's `{"type":"image","source":{"type":"base64",..}}`),
+/// then the text. `images` are `(media_type, base64 data)`.
+pub fn user_message_with_images(text: &str, images: &[(String, String)]) -> String {
+    if images.is_empty() {
+        return user_message(text);
+    }
+    let mut content: Vec<Value> = images.iter().map(|(mt, data)| json!({"type":"image","source":{"type":"base64","media_type":mt,"data":data}})).collect();
+    content.push(json!({"type":"text","text":text}));
+    json!({"type":"user","message":{"role":"user","content":content}}).to_string()
+}
+
+pub fn interrupt(request_id: &str) -> String {
+    json!({"type":"control_request","request_id":request_id,"request":{"subtype":"interrupt"}}).to_string()
+}
+
+/// Ask the CLI to name the session from `description` (it uses a small model). With `persist` the name is appended to
+/// the session file as an `ai-title` line, like the interactive CLI does. The answer is a `control_response` with
+/// `{"title": "..."}`. In SDK mode the CLI never titles a session on its own; the host has to ask.
+pub fn generate_session_title(request_id: &str, description: &str, persist: bool) -> String {
+    json!({"type":"control_request","request_id":request_id,"request":{"subtype":"generate_session_title","description":description,"persist":persist}}).to_string()
+}
+
+pub fn initialize(request_id: &str) -> String {
+    json!({"type":"control_request","request_id":request_id,"request":{"subtype":"initialize"}}).to_string()
+}
+
+/// Allow once. `updated_input` must be the original tool input (the CLI re-validates it).
+pub fn permission_allow(request_id: &str, updated_input: &Value) -> String {
+    json!({"type":"control_response","response":{"subtype":"success","request_id":request_id,
+        "response":{"behavior":"allow","updatedInput":updated_input}}})
+    .to_string()
+}
+
+/// Allow and also apply permission updates (the CLI's own `permission_suggestions`, forwarded untouched), which is
+/// how "allow for this session" works. With no updates this is identical to [`permission_allow`].
+pub fn permission_allow_with(request_id: &str, updated_input: &Value, updated_permissions: &[Value]) -> String {
+    if updated_permissions.is_empty() {
+        return permission_allow(request_id, updated_input);
+    }
+    json!({"type":"control_response","response":{"subtype":"success","request_id":request_id,
+        "response":{"behavior":"allow","updatedInput":updated_input,"updatedPermissions":updated_permissions}}})
+    .to_string()
+}
+
+pub fn permission_deny(request_id: &str, message: &str) -> String {
+    json!({"type":"control_response","response":{"subtype":"success","request_id":request_id,
+        "response":{"behavior":"deny","message":message}}})
+    .to_string()
+}
+
+/// Live model change, verified against the real CLI (fixtures/claude/set_options.jsonl). Takes effect on the next turn.
+pub fn set_model(request_id: &str, model: &str) -> String {
+    json!({"type":"control_request","request_id":request_id,"request":{"subtype":"set_model","model":model}}).to_string()
+}
+
+/// Live permission-mode change (`default`, `acceptEdits`, `plan`). Verified; takes effect on the next turn.
+/// Turn Remote Control (continue this session from claude.ai or the phone app) on or off for the running process.
+/// The success reply carries `session_url`; progress then arrives as `system/bridge_state` events.
+pub fn remote_control(request_id: &str, enabled: bool) -> String {
+    json!({"type":"control_request","request_id":request_id,"request":{"subtype":"remote_control","enabled":enabled}}).to_string()
+}
+
+pub fn set_permission_mode(request_id: &str, mode: &str) -> String {
+    json!({"type":"control_request","request_id":request_id,"request":{"subtype":"set_permission_mode","mode":mode}}).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_blocks_precede_the_text_and_no_images_is_the_plain_message() {
+        assert_eq!(user_message_with_images("hi", &[]), user_message("hi"));
+        let v: Value = serde_json::from_str(&user_message_with_images("hi", &[("image/png".into(), "AAAA".into())])).unwrap();
+        let c = &v["message"]["content"];
+        assert_eq!(c[0]["type"], "image");
+        assert_eq!(c[0]["source"], json!({"type":"base64","media_type":"image/png","data":"AAAA"}));
+        assert_eq!(c[1], json!({"type":"text","text":"hi"}));
+    }
+}

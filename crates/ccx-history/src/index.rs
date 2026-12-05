@@ -1,0 +1,479 @@
+use crate::Environment;
+use serde_json::Value;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::SystemTime;
+
+/// How much of each end of a file is read to build the list entry.
+const HEAD_LINES: usize = 60;
+const TAIL_BYTES: u64 = 128 * 1024;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionInfo {
+    pub id: String,
+    pub path: PathBuf,
+    pub env: Environment,
+    /// Last `custom-title` (a rename), else the last `ai-title` (the CLI's generated name), else the first prompt, else the id.
+    pub title: String,
+    /// `true` when `title` is the session's name (rename or generated) rather than the first prompt.
+    pub renamed: bool,
+    pub last_prompt: Option<String>,
+    pub modified: SystemTime,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchHit {
+    pub session: SessionInfo,
+    /// A short excerpt around the first match.
+    pub snippet: String,
+}
+
+/// Index every `<dir>/<project>/<session>.jsonl`, newest first. Unreadable or empty files are skipped.
+pub fn scan_dir(root: &Path) -> Vec<SessionInfo> {
+    let mut out = Vec::new();
+    let mut envs: std::collections::HashMap<String, Environment> = std::collections::HashMap::new();
+    let Ok(projects) = std::fs::read_dir(root) else { return out };
+    for p in projects.flatten() {
+        let Ok(files) = std::fs::read_dir(p.path()) else { continue };
+        for f in files.flatten() {
+            let path = f.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                continue;
+            }
+            if let Some(info) = index_file(&path, &mut envs) {
+                out.push(info);
+            }
+        }
+    }
+    out.sort_by(|a, b| b.modified.cmp(&a.modified));
+    out
+}
+
+/// The most recently active folders that have saved sessions, newest first, at most `limit`. Much cheaper than
+/// `scan_dir`: only file metadata is read for ordering, then just the head of one newest file per project directory,
+/// and only until `limit` existing folders are found.
+pub fn recent_dirs(root: &Path, limit: usize) -> Vec<PathBuf> {
+    let Ok(projects) = std::fs::read_dir(root) else { return Vec::new() };
+    // (mtime, newest file) per project directory.
+    let mut newest: Vec<(SystemTime, Vec<PathBuf>)> = Vec::new();
+    for p in projects.flatten() {
+        let Ok(files) = std::fs::read_dir(p.path()) else { continue };
+        let mut js: Vec<(SystemTime, PathBuf)> = files
+            .flatten()
+            .filter(|f| f.path().extension().and_then(|e| e.to_str()) == Some("jsonl"))
+            .filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path())))
+            .collect();
+        if js.is_empty() {
+            continue;
+        }
+        js.sort_by(|a, b| b.0.cmp(&a.0));
+        newest.push((js[0].0, js.into_iter().take(3).map(|(_, p)| p).collect()));
+    }
+    newest.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut out: Vec<PathBuf> = Vec::new();
+    for (_, files) in newest {
+        if out.len() >= limit {
+            break;
+        }
+        let Some(cwd) = files.iter().find_map(|f| head_cwd(f)) else { continue };
+        let dir = crate::canonical(Path::new(&cwd));
+        if dir.exists() && !crate::is_ephemeral(&dir) && !out.contains(&dir) {
+            out.push(dir);
+        }
+    }
+    out
+}
+
+/// The `cwd` recorded near the top of a session file.
+fn head_cwd(path: &Path) -> Option<String> {
+    let f = File::open(path).ok()?;
+    BufReader::new(f)
+        .lines()
+        .take(HEAD_LINES)
+        .map_while(Result::ok)
+        .filter(|l| l.contains("\"cwd\""))
+        .find_map(|l| serde_json::from_str::<Value>(&l).ok()?.get("cwd")?.as_str().map(str::to_owned))
+}
+
+fn index_file(path: &Path, envs: &mut std::collections::HashMap<String, Environment>) -> Option<SessionInfo> {
+    let meta = std::fs::metadata(path).ok()?;
+    let id = path.file_stem()?.to_string_lossy().into_owned();
+    let mut cwd: Option<String> = None;
+    let mut first_prompt: Option<String> = None;
+    let mut f = File::open(path).ok()?;
+    for line in BufReader::new(&f).lines().take(HEAD_LINES).map_while(Result::ok) {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        if cwd.is_none() {
+            cwd = v.get("cwd").and_then(Value::as_str).map(str::to_owned);
+        }
+        if first_prompt.is_none() && v.get("type").and_then(Value::as_str) == Some("user") && !is_meta(&v) && !is_injected(&v) {
+            first_prompt = user_text(&v).filter(|t| !t.trim().is_empty());
+        }
+        if cwd.is_some() && first_prompt.is_some() {
+            break;
+        }
+    }
+    let (title, last_prompt) = tail_names(&mut f, meta.len())?;
+    // A session with neither a prompt nor a title is an empty shell; hide it.
+    if first_prompt.is_none() && title.is_none() {
+        return None;
+    }
+    let renamed = title.is_some();
+    let title = title.or(first_prompt).map(|t| one_line(&t, 120)).unwrap_or_else(|| id.clone());
+    Some(SessionInfo {
+        id,
+        path: path.to_path_buf(),
+        env: envs.entry(cwd.clone().unwrap_or_default()).or_insert_with(|| Environment::from_path(cwd.as_deref().unwrap_or(""))).clone(),
+        title,
+        renamed,
+        last_prompt: last_prompt.map(|t| one_line(&t, 200)),
+        modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+        bytes: meta.len(),
+    })
+}
+
+/// Names and last prompt recorded near the end of a session file (they are appended, the last of each wins).
+/// A `custom-title` (a rename) beats an `ai-title` (the CLI's generated name).
+fn tail_names(f: &mut File, len: u64) -> Option<(Option<String>, Option<String>)> {
+    let (mut custom, mut ai, mut last_prompt) = (None, None, None);
+    let start = len.saturating_sub(TAIL_BYTES);
+    f.seek(SeekFrom::Start(start)).ok()?;
+    let mut tail = Vec::new();
+    f.take(TAIL_BYTES).read_to_end(&mut tail).ok()?;
+    let tail = String::from_utf8_lossy(&tail);
+    let mut lines = tail.lines();
+    if start > 0 {
+        lines.next(); // probably a partial line
+    }
+    for line in lines {
+        if !(line.contains("\"custom-title\"") || line.contains("\"ai-title\"") || line.contains("\"last-prompt\"")) {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        let text = |k: &str| v.get(k).and_then(Value::as_str).filter(|t| !t.trim().is_empty()).map(str::to_owned);
+        match v.get("type").and_then(Value::as_str) {
+            Some("custom-title") => custom = text("customTitle"),
+            Some("ai-title") => ai = text("aiTitle"),
+            Some("last-prompt") => last_prompt = text("lastPrompt"),
+            _ => {}
+        }
+    }
+    Some((custom.or(ai), last_prompt))
+}
+
+/// The history file `<root>/<project>/<id>.jsonl` of a session, if it exists.
+pub fn session_path(root: &Path, id: &str) -> Option<PathBuf> {
+    let file = format!("{id}.jsonl");
+    std::fs::read_dir(root).ok()?.flatten().map(|p| p.path().join(&file)).find(|p| p.is_file())
+}
+
+/// The name of a saved or running session (rename, else the CLI's generated title) read from the tail of its file
+/// under `root`, or `None` when it has no name yet. Cheap enough to poll: one small read per call.
+pub fn session_name(root: &Path, id: &str) -> Option<String> {
+    let path = session_path(root, id)?;
+    let mut f = File::open(&path).ok()?;
+    let len = f.metadata().ok()?.len();
+    tail_names(&mut f, len)?.0.map(|t| one_line(&t, 120))
+}
+
+/// Lines the CLI injects as "user" turns that are not something the person typed.
+fn is_meta(v: &Value) -> bool {
+    v.get("isMeta").and_then(Value::as_bool) == Some(true) || v.get("isSidechain").and_then(Value::as_bool) == Some(true)
+}
+
+/// A "user" turn the CLI sent on its own: a background task's `<task-notification>`, a message from another session
+/// and the like (`origin.kind` other than `human`, or `promptSource: system`). Claude's reply to it is still real;
+/// only the turn's own text is not something the person said.
+fn is_injected(v: &Value) -> bool {
+    let origin = v.get("origin").and_then(|o| o.get("kind")).and_then(Value::as_str);
+    origin.is_some_and(|k| k != "human") || v.get("promptSource").and_then(Value::as_str) == Some("system")
+}
+
+fn user_text(v: &Value) -> Option<String> {
+    let c = v.get("message")?.get("content")?;
+    match c {
+        Value::String(s) => Some(s.clone()),
+        Value::Array(a) => a.iter().find_map(|b| (b.get("type")?.as_str()? == "text").then(|| b.get("text")?.as_str().map(str::to_owned)).flatten()),
+        _ => None,
+    }
+}
+
+fn one_line(s: &str, max: usize) -> String {
+    let flat: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= max {
+        flat
+    } else {
+        format!("{}…", flat.chars().take(max).collect::<String>())
+    }
+}
+
+/// Case-insensitive substring search over the text of user and assistant messages. Streams each file line by line (no
+/// whole-file reads), checks `cancel` between files and every few hundred lines, and stops at 200 hits.
+pub fn search(sessions: &[SessionInfo], query: &str, cancel: &AtomicBool) -> Vec<SearchHit> {
+    let needle = query.trim().to_lowercase();
+    let mut hits = Vec::new();
+    if needle.is_empty() {
+        return hits;
+    }
+    'files: for s in sessions {
+        if cancel.load(Ordering::Relaxed) || hits.len() >= 200 {
+            break;
+        }
+        if s.title.to_lowercase().contains(&needle) {
+            hits.push(SearchHit { session: s.clone(), snippet: s.title.clone() });
+            continue;
+        }
+        let Ok(f) = File::open(&s.path) else { continue };
+        for (n, line) in BufReader::new(f).lines().map_while(Result::ok).enumerate() {
+            if n % 256 == 0 && cancel.load(Ordering::Relaxed) {
+                break 'files;
+            }
+            // Cheap pre-filter: skip JSON parsing for lines that cannot match.
+            if !line.to_lowercase().contains(&needle) {
+                continue;
+            }
+            let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+            if !matches!(v.get("type").and_then(Value::as_str), Some("user" | "assistant")) {
+                continue;
+            }
+            if let Some(text) = message_text(&v) {
+                if let Some(pos) = text.to_lowercase().find(&needle) {
+                    hits.push(SearchHit { session: s.clone(), snippet: snippet(&text, pos, needle.len()) });
+                    continue 'files;
+                }
+            }
+        }
+    }
+    hits
+}
+
+fn message_text(v: &Value) -> Option<String> {
+    let c = v.get("message")?.get("content")?;
+    match c {
+        Value::String(s) => Some(s.clone()),
+        Value::Array(a) => {
+            let parts: Vec<&str> = a.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect();
+            (!parts.is_empty()).then(|| parts.join(" "))
+        }
+        _ => None,
+    }
+}
+
+fn snippet(text: &str, byte_pos: usize, len: usize) -> String {
+    // `to_lowercase` can change byte offsets for exotic characters; clamp to a char boundary.
+    let mut start = byte_pos.saturating_sub(40).min(text.len());
+    while !text.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = (byte_pos + len + 80).min(text.len());
+    while !text.is_char_boundary(end) {
+        end += 1;
+    }
+    one_line(&text[start..end], 160)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    User,
+    Assistant,
+}
+
+/// The readable conversation of one session file: typed prompts and assistant text, in order. Tool calls, tool results,
+/// thinking, meta lines and sidechains are skipped. Streams line by line; `max` keeps only the last `max` messages so
+/// opening a huge session stays bounded.
+pub fn load_messages(path: &Path, max: usize) -> Vec<(Role, String)> {
+    let mut out: std::collections::VecDeque<(Role, String)> = std::collections::VecDeque::new();
+    let Ok(f) = File::open(path) else { return Vec::new() };
+    for line in BufReader::new(f).lines().map_while(Result::ok) {
+        let role = if line.contains("\"type\":\"user\"") {
+            Role::User
+        } else if line.contains("\"type\":\"assistant\"") {
+            Role::Assistant
+        } else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        if is_meta(&v) || (role == Role::User && is_injected(&v)) {
+            continue;
+        }
+        let text = match role {
+            Role::User => user_text(&v),
+            Role::Assistant => message_text(&v),
+        };
+        let Some(text) = text.filter(|t| !t.trim().is_empty()) else { continue };
+        if out.len() == max.max(1) {
+            out.pop_front();
+        }
+        out.push_back((role, text));
+    }
+    out.into()
+}
+
+/// One row of a saved session: a message, or a tool call with its result (when the file has one).
+#[derive(Debug, Clone, PartialEq)]
+pub enum HistoryEntry {
+    Message(Role, String),
+    Tool { id: String, name: String, input: Value, result: Option<String>, is_error: bool },
+}
+
+/// Like [`load_messages`] but keeps tool calls (with their results) in order, so a reopened session shows what Claude did.
+/// Thinking, meta lines and sidechains are still skipped; `max` keeps only the last `max` entries.
+pub fn load_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
+    let mut out: std::collections::VecDeque<HistoryEntry> = std::collections::VecDeque::new();
+    let Ok(f) = File::open(path) else { return Vec::new() };
+    let cap = max.max(1);
+    let mut push = |out: &mut std::collections::VecDeque<HistoryEntry>, e: HistoryEntry| {
+        if out.len() == cap {
+            out.pop_front();
+        }
+        out.push_back(e);
+    };
+    for line in BufReader::new(f).lines().map_while(Result::ok) {
+        let is_user = line.contains("\"type\":\"user\"");
+        if !is_user && !line.contains("\"type\":\"assistant\"") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        if is_meta(&v) {
+            continue;
+        }
+        let blocks = v.get("message").and_then(|m| m.get("content")).and_then(Value::as_array);
+        if is_user {
+            for b in blocks.into_iter().flatten().filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_result")) {
+                let id = b.get("tool_use_id").and_then(Value::as_str).unwrap_or_default();
+                let text = match b.get("content") {
+                    Some(Value::String(s)) => s.clone(),
+                    Some(Value::Array(a)) => a.iter().filter_map(|x| x.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
+                    _ => String::new(),
+                };
+                let bad = b.get("is_error").and_then(Value::as_bool) == Some(true);
+                if let Some(HistoryEntry::Tool { result, is_error, .. }) = out.iter_mut().rev().find(|e| matches!(e, HistoryEntry::Tool { id: i, .. } if i == id)) {
+                    *result = Some(text);
+                    *is_error = bad;
+                }
+            }
+            if let Some(t) = user_text(&v).filter(|t| !t.trim().is_empty() && !is_injected(&v)) {
+                push(&mut out, HistoryEntry::Message(Role::User, t));
+            }
+        } else {
+            match v.get("message").and_then(|m| m.get("content")) {
+                Some(Value::String(s)) if !s.trim().is_empty() => push(&mut out, HistoryEntry::Message(Role::Assistant, s.clone())),
+                _ => {
+                    for b in blocks.into_iter().flatten() {
+                        match b.get("type").and_then(Value::as_str) {
+                            Some("text") => {
+                                if let Some(t) = b.get("text").and_then(Value::as_str).filter(|t| !t.trim().is_empty()) {
+                                    push(&mut out, HistoryEntry::Message(Role::Assistant, t.to_owned()));
+                                }
+                            }
+                            Some("tool_use") => {
+                                let g = |k: &str| b.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+                                push(&mut out, HistoryEntry::Tool { id: g("id"), name: g("name"), input: b.get("input").cloned().unwrap_or(Value::Null), result: None, is_error: false });
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out.into()
+}
+
+#[cfg(test)]
+mod load_tests {
+    use super::*;
+
+    #[test]
+    fn loads_text_only_and_bounds() {
+        let dir = std::env::temp_dir().join(format!("ccx-hist-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("s.jsonl");
+        let lines = [
+            r#"{"type":"user","message":{"role":"user","content":"hello"}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"x"},{"type":"text","text":"hi there"}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"r"}]}}"#,
+            r#"{"type":"user","isMeta":true,"message":{"role":"user","content":"meta"}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"again"}]}}"#,
+        ];
+        std::fs::write(&p, lines.join("\n")).unwrap();
+        let all = load_messages(&p, 100);
+        assert_eq!(all, vec![(Role::User, "hello".into()), (Role::Assistant, "hi there".into()), (Role::User, "again".into())]);
+        assert_eq!(load_messages(&p, 2).len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn skips_injected_turns_but_keeps_the_reply() {
+        let dir = std::env::temp_dir().join(format!("ccx-hist-inj-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("s.jsonl");
+        let lines = [
+            r#"{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"real"}}"#,
+            r#"{"type":"user","origin":{"kind":"task-notification"},"promptSource":"system","message":{"role":"user","content":"<task-notification>\n<task-id>x</task-id>\n</task-notification>"}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"the task finished"}]}}"#,
+        ];
+        std::fs::write(&p, lines.join("\n")).unwrap();
+        let want = vec![HistoryEntry::Message(Role::User, "real".into()), HistoryEntry::Message(Role::Assistant, "the task finished".into())];
+        assert_eq!(load_history(&p, 100), want);
+        assert_eq!(load_messages(&p, 100).len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod perf_tests {
+    use super::*;
+    use std::time::Instant;
+
+    /// A 2,000-message session (plus tool lines, as in real files) must list and load quickly (target < 100 ms release).
+    #[test]
+    fn switching_to_a_2000_message_session_is_fast() {
+        let root = std::env::temp_dir().join(format!("ccx-perf-{}", std::process::id()));
+        let proj = root.join("C--proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        let mut body = String::new();
+        for i in 0..2000 {
+            let text = format!("message {i} {}", "lorem ipsum dolor sit amet ".repeat(12));
+            if i % 2 == 0 {
+                body += &format!("{{\"type\":\"user\",\"cwd\":\"C:/proj\",\"sessionId\":\"s\",\"message\":{{\"role\":\"user\",\"content\":\"{text}\"}}}}\n");
+            } else {
+                body += &format!("{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":\"{text}\"}}]}}}}\n");
+                body += "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":\"ok\"}]}}\n";
+            }
+        }
+        std::fs::write(proj.join("s.jsonl"), body).unwrap();
+        let t = Instant::now();
+        let list = scan_dir(&root);
+        let listed = t.elapsed();
+        let t = Instant::now();
+        let msgs = load_messages(&list[0].path, 400);
+        let loaded = t.elapsed();
+        eprintln!("list: {listed:?}, load 400 of 2000: {loaded:?}");
+        assert_eq!(msgs.len(), 400);
+        let limit = if cfg!(debug_assertions) { 1000 } else { 100 };
+        assert!((listed + loaded).as_millis() < limit, "too slow: {:?}", listed + loaded);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn history_keeps_tool_calls_with_results() {
+        let dir = std::env::temp_dir().join(format!("ccx-hist-tools-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("s.jsonl");
+        let lines = [
+            r#"{"type":"user","message":{"role":"user","content":"go"}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"x"},{"type":"text","text":"looking"},{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a.rs"}}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"fn main(){}"}]}}"#,
+        ];
+        std::fs::write(&f, lines.join("
+")).unwrap();
+        let h = load_history(&f, 50);
+        assert_eq!(h.len(), 3);
+        assert!(matches!(&h[2], HistoryEntry::Tool { name, result: Some(r), is_error: false, .. } if name == "Read" && r == "fn main(){}"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

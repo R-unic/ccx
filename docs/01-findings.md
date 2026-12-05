@@ -1,0 +1,301 @@
+# Milestone 1 — Environment, CLI protocol findings
+
+Measured on this PC (Ryzen 5 5600X, RTX 3060 Ti, 16 GB, Windows 11 Home 10.0.26300), 2026-12-05.
+"Verified" = observed from real output, recorded in `fixtures/`. "Unverified" = not yet tested.
+
+## 1. Environment
+
+| Item | Result |
+|---|---|
+| Rust | 1.98.0 stable, `x86_64-pc-windows-msvc` |
+| MSVC | VS 18 BuildTools, MSVC 14.51 (links fine) |
+| `claude` | 2.1.336, `C:\Users\Riley Peel\.local\bin\claude.exe` (a real `.exe`, not a `.cmd` shim) |
+| `cswap` | 1.4.0, `C:\Users\Riley Peel\.local\bin\cswap.exe` (also a real `.exe`) |
+| **Disk** | **C: has only ~3.9 GB free.** D: 313 GB, E: 65 GB. GPUI release build needs several GB, so build with `CARGO_TARGET_DIR=D:\ccx-target`. The cargo registry (1.3 GB) is on C:. |
+| Windows SDK `fxc.exe` | Not found, but GPUI 0.2.2 builds and runs without it |
+| Official app | Claude desktop is installed (Electron, `AnthropicClaude\app-18.35363.2`) and running |
+
+Path hazard: `$env:TEMP` expands to the 8.3 short form (`C:\Users\RILEYP~1\...`). Claude Code then keys history by that
+spelling, so the same folder appears as two project dirs (`C--Users-Riley-Peel-...` and `C--Users-RILEYP-1-...`).
+The app must canonicalise paths (`dunce::canonicalize` / `GetLongPathNameW`) before using them as environment ids.
+
+## 2. `claude` stream-json protocol (verified)
+
+Working invocation:
+
+```
+claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages
+       [--model <alias>] [--permission-mode default|acceptEdits|plan|...] --permission-prompt-tool stdio
+       [--resume <session-id>] [--session-id <uuid>]
+```
+
+- `--verbose` was used on every run. I did not test without it, so I'm keeping it.
+- The process stays alive between turns while stdin is open. EOF on stdin ends it.
+- On a Windows GUI parent, spawn with `CREATE_NO_WINDOW (0x08000000)`. Verified from Python, with no console flash.
+- Input line: `{"type":"user","message":{"role":"user","content":[{"type":"text","text":"..."}]}}`.
+- Output is NDJSON. Event types seen (`fixtures/claude/*.jsonl`):
+  - `system/init`: `session_id`, `cwd`, `model`, `permissionMode`, tool list, slash commands. It is large, so parse it lazily.
+  - `system/status` (`requesting`...), `system/commands_changed`, `system/task_summary`, `system/thinking_tokens`
+  - `system/post_turn_summary`: a short status of the turn
+  - `stream_event`: raw Anthropic SSE events wrapped as `{"event":{...}}`: `message_start`, `content_block_start`
+    (`text` / `tool_use`), `content_block_delta` (`text_delta` / `input_json_delta`), `content_block_stop`,
+    `message_delta`, `message_stop`. These are the per-token stream.
+  - `assistant`: the complete message after each block or turn, including `tool_use` blocks.
+  - `user`: `tool_result` blocks, with `is_error` and `tool_result_meta.permission_decision`.
+  - `rate_limit_event`: `rate_limit_info.unifiedWindows.{five_hour,seven_day}.{utilization,resetsAt,status}`. This is
+    a free source of usage and limit state, with no extra API call from us.
+  - `result` (`success` or `error_during_execution`): `session_id`, `total_cost_usd`, `usage`, `is_error`.
+- Streaming gives about 10 text deltas for a short reply. They must be batched per frame in the UI.
+
+### Permissions (verified, both allow and deny)
+
+`--permission-prompt-tool stdio` makes the CLI ask the host over the same pipes.
+
+CLI → us:
+```json
+{"type":"control_request","request_id":"…","request":{"subtype":"can_use_tool","tool_name":"Write",
+ "input":{"file_path":"…","content":"x"},"description":"out.txt",
+ "permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}],
+ "decision_reason":"…","decision_reason_type":"safetyCheck","tool_use_id":"toolu_…"}}
+```
+us → CLI:
+```json
+{"type":"control_response","response":{"subtype":"success","request_id":"…",
+ "response":{"behavior":"allow","updatedInput":{…original input…}}}}
+{"type":"control_response","response":{"subtype":"success","request_id":"…",
+ "response":{"behavior":"deny","message":"User denied"}}}
+```
+- Allow wrote the file. Deny did not; the model saw `tool_result is_error` with our message.
+- `permission_suggestions` can drive "Always allow" buttons. Not yet exercised.
+- Read-only Bash (`echo`) was auto-allowed and raised no prompt, so the prompt set is decided by the CLI's rules and mode.
+- We never pass `--dangerously-skip-permissions`. The default mode is `default`.
+
+### Other control requests
+
+- `{"type":"control_request","request_id":"init1","request":{"subtype":"initialize"}}` returns a `control_response`
+  with the `commands` list (slash commands/skills). Useful for a slash-command picker.
+- `interrupt` works: `{"request":{"subtype":"interrupt"}}` ended the turn with `result/error_during_execution`
+  (`fixtures/claude/interrupt.jsonl`) and the process stayed usable.
+- Unverified (M2/M3): `set_model`, `set_permission_mode`, `--resume` round trip, image content blocks,
+  `--replay-user-messages`.
+
+### Session history
+
+- Stored at `~/.claude/projects/<cwd with : \ / . replaced by ->/<session-id>.jsonl`. Read-only for us.
+  `CLAUDE_CONFIG_DIR` is unset here, so the default is used.
+- A `--no-session-persistence` run writes nothing; the other probes each created a `.jsonl`.
+- Renaming must go through the CLI (`--name`, or a supported command). We will not edit these files. The mechanism is
+  still to be confirmed in M4.
+
+## 3. `cswap` findings (verified, read-only plus dry-run)
+
+- `cswap list --json` and `cswap status --json` (`schemaVersion: 1`) give, per account: `number`, `email`, `active`,
+  `usage.{fiveHour,sevenDay}.{pct,resetsAt,countdown}`, `plan.label`, `usageAgeSeconds`, `loginExpiresAt`.
+  They never include tokens.
+  Fixtures: `fixtures/cswap/{list,status}.json` (emails scrubbed).
+- `cswap list --token-status` prints token diagnostics. The app will never call it.
+- `cswap switch <num|email>` switches (not run). `switch --json` exists.
+- `cswap auto --once --dry-run --json` is the safe live check. It emitted JSON events (`poll`, `no-switch`) and
+  exited with code 2 (`reason: active-usage-stale`).
+  Fixture: `fixtures/cswap/auto_once_dry_run.jsonl`.
+  Exit code means the outcome, so the full code table is still to be recorded from the README.
+- Real-world caveat: usage fetches can fail with `http-429`, and cswap then reports stale usage.
+  The GUI must show `usageAgeSeconds` and poll rarely. `cswap list` already caches.
+- `cswap auto` has `--interval`, `--threshold`, `--cooldown`, `--strategy` and `--json` events, so we can run it as a
+  child and parse its event stream rather than reimplement it. The current config is `autoswitch.threshold = 98`.
+- **I did not run anything that switches, adds, removes or purges accounts.**
+- Auto-switch while a `claude` process is running: cswap swaps credentials on disk. A running `claude` may keep the old
+  token until restart. That is why the plan restarts the process with `--resume` after a switch. This still needs a
+  live test with the mock (M5).
+
+## 4. GPUI feasibility prototype (`proto/`)
+
+2,000 markdown messages (heading, paragraph, bold and inline code, list, code block), virtualized with GPUI's
+`list` element (variable height, `ListAlignment::Bottom`, 800 px overdraw), plus a live streaming message appended
+and re-parsed every 16 ms tick from a 500 Hz producer. Release build, Windows 11.
+
+| Metric | Result | Target |
+|---|---|---|
+| Parse and build 2,000 messages | 12–27 ms | — |
+| Window ready (warm exe) | **~0.66 s** (two runs); first run of a fresh exe was 2.4 s (AV scan) | < 1 s |
+| Private working set, streaming at 35 fps | **32–37 MB** | < 150 MB |
+| CPU while streaming | 1–4 % of total CPU | — |
+| `render()` rate | 34–38/s | 60 fps |
+
+Notes:
+- The 35/s render rate is **my prototype's timer**, not GPUI. The 16 ms `Timer` on Windows has about 15.6 ms
+  granularity, so it fires about every 31 ms. M2 will drive batching from the frame callback (`window.on_next_frame` /
+  `request_animation_frame`) instead, and re-measure.
+- This prototype has no syntax highlighting, images or tool cards. Highlighting will add memory (syntect grammars are
+  several MB). It is the main risk to the 150 MB target and is measured in M2.
+- Scroll smoothness was not measured; that needs an interactive run, which is planned for M2.
+- **Verdict: GPUI is viable. No need to compare Slint or Iced yet.** I will revisit it if M2 shows a real problem.
+- `gpui` 0.2.2 from crates.io builds with stable Rust 1.98 on this PC. A clean release build takes ~3m20s.
+
+## 5. Official Claude desktop app, for comparison (rough)
+
+16 `claude.exe` processes: Electron pieces plus 5 spawned Claude Code CLI children
+(`AppData\Roaming\Claude\claude-code\2.1.335\…`).
+- Sum of private working set across all 16: **~1.7 GB**, with a Claude session open and busy.
+- 5 CLI children at 210–270 MB working set each (~1.2 GB). This supports the plan to exit idle `claude` processes.
+- This is **not** a like-for-like benchmark. The proper side-by-side, with an identical 2,000-message session, cold start
+  and scroll tests, is scheduled for M6.
+
+## 6. Feature feasibility
+
+| Feature | Supported by CLI? |
+|---|---|
+| Chat, streaming, interrupt | Yes (verified) |
+| Real allow/deny prompts | Yes (verified) |
+| Model and permission-mode pickers | `--model` / `--permission-mode` at spawn. Live change probably via control requests (to verify) |
+| Environments (project folders) | Yes: one `cwd` per process |
+| Session list, resume, search | Reading `~/.claude/projects/**/*.jsonl` (read-only) plus `--resume` |
+| Session rename | To be confirmed (M4). Fallback: keep names in our own side file, never edit CLI files |
+| Per-account usage | Yes, via `cswap list --json` and the `rate_limit_event` stream |
+| Manual switch / auto-switch | Yes, via `cswap`; auto is untested live by design |
+| Idle process exit and respawn | Yes: `--resume <id>` (round trip still to verify in M2) |
+
+## M2 notes (2026-12-05)
+
+Release build, same PC. Memory = private working set (`Get-Counter '\Process(ccx)\Working Set - Private'`).
+
+| Metric | Result | Target |
+|---|---|---|
+| Cold start to first frame (warm exe, 8 runs) | 0.62 to 1.35 s, median ~0.8 s; first run of a fresh exe 2.6 to 4.6 s (AV scan) | < 1 s: borderline |
+| Private working set, 2,000 rows, highlighting on, idle | 22 to 24 MB | < 150 MB |
+| Private working set, streaming into that session | 26 MB | < 150 MB |
+| Renders while streaming (2,000 rows, 4,000 deltas) | steady ~240/s | 60 fps |
+| Idle CPU (2,000 rows, no stats flags) | ~0.8% of one core | ~0 %: near, not zero |
+| Loading 2,000 rows into the transcript | ~11 to 13 ms | n/a |
+| Session switch < 100 ms | not measured (M4: no session switching yet) | < 100 ms |
+| `claude` child RAM | not reduced yet (idle-exit is M4/M6) | report |
+
+- **Highlighter choice (measured):** 308 KB of mixed Rust/Python/JS/JSON/bash. tree-sitter: 1.5 MB, 0.17 s. syntect
+  (default-fancy): 46 MB, 1.39 s. tree-sitter chosen.
+- **Per-message list rows missed 60 fps** for long replies (22 KB: ~27 renders/s late in the stream); fixed by one row
+  per markdown block (see architecture notes).
+- **`--resume` verified** with a real haiku run: same `session_id`, earlier context remembered
+  (`fixtures/claude/resume.jsonl`), and via `ccx-session`'s opt-in real test across a process restart.
+- Killing `ccx.exe` with `Stop-Process -Force` while a session runs leaves no `mock-claude` (Job Object).
+- Not measured: scroll smoothness by hand (needs an interactive run), 120+ Hz display effects on the render counter,
+  first-frame cost breakdown (the ~0.8 s is mostly GPUI/window creation, as in the M1 prototype).
+- Image content blocks verified (see M3 notes). Unverified still: `--replay-user-messages`.
+- Known gaps: Windows console flash was checked only by the flag test and by eye (no flash seen).
+
+### M2 gap fixes (2026-12-05)
+
+- **`set_model` and `set_permission_mode` verified** (`fixtures/claude/set_options.jsonl`): requests
+  `{"subtype":"set_model","model":"sonnet"}` and `{"subtype":"set_permission_mode","mode":"acceptEdits"}` return
+  `success` (`{model:"claude-sonnet-5-5"}` / `{mode:"acceptEdits"}`) and the next turn's `init` and `modelUsage` use the new
+  values. The pickers now change a live process with no restart (only "default model", which has no alias to send, respawns).
+- **Links are clickable** (http, https, mailto only; other schemes are ignored).
+- **Composer undo/redo** (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z; typing coalesces into word-sized steps, 200-step cap).
+- **Sub-agent (Task) output is shown**, indented with a left rule: complete messages, tool rows and results. Its stream
+  deltas are skipped on purpose (block indexes would collide with the main message; the full message has the content).
+
+## Conversation rewind (verified, M3)
+
+`claude -p --resume <id> --resume-session-at <assistant-uuid> --fork-session` continues from that message in a new
+session. Verified with real haiku runs: two turns (PINEAPPLE, then MANGO), resumed at turn 1's assistant uuid, asked for
+the secret words: the model answered only PINEAPPLE, the fork got a new session id, and the original history file still
+contained MANGO (unchanged). Without `--fork-session` the same session id is reused (not used by ccx). The flag is
+not listed in `--help`, so re-check it after CLI upgrades. The uuid to use is the top-level `uuid` of the stream-json
+`assistant` line; it equals the `uuid` in the history jsonl (checked). ccx continues from the last assistant uuid of the
+latest earlier turn; rewinding to before the first message starts a brand-new session.
+
+## M3 notes (2026-12-05)
+
+- Done: permission cards, tool cards (Bash/Read/Grep/Glob/Task/Edit/Write/MultiEdit with diffs), image and file attach,
+  clipboard image paste, ccx-owned file checkpoints with Undo and rewind (files, conversation, both), edit-and-resend.
+- Images are downscaled to a 1568 px longest edge before sending (PNG stays PNG, otherwise JPEG q85); the 5 MB cap is
+  checked after scaling. Unit-tested in `attach.rs`.
+- Not done: the M2.5 UI pass (sidebar, themes, settings, slash/@ menus). M4's picker and session list start as plain
+  components and get restyled when that pass happens.
+
+
+## M5 notes (2026-12-05)
+
+Verified (read-only or help output only; nothing that switches, adds, removes or purges was run):
+- `cswap auto --help`: `--once` exit codes are **0 switched, 1 error, 2 no action needed, 3 blocked (no viable target or all
+  exhausted)**. Flags: `--interval` (min 15, default 60), `--threshold`, `--weekly-threshold`, `--cooldown`, `--model`,
+  `--strategy {best,weekly-first,consume-first,priority-consume-first}`, `--dry-run` ("never switch or write state"), `--debug`.
+- `cswap switch <num|email>` switches; bare `cswap switch` rotates to the next account. ccx only ever passes a number.
+- Other commands worth knowing: `disable/enable <n>` (hold an account out of auto-rotation), `threshold`, `priority`,
+  `alias`, `map <n> [path]` + `run` (see below). None are wired yet.
+- **`cswap run [NUM|EMAIL]` is EXPERIMENTAL**: "launch Claude Code as a stored account in this terminal only (the default
+  login and other terminals are unaffected)". It would give per-session accounts without a global switch, but it launches an
+  interactive Claude Code and its help shows no way to pass `claude` arguments, so it is not usable for our stream-json child.
+  Revisit after M5 review: possibly `cswap run` sets a profile dir we could pass to `claude` through an env var.
+- Unverified: the event name `cswap auto --json` emits for a real switch (only `poll` and `no-switch` are recorded). The
+  app therefore detects a switch from the account list (active number changed) and from `poll` events, and treats any other
+  event as "noteworthy, re-list". `mock-cswap` emits `switched` as its own guess; no code depends on that name.
+- Unverified: whether a running `claude` notices swapped credentials. The app restarts sessions after a change instead.
+  Testing it needs the owner's permission (it requires a real switch).
+
+Live switch check (2026-12-05, owner-approved; ran `cswap auto --once --json --dry-run`, `cswap switch 2`, `cswap switch 1`):
+- `cswap switch 2` takes effect for a **new** `claude` process at once: `claude auth status` changed email and org before/after.
+  Restored to account 1 afterwards. So ccx's restart-after-switch rule is correct for fresh processes.
+- Still unverified: whether an already-running `claude` re-reads credentials (needs a live turn on the other account, which spends its quota).
+- Still unverified: the real auto-switch event name. A real `cswap auto --once` did not switch (active usage reading was stale, 429), and ccx
+  must not force one. `--dry-run` printed `poll` with `threshold`, `headroomPct`, `windowsPct`, `fetchErrors`, then `no-switch`.
+- cswap ranges (from `--help`): threshold 40-99.9, weekly 50-99.9, interval min 15, cooldown default 300. Settings > Accounts clamps to these.
+
+Worktree sessions (`claude --worktree`, verified with a throwaway repo and haiku):
+- `-p --worktree` creates `<repo>\.claude\worktrees\<random-name>` on a branch `worktree-<name>` and the `init` event's
+  `cwd` is that folder. The repo has to have a commit. The main repo then shows `.claude/` as untracked (not ignored for you).
+- `--resume <id>` finds the session from the main repo folder and from the worktree folder, and the resumed `init.cwd` is the
+  worktree, so ccx keeps using the environment folder as its cwd. `--worktree` is only passed for a fresh session.
+- Not handled yet (X2c): cleanup (Keep / Merge / Delete) and grouping worktree sessions under their repo in the sidebar.
+
+Logging:
+- `ccx-log`: file `%APPDATA%\ccx\logs\ccx.log` (rotates to `ccx.log.1` at 2 MB). `CCX_LOG=debug` or `--log debug`,
+  per target `CCX_LOG=info,ccx_session=trace`, `CCX_LOG_STDERR=1` to also print, `CCX_LOG_DIR` to move the folder.
+  Logged: startup (args, cwd, claude path), every spawn (pid, cwd, resume id, worktree, model, mode; full argv at debug),
+  process exit codes, stderr (debug), bad stdout lines, turn results with cost and duration, permission requests and
+  decisions (tool name only, never inputs), interrupts, submits (length only, not text), cswap calls (account numbers only,
+  never emails), account changes, and panics with a backtrace. `trace` also logs the first 200 chars of each line sent to
+  `claude`, which includes prompt text, so use it only when debugging.
+
+## Auto mode, plan usage and token-saving audit (2026-12-05, CLI 2.1.336)
+
+- **`--permission-mode` choices are now** `acceptEdits, auto, bypassPermissions, manual, dontAsk, plan` (from the CLI's own
+  validation error). `default` is no longer listed but is still accepted, so existing spawns are unaffected.
+- **Auto mode verified** (`fixtures/claude/set_auto.jsonl`): `set_permission_mode` with `mode:"auto"` returns success
+  (`response.mode = "auto"`) and the next turn's `init` reports `permissionMode:"auto"`. Auto is classifier-checked, not a
+  bypass: risky actions still arrive as `can_use_tool`. It is in the picker and the Shift+Tab cycle; `bypassPermissions`
+  stays excluded.
+- **`rate_limit_event` carries every window** in `rate_limit_info.unifiedWindows` (`five_hour`, `seven_day`, each with
+  `utilization` 0-1, `resetsAt`, `status`). The top-level `rateLimitType` is only the window nearest a warning (in every
+  fixture it is `seven_day`), so reading only the top level lost the 5-hour figure. Parsed into `RateLimit.windows`.
+- **Prompt cache TTL is 1 hour**: `usage.cache_creation` reports `ephemeral_1h_input_tokens` (5m is 0).
+- **Resume within the TTL reads the warm cache** (measured, haiku): turn 2 in one process read 22,919 / wrote 10,073;
+  after killing the process and `--resume` in a new one, the next turn read 31,120 / wrote 2,312. So idle-exit (default
+  10 min) costs no extra tokens when the user returns within the hour; after an hour the cache is cold either way.
+- **Image limits**: current models (Opus 4.7+, Sonnet 5+) read images at full detail up to 2576 px on the long edge and
+  3.75 MP (older models: 1568 px). ccx used to downscale to 1568 px, which threw away detail current models would use.
+
+## 2026-12-05 notes (CLI 2.1.336, verified with a tiny haiku run)
+
+- **Thinking text is omitted by default.** Thinking blocks arrive with an empty `thinking` string (only a signature),
+  so the transcript showed "Thought · 0 words". The hidden flag `--thinking-display summarized` (choices `summarized`,
+  `omitted`, `highlights`; also the `showThinkingSummaries` setting) makes the stream carry summary text. ccx passes it
+  by default (Settings > Thinking summaries).
+- **Context window comes from `result.modelUsage.<model>.contextWindow`.** It reported 1,000,000 for haiku and the
+  owner's models, so the old hard-coded 200K made 293K look "over the limit" when it was 29 %. ccx now uses that value
+  (falls back to the last one seen, then the model-id guess). `--autocompact <auto|tokens>` exists for setting the
+  auto-compact window if that is ever wanted.
+- **`--append-system-prompt` works in stream-json mode** (the reply followed an appended instruction). Used for the
+  efficiency guidance (`efficiency.rs`).
+
+## Images, questions, usage limits (2026-12-05, CLI 2.1.336)
+
+- **Tool-result images**: `tool_result.content` may hold `{"type":"image","source":{"type":"base64","media_type":...,"data":...}}`
+  blocks (Read on an image). Parsed into `ToolResult.images` (max 4 per result, 12 MB decoded each); the text still says `[image]`.
+- **`AskUserQuestion`** arrives as an ordinary `can_use_tool` request with `input.questions[]` (`question`, `header`,
+  `options[{label, description}]`, `multiSelect`). Answer = allow with `updatedInput` = the input plus
+  `answers: {<question text>: <label>}` (checked in the CLI bundle: the TUI does exactly this). Multi-select labels are
+  joined with ", "; free text is sent as the label. Not yet recorded from a real run: record a fixture when convenient.
+- **Usage-limit failure**: the bundle composes "You've hit your <limit> · resets <time>" (older builds: "Claude AI usage
+  limit reached|<epoch>") and the stream's `rate_limit_event` window has `status: "rejected"` with `resetsAt`.
+  `transcript::limit_failure` accepts either signal. **Not recorded from a real limit hit** (the `limit` mock scenario
+  is synthetic); record one, scrubbed, the next time a real limit is hit.

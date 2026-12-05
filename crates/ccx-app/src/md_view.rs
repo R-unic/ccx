@@ -1,0 +1,224 @@
+//! Markdown block model -> GPUI elements. Only rows that are on screen are ever rendered (the list is virtualized).
+
+use crate::select;
+use crate::theme;
+use crate::ui;
+use ccx_md::{Block, CodeBlock, Inline};
+use gpui::prelude::FluentBuilder;
+use gpui::*;
+#[allow(unused_imports)]
+use crate::ui::px;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// The code block whose Copy button was clicked last, and when: drives the short "Copied" state.
+static COPIED: Mutex<Option<(usize, Instant)>> = Mutex::new(None);
+
+/// One block as one list row's content. `id` must be unique per row (copy-button element id); it is also the list
+/// row, which keys the block's selectable text pieces (numbered in document order).
+pub fn render_one(b: &Block, id: usize) -> AnyElement {
+    let mut piece = 0;
+    render_block(b, id, &mut Pieces { row: id, n: &mut piece })
+}
+
+/// Hands out selection keys in document order within one list row.
+struct Pieces<'a> {
+    row: usize,
+    n: &'a mut u32,
+}
+
+impl Pieces<'_> {
+    fn next(&mut self) -> select::Key {
+        *self.n += 1;
+        (self.row, *self.n)
+    }
+}
+
+fn styled(i: &Inline) -> StyledText {
+    let runs = i.runs.iter().map(|(r, s)| {
+        let mut h = HighlightStyle::default();
+        if s.bold {
+            h.font_weight = Some(FontWeight::BOLD);
+        }
+        if s.italic {
+            h.font_style = Some(FontStyle::Italic);
+        }
+        if s.strike {
+            h.strikethrough = Some(StrikethroughStyle { thickness: px(1.), color: None });
+        }
+        if s.code {
+            h.color = Some(theme::inline_code_fg());
+            h.background_color = Some(theme::inline_code_bg());
+        }
+        if s.link.is_some() {
+            h.color = Some(theme::link());
+            h.underline = Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false });
+        }
+        (r.clone(), h)
+    });
+    StyledText::new(i.text.clone()).with_highlights(runs.collect::<Vec<_>>())
+}
+
+/// Only web and mail links are opened; anything else (file:, javascript:, custom schemes) is ignored.
+fn safe_url(u: &str) -> bool {
+    let l = u.trim().to_ascii_lowercase();
+    l.starts_with("https://") || l.starts_with("http://") || l.starts_with("mailto:")
+}
+
+/// Styled, selectable text; links inside it are clickable.
+fn inline_el(i: &Inline, id: usize, p: &mut Pieces) -> AnyElement {
+    let key = p.next();
+    let text = SharedString::from(i.text.clone());
+    let links: Vec<(std::ops::Range<usize>, String)> =
+        i.runs.iter().filter_map(|(r, s)| s.link.as_ref().filter(|u| safe_url(u)).map(|u| (r.clone(), u.to_string()))).collect();
+    let st = styled(i);
+    if links.is_empty() {
+        return select::text(key, st, text).into_any_element();
+    }
+    let layout = st.layout().clone();
+    let ranges = links.iter().map(|(r, _)| r.clone()).collect();
+    let child = InteractiveText::new(("link", id), st)
+        .on_click(ranges, move |ix, _, cx| {
+            if let Some((_, url)) = links.get(ix) {
+                cx.open_url(url);
+            }
+        })
+        .into_any_element();
+    select::with_child(key, layout, text, child).into_any_element()
+}
+
+fn render_block(b: &Block, id: usize, p: &mut Pieces) -> AnyElement {
+    match b {
+        Block::Heading { level, text } => {
+            let d = div().w_full().pt_3().pb_0p5().font_weight(FontWeight::BOLD).child(inline_el(text, id, p));
+            match level {
+                1 => d.text_2xl(),
+                2 => d.text_xl(),
+                3 => d.text_base(),
+                _ => d.text_sm(),
+            }
+            .into_any_element()
+        }
+        Block::Paragraph(i) => div().w_full().child(inline_el(i, id, p)).into_any_element(),
+        Block::Code(c) => code_block(c, id, p),
+        Block::List { start, items } => div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .children(items.iter().enumerate().map(|(n, item)| {
+                let marker: AnyElement = match start {
+                    Some(s) => div().w(px(22.)).flex_none().text_color(theme::dim()).child(format!("{}.", s + n as u64)).into_any_element(),
+                    None => div().w(px(22.)).h(px(20.)).flex_none().flex().items_center().pl_1().child(div().size(px(5.)).rounded_full().bg(theme::dim())).into_any_element(),
+                };
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(marker)
+                    .child(div().flex_1().min_w_0().flex().flex_col().gap_1().children(item.iter().enumerate().map(|(i, b)| render_block(b, id * 64 + n * 8 + i + 1, p))))
+            }))
+            .into_any_element(),
+        Block::Quote(bs) => div()
+            .w_full()
+            .pl_3()
+            .border_l_2()
+            .border_color(theme::border())
+            .text_color(theme::dim())
+            .flex()
+            .flex_col()
+            .gap_1()
+            .children(bs.iter().enumerate().map(|(i, b)| render_block(b, id * 64 + i + 1, p)))
+            .into_any_element(),
+        Block::Rule => div().w_full().h(px(1.)).my_3().bg(theme::border()).into_any_element(),
+        Block::Table { head, rows } => {
+            let mut cell = |i: &Inline, header: bool| {
+                let t = select::text(p.next(), styled(i), SharedString::from(i.text.clone()));
+                let d = div().flex_1().min_w_0().px_2().py_1().border_r_1().border_b_1().border_color(theme::border()).child(t);
+                if header { d.font_weight(FontWeight::BOLD).bg(theme::panel()) } else { d }
+            };
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .rounded_lg()
+                .overflow_hidden()
+                .border_1()
+                .border_color(theme::border())
+                .child(div().flex().children(head.iter().map(|c| cell(c, true)).collect::<Vec<_>>()))
+                .children(rows.iter().map(|r| div().flex().children(r.iter().map(|c| cell(c, false)).collect::<Vec<_>>())).collect::<Vec<_>>())
+                .into_any_element()
+        }
+    }
+}
+
+fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
+    let text = SharedString::from(c.text.clone());
+    let body = match c.hl.get() {
+        Some(runs) => {
+            let hs = runs
+                .iter()
+                .filter(|r| (r.end as usize) <= c.text.len() && c.text.is_char_boundary(r.start as usize) && c.text.is_char_boundary(r.end as usize))
+                .map(|r| (r.start as usize..r.end as usize, HighlightStyle { color: Some(theme::token(r.token)), ..Default::default() }))
+                .collect::<Vec<_>>();
+            StyledText::new(text.clone()).with_highlights(hs)
+        }
+        None => StyledText::new(text.clone()),
+    };
+    let copy_text = c.text.clone();
+    let copied = COPIED.lock().ok().and_then(|g| *g).is_some_and(|(i, t)| i == id && t.elapsed() < Duration::from_millis(1500));
+    let lang = c.lang.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| "text".into());
+    div()
+        .w_full()
+        .my_1()
+        .rounded_lg()
+        .overflow_hidden()
+        .bg(theme::code_bg())
+        .border_1()
+        .border_color(theme::border())
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .pl_3()
+                .pr_1()
+                .py_1()
+                .bg(theme::panel())
+                .border_b_1()
+                .border_color(theme::border())
+                .text_xs()
+                .text_color(theme::dim())
+                .child(div().font_family(ui::MONO).child(lang))
+                .child(
+                    div()
+                        .id(("copy", id))
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .px_2()
+                        .py(px(2.))
+                        .rounded_md()
+                        .cursor_pointer()
+                        .when(copied, |d| d.text_color(theme::ok()))
+                        .hover(|s| s.bg(theme::surface()).text_color(theme::text()))
+                        .active(|s| s.opacity(0.7))
+                        .child(if copied { "✓  Copied" } else { "⧉  Copy" })
+                        .on_click(move |_, w, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                            if let Ok(mut g) = COPIED.lock() {
+                                *g = Some((id, Instant::now()));
+                            }
+                            w.refresh();
+                            cx.spawn(async move |cx| {
+                                cx.background_executor().timer(Duration::from_millis(1600)).await;
+                                let _ = cx.update(|cx| cx.refresh_windows());
+                            })
+                            .detach();
+                        }),
+                ),
+        )
+        .child(div().px_3().py_2().font_family(ui::MONO).text_sm().child(select::text(p.next(), body, text)))
+        .into_any_element()
+}

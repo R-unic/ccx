@@ -1,0 +1,15 @@
+[package]
+name = "ccx-workflow"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+toml = "0.8"
+ccx-proc.workspace = true
+ccx-history.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

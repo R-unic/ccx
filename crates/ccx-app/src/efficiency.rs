@@ -1,0 +1,37 @@
+//! Efficiency guidance appended to Claude's system prompt (`--append-system-prompt`, verified on CLI 2.1.336).
+//!
+//! Goal (see `docs/03-token-saving.md`): a session in ccx should be noticeably faster, cheaper and better than the
+//! same session in plain Claude Code. Most wasted turns come from a few repeatable stumbles: trusting a misleading
+//! exit code, missing output that was cut or elided, and reading the wrong lines after an off-by-one range or an edit
+//! that shifted them. Each rule below targets one of those and costs one sentence. The text is sent with every request
+//! but sits in the cached system prompt, so it costs a few tokens of cache reads per call.
+//!
+//! On by default; Settings > Behaviour (`efficiency` in settings.json) turns it off.
+
+pub const PROMPT: &str = "\
+# Working efficiently (from the ccx app)
+- Exit codes can mislead. A pipeline reports its last command's status (`cmd | head` succeeds when cmd failed), grep \
+exits 1 on no match, and output filters or wrappers can change the status. Judge success from the output itself, and \
+re-run without the pipe only when the output really is ambiguous.
+- Output can be cut. If a result is truncated, elided (\"... N lines\"), or saved to a file, fetch the missing part (that \
+file, or a narrower command) instead of guessing what it said.
+- Line ranges: Read's offset is the first line shown and limit is a count, so lines a..b are offset=a, limit=b-a+1. \
+Line numbers shift after an edit above them: re-locate by searching for the text, not by reusing old numbers. When \
+unsure of a range, read 10 lines of margin rather than paying for a second call.
+- Aim each call: search with line numbers before reading, read the needed range of large files, and batch independent \
+calls in one turn.
+- An edit that reports success applied; don't re-read the file only to check it.
+- After a failure, read the error and change something before retrying; never repeat an identical failing call.
+";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_stays_small() {
+        // It rides along with every API call: keep it under ~300 tokens (about 4 bytes per token).
+        assert!(PROMPT.len() < 1400, "{} bytes", PROMPT.len());
+        assert!(!PROMPT.contains('\r'));
+    }
+}

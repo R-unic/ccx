@@ -1,0 +1,388 @@
+//! W6 self-improvement loop in the app (`docs/07-automation-and-shell.md`): "Run retro" on a session (session menu)
+//! and the Improvements card in the context panel (Accept / Reject / Revert). The work lives in `ccx_workflow`
+//! (`signals`, `retro`, `inbox`, `improve`); this file only starts it off the UI thread and shows the inbox.
+
+use super::*;
+use std::path::Path;
+use ccx_workflow::inbox::{Inbox, Proposal, Status as PStatus};
+use ccx_workflow::retro::{ProposalKind, RetroRun};
+
+/// Model and cap for a retro: a short structured answer, so a mid-size model and a small cap are enough.
+const RETRO_MODEL: &str = "sonnet";
+const RETRO_BUDGET_USD: f64 = 0.25;
+const RETRO_TIMEOUT: Duration = Duration::from_secs(180);
+/// Accepted proposals listed (newest first) with a Revert button.
+const SHOWN_ACCEPTED: usize = 3;
+
+#[derive(Default)]
+pub(super) struct Improve {
+    inbox: Inbox,
+    /// Session ids with a retro running.
+    running: HashSet<String>,
+    /// A permission rule waiting for its second click.
+    confirm: Option<u64>,
+    /// The proposal being edited and its editor (Enter saves, Cancel drops the change).
+    editing: Option<(u64, Entity<Composer>)>,
+}
+
+impl Improve {
+    pub(super) fn load() -> Improve {
+        if cfg!(test) {
+            return Improve::default();
+        }
+        Improve { inbox: Inbox::default_path().map(|p| Inbox::load(&p)).unwrap_or_default(), ..Default::default() }
+    }
+
+    pub(super) fn is_running(&self, id: &str) -> bool {
+        self.running.contains(id)
+    }
+}
+
+fn same_folder(a: &Path, b: &Path) -> bool {
+    ccx_history::canonical(a) == ccx_history::canonical(b)
+}
+
+impl ChatView {
+    /// Session menu → "Run retro": signals from the saved history, one tool-less `claude -p` run, proposals to the inbox.
+    pub(super) fn run_retro(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.improve.running.contains(&id) {
+            return;
+        }
+        let Some(dir) = ccx_history::LocalBackend::default_dir() else { return };
+        let Some(file) = ccx_history::session_path(&dir, &id) else {
+            self.transcript.push_notice(Notice::Info("This session has no history yet, so there is nothing to review.".into()));
+            return cx.notify();
+        };
+        let Some(inbox_path) = Inbox::default_path() else { return };
+        let run = RetroRun {
+            program: self.opts.claude.clone(),
+            model: RETRO_MODEL.into(),
+            max_budget_usd: RETRO_BUDGET_USD,
+            timeout: RETRO_TIMEOUT,
+            cwd: std::env::temp_dir().join("ccx-retro"),
+        };
+        let fallback = self.cwd.clone();
+        self.improve.running.insert(id.clone());
+        self.transcript.push_notice(Notice::Info("Retro started: reviewing this session's friction (one short claude run).".into()));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_executor()
+                .spawn(async move {
+                    let folder = ccx_workflow::improve::session_cwd(&file).unwrap_or(fallback);
+                    ccx_workflow::improve::retro_session(&file, &folder, &inbox_path, &run).map(|r| (r, Inbox::load(&inbox_path)))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.improve.running.remove(&id);
+                match r {
+                    Ok((rep, inbox)) => {
+                        this.improve.inbox = inbox;
+                        let msg = if rep.signals.evidence.is_empty() {
+                            "Retro: no friction found in this session; nothing to propose.".to_owned()
+                        } else if rep.added == 0 {
+                            format!("Retro: nothing new to propose (${:.3}).", rep.cost_usd)
+                        } else {
+                            format!("Retro: {} proposal{} in Improvements, in the context panel (${:.3}).", rep.added, if rep.added == 1 { "" } else { "s" }, rep.cost_usd)
+                        };
+                        ccx_log::info!("retro for {id}: {msg}");
+                        this.transcript.push_notice(Notice::Info(msg));
+                        if rep.added > 0 {
+                            this.settings.context_open = true;
+                        }
+                    }
+                    Err(e) => {
+                        ccx_log::warn!("retro for {id} failed: {e}");
+                        this.transcript.push_notice(Notice::Error(format!("Retro failed: {e}")));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn save_inbox(&mut self) {
+        if cfg!(test) {
+            return;
+        }
+        if let Some(p) = Inbox::default_path() {
+            if let Err(e) = self.improve.inbox.save(&p) {
+                ccx_log::error!("could not save the improvements inbox: {e}");
+            }
+        }
+    }
+
+    fn accept_proposal(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(p) = self.improve.inbox.get(id).cloned() else { return };
+        if p.kind == ProposalKind::PermissionRule && self.improve.confirm != Some(id) {
+            self.improve.confirm = Some(id);
+            return cx.notify();
+        }
+        self.improve.confirm = None;
+        // Accept while editing: save the edit first (and stop if it is not valid).
+        if let Some((eid, ed)) = self.improve.editing.clone().filter(|(e, _)| *e == id) {
+            let text = ed.read(cx).text().to_owned();
+            if let Err(e) = self.improve.inbox.edit(eid, &text) {
+                self.transcript.push_notice(Notice::Error(format!("Could not save the edit: {e}")));
+                return cx.notify();
+            }
+            self.improve.editing = None;
+            self.save_inbox();
+        }
+        // Re-read first: another ccx window or a retro may have changed the inbox.
+        if let Some(path) = Inbox::default_path().filter(|_| !cfg!(test)) {
+            self.improve.inbox = Inbox::load(&path);
+        }
+        let baseline = ccx_history::LocalBackend::default_dir()
+            .and_then(|d| ccx_history::session_path(&d, &p.session_id))
+            .and_then(|f| ccx_workflow::improve::folder_friction(&f));
+        let backups = Inbox::default_backups().unwrap_or_else(|| std::env::temp_dir().join("ccx-backups"));
+        match self.improve.inbox.accept(id, None, &backups, baseline) {
+            Ok(target) => {
+                let what = target.map(|t| format!("Added to {}.", t.display())).unwrap_or_else(|| "Noted.".into());
+                self.transcript.push_notice(Notice::Info(format!("Improvement accepted. {what}")));
+            }
+            Err(e) => self.transcript.push_notice(Notice::Error(format!("Could not apply the improvement: {e}"))),
+        }
+        self.save_inbox();
+        cx.notify();
+    }
+
+    /// Edit → the proposal's text in an editor; Enter or Save stores it (still pending), Cancel drops the change.
+    fn start_edit_proposal(&mut self, id: u64, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = self.improve.inbox.get(id).map(|p| p.text.clone()) else { return };
+        self.improve.confirm = None;
+        let editor = cx.new(|cx| Composer::new(cx, "Proposal text"));
+        editor.update(cx, |c, cx| c.set_text(&text, cx));
+        cx.subscribe(&editor, move |this, _, ev: &ComposerEvent, cx| {
+            if let ComposerEvent::Submit(t) = ev {
+                this.save_edit_proposal(id, t.clone(), cx);
+            }
+        })
+        .detach();
+        w.focus(&editor.focus_handle(cx));
+        self.improve.editing = Some((id, editor));
+        cx.notify();
+    }
+
+    fn save_edit_proposal(&mut self, id: u64, text: String, cx: &mut Context<Self>) {
+        match self.improve.inbox.edit(id, &text) {
+            Ok(()) => {
+                self.improve.editing = None;
+                self.save_inbox();
+            }
+            // Keep the editor open with the text (Enter emptied it), and say what is wrong.
+            Err(e) => {
+                if let Some((_, ed)) = self.improve.editing.clone().filter(|(e, _)| *e == id) {
+                    ed.update(cx, |c, cx| c.set_text(&text, cx));
+                }
+                self.transcript.push_notice(Notice::Error(format!("Could not save the edit: {e}")));
+            }
+        }
+        cx.notify();
+    }
+
+    fn reject_proposal(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.improve.confirm = None;
+        if self.improve.editing.as_ref().is_some_and(|(e, _)| *e == id) {
+            self.improve.editing = None;
+        }
+        if let Err(e) = self.improve.inbox.reject(id, "") {
+            ccx_log::warn!("reject {id}: {e}");
+        }
+        self.save_inbox();
+        cx.notify();
+    }
+
+    fn revert_proposal(&mut self, id: u64, cx: &mut Context<Self>) {
+        match self.improve.inbox.revert(id) {
+            Ok(()) => self.transcript.push_notice(Notice::Info("Improvement reverted.".into())),
+            Err(e) => self.transcript.push_notice(Notice::Error(format!("Could not revert: {e}"))),
+        }
+        self.save_inbox();
+        cx.notify();
+    }
+
+    /// Improvements card: pending proposals for this folder (Accept / Reject), then the last few accepted (Revert).
+    pub(super) fn improvements_section(&self, head: &dyn Fn(&str) -> Div, cx: &mut Context<Self>) -> Option<Div> {
+        let items = &self.improve.inbox.items;
+        let here = |p: &&Proposal| same_folder(&p.folder, &self.cwd);
+        let pending: Vec<&Proposal> = items.iter().filter(here).filter(|p| p.status == PStatus::Pending).collect();
+        let mut accepted: Vec<&Proposal> = items.iter().filter(here).filter(|p| matches!(p.status, PStatus::Accepted { .. })).collect();
+        accepted.sort_by_key(|p| std::cmp::Reverse(p.created_unix_ms));
+        let elsewhere = items.iter().filter(|p| p.status == PStatus::Pending && !same_folder(&p.folder, &self.cwd)).count();
+        let running = !self.improve.running.is_empty();
+        if pending.is_empty() && accepted.is_empty() && elsewhere == 0 && !running {
+            return None;
+        }
+        let kind_label = |k: ProposalKind| match k {
+            ProposalKind::ClaudeMd => "CLAUDE.md",
+            ProposalKind::PermissionRule => "Allow rule",
+            ProposalKind::Note => "Note",
+        };
+        let mut card = head("Improvements");
+        if running {
+            card = card.child(div().text_color(theme::dim()).child("A retro is running…"));
+        }
+        for p in pending {
+            let id = p.id;
+            let confirm = self.improve.confirm == Some(id);
+            let editor = self.improve.editing.as_ref().filter(|(e, _)| *e == id).map(|(_, ed)| ed.clone());
+            let editing = editor.is_some();
+            let text: AnyElement = match editor {
+                Some(ed) => div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().p_1().rounded_md().bg(theme::surface()).border_1().border_color(theme::accent()).font_family(ui::MONO).child(ed))
+                    .child(div().text_color(theme::dim()).child("Enter saves, Shift+Enter adds a line"))
+                    .into_any_element(),
+                None => div().font_family(ui::MONO).child(p.text.clone()).into_any_element(),
+            };
+            let accept_label = match p.kind {
+                ProposalKind::ClaudeMd => "Add to CLAUDE.md",
+                ProposalKind::PermissionRule if confirm => "Click again to allow",
+                ProposalKind::PermissionRule => "Allow",
+                ProposalKind::Note => "Got it",
+            };
+            let evidence = p.evidence.iter().take(3).map(|e| div().text_color(theme::dim()).truncate().child(format!("“{}”", e.excerpt)));
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_2()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(theme::border())
+                    .bg(theme::panel())
+                    .child(div().text_color(theme::dim()).child(kind_label(p.kind)))
+                    .child(text)
+                    .child(div().child(p.why.clone()))
+                    .children(evidence)
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .pt_1()
+                            .child(
+                                ui::button(("imp-accept", id as usize), accept_label, if confirm { Kind::Primary } else { Kind::Secondary })
+                                    .on_click(cx.listener(move |this, _, _, cx| this.accept_proposal(id, cx))),
+                            )
+                            .map(|d| {
+                                if editing {
+                                    d.child(ui::button(("imp-save", id as usize), "Save", Kind::Ghost).tooltip(ui::tip("Keep the edited text; accept later  ·  Enter")).on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some((_, ed)) = this.improve.editing.clone() {
+                                            let t = ed.read(cx).text().to_owned();
+                                            this.save_edit_proposal(id, t, cx);
+                                        }
+                                    })))
+                                    .child(ui::button(("imp-cancel", id as usize), "Cancel", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| {
+                                        this.improve.editing = None;
+                                        cx.notify();
+                                    })))
+                                } else {
+                                    d.child(ui::button(("imp-edit", id as usize), "Edit", Kind::Ghost).tooltip(ui::tip("Change the text before accepting it")).on_click(cx.listener(move |this, _, w, cx| this.start_edit_proposal(id, w, cx))))
+                                }
+                            })
+                            .child(ui::button(("imp-reject", id as usize), "Reject", Kind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.reject_proposal(id, cx)))),
+                    ),
+            );
+        }
+        for p in accepted.into_iter().take(SHOWN_ACCEPTED) {
+            let id = p.id;
+            let baseline = match &p.status {
+                PStatus::Accepted { baseline: Some(b), .. } => format!(" · friction before: {b:.1}/session"),
+                _ => String::new(),
+            };
+            card = card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().min_w_0().flex().flex_col().child(div().truncate().child(p.text.clone())).child(div().text_color(theme::dim()).child(format!("{}, accepted{baseline}", kind_label(p.kind)))))
+                    .when(p.kind != ProposalKind::Note, |d| {
+                        d.child(ui::button(("imp-revert", id as usize), "Revert", Kind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.revert_proposal(id, cx))))
+                    }),
+            );
+        }
+        if elsewhere > 0 {
+            card = card.child(div().text_color(theme::dim()).child(format!("{elsewhere} more waiting in other folders.")));
+        }
+        Some(card)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::*;
+    use super::PStatus;
+    use ccx_workflow::retro::ProposalKind;
+    use core::prelude::v1::test;
+    use gpui::TestAppContext;
+
+    fn opts() -> Arc<Options> {
+        let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+        assert!(exe.exists(), "build mock-claude first: cargo build -p mock-claude ({exe:?})");
+        Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None })
+    }
+    use ccx_workflow::retro::Draft;
+    use ccx_workflow::signals::SessionSignals;
+
+    /// Usage guidance reaches the tips chip, and Dismiss hides exactly that tip (the cold-cache rule, driven by the
+    /// time of the last result and the context size).
+    #[gpui::test]
+    fn cold_cache_tip_shows_and_dismisses(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts()));
+        view.update(cx, |v, cx| {
+            assert!(!v.current_tips(cx).iter().any(|t| t.key.starts_with("cache-cold")));
+            v.transcript.context_tokens = 200_000;
+            v.transcript.last_result_at = Instant::now().checked_sub(Duration::from_secs(2 * 3600));
+            let tips = v.current_tips(cx);
+            let t = tips.iter().find(|t| t.key.starts_with("cache-cold")).expect("cold-cache tip");
+            assert!(t.warn && t.text.contains("~200.0K tokens"), "{}", t.text);
+            let key = t.key.clone();
+            v.dismiss_tip(key.clone(), cx);
+            assert!(!v.current_tips(cx).iter().any(|t| t.key == key));
+            // The next turn makes a new key, so the tip can come back after another idle spell.
+            v.turns += 1;
+            assert!(v.current_tips(cx).iter().any(|t| t.key.starts_with("cache-cold")));
+        });
+    }
+
+    /// Edit → type → Enter keeps the proposal pending with the new text; a too-broad rule is refused and the editor
+    /// keeps the typed text.
+    #[gpui::test]
+    fn edit_a_proposal_before_accepting(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts()));
+        let (md, rule) = view.update(cx, |v, _| {
+            let folder = v.cwd.clone();
+            let d = |kind, text: &str| Draft { kind, text: text.into(), why: "w".into(), evidence: vec![] };
+            v.improve.inbox.add_from_retro(&folder, &SessionSignals::default(), &[], vec![d(ProposalKind::ClaudeMd, "Use rtk."), d(ProposalKind::PermissionRule, "Bash(cargo test:*)")]);
+            (v.improve.inbox.items[0].id, v.improve.inbox.items[1].id)
+        });
+        view.update_in(cx, |v, w, cx| v.start_edit_proposal(md, w, cx));
+        let ed = view.read_with(cx, |v, _| v.improve.editing.clone().unwrap().1);
+        ed.update(cx, |c, cx| c.set_text("Run cargo through `rtk`.", cx));
+        cx.dispatch_action(crate::composer::Send);
+        view.read_with(cx, |v, _| {
+            assert!(v.improve.editing.is_none(), "Enter saved and closed the editor");
+            let p = v.improve.inbox.get(md).unwrap();
+            assert_eq!(p.text, "Run cargo through `rtk`.");
+            assert_eq!(p.status, PStatus::Pending);
+        });
+        view.update_in(cx, |v, w, cx| v.start_edit_proposal(rule, w, cx));
+        let ed = view.read_with(cx, |v, _| v.improve.editing.clone().unwrap().1);
+        ed.update(cx, |c, cx| c.set_text("Bash(*)", cx));
+        cx.dispatch_action(crate::composer::Send);
+        view.read_with(cx, |v, cx| {
+            assert_eq!(v.improve.inbox.get(rule).unwrap().text, "Bash(cargo test:*)", "too broad: not saved");
+            let (_, ed) = v.improve.editing.clone().expect("editor stays open");
+            assert_eq!(ed.read(cx).text(), "Bash(*)", "typed text is kept");
+        });
+    }
+}

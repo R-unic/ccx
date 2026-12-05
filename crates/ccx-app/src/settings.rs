@@ -1,0 +1,192 @@
+//! ccx's own UI settings in `%APPDATA%\ccx\settings.json` (versioned, applied live). No credentials.
+
+use crate::theme::Mode;
+use ccx_accounts::{AutoOptions, Strategy};
+use ccx_session::PermissionMode;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    pub theme: Mode,
+    pub sidebar_open: bool,
+    /// Right context panel (environment, usage).
+    pub context_open: bool,
+    pub width: Width,
+    /// Dragged widths of the left and right panels, in logical pixels.
+    pub sidebar_w: f32,
+    pub context_w: f32,
+    /// Extra environment variables for the `claude` process (`"env": {"KEY": "value"}` in settings.json).
+    pub env: Vec<(String, String)>,
+    /// Options for `cswap auto` (Settings > Accounts). The auto-switch toggle itself is never stored.
+    pub auto: AutoOptions,
+    /// UI zoom in percent (100 = normal), see [`ZOOM`].
+    pub zoom: u32,
+    /// Redraw rate of looping animations, one of [`FPS`].
+    pub fps: u32,
+    /// Append ccx's efficiency guidance to Claude's system prompt (`efficiency.rs`).
+    pub efficiency: bool,
+    /// Ask for thinking summaries (`--thinking-display summarized`) so "Thought" rows have text.
+    pub thinking_summaries: bool,
+    /// Close button hides the window to the tray instead of quitting (Settings > Window).
+    pub close_to_tray: bool,
+    /// Minimise hides the window to the tray.
+    pub minimize_to_tray: bool,
+    /// Notify when a turn ends while the user is elsewhere (permission requests always notify).
+    pub notify_done: bool,
+    /// Keep `claude` and `cswap` updated in the background (`updates.rs`).
+    pub auto_update: bool,
+    /// Last model, effort, Ultracode and permission mode picked in the composer, used for every new session and
+    /// window (whichever account is active). `None` = the CLI's default. `--model` / `--mode` override them.
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub ultracode: bool,
+    pub mode: PermissionMode,
+}
+
+/// (min, max, step) for the UI zoom, in percent.
+pub const ZOOM: (u32, u32, u32) = (50, 200, 10);
+/// Choices for the animation frame rate.
+pub const FPS: [u32; 4] = [30, 60, 120, 144];
+
+/// Snap a zoom (percent) to the step grid and clamp it into range.
+pub fn clamp_zoom(z: f64) -> u32 {
+    ((z / ZOOM.2 as f64).round() * ZOOM.2 as f64).clamp(ZOOM.0 as f64, ZOOM.1 as f64) as u32
+}
+
+/// Transcript column width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Width {
+    Narrow,
+    Medium,
+    Wide,
+}
+
+impl Width {
+    pub const ALL: [Width; 3] = [Width::Narrow, Width::Medium, Width::Wide];
+    pub fn px(self) -> f32 {
+        match self {
+            Width::Narrow => 680.0,
+            Width::Medium => 840.0,
+            Width::Wide => 1040.0,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Width::Narrow => "narrow",
+            Width::Medium => "medium",
+            Width::Wide => "wide",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Width> {
+        Self::ALL.into_iter().find(|w| w.name() == s)
+    }
+}
+
+/// (min, default, max) panel widths.
+pub const SIDEBAR_W: (f32, f32, f32) = (180.0, 250.0, 480.0);
+pub const CONTEXT_W: (f32, f32, f32) = (220.0, 280.0, 520.0);
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), zoom: 100, fps: 60, efficiency: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, notify_done: false, auto_update: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default }
+    }
+}
+
+impl Settings {
+    pub fn path() -> Option<PathBuf> {
+        Some(PathBuf::from(std::env::var_os("APPDATA")?).join("ccx").join("settings.json"))
+    }
+
+    /// Missing, unreadable or corrupt files give the defaults (the file is left alone until the next save).
+    pub fn load() -> Settings {
+        Self::path().and_then(|p| std::fs::read(p).ok()).map(|b| Self::from_bytes(&b)).unwrap_or_default()
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Settings {
+        let d = Settings::default();
+        let Ok(v) = serde_json::from_slice::<Value>(b) else { return d };
+        Settings {
+            theme: v.get("theme").and_then(Value::as_str).and_then(Mode::parse).unwrap_or(d.theme),
+            sidebar_open: v.get("sidebar_open").and_then(Value::as_bool).unwrap_or(d.sidebar_open),
+            context_open: v.get("context_open").and_then(Value::as_bool).unwrap_or(d.context_open),
+            width: v.get("width").and_then(Value::as_str).and_then(Width::parse).unwrap_or(d.width),
+            sidebar_w: v.get("sidebar_w").and_then(Value::as_f64).map_or(d.sidebar_w, |w| (w as f32).clamp(SIDEBAR_W.0, SIDEBAR_W.2)),
+            context_w: v.get("context_w").and_then(Value::as_f64).map_or(d.context_w, |w| (w as f32).clamp(CONTEXT_W.0, CONTEXT_W.2)),
+            auto: v.get("auto").map(parse_auto).unwrap_or(d.auto),
+            zoom: v.get("zoom").and_then(Value::as_f64).filter(|z| z.is_finite()).map_or(d.zoom, clamp_zoom),
+            efficiency: v.get("efficiency").and_then(Value::as_bool).unwrap_or(d.efficiency),
+            thinking_summaries: v.get("thinking_summaries").and_then(Value::as_bool).unwrap_or(d.thinking_summaries),
+            close_to_tray: v.get("close_to_tray").and_then(Value::as_bool).unwrap_or(d.close_to_tray),
+            minimize_to_tray: v.get("minimize_to_tray").and_then(Value::as_bool).unwrap_or(d.minimize_to_tray),
+            notify_done: v.get("notify_done").and_then(Value::as_bool).unwrap_or(d.notify_done),
+            auto_update: v.get("auto_update").and_then(Value::as_bool).unwrap_or(d.auto_update),
+            model: v.get("model").and_then(Value::as_str).filter(|m| !m.is_empty()).map(str::to_owned),
+            effort: v.get("effort").and_then(Value::as_str).filter(|e| !e.is_empty()).map(str::to_owned),
+            ultracode: v.get("ultracode").and_then(Value::as_bool).unwrap_or(d.ultracode),
+            // Only the modes the picker offers (never a skip-permissions mode, hard rule 5).
+            mode: v.get("mode").and_then(Value::as_str).and_then(PermissionMode::from_str).filter(|m| PermissionMode::ALL.contains(m)).unwrap_or(d.mode),
+            fps: v.get("fps").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).filter(|n| FPS.contains(n)).unwrap_or(d.fps),
+            env: v.get("env").and_then(Value::as_object).map(|m| m.iter().filter(|(k, _)| !k.is_empty() && !k.contains('=')).filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect()).unwrap_or_default(),
+        }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        serde_json::to_vec_pretty(&json!({ "version": 1, "theme": self.theme.name(), "sidebar_open": self.sidebar_open, "context_open": self.context_open, "width": self.width.name(), "sidebar_w": self.sidebar_w, "context_w": self.context_w, "auto": auto_json(&self.auto), "zoom": self.zoom, "fps": self.fps, "efficiency": self.efficiency, "thinking_summaries": self.thinking_summaries, "close_to_tray": self.close_to_tray, "minimize_to_tray": self.minimize_to_tray, "notify_done": self.notify_done, "auto_update": self.auto_update, "model": self.model, "effort": self.effort, "ultracode": self.ultracode, "mode": self.mode.as_str(), "env": self.env.iter().map(|(k, v)| (k.clone(), Value::from(v.as_str()))).collect::<serde_json::Map<String, Value>>() })).unwrap_or_default()
+    }
+
+    /// Atomic write; failures are ignored (settings are a convenience, never a reason to interrupt the user).
+    pub fn save(&self) {
+        let Some(p) = Self::path() else { return };
+        if let Some(d) = p.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let tmp = p.with_extension("json.tmp");
+        if std::fs::write(&tmp, self.to_bytes()).is_ok() {
+            let _ = std::fs::rename(&tmp, &p);
+        }
+    }
+}
+
+/// Valid ranges from `cswap auto --help`; out-of-range or wrong-typed values fall back to cswap's default (`None`).
+pub const INTERVAL: (u32, u32) = (15, 600);
+pub const THRESHOLD: (f64, f64) = (40.0, 99.0);
+pub const WEEKLY: (f64, f64) = (50.0, 99.0);
+pub const COOLDOWN: (u32, u32) = (60, 3600);
+
+fn parse_auto(v: &Value) -> AutoOptions {
+    let u = |k: &str, r: (u32, u32)| v.get(k).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).filter(|n| (r.0..=r.1).contains(n));
+    let f = |k: &str, r: (f64, f64)| v.get(k).and_then(Value::as_f64).filter(|n| (r.0..=r.1).contains(n));
+    AutoOptions {
+        interval: u("interval", INTERVAL),
+        threshold: f("threshold", THRESHOLD),
+        weekly_threshold: f("weekly_threshold", WEEKLY),
+        cooldown: u("cooldown", COOLDOWN),
+        strategy: v.get("strategy").and_then(Value::as_str).and_then(Strategy::parse),
+        dry_run: false,
+    }
+}
+
+fn auto_json(a: &AutoOptions) -> Value {
+    json!({ "interval": a.interval, "threshold": a.threshold, "weekly_threshold": a.weekly_threshold, "cooldown": a.cooldown, "strategy": a.strategy.map(Strategy::flag) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_and_tolerates_junk() {
+        let s = Settings { theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, zoom: 130, fps: 120, efficiency: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, notify_done: true, auto_update: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan };
+        assert_eq!(Settings::from_bytes(&s.to_bytes()), s);
+        assert_eq!(Settings::from_bytes(b"{ nope"), Settings::default());
+        assert_eq!(Settings::from_bytes(br#"{"theme":"neon"}"#), Settings::default());
+        // Out-of-range or unknown values fall back to cswap's own defaults instead of being passed on.
+        let bad = Settings::from_bytes(br#"{"auto":{"interval":5,"threshold":10,"weekly_threshold":"x","cooldown":99999,"strategy":"yolo"}}"#);
+        assert_eq!(bad.auto, AutoOptions::default());
+        let bad = Settings::from_bytes(br#"{"mode":"bypassPermissions","model":""}"#);
+        assert_eq!((bad.mode, bad.model), (PermissionMode::Default, None));
+        let bad = Settings::from_bytes(br#"{"zoom":900,"fps":61}"#);
+        assert_eq!((bad.zoom, bad.fps), (ZOOM.1, 60));
+    }
+}

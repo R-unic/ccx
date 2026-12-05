@@ -1,0 +1,3 @@
+{"schemaVersion": 1, "event": "poll", "ts": "2026-12-05T07:02:12Z", "active": {"number": 1, "email": "<email>"}, "headroomPct": {"1": null, "2": 45.0, "3": 5.0}, "threshold": 98.0, "fetchErrors": {"1": "http-429"}, "windowsPct": {"2": {"5h": 40.0, "7d": 55.0}, "3": {"5h": 0.0, "7d": 95.0}}}
+{"schemaVersion": 1, "event": "no-switch", "ts": "2026-12-05T07:02:12Z", "reason": "active-usage-stale", "detail": "no current reading, usage refresh rate-limited; 1/3 before moving to an account with a recent reading"}
+

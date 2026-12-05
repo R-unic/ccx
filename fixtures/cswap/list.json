@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "activeAccountNumber": 1,
+  "accounts": [
+    {
+      "number": 1,
+      "email": "<email>",
+      "organizationName": "<email>'s Organization",
+      "organizationUuid": "64e33cf7-fc87-408f-bbc9-346971ab1213",
+      "isOrganization": true,
+      "active": true,
+      "usageStatus": "unavailable",
+      "usage": null,
+      "loginExpiresAt": "2027-01-01T12:27:22Z",
+      "plan": {
+        "label": "Pro",
+        "tier": "default_claude_ai",
+        "organizationType": "claude_pro",
+        "billingType": "stripe_subscription",
+        "subscriptionStatus": "active",
+        "expired": false,
+        "fetchedAt": "2026-12-05T07:02:11Z"
+      },
+      "lastGoodUsage": {
+        "fiveHour": {
+          "pct": 6.0,
+          "resetsAt": "2026-12-05T06:49:59.757417+00:00",
+          "countdown": "0m",
+          "clock": "01:49"
+        },
+        "sevenDay": {
+          "pct": 94.0,
+          "resetsAt": "2026-12-05T13:59:59.757439+00:00",
+          "countdown": "6h 57m",
+          "clock": "08:59",
+          "expectedPct": 95.7,
+          "aheadOfPace": false,
+          "projectedExhaustionAt": "2026-12-05T17:03:06Z",
+          "willLastToReset": true
+        }
+      },
+      "lastGoodFetchedAt": "2026-12-05T06:47:19Z",
+      "lastGoodAgeSeconds": 891.4,
+      "usageError": "http-429",
+      "usageRetryAt": "2026-12-05T08:17:01Z"
+    },
+    {
+      "number": 2,
+      "email": "<email>",
+      "organizationName": "<email>'s Organization",
+      "organizationUuid": "57a72ee6-30df-4738-878e-8be95f6f75fe",
+      "isOrganization": true,
+      "active": false,
+      "usageStatus": "ok",
+      "usage": {
+        "fiveHour": {
+          "pct": 40.0,
+          "resetsAt": "2026-12-05T08:40:00.321448+00:00",
+          "countdown": "1h 37m",
+          "clock": "03:40"
+        },
+        "sevenDay": {
+          "pct": 55.0,
+          "resetsAt": "2026-12-09T06:00:00.321469+00:00",
+          "countdown": "3d 22h",
+          "clock": "Dec 9 01:00",
+          "expectedPct": 43.5,
+          "aheadOfPace": false,
+          "projectedExhaustionAt": "2026-12-07T18:47:18Z",
+          "willLastToReset": false
+        }
+      },
+      "loginExpiresAt": "2026-12-25T00:03:05Z",
+      "plan": {
+        "label": "Pro",
+        "tier": "default_claude_ai",
+        "organizationType": "claude_pro",
+        "billingType": "stripe_subscription",
+        "subscriptionStatus": "active",
+        "expired": false,
+        "fetchedAt": "2026-12-05T07:02:11Z"
+      },
+      "usageFetchedAt": "2026-12-05T07:02:01Z",
+      "usageAgeSeconds": 9.9
+    },
+    {
+      "number": 3,
+      "email": "<email>",
+      "organizationName": "<email>'s Organization",
+      "organizationUuid": "09b94763-6932-46ff-bdb3-041c76c8ab1c",
+      "isOrganization": true,
+      "active": false,
+      "usageStatus": "ok",
+      "usage": {
+        "fiveHour": {
+          "pct": 0.0
+        },
+        "sevenDay": {
+          "pct": 95.0,
+          "resetsAt": "2026-12-05T19:00:00.187197+00:00",
+          "countdown": "11h 57m",
+          "clock": "14:00",
+          "expectedPct": 92.9,
+          "aheadOfPace": false,
+          "projectedExhaustionAt": "2026-12-05T15:14:55Z",
+          "willLastToReset": false
+        }
+      },
+      "loginExpiresAt": "2026-12-30T23:48:44Z",
+      "plan": {
+        "label": "Pro",
+        "tier": "default_claude_ai",
+        "organizationType": "claude_pro",
+        "billingType": "stripe_subscription",
+        "subscriptionStatus": "active",
+        "expired": false,
+        "fetchedAt": "2026-12-05T07:02:11Z"
+      },
+      "usageFetchedAt": "2026-12-05T07:02:11Z",
+      "usageAgeSeconds": 0.0
+    }
+  ]
+}
+

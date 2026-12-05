@@ -1,0 +1,3 @@
+# C: is nearly full, so build output always goes to D:.
+[build]
+target-dir = "D:/ccx-target"

@@ -1,0 +1,301 @@
+//! W3/W4 (`docs/07-automation-and-shell.md`): tray icon, close/minimise to tray, notifications while the window is
+//! hidden or in the background, a second launch handed to this one, and the Processes card in the context panel.
+//!
+//! GPUI only renders a visible, non-minimised window, and the session queues are drained from `render`. So while
+//! the window is hidden the wake-up task calls `pump` itself (see `ChatView::new`), and background turns, queues and
+//! permission requests keep moving.
+
+use super::*;
+use ccx_tray::{window as win, Tray, TrayEvent};
+use std::cell::RefCell;
+
+/// One row of the Processes card.
+pub(super) struct ProcRow {
+    title: String,
+    pid: u32,
+    count: usize,
+    bytes: u64,
+}
+
+#[derive(Default)]
+pub(super) struct Shell {
+    /// The main window, once known (never in tests).
+    pub hwnd: Option<isize>,
+    pub tray: Option<Tray>,
+    /// Sessions that needed a permission / were working at the last check (to notice changes).
+    waiting: HashSet<u64>,
+    working: HashSet<u64>,
+    /// Session to open when the last balloon is clicked.
+    balloon_uid: Option<u64>,
+    /// The "still running in the tray" hint was shown.
+    hinted: bool,
+    /// Processes card: (taken at, rows), refreshed at most every few seconds while the panel is open.
+    procs: RefCell<Option<(Instant, Vec<ProcRow>)>>,
+}
+
+impl ChatView {
+    /// Find the window handle, start the tray, and route the close button. Skipped in tests.
+    pub(super) fn init_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if cfg!(test) {
+            return;
+        }
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let hwnd = match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
+            Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
+            _ => return,
+        };
+        self.shell.hwnd = Some(hwnd);
+        win::install_minimize_hook(hwnd);
+        win::set_minimize_to_tray(self.settings.minimize_to_tray);
+
+        let (tx, rx) = async_channel::unbounded::<TrayEvent>();
+        match Tray::start(1, "ccx", move |e| {
+            let _ = tx.try_send(e);
+        }) {
+            Ok(t) => self.shell.tray = Some(t),
+            Err(e) => ccx_log::warn!("tray icon unavailable: {e}"),
+        }
+        cx.spawn(async move |this, cx| {
+            while let Ok(ev) = rx.recv().await {
+                if this.update(cx, |this, cx| this.on_tray(ev, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        let weak = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| weak.update(cx, |this, cx| this.should_close(cx)).unwrap_or(true));
+        // Remove the icon before the process ends (a crash leaves it until the user hovers it; Windows then drops it).
+        cx.on_app_quit(|this, cx| {
+            this.flush_drafts(cx);
+            this.shell.tray = None;
+            async {}
+        })
+        .detach();
+    }
+
+    /// Close button: hide to the tray (default) or quit.
+    fn should_close(&mut self, cx: &mut Context<Self>) -> bool {
+        let (Some(hwnd), Some(tray)) = (self.shell.hwnd, self.shell.tray.as_ref()) else { return true };
+        if !self.settings.close_to_tray {
+            return true;
+        }
+        win::hide(hwnd);
+        if !self.shell.hinted {
+            self.shell.hinted = true;
+            tray.notify("ccx is still running", "Sessions keep working in the background. Quit from the tray icon or with Ctrl+Q. Settings > Window changes this.");
+        }
+        self.flush_drafts(cx);
+        false
+    }
+
+    /// Window not drawn (hidden to the tray or minimised): GPUI will not render, so pump from the wake-up task.
+    pub(super) fn shell_hidden(&self) -> bool {
+        self.shell.hwnd.is_some_and(|h| !win::is_drawn(h))
+    }
+
+    pub(super) fn show_window(&self) {
+        if let Some(h) = self.shell.hwnd {
+            win::show(h);
+        }
+    }
+
+    fn on_tray(&mut self, ev: TrayEvent, cx: &mut Context<Self>) {
+        ccx_log::info!("tray event {ev:?}");
+        match ev {
+            TrayEvent::Show => {}
+            TrayEvent::NewSession => {
+                let cwd = self.cwd.clone();
+                self.new_session(cwd, cx);
+            }
+            TrayEvent::OpenPermission => {
+                let first = self.live_rows().into_iter().find(|r| r.1 == LiveStatus::NeedsPermission).map(|r| r.0);
+                if let Some(uid) = first {
+                    self.switch_to(uid, cx);
+                }
+            }
+            TrayEvent::BalloonClicked => {
+                if let Some(uid) = self.shell.balloon_uid.take() {
+                    self.switch_to(uid, cx);
+                }
+            }
+            TrayEvent::Quit => {
+                self.flush_drafts(cx);
+                cx.quit();
+                return;
+            }
+            TrayEvent::Forwarded(args) => {
+                // A second `ccx.exe --cwd DIR` opens a new session there; plain `ccx.exe` just shows the window.
+                let cwd = args.iter().position(|a| a == "--cwd").and_then(|i| args.get(i + 1)).map(PathBuf::from).filter(|p| p.is_dir());
+                if let Some(dir) = cwd {
+                    let dir = ccx_history::canonical(&dir);
+                    if dir != self.cwd || self.turns > 0 {
+                        self.new_session(dir, cx);
+                    }
+                }
+            }
+        }
+        self.show_window();
+        cx.notify();
+    }
+
+    /// After every pump: tray tooltip and permission count, and balloons for what the user is not looking at.
+    pub(super) fn shell_tick(&mut self) {
+        // claude / cswap updated in the background: say so once (running sessions keep their version).
+        for r in crate::updates::take_updated() {
+            ccx_log::info!("notify: {}", r.line());
+            if let Some(tray) = &self.shell.tray {
+                tray.notify(&r.line(), if r.tool == crate::updates::Tool::Claude { "New sessions use the new version." } else { "" });
+            }
+        }
+        let rows = self.live_rows();
+        let waiting: HashSet<u64> = rows.iter().filter(|r| r.1 == LiveStatus::NeedsPermission).map(|r| r.0).collect();
+        let working: HashSet<u64> = rows.iter().filter(|r| r.1 == LiveStatus::Working).map(|r| r.0).collect();
+        if waiting == self.shell.waiting && working == self.shell.working {
+            return;
+        }
+        let looking = self.shell.hwnd.is_some_and(win::is_foreground);
+        if let Some(tray) = &self.shell.tray {
+            let tip = match (waiting.len(), working.len()) {
+                (0, 0) => "ccx".to_owned(),
+                (0, w) => format!("ccx · {w} working"),
+                (p, 0) => format!("ccx · {p} need{} permission", if p == 1 { "s" } else { "" }),
+                (p, w) => format!("ccx · {p} need{} permission, {w} working", if p == 1 { "s" } else { "" }),
+            };
+            tray.set_status(&tip, waiting.len());
+            if !looking {
+                let title_of = |uid: u64| rows.iter().find(|r| r.0 == uid).map(|r| r.2.clone()).unwrap_or_default();
+                if let Some(&uid) = waiting.difference(&self.shell.waiting).next() {
+                    ccx_log::info!("notify: permission needed uid={uid}");
+                    tray.notify("Claude needs your permission", &title_of(uid));
+                    self.shell.balloon_uid = Some(uid);
+                } else if self.settings.notify_done {
+                    let done = self.shell.working.difference(&working).find(|u| !waiting.contains(u) && rows.iter().any(|r| r.0 == **u));
+                    if let Some(&uid) = done {
+                        let queued = self.outbox_paused_of(uid);
+                        let title = if queued { "Claude finished; the queue is paused" } else { "Claude finished" };
+                        ccx_log::info!("notify: turn finished uid={uid}");
+                        tray.notify(title, &title_of(uid));
+                        self.shell.balloon_uid = Some(uid);
+                    }
+                }
+            }
+        }
+        self.shell.waiting = waiting;
+        self.shell.working = working;
+    }
+
+    fn outbox_paused_of(&self, uid: u64) -> bool {
+        if uid == self.uid {
+            self.outbox.paused.is_some()
+        } else {
+            self.parked.iter().any(|p| p.uid == uid && p.outbox.paused.is_some())
+        }
+    }
+
+    pub(super) fn set_window_setting(&mut self, f: impl FnOnce(&mut crate::settings::Settings), cx: &mut Context<Self>) {
+        f(&mut self.settings);
+        win::set_minimize_to_tray(self.settings.minimize_to_tray);
+        self.settings.save();
+        cx.notify();
+    }
+
+    /// Settings > Window.
+    pub(super) fn window_settings_rows(&self, cx: &mut Context<Self>) -> Vec<(&'static str, &'static str, AnyElement)> {
+        let s = &self.settings;
+        let close = ui::segmented(vec![("set-close-tray", "Hide to tray", s.close_to_tray), ("set-close-quit", "Quit", !s.close_to_tray)], false, |i| {
+            Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_window_setting(|s| s.close_to_tray = i == 0, cx)))
+        });
+        let min = ui::segmented(vec![("set-min-on", "On", s.minimize_to_tray), ("set-min-off", "Off", !s.minimize_to_tray)], false, |i| {
+            Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_window_setting(|s| s.minimize_to_tray = i == 0, cx)))
+        });
+        let done = ui::segmented(vec![("set-done-on", "On", s.notify_done), ("set-done-off", "Off", !s.notify_done)], false, |i| {
+            Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_window_setting(|s| s.notify_done = i == 0, cx)))
+        });
+        let upd = ui::segmented(vec![("set-upd-on", "On", s.auto_update), ("set-upd-off", "Off", !s.auto_update)], false, |i| {
+            Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_window_setting(|s| s.auto_update = i == 0, cx)))
+        });
+        let status = crate::updates::status();
+        let running = status.as_ref().is_some_and(|s| s.running);
+        let lines: Vec<String> = match &status {
+            None => vec!["Not available in this run (--mock).".into()],
+            Some(s) if s.running => vec!["Checking for updates…".into()],
+            Some(s) => {
+                let mut l: Vec<String> = s.reports.iter().map(|r| r.line()).collect();
+                l.push(match s.last_check.and_then(|t| t.elapsed().ok()) {
+                    Some(d) if d.as_secs() < 60 => "Checked just now".into(),
+                    Some(d) if d.as_secs() < 3600 => format!("Checked {} min ago", d.as_secs() / 60),
+                    Some(d) if d.as_secs() < 86_400 => format!("Checked {} h ago", d.as_secs() / 3600),
+                    Some(d) => format!("Checked {} days ago", d.as_secs() / 86_400),
+                    None => "Not checked yet".into(),
+                });
+                l
+            }
+        };
+        let updates = div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap_1()
+            .child(
+                div().flex().items_center().gap_2().child(upd).children(status.is_some().then(|| {
+                    ui::button("set-upd-now", if running { "Checking…" } else { "Check now" }, ui::Kind::Secondary)
+                        .text_xs()
+                        .when(running, |b| b.opacity(0.5).cursor_default())
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            if !running {
+                                crate::updates::check_now();
+                                cx.notify();
+                            }
+                        }))
+                })),
+            )
+            .children(lines.into_iter().map(|l| div().text_xs().text_color(theme::dim()).child(l)));
+        vec![
+            ("Close button", "Hide to tray keeps sessions running; quit from the tray icon or Ctrl+Q.", close.into_any_element()),
+            ("Minimise to tray", "Minimising hides the window; click the tray icon to bring it back.", min.into_any_element()),
+            ("Notify when Claude finishes", "A notification when a turn ends while you are elsewhere. Permission requests always notify.", done.into_any_element()),
+            ("Keep claude and cswap updated", "Runs `claude update` and `cswap upgrade` in the background every 12 hours. Running sessions keep their version; new ones use the update.", updates.into_any_element()),
+        ]
+    }
+
+    /// Processes card: each live session's `claude` tree with its process count and private bytes.
+    pub(super) fn processes_section(&self, head: &dyn Fn(&str) -> Div) -> Option<Div> {
+        let mut cache = self.shell.procs.borrow_mut();
+        let stale = cache.as_ref().is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(3));
+        if stale {
+            let mut rows = Vec::new();
+            let mut add = |t: &Transcript, s: &Option<Session>, id: Option<String>| {
+                if let Some(s) = s.as_ref().filter(|s| s.is_alive()) {
+                    let (count, bytes) = ccx_proc::tree::tree_usage(s.pid());
+                    rows.push(ProcRow { title: self.title_for(t, id), pid: s.pid(), count, bytes });
+                }
+            };
+            add(&self.transcript, &self.session, self.current_session_id());
+            for p in &self.parked {
+                add(&p.transcript, &p.session, p.session_id());
+            }
+            *cache = Some((Instant::now(), rows));
+        }
+        let rows = &cache.as_ref()?.1;
+        if rows.is_empty() {
+            return None;
+        }
+        let total: u64 = rows.iter().map(|r| r.bytes).sum();
+        let mb = |b: u64| format!("{:.0} MB", b as f64 / 1_048_576.0);
+        Some(
+            head("Processes")
+                .children(rows.iter().map(|r| {
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .justify_between()
+                        .gap_2()
+                        .child(div().min_w_0().truncate().child(r.title.clone()))
+                        .child(div().flex_none().text_color(theme::dim()).child(format!("pid {} · {} proc · {}", r.pid, r.count, mb(r.bytes))))
+                }))
+                .child(div().text_color(theme::dim()).child(format!("Total {} (private bytes). These are child processes of ccx.exe in Task Manager.", mb(total)))),
+        )
+    }
+}

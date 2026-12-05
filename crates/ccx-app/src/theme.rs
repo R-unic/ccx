@@ -1,0 +1,253 @@
+//! Design tokens. One `Theme` struct, a dark and a light instance, and a process-wide current mode.
+//! Call sites keep using the free functions (`theme::bg()` ...), which read the current theme, so switching is live
+//! after a re-render. Original palette: soft, low-glare neutrals and a muted warm orange accent that blends gently into
+//! a coral (`accent_2`) on the primary action, the brand mark and progress. Surfaces step in small
+//! lightness deltas; borders are quiet; text is softened, not pure white.
+//! Contrast floors (checked in tests): body text 4.5:1, muted text 4.5:1, accent text 3:1 on every surface.
+
+use ccx_md::Token;
+use crate::ui::px;
+use gpui::{linear_color_stop, linear_gradient, point, rgb, rgba, Background, BoxShadow, Hsla};
+use std::sync::atomic::{AtomicU8, Ordering};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Dark,
+    Light,
+}
+
+impl Mode {
+    pub fn parse(s: &str) -> Option<Mode> {
+        match s.to_ascii_lowercase().as_str() {
+            "dark" => Some(Mode::Dark),
+            "light" => Some(Mode::Light),
+            _ => None,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Dark => "dark",
+            Mode::Light => "light",
+        }
+    }
+}
+
+/// Colours as 0xRRGGBB; `selection` is 0xRRGGBBAA.
+pub struct Theme {
+    pub bg: u32,
+    pub panel: u32,
+    pub sidebar: u32,
+    /// Raised surfaces: popovers, menus, modals, hovered cards.
+    pub surface: u32,
+    pub border: u32,
+    pub text: u32,
+    pub dim: u32,
+    pub accent: u32,
+    /// Second gradient stop after `accent`.
+    pub accent_2: u32,
+    /// Text drawn on the accent gradient.
+    pub on_accent: u32,
+    pub accent_bg: u32,
+    pub user_bg: u32,
+    pub code_bg: u32,
+    pub inline_code_fg: u32,
+    pub inline_code_bg: u32,
+    pub link: u32,
+    pub ok: u32,
+    pub warn: u32,
+    pub danger: u32,
+    pub selection: u32,
+    /// Shadow colour, 0xRRGGBBAA.
+    pub shadow: u32,
+    /// keyword, function, type, string, comment, number, property, punctuation
+    pub syntax: [u32; 8],
+}
+
+pub const DARK: Theme = Theme {
+    bg: 0x1c1b20,
+    panel: 0x222127,
+    sidebar: 0x19181d,
+    surface: 0x28272e,
+    border: 0x302e36,
+    text: 0xc6c2cc,
+    dim: 0x96929f,
+    accent: 0xe0956a,
+    accent_2: 0xd98074,
+    on_accent: 0x1d130e,
+    accent_bg: 0x332722,
+    user_bg: 0x27262c,
+    code_bg: 0x18171b,
+    inline_code_fg: 0xe2ad8d,
+    inline_code_bg: 0x29282e,
+    link: 0x8fb3df,
+    ok: 0x86bf99,
+    warn: 0xd6b46e,
+    danger: 0xdf8c90,
+    selection: 0xe0956a40,
+    shadow: 0x00000052,
+    syntax: [0xb7a1dc, 0x8aaed9, 0xd5b97f, 0xa6c7a4, 0x75717e, 0xdca184, 0x8fc3cd, 0xa29eab],
+};
+
+pub const LIGHT: Theme = Theme {
+    bg: 0xf7f6f3,
+    panel: 0xf0eeea,
+    sidebar: 0xf2f1ed,
+    surface: 0xfbfaf8,
+    border: 0xe1ded8,
+    text: 0x3b3941,
+    dim: 0x67646d,
+    accent: 0xb35a2e,
+    accent_2: 0xad5250,
+    on_accent: 0xffffff,
+    accent_bg: 0xf5e7de,
+    user_bg: 0xeeebe6,
+    code_bg: 0xf1efeb,
+    inline_code_fg: 0x9a4a22,
+    inline_code_bg: 0xeae6df,
+    link: 0x2f62a3,
+    ok: 0x2f7448,
+    warn: 0x83611a,
+    danger: 0xae3d40,
+    selection: 0xb35a2e30,
+    shadow: 0x1e1a2812,
+    syntax: [0x7445a0, 0x2b5aa3, 0x80590a, 0x37723f, 0x7d7a84, 0xa24e28, 0x1f6c7e, 0x5f5c66],
+};
+
+static MODE: AtomicU8 = AtomicU8::new(0);
+
+pub fn set_mode(m: Mode) {
+    MODE.store(m as u8, Ordering::Relaxed);
+}
+
+pub fn mode() -> Mode {
+    if MODE.load(Ordering::Relaxed) == 0 { Mode::Dark } else { Mode::Light }
+}
+
+pub fn current() -> &'static Theme {
+    match mode() {
+        Mode::Dark => &DARK,
+        Mode::Light => &LIGHT,
+    }
+}
+
+fn c(v: u32) -> Hsla {
+    rgb(v).into()
+}
+
+pub fn bg() -> Hsla { c(current().bg) }
+pub fn panel() -> Hsla { c(current().panel) }
+pub fn sidebar() -> Hsla { c(current().sidebar) }
+pub fn surface() -> Hsla { c(current().surface) }
+pub fn border() -> Hsla { c(current().border) }
+pub fn text() -> Hsla { c(current().text) }
+pub fn dim() -> Hsla { c(current().dim) }
+pub fn accent() -> Hsla { c(current().accent) }
+pub fn accent_2() -> Hsla { c(current().accent_2) }
+pub fn on_accent() -> Hsla { c(current().on_accent) }
+pub fn accent_bg() -> Hsla { c(current().accent_bg) }
+pub fn user_bg() -> Hsla { c(current().user_bg) }
+pub fn code_bg() -> Hsla { c(current().code_bg) }
+pub fn inline_code_fg() -> Hsla { c(current().inline_code_fg) }
+pub fn inline_code_bg() -> Hsla { c(current().inline_code_bg) }
+pub fn link() -> Hsla { c(current().link) }
+pub fn ok() -> Hsla { c(current().ok) }
+pub fn warn() -> Hsla { c(current().warn) }
+pub fn danger() -> Hsla { c(current().danger) }
+pub fn selection() -> Hsla { rgba(current().selection).into() }
+pub fn shadow_color() -> Hsla { rgba(current().shadow).into() }
+
+/// The brand gradient (accent -> accent_2). `angle` in degrees, 0 = towards the top, clockwise.
+pub fn gradient(angle: f32) -> Background {
+    linear_gradient(angle, linear_color_stop(accent(), 0.0), linear_color_stop(accent_2(), 1.0))
+}
+
+/// Any two-colour gradient (for status strips and bars).
+pub fn gradient_of(angle: f32, a: Hsla, b: Hsla) -> Background {
+    linear_gradient(angle, linear_color_stop(a, 0.0), linear_color_stop(b, 1.0))
+}
+
+/// Soft drop shadow for raised surfaces; `level` 1 (cards) to 3 (modals).
+pub fn elevation(level: u8) -> Vec<BoxShadow> {
+    let base = shadow_color();
+    let (y, blur, a) = match level {
+        0 | 1 => (1., 3., 0.5),
+        2 => (4., 12., 0.7),
+        _ => (12., 32., 1.0),
+    };
+    vec![BoxShadow { color: base.opacity(base.a * a), offset: point(px(0.), px(y)), blur_radius: px(blur), spread_radius: px(0.) }]
+}
+
+
+pub fn token(t: Token) -> Hsla {
+    let s = &current().syntax;
+    c(match t {
+        Token::Keyword => s[0],
+        Token::Function => s[1],
+        Token::Type => s[2],
+        Token::String => s[3],
+        Token::Comment => s[4],
+        Token::Number | Token::Constant => s[5],
+        Token::Property | Token::Operator => s[6],
+        Token::Punctuation => s[7],
+        Token::Variable => current().text,
+        Token::Tag => current().danger,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lum(v: u32) -> f64 {
+        let ch = |s: u32| {
+            let x = f64::from(s & 0xff) / 255.0;
+            if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * ch(v >> 16) + 0.7152 * ch(v >> 8) + 0.0722 * ch(v)
+    }
+
+    pub fn ratio(a: u32, b: u32) -> f64 {
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn contrast_floors_hold_for_both_themes() {
+        for (name, t) in [("dark", &DARK), ("light", &LIGHT)] {
+            for (surface_name, surface) in [("bg", t.bg), ("panel", t.panel), ("sidebar", t.sidebar), ("surface", t.surface), ("user_bg", t.user_bg)] {
+                for (fg_name, fg, floor) in [
+                    ("text", t.text, 4.5),
+                    ("dim", t.dim, 4.5),
+                    ("accent", t.accent, 3.0),
+                    ("link", t.link, 4.5),
+                    ("ok", t.ok, 3.0),
+                    ("warn", t.warn, 3.0),
+                    ("danger", t.danger, 3.0),
+                ] {
+                    let r = ratio(fg, surface);
+                    assert!(r >= floor, "{name}: {fg_name} on {surface_name} is {r:.2}, floor {floor}");
+                }
+            }
+            for (i, s) in t.syntax.iter().enumerate() {
+                let floor = if i == 4 { 3.0 } else { 4.5 }; // comments may be quieter
+                let r = ratio(*s, t.code_bg);
+                assert!(r >= floor, "{name}: syntax[{i}] on code_bg is {r:.2}");
+            }
+            assert!(ratio(t.inline_code_fg, t.inline_code_bg) >= 4.5, "{name}: inline code");
+            assert!(ratio(t.accent, t.accent_bg) >= 3.0, "{name}: accent on accent_bg");
+            assert!(ratio(t.text, t.accent_bg) >= 4.5, "{name}: text on accent_bg");
+            for (stop, v) in [("accent", t.accent), ("accent_2", t.accent_2)] {
+                let r = ratio(t.on_accent, v);
+                assert!(r >= 4.5, "{name}: on_accent on {stop} is {r:.2}");
+            }
+        }
+    }
+
+    /// Surfaces must step gently: bg -> panel stays a small lightness change, not a jump.
+    #[test]
+    fn surfaces_step_gently() {
+        for t in [&DARK, &LIGHT] {
+            assert!(ratio(t.bg, t.panel) < 1.25 && ratio(t.bg, t.border) < 1.6);
+        }
+    }
+}

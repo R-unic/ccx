@@ -1,0 +1,538 @@
+//! Types and parser for the `claude` stream-json protocol (see docs/01-findings.md).
+//!
+//! Pure: no I/O, no UI. Every line the CLI writes goes through [`parse_line`]; every line we write is built by
+//! the functions in [`out`].
+
+use serde_json::Value;
+
+pub mod out;
+
+/// One parsed stdout line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Parsed {
+    /// `Some` for events that belong to a sub-agent (Task tool). The UI ignores those in M2.
+    pub parent_tool_use_id: Option<String>,
+    /// Top-level `uuid` of `assistant` / `user` / `result` lines. The `assistant` one is what `--resume-session-at` takes.
+    pub uuid: Option<String>,
+    pub event: Event,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    Init(InitInfo),
+    Status(String),
+    PostTurnSummary { category: String, detail: String },
+    TaskSummary(String),
+    /// `system/background_tasks_changed`: the full list of background tasks still running (Bash with
+    /// `run_in_background`, background agents). Sent on every change, including after the turn ended; empty when none.
+    BackgroundTasks(Vec<BackgroundTask>),
+    /// `system/bridge_state`: Remote Control connection state (`connecting`, `connected`, `reconnecting`, `failed`,
+    /// `disconnected`, ...) with an optional human-readable detail.
+    BridgeState { state: String, detail: Option<String> },
+    /// `system/bridge_status`: Remote Control is active; `url` opens the session on claude.ai or the phone app.
+    BridgeStatus { url: String },
+    /// Raw SSE `message_start`.
+    MessageStart { message_id: String, model: String, context_tokens: u64 },
+    BlockStart { index: usize, block: BlockStart },
+    TextDelta { index: usize, text: String },
+    ThinkingDelta { index: usize, text: String },
+    InputJsonDelta { index: usize, partial: String },
+    BlockStop { index: usize },
+    MessageDelta { stop_reason: Option<String> },
+    MessageStop,
+    /// The complete assistant message. Duplicates the stream, kept so a resumed or non-streaming run still works.
+    Assistant(AssistantMessage),
+    /// A `user` line: tool results (and the "[Request interrupted by user]" echo).
+    User(UserMessage),
+    RateLimit(RateLimit),
+    Result(TurnResult),
+    ControlRequest(ControlRequest),
+    ControlResponse { request_id: String, success: bool, response: Value },
+    /// Valid JSON of a type we do not model (`commands_changed`, `thinking_tokens`, ...).
+    Other { kind: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct InitInfo {
+    pub session_id: String,
+    pub cwd: String,
+    pub model: String,
+    pub permission_mode: String,
+    pub version: String,
+}
+
+/// One running background task, as listed by `background_tasks_changed`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BackgroundTask {
+    pub task_id: String,
+    /// `local_bash`, `local_agent`, ...
+    pub task_type: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum BlockStart {
+    Text,
+    Thinking,
+    ToolUse { id: String, name: String },
+    Other(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AssistantMessage {
+    pub id: String,
+    pub model: String,
+    pub content: Vec<ContentBlock>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ContentBlock {
+    Text(String),
+    Thinking(String),
+    ToolUse { id: String, name: String, input: Value },
+    Other(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct UserMessage {
+    pub text: Vec<String>,
+    pub tool_results: Vec<ToolResult>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolResult {
+    pub tool_use_id: String,
+    pub is_error: bool,
+    /// Text content, flattened. Capped by the parser (see [`MAX_RESULT_TEXT`]).
+    pub text: String,
+    /// Image blocks in the result (Read on a PNG, screenshots from MCP tools), decoded. Capped by the parser (see
+    /// [`MAX_RESULT_IMAGES`], [`MAX_IMAGE_BYTES`]).
+    pub images: Vec<ResultImage>,
+}
+
+/// One decoded image from a tool result. Shared, so cloning a parsed line never copies the bytes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResultImage {
+    /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+    pub media_type: String,
+    pub data: std::sync::Arc<[u8]>,
+}
+
+/// At most this many images are kept per tool result.
+pub const MAX_RESULT_IMAGES: usize = 4;
+/// Decoded images above this size are dropped (the text still says `[image]`).
+pub const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
+
+/// Tool results can be megabytes (file reads). The transcript keeps a bounded copy.
+pub const MAX_RESULT_TEXT: usize = 16 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RateLimit {
+    pub status: String,
+    /// The window this event is about (`five_hour`, `seven_day`, ...): the one nearest its limit, not every window.
+    pub kind: String,
+    /// 0.0-1.0.
+    pub utilization: Option<f64>,
+    pub resets_at: Option<u64>,
+    /// Every window the CLI reported (`rate_limit_info.unifiedWindows`, CLI 2.1.3xx). The top-level fields above only
+    /// cover one window, so the 5-hour figure is often only here. Falls back to the top-level window when absent.
+    pub windows: Vec<RateLimit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TurnResult {
+    /// `success` or `error_during_execution`, ...
+    pub subtype: String,
+    pub is_error: bool,
+    pub session_id: String,
+    pub total_cost_usd: f64,
+    pub duration_ms: u64,
+    pub num_turns: u64,
+    pub result: Option<String>,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    /// Largest `modelUsage.*.contextWindow` the CLI reported (0 when absent). The real window: 1M for many models.
+    pub context_window: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ControlRequest {
+    pub request_id: String,
+    pub kind: ControlKind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ControlKind {
+    CanUseTool(ToolPermissionRequest),
+    Other(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolPermissionRequest {
+    pub tool_name: String,
+    pub tool_use_id: String,
+    pub input: Value,
+    pub description: Option<String>,
+    /// Why the CLI is asking (e.g. a safety-check message). Shown on the card.
+    pub decision_reason: Option<String>,
+    /// Raw suggestions, forwarded untouched when the user picks "allow for session" (M3).
+    pub permission_suggestions: Vec<Value>,
+}
+
+#[derive(Debug)]
+pub enum ParseError {
+    Json(serde_json::Error),
+    NotAnObject,
+    MissingType,
+}
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ParseError::Json(e) => write!(f, "invalid JSON: {e}"),
+            ParseError::NotAnObject => f.write_str("line is not a JSON object"),
+            ParseError::MissingType => f.write_str("object has no \"type\""),
+        }
+    }
+}
+impl std::error::Error for ParseError {}
+
+/// Parse one stdout line. `Ok(None)` for blank lines. A UTF-8 BOM is tolerated (a fixture has one).
+pub fn parse_line(line: &str) -> Result<Option<Parsed>, ParseError> {
+    let line = line.trim_start_matches('\u{feff}').trim();
+    if line.is_empty() {
+        return Ok(None);
+    }
+    // `commands_changed` is ~32 KB and useless to the UI: skip the full parse.
+    if line.len() > 4096 && line[..line.len().min(80)].contains("\"commands_changed\"") {
+        return Ok(Some(Parsed { parent_tool_use_id: None, uuid: None, event: Event::Other { kind: "system/commands_changed".into() } }));
+    }
+    let v: Value = serde_json::from_str(line).map_err(ParseError::Json)?;
+    let obj = v.as_object().ok_or(ParseError::NotAnObject)?;
+    let ty = obj.get("type").and_then(Value::as_str).ok_or(ParseError::MissingType)?;
+    let parent = obj.get("parent_tool_use_id").and_then(Value::as_str).map(str::to_owned);
+    let event = match ty {
+        "system" => parse_system(obj),
+        "stream_event" => parse_stream_event(obj.get("event").unwrap_or(&Value::Null)),
+        "assistant" => parse_assistant(&v["message"]),
+        "user" => parse_user(&v["message"]),
+        "rate_limit_event" => {
+            let i = &v["rate_limit_info"];
+            let one = |kind: String, w: &Value| RateLimit { status: s(&w["status"]), kind, utilization: w["utilization"].as_f64(), resets_at: w["resetsAt"].as_u64(), windows: vec![] };
+            let mut r = one(s(&i["rateLimitType"]), i);
+            r.windows = match i["unifiedWindows"].as_object() {
+                Some(m) if !m.is_empty() => m.iter().map(|(k, w)| one(k.clone(), w)).collect(),
+                _ if !r.kind.is_empty() => vec![RateLimit { windows: vec![], ..r.clone() }],
+                _ => vec![],
+            };
+            Event::RateLimit(r)
+        }
+        "result" => Event::Result(TurnResult {
+            subtype: s(&v["subtype"]),
+            is_error: v["is_error"].as_bool().unwrap_or(false),
+            session_id: s(&v["session_id"]),
+            total_cost_usd: v["total_cost_usd"].as_f64().unwrap_or(0.0),
+            duration_ms: v["duration_ms"].as_u64().unwrap_or(0),
+            num_turns: v["num_turns"].as_u64().unwrap_or(0),
+            result: v["result"].as_str().map(str::to_owned),
+            input_tokens: v["usage"]["input_tokens"].as_u64().unwrap_or(0),
+            output_tokens: v["usage"]["output_tokens"].as_u64().unwrap_or(0),
+            context_window: v["modelUsage"].as_object().map_or(0, |m| m.values().filter_map(|u| u["contextWindow"].as_u64()).max().unwrap_or(0)),
+        }),
+        "control_request" => parse_control_request(&v),
+        "control_response" => {
+            let r = &v["response"];
+            let success = r["subtype"].as_str() == Some("success");
+            Event::ControlResponse {
+                request_id: s(&r["request_id"]),
+                success,
+                // An error reply carries no `response`, only `error`: keep the message so callers can show it.
+                response: if success { r["response"].clone() } else { serde_json::json!({ "error": r["error"].clone() }) },
+            }
+        }
+        other => Event::Other { kind: other.to_owned() },
+    };
+    let uuid = obj.get("uuid").and_then(Value::as_str).map(str::to_owned);
+    Ok(Some(Parsed { parent_tool_use_id: parent, uuid, event }))
+}
+
+/// Prompt size of one API call: fresh input plus cache reads and writes (what fills the context window).
+fn context_tokens(u: &Value) -> u64 {
+    ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().map(|k| u[*k].as_u64().unwrap_or(0)).sum()
+}
+
+fn s(v: &Value) -> String {
+    v.as_str().unwrap_or_default().to_owned()
+}
+
+fn parse_system(o: &serde_json::Map<String, Value>) -> Event {
+    let sub = o.get("subtype").and_then(Value::as_str).unwrap_or("");
+    let g = |k: &str| o.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+    match sub {
+        "init" => Event::Init(InitInfo {
+            session_id: g("session_id"),
+            cwd: g("cwd"),
+            model: g("model"),
+            permission_mode: g("permissionMode"),
+            version: g("claude_code_version"),
+        }),
+        "status" => Event::Status(g("status")),
+        "post_turn_summary" => Event::PostTurnSummary { category: g("status_category"), detail: g("status_detail") },
+        "task_summary" => Event::TaskSummary(g("detail")),
+        "background_tasks_changed" => Event::BackgroundTasks(
+            o.get("tasks")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().map(|t| BackgroundTask { task_id: s(&t["task_id"]), task_type: s(&t["task_type"]), description: s(&t["description"]) }).collect())
+                .unwrap_or_default(),
+        ),
+        "bridge_state" => Event::BridgeState { state: g("state"), detail: o.get("detail").and_then(Value::as_str).filter(|d| !d.is_empty()).map(str::to_owned) },
+        "bridge_status" => Event::BridgeStatus { url: g("url") },
+        other => Event::Other { kind: format!("system/{other}") },
+    }
+}
+
+fn parse_stream_event(e: &Value) -> Event {
+    let index = e["index"].as_u64().unwrap_or(0) as usize;
+    match e["type"].as_str().unwrap_or("") {
+        "message_start" => Event::MessageStart { message_id: s(&e["message"]["id"]), model: s(&e["message"]["model"]), context_tokens: context_tokens(&e["message"]["usage"]) },
+        "content_block_start" => {
+            let b = &e["content_block"];
+            let block = match b["type"].as_str().unwrap_or("") {
+                "text" => BlockStart::Text,
+                "thinking" | "redacted_thinking" => BlockStart::Thinking,
+                "tool_use" | "server_tool_use" | "mcp_tool_use" => BlockStart::ToolUse { id: s(&b["id"]), name: s(&b["name"]) },
+                other => BlockStart::Other(other.to_owned()),
+            };
+            Event::BlockStart { index, block }
+        }
+        "content_block_delta" => {
+            let d = &e["delta"];
+            match d["type"].as_str().unwrap_or("") {
+                "text_delta" => Event::TextDelta { index, text: s(&d["text"]) },
+                "thinking_delta" => Event::ThinkingDelta { index, text: s(&d["thinking"]) },
+                "input_json_delta" => Event::InputJsonDelta { index, partial: s(&d["partial_json"]) },
+                other => Event::Other { kind: format!("delta/{other}") },
+            }
+        }
+        "content_block_stop" => Event::BlockStop { index },
+        "message_delta" => Event::MessageDelta { stop_reason: e["delta"]["stop_reason"].as_str().map(str::to_owned) },
+        "message_stop" => Event::MessageStop,
+        other => Event::Other { kind: format!("stream/{other}") },
+    }
+}
+
+fn parse_assistant(m: &Value) -> Event {
+    let content = m["content"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|b| match b["type"].as_str().unwrap_or("") {
+                    "text" => ContentBlock::Text(s(&b["text"])),
+                    "thinking" => ContentBlock::Thinking(s(&b["thinking"])),
+                    "tool_use" | "server_tool_use" | "mcp_tool_use" => {
+                        ContentBlock::ToolUse { id: s(&b["id"]), name: s(&b["name"]), input: b["input"].clone() }
+                    }
+                    other => ContentBlock::Other(other.to_owned()),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Event::Assistant(AssistantMessage { id: s(&m["id"]), model: s(&m["model"]), content })
+}
+
+fn parse_user(m: &Value) -> Event {
+    let mut u = UserMessage::default();
+    match &m["content"] {
+        Value::String(t) => u.text.push(t.clone()),
+        Value::Array(items) => {
+            for b in items {
+                match b["type"].as_str().unwrap_or("") {
+                    "text" => u.text.push(s(&b["text"])),
+                    "tool_result" => u.tool_results.push(ToolResult {
+                        tool_use_id: s(&b["tool_use_id"]),
+                        is_error: b["is_error"].as_bool().unwrap_or(false),
+                        text: flatten_result_content(&b["content"]),
+                        images: result_images(&b["content"]),
+                    }),
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+    Event::User(u)
+}
+
+/// `{"type":"image","source":{"type":"base64","media_type":…,"data":…}}` blocks of a tool result, decoded.
+fn result_images(c: &Value) -> Vec<ResultImage> {
+    let Value::Array(items) = c else { return Vec::new() };
+    items
+        .iter()
+        .filter(|b| b["type"] == "image" && b["source"]["type"] == "base64")
+        .filter_map(|b| {
+            let data = b["source"]["data"].as_str()?;
+            // Base64 is 4/3 of the raw size: skip oversized images before decoding them.
+            if data.len() / 4 * 3 > MAX_IMAGE_BYTES {
+                return None;
+            }
+            Some(ResultImage { media_type: s(&b["source"]["media_type"]), data: base64_decode(data)?.into() })
+        })
+        .take(MAX_RESULT_IMAGES)
+        .collect()
+}
+
+fn flatten_result_content(c: &Value) -> String {
+    let mut out = match c {
+        Value::String(t) => t.clone(),
+        Value::Array(items) => items
+            .iter()
+            .filter_map(|b| match b["type"].as_str() {
+                Some("text") => b["text"].as_str().map(str::to_owned),
+                Some("image") => Some("[image]".to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    };
+    if out.len() > MAX_RESULT_TEXT {
+        let mut cut = MAX_RESULT_TEXT;
+        while !out.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        out.truncate(cut);
+        out.push_str("\n… (truncated)");
+    }
+    out
+}
+
+fn parse_control_request(v: &Value) -> Event {
+    let r = &v["request"];
+    let kind = match r["subtype"].as_str().unwrap_or("") {
+        "can_use_tool" => ControlKind::CanUseTool(ToolPermissionRequest {
+            tool_name: s(&r["tool_name"]),
+            tool_use_id: s(&r["tool_use_id"]),
+            input: r["input"].clone(),
+            description: r["description"].as_str().map(str::to_owned),
+            decision_reason: r["decision_reason"].as_str().map(str::to_owned),
+            permission_suggestions: r["permission_suggestions"].as_array().cloned().unwrap_or_default(),
+        }),
+        other => ControlKind::Other(other.to_owned()),
+    };
+    Event::ControlRequest(ControlRequest { request_id: s(&v["request_id"]), kind })
+}
+
+/// Standard base64 (with padding) for image attachments. Small and dependency-free.
+pub fn base64_encode(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+/// Standard base64 decode. Whitespace is skipped, padding is optional; `None` on any other invalid character.
+pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in text.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' => break,
+            c if c.is_ascii_whitespace() => continue,
+            _ => return None,
+        };
+        acc = acc << 6 | v as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod b64_tests {
+    use super::{base64_decode, base64_encode};
+
+    #[test]
+    fn decode_round_trips_and_rejects_junk() {
+        for i in ["", "f", "fo", "foo", "foob", "fooba", "foobar"] {
+            assert_eq!(base64_decode(&base64_encode(i.as_bytes())).unwrap(), i.as_bytes());
+        }
+        assert_eq!(base64_decode("Zm9v\nYmFy").unwrap(), b"foobar");
+        assert_eq!(base64_decode("Zm9vYg").unwrap(), b"foob");
+        assert!(base64_decode("Zm9v*").is_none());
+    }
+
+    #[test]
+    fn tool_result_images_are_decoded() {
+        let line = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"read"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}]}}"#;
+        let crate::Event::User(u) = crate::parse_line(line).unwrap().unwrap().event else { panic!() };
+        let tr = &u.tool_results[0];
+        assert_eq!(tr.text, "read\n[image]");
+        assert_eq!(tr.images.len(), 1);
+        assert_eq!(tr.images[0].media_type, "image/png");
+        assert_eq!(&*tr.images[0].data, &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+    }
+
+    #[test]
+    fn rfc4648_vectors() {
+        for (i, o) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy")] {
+            assert_eq!(base64_encode(i.as_bytes()), o);
+        }
+    }
+}
+
+#[cfg(test)]
+mod uuid_tests {
+    use super::*;
+
+    #[test]
+    fn assistant_and_result_lines_keep_their_uuid() {
+        let a = parse_line(r#"{"type":"assistant","uuid":"u-1","message":{"id":"m","model":"x","role":"assistant","content":[{"type":"text","text":"hi"}]},"parent_tool_use_id":null}"#).unwrap().unwrap();
+        assert_eq!(a.uuid.as_deref(), Some("u-1"));
+        let s = parse_line(r#"{"type":"rate_limit_event"}"#).unwrap().unwrap();
+        assert_eq!(s.uuid, None);
+        assert!(matches!(s.event, Event::RateLimit(ref r) if r.windows.is_empty()));
+    }
+
+    #[test]
+    fn rate_limit_reads_every_window() {
+        let line = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":20,"rateLimitType":"seven_day","utilization":0.95,"unifiedWindows":{"five_hour":{"utilization":0.12,"resetsAt":10,"status":"allowed"},"seven_day":{"utilization":0.95,"resetsAt":20,"status":"allowed_warning"}}}}"#;
+        let Event::RateLimit(r) = parse_line(line).unwrap().unwrap().event else { panic!() };
+        assert_eq!(r.kind, "seven_day");
+        let five = r.windows.iter().find(|w| w.kind == "five_hour").unwrap();
+        assert_eq!((five.utilization, five.resets_at, five.status.as_str()), (Some(0.12), Some(10), "allowed"));
+        // Older CLIs: only the top-level window.
+        let old = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"five_hour","utilization":0.3,"resetsAt":5}}"#;
+        let Event::RateLimit(r) = parse_line(old).unwrap().unwrap().event else { panic!() };
+        assert_eq!(r.windows.len(), 1);
+        assert_eq!((r.windows[0].kind.as_str(), r.windows[0].utilization), ("five_hour", Some(0.3)));
+    }
+}
+
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+
+    #[test]
+    fn message_start_reports_prompt_size() {
+        let l = r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"m","model":"x","usage":{"input_tokens":3,"cache_creation_input_tokens":1200,"cache_read_input_tokens":41800}}}}"#;
+        match parse_line(l).unwrap().unwrap().event {
+            Event::MessageStart { context_tokens, .. } => assert_eq!(context_tokens, 43_003),
+            e => panic!("{e:?}"),
+        }
+    }
+}

@@ -1,0 +1,118 @@
+//! The self-improvement loop end to end, for one session: signals → retro → inbox. Blocking; run it off the UI thread.
+//! The app only has to call [`retro_session`] and show the inbox.
+
+use std::path::{Path, PathBuf};
+
+use crate::inbox::{mean_friction, Inbox};
+use crate::retro::{prompt, RetroInput, RetroRun};
+use crate::signals::{self, SessionSignals};
+
+/// Sibling sessions scanned for repeated instructions and the friction metric.
+const SIBLINGS: usize = 20;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RetroReport {
+    pub signals: SessionSignals,
+    /// Proposals added to the inbox (duplicates of earlier ones are not counted).
+    pub added: usize,
+    pub cost_usd: f64,
+}
+
+/// The newest `n` session files next to `session_file` (same project folder in the CLI's history), newest first.
+pub fn sibling_sessions(session_file: &Path, n: usize) -> Vec<PathBuf> {
+    let Some(dir) = session_file.parent() else { return Vec::new() };
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut v: Vec<(std::time::SystemTime, PathBuf)> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p)))
+        .collect();
+    v.sort_by_key(|e| std::cmp::Reverse(e.0));
+    v.into_iter().take(n).map(|(_, p)| p).collect()
+}
+
+/// Mean friction over the folder's recent sessions (the baseline recorded when a proposal is accepted).
+pub fn folder_friction(session_file: &Path) -> Option<f32> {
+    let s: Vec<SessionSignals> = sibling_sessions(session_file, crate::inbox::METRIC_SESSIONS).iter().map(|p| signals::from_file(p)).collect();
+    mean_friction(&s)
+}
+
+/// Run a retro on `session_file` (a `<id>.jsonl` from the CLI's history) for project `folder`, and add its proposals
+/// to the inbox at `inbox_path`. The inbox is re-read just before writing, so a long retro does not overwrite
+/// decisions made meanwhile.
+pub fn retro_session(session_file: &Path, folder: &Path, inbox_path: &Path, run: &RetroRun) -> Result<RetroReport, String> {
+    let sig = signals::from_file(session_file);
+    if sig.evidence.is_empty() {
+        return Ok(RetroReport { signals: sig, added: 0, cost_usd: 0.0 });
+    }
+    let siblings: Vec<Vec<String>> = sibling_sessions(session_file, SIBLINGS).iter().map(|p| signals::user_turns(p)).collect();
+    let repeated = signals::repeated_instructions(&siblings, 3);
+    let claude_md = std::fs::read_to_string(folder.join("CLAUDE.md")).ok();
+    let before = Inbox::load(inbox_path);
+    let rejected = before.rejected_for(folder);
+    let accepted = before.accepted_for(folder);
+    let p = prompt(&RetroInput { folder, signals: &sig, repeated: &repeated, claude_md: claude_md.as_deref(), rejected: &rejected, accepted: &accepted });
+    let evidence_count = sig.evidence.len() + repeated.len().min(10);
+    let out = run.run(&p, evidence_count)?;
+    let mut inbox = Inbox::load(inbox_path);
+    let added = inbox.add_from_retro(folder, &sig, &repeated, out.proposals);
+    inbox.save(inbox_path).map_err(|e| format!("could not save the inbox: {e}"))?;
+    Ok(RetroReport { signals: sig, added, cost_usd: out.cost_usd })
+}
+
+/// The folder a session ran in: the `cwd` of its first line that has one.
+pub fn session_cwd(session_file: &Path) -> Option<PathBuf> {
+    use std::io::BufRead;
+    let f = std::fs::File::open(session_file).ok()?;
+    for line in std::io::BufReader::new(f).lines().map_while(Result::ok).take(200) {
+        if !line.contains("\"cwd\"") {
+            continue;
+        }
+        if let Some(c) = serde_json::from_str::<serde_json::Value>(&line).ok().and_then(|v| v.get("cwd")?.as_str().map(PathBuf::from)) {
+            return Some(c);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::retro::RetroRun;
+    use std::time::Duration;
+
+    /// End to end against mock-claude: history file → signals → retro → inbox. Skipped when mock-claude is not built.
+    #[test]
+    fn retro_session_with_mock_claude_fills_the_inbox() {
+        let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("D:/ccx-target"));
+        let mock = target.join("debug").join("mock-claude.exe");
+        if !mock.exists() {
+            eprintln!("skipped: {} not built", mock.display());
+            return;
+        }
+        let d = tempfile::tempdir().unwrap();
+        let repo = d.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let hist = d.path().join("hist");
+        std::fs::create_dir_all(&hist).unwrap();
+        let cwd = repo.display().to_string();
+        let lines = [
+            serde_json::json!({"type":"user","cwd":cwd,"message":{"role":"user","content":"build it"}}),
+            serde_json::json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"I ran cargo build."}]}}),
+            serde_json::json!({"type":"user","cwd":cwd,"message":{"role":"user","content":"No, use rtk cargo build."}}),
+        ];
+        let file = hist.join("s1.jsonl");
+        std::fs::write(&file, lines.iter().map(|l| l.to_string() + "\n").collect::<String>()).unwrap();
+        assert_eq!(session_cwd(&file).unwrap(), repo);
+        let inbox = d.path().join("improvements.json");
+        let run = RetroRun { program: mock, model: "haiku".into(), max_budget_usd: 0.1, timeout: Duration::from_secs(30), cwd: d.path().join("retro") };
+        let r = retro_session(&file, &repo, &inbox, &run).unwrap();
+        assert_eq!(r.added, 2, "{r:?}");
+        assert_eq!(r.signals.count(crate::signals::Kind::Correction), 1);
+        let ib = Inbox::load(&inbox);
+        assert_eq!(ib.pending().count(), 2);
+        // Running it again adds nothing new.
+        assert_eq!(retro_session(&file, &repo, &inbox, &run).unwrap().added, 0);
+    }
+}

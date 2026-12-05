@@ -1,0 +1,45 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ccx-log",
+    "crates/ccx-proto",
+    "crates/ccx-accounts",
+    "crates/ccx-proc",
+    "crates/ccx-md",
+    "crates/ccx-diff",
+    "crates/ccx-checkpoint",
+    "crates/ccx-history",
+    "crates/ccx-session",
+    "crates/ccx-tray",
+    "crates/ccx-workflow",
+    "crates/ccx-app",
+    "tools/mock-claude",
+    "tools/mock-cswap",
+]
+exclude = ["proto"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ccx-log = { path = "crates/ccx-log" }
+ccx-accounts = { path = "crates/ccx-accounts" }
+ccx-proto = { path = "crates/ccx-proto" }
+ccx-proc = { path = "crates/ccx-proc" }
+ccx-md = { path = "crates/ccx-md" }
+ccx-diff = { path = "crates/ccx-diff" }
+ccx-checkpoint = { path = "crates/ccx-checkpoint" }
+ccx-history = { path = "crates/ccx-history" }
+ccx-session = { path = "crates/ccx-session" }
+ccx-tray = { path = "crates/ccx-tray" }
+ccx-workflow = { path = "crates/ccx-workflow" }
+
+# Same settings as proto/ so the GPUI dependency artifacts in D:/ccx-target are reused.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 16

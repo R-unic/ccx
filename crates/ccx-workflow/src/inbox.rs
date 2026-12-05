@@ -1,0 +1,488 @@
+//! The proposals inbox (W6.P1): every retro proposal waits here for Accept / Reject. Accept applies it with a backup;
+//! Revert undoes exactly what was added (so edits made since are kept). Rejections, with their reasons, are fed to later
+//! retros so the same idea is not proposed again.
+//!
+//! Guardrails: the only targets are the project's `CLAUDE.md` (append) and the project's `.claude/settings.local.json`
+//! (`permissions.allow` entry, rule re-checked with [`crate::retro::allow_rule_ok`]). No hooks, no MCP servers, no deny
+//! rule removal, no global files, no credentials. A target that does not parse is never rewritten.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::retro::{allow_rule_ok, Draft, ProposalKind};
+use crate::signals::{Evidence, SessionSignals};
+
+/// Heading the accepted CLAUDE.md lines go under.
+pub const SECTION: &str = "## Learned from retros";
+/// Sessions used for the before/after friction metric.
+pub const METRIC_SESSIONS: usize = 10;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Proposal {
+    pub id: u64,
+    /// The project folder the proposal is for.
+    pub folder: PathBuf,
+    pub session_id: String,
+    pub created_unix_ms: u64,
+    pub kind: ProposalKind,
+    pub text: String,
+    pub why: String,
+    /// The evidence it cites, copied so the inbox can show it without the session.
+    pub evidence: Vec<Evidence>,
+    pub status: Status,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum Status {
+    Pending,
+    Accepted {
+        at_unix_ms: u64,
+        /// The file changed (none for notes).
+        target: Option<PathBuf>,
+        /// Copy of the target before the change (none when it did not exist).
+        backup: Option<PathBuf>,
+        /// Mean friction per session in this folder before the change (see [`mean_friction`]).
+        baseline: Option<f32>,
+    },
+    Rejected {
+        reason: String,
+    },
+    Reverted {
+        at_unix_ms: u64,
+    },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Inbox {
+    #[serde(default)]
+    pub version: u32,
+    #[serde(default)]
+    pub items: Vec<Proposal>,
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".ccx-tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)
+}
+
+impl Inbox {
+    /// `%APPDATA%\ccx\improvements.json`.
+    pub fn default_path() -> Option<PathBuf> {
+        Some(PathBuf::from(std::env::var_os("APPDATA")?).join("ccx").join("improvements.json"))
+    }
+    /// `%APPDATA%\ccx\backups`.
+    pub fn default_backups() -> Option<PathBuf> {
+        Some(PathBuf::from(std::env::var_os("APPDATA")?).join("ccx").join("backups"))
+    }
+
+    /// Missing = empty; a corrupt file is moved aside to `.json.bad` and loading starts empty.
+    pub fn load(path: &Path) -> Inbox {
+        match std::fs::read(path) {
+            Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|_| {
+                let _ = std::fs::rename(path, path.with_extension("json.bad"));
+                Inbox::default()
+            }),
+            Err(_) => Inbox::default(),
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        let mut me = self.clone();
+        me.version = 1;
+        atomic_write(path, &serde_json::to_vec_pretty(&me).map_err(io::Error::other)?)
+    }
+
+    pub fn pending(&self) -> impl Iterator<Item = &Proposal> {
+        self.items.iter().filter(|p| p.status == Status::Pending)
+    }
+
+    pub fn get(&self, id: u64) -> Option<&Proposal> {
+        self.items.iter().find(|p| p.id == id)
+    }
+
+    /// Add a retro's proposals. Ones already in the inbox for this folder (same kind and text, any status) are
+    /// skipped. Returns how many were added.
+    pub fn add_from_retro(&mut self, folder: &Path, signals: &SessionSignals, repeated: &[(String, usize)], drafts: Vec<Draft>) -> usize {
+        let base = now_ms() * 100;
+        let mut added = 0;
+        for (n, d) in drafts.into_iter().enumerate() {
+            let dup = self.items.iter().any(|p| p.folder == folder && p.kind == d.kind && p.text.trim() == d.text.trim());
+            if dup {
+                continue;
+            }
+            let evidence = d
+                .evidence
+                .iter()
+                .filter(|&&i| i >= 1)
+                .filter_map(|&i| {
+                    signals.evidence.get(i - 1).cloned().or_else(|| {
+                        repeated.get(i - 1 - signals.evidence.len()).map(|(s, k)| Evidence {
+                            kind: crate::signals::Kind::Correction,
+                            excerpt: s.clone(),
+                            context: format!("typed in {k} sessions"),
+                        })
+                    })
+                })
+                .collect();
+            self.items.push(Proposal {
+                id: base + n as u64,
+                folder: folder.to_path_buf(),
+                session_id: signals.session_id.clone(),
+                created_unix_ms: now_ms(),
+                kind: d.kind,
+                text: d.text,
+                why: d.why,
+                evidence,
+                status: Status::Pending,
+            });
+            added += 1;
+        }
+        added
+    }
+
+    /// (text, reason) of rejected proposals for `folder`, for the next retro's prompt.
+    pub fn rejected_for(&self, folder: &Path) -> Vec<(String, String)> {
+        self.items
+            .iter()
+            .filter(|p| p.folder == folder)
+            .filter_map(|p| match &p.status {
+                Status::Rejected { reason } => Some((p.text.clone(), reason.clone())),
+                Status::Reverted { .. } => Some((p.text.clone(), "accepted, then reverted".into())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn accepted_for(&self, folder: &Path) -> Vec<String> {
+        self.items.iter().filter(|p| p.folder == folder && matches!(p.status, Status::Accepted { .. })).map(|p| p.text.clone()).collect()
+    }
+
+    /// Change a pending proposal's text before accepting it. The same checks as at accept time apply, so an edit can
+    /// never widen an allow rule past [`allow_rule_ok`].
+    pub fn edit(&mut self, id: u64, text: &str) -> Result<(), String> {
+        let p = self.items.iter_mut().find(|p| p.id == id).ok_or("no such proposal")?;
+        if p.status != Status::Pending {
+            return Err("only a pending proposal can be edited".into());
+        }
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("the text is empty (use Reject to drop the proposal)".into());
+        }
+        if p.kind == ProposalKind::PermissionRule && !allow_rule_ok(text) {
+            return Err(format!("`{text}` is too broad to add as an allow rule"));
+        }
+        p.text = text.to_owned();
+        Ok(())
+    }
+
+    pub fn reject(&mut self, id: u64, reason: &str) -> Result<(), String> {
+        let p = self.items.iter_mut().find(|p| p.id == id).ok_or("no such proposal")?;
+        if p.status != Status::Pending {
+            return Err("only a pending proposal can be rejected".into());
+        }
+        p.status = Status::Rejected { reason: reason.trim().to_owned() };
+        Ok(())
+    }
+
+    /// Apply a pending proposal. `text` replaces the proposal's text when the user edited it first.
+    /// `baseline` is the folder's friction before the change (from [`mean_friction`]).
+    pub fn accept(&mut self, id: u64, text: Option<&str>, backups: &Path, baseline: Option<f32>) -> Result<Option<PathBuf>, String> {
+        let p = self.items.iter_mut().find(|p| p.id == id).ok_or("no such proposal")?;
+        if p.status != Status::Pending {
+            return Err("this proposal is not pending".into());
+        }
+        if let Some(t) = text.map(str::trim).filter(|t| !t.is_empty()) {
+            p.text = t.to_owned();
+        }
+        let (target, backup) = match p.kind {
+            ProposalKind::Note => (None, None),
+            ProposalKind::ClaudeMd => {
+                let target = p.folder.join("CLAUDE.md");
+                let backup = backup_of(&target, backups, p.id)?;
+                append_claude_md(&target, &p.text)?;
+                (Some(target), backup)
+            }
+            ProposalKind::PermissionRule => {
+                if !allow_rule_ok(&p.text) {
+                    return Err(format!("`{}` is too broad to add as an allow rule", p.text));
+                }
+                let target = p.folder.join(".claude").join("settings.local.json");
+                let backup = backup_of(&target, backups, p.id)?;
+                edit_allow(&target, &p.text, true)?;
+                (Some(target), backup)
+            }
+        };
+        p.status = Status::Accepted { at_unix_ms: now_ms(), target: target.clone(), backup, baseline };
+        Ok(target)
+    }
+
+    /// Undo an accepted proposal: removes exactly what it added. If that text was changed by hand since, refuses and
+    /// names the backup instead of guessing.
+    pub fn revert(&mut self, id: u64) -> Result<(), String> {
+        let p = self.items.iter_mut().find(|p| p.id == id).ok_or("no such proposal")?;
+        let Status::Accepted { target, backup, .. } = &p.status else { return Err("only an accepted proposal can be reverted".into()) };
+        let hint = || backup.as_ref().map(|b| format!(" The file before the change is at {}.", b.display())).unwrap_or_default();
+        match (p.kind, target) {
+            (ProposalKind::ClaudeMd, Some(t)) => remove_claude_md(t, &p.text).map_err(|e| format!("{e}{}", hint()))?,
+            (ProposalKind::PermissionRule, Some(t)) => edit_allow(t, &p.text, false).map_err(|e| format!("{e}{}", hint()))?,
+            _ => {}
+        }
+        p.status = Status::Reverted { at_unix_ms: now_ms() };
+        Ok(())
+    }
+}
+
+/// Copy `target` aside before changing it. `None` when it does not exist yet.
+fn backup_of(target: &Path, backups: &Path, id: u64) -> Result<Option<PathBuf>, String> {
+    if !target.exists() {
+        return Ok(None);
+    }
+    std::fs::create_dir_all(backups).map_err(|e| e.to_string())?;
+    let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+    let b = backups.join(format!("{id}-{name}"));
+    std::fs::copy(target, &b).map_err(|e| format!("could not back up {}: {e}", target.display()))?;
+    Ok(Some(b))
+}
+
+fn newline_of(s: &str) -> &'static str {
+    if s.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+/// Append `text` under [`SECTION`] (created at the end when missing), keeping the file's line endings.
+pub fn append_claude_md(path: &Path, text: &str) -> Result<(), String> {
+    let old = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("could not read {}: {e}", path.display())),
+    };
+    let nl = newline_of(&old);
+    let body = text.trim().replace("\r\n", "\n").replace('\n', nl);
+    let mut out = old.clone();
+    match old.find(SECTION) {
+        Some(at) => {
+            // Insert after the section's last non-blank line (before the next `## ` heading or the end of the file).
+            let after = at + SECTION.len();
+            let sect_end = old[after..].find(&format!("{nl}## ")).map(|i| after + i + nl.len()).unwrap_or(old.len());
+            let content_end = old[..sect_end].trim_end().len();
+            let sep = if content_end == after { format!("{nl}{nl}") } else { nl.to_owned() };
+            out.insert_str(content_end, &format!("{sep}{body}"));
+            if content_end == old.len() {
+                out.push_str(nl);
+            }
+        }
+        None => {
+            if !out.is_empty() {
+                out.truncate(out.trim_end().len());
+                out.push_str(nl);
+                out.push_str(nl);
+            }
+            out.push_str(SECTION);
+            out.push_str(nl);
+            out.push_str(nl);
+            out.push_str(&body);
+            out.push_str(nl);
+        }
+    }
+    atomic_write(path, out.as_bytes()).map_err(|e| format!("could not write {}: {e}", path.display()))
+}
+
+/// Remove the block [`append_claude_md`] added; drop the heading when its section is left empty.
+pub fn remove_claude_md(path: &Path, text: &str) -> Result<(), String> {
+    let old = std::fs::read_to_string(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    let nl = newline_of(&old);
+    let body = text.trim().replace("\r\n", "\n").replace('\n', nl);
+    let line = format!("{body}{nl}");
+    let at = old.find(&line).or_else(|| old.ends_with(&body).then(|| old.len() - body.len()));
+    let Some(at) = at else { return Err("the added lines are no longer in CLAUDE.md as they were added.".into()) };
+    let mut out = old.clone();
+    out.replace_range(at..(at + line.len()).min(old.len()), "");
+    // An empty section (heading followed only by blank lines up to the next heading or the end) goes too.
+    if let Some(h) = out.find(SECTION) {
+        let rest = &out[h + SECTION.len()..];
+        let next = rest.find(&format!("{nl}## ")).map(|i| i + nl.len()).unwrap_or(rest.len());
+        if rest[..next].trim().is_empty() {
+            let start = out[..h].trim_end().len();
+            let end = h + SECTION.len() + next;
+            let keep_nl = if end < out.len() { format!("{nl}{nl}") } else { nl.to_owned() };
+            out.replace_range(start..end, if start == 0 { "" } else { &keep_nl });
+        }
+    }
+    atomic_write(path, out.as_bytes()).map_err(|e| format!("could not write {}: {e}", path.display()))
+}
+
+/// Add (or remove) one `permissions.allow` entry. A file that does not parse is left alone.
+pub fn edit_allow(path: &Path, rule: &str, add: bool) -> Result<(), String> {
+    let mut v: serde_json::Value = match std::fs::read_to_string(path) {
+        Ok(s) if s.trim().is_empty() => serde_json::json!({}),
+        Ok(s) => serde_json::from_str(&s).map_err(|e| format!("{} does not parse ({e}); not changed.", path.display()))?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound && add => serde_json::json!({}),
+        Err(e) => return Err(format!("could not read {}: {e}", path.display())),
+    };
+    let obj = v.as_object_mut().ok_or_else(|| format!("{} is not a JSON object; not changed.", path.display()))?;
+    let perms = obj.entry("permissions").or_insert_with(|| serde_json::json!({}));
+    let perms = perms.as_object_mut().ok_or("`permissions` is not an object; not changed.")?;
+    let allow = perms.entry("allow").or_insert_with(|| serde_json::json!([]));
+    let allow = allow.as_array_mut().ok_or("`permissions.allow` is not a list; not changed.")?;
+    let has = allow.iter().any(|r| r.as_str() == Some(rule));
+    if add && !has {
+        allow.push(serde_json::Value::String(rule.to_owned()));
+    } else if !add {
+        if !has {
+            return Err(format!("`{rule}` is no longer in permissions.allow."));
+        }
+        allow.retain(|r| r.as_str() != Some(rule));
+    }
+    let mut bytes = serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?;
+    bytes.push(b'\n');
+    atomic_write(path, &bytes).map_err(|e| format!("could not write {}: {e}", path.display()))
+}
+
+/// Mean friction per session ([`SessionSignals::friction`]) over at most [`METRIC_SESSIONS`] sessions. `None` for none.
+pub fn mean_friction(sessions: &[SessionSignals]) -> Option<f32> {
+    let s: Vec<_> = sessions.iter().take(METRIC_SESSIONS).collect();
+    (!s.is_empty()).then(|| s.iter().map(|x| x.friction() as f32).sum::<f32>() / s.len() as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::signals::Kind;
+
+    fn signals() -> SessionSignals {
+        let mut s = SessionSignals { session_id: "s1".into(), ..Default::default() };
+        s.evidence.push(Evidence { kind: Kind::Correction, excerpt: "No, use rtk".into(), context: "ran cargo".into() });
+        s
+    }
+
+    fn draft(kind: ProposalKind, text: &str) -> Draft {
+        Draft { kind, text: text.into(), why: "w".into(), evidence: vec![1, 2] }
+    }
+
+    #[test]
+    fn claude_md_accept_and_revert_keep_other_edits() {
+        let d = tempfile::tempdir().unwrap();
+        let md = d.path().join("CLAUDE.md");
+        std::fs::write(&md, "# Repo\r\n\r\nSome rules.\r\n").unwrap();
+        let mut inbox = Inbox::default();
+        let rep = vec![("run cargo through rtk".to_owned(), 3)];
+        assert_eq!(inbox.add_from_retro(d.path(), &signals(), &rep, vec![draft(ProposalKind::ClaudeMd, "Run cargo through `rtk`.")]), 1);
+        // The same proposal again is not added twice.
+        assert_eq!(inbox.add_from_retro(d.path(), &signals(), &rep, vec![draft(ProposalKind::ClaudeMd, "Run cargo through `rtk`.")]), 0);
+        let p = inbox.pending().next().unwrap().clone();
+        assert_eq!(p.evidence.len(), 2);
+        assert_eq!(p.evidence[1].context, "typed in 3 sessions");
+        let backups = d.path().join("bk");
+        inbox.accept(p.id, None, &backups, Some(2.5)).unwrap();
+        let after = std::fs::read_to_string(&md).unwrap();
+        assert_eq!(after, "# Repo\r\n\r\nSome rules.\r\n\r\n## Learned from retros\r\n\r\nRun cargo through `rtk`.\r\n");
+        assert!(matches!(&inbox.get(p.id).unwrap().status, Status::Accepted { backup: Some(_), baseline: Some(b), .. } if *b == 2.5));
+        // Someone edits the file meanwhile; revert removes only our line.
+        std::fs::write(&md, after.replace("Some rules.", "Some rules, edited.")).unwrap();
+        inbox.revert(p.id).unwrap();
+        assert_eq!(std::fs::read_to_string(&md).unwrap(), "# Repo\r\n\r\nSome rules, edited.\r\n");
+        assert_eq!(inbox.rejected_for(d.path()), vec![("Run cargo through `rtk`.".to_owned(), "accepted, then reverted".to_owned())]);
+    }
+
+    #[test]
+    fn second_line_goes_into_the_existing_section() {
+        let d = tempfile::tempdir().unwrap();
+        let md = d.path().join("CLAUDE.md");
+        append_claude_md(&md, "First.").unwrap();
+        std::fs::write(&md, std::fs::read_to_string(&md).unwrap() + "\n## Later\n\nx\n").unwrap();
+        append_claude_md(&md, "Second.").unwrap();
+        assert_eq!(std::fs::read_to_string(&md).unwrap(), "## Learned from retros\n\nFirst.\nSecond.\n\n## Later\n\nx\n");
+        remove_claude_md(&md, "First.").unwrap();
+        remove_claude_md(&md, "Second.").unwrap();
+        assert_eq!(std::fs::read_to_string(&md).unwrap(), "## Later\n\nx\n");
+        assert!(remove_claude_md(&md, "Second.").is_err());
+    }
+
+    #[test]
+    fn permission_rules_are_checked_and_never_rewrite_a_broken_file() {
+        let d = tempfile::tempdir().unwrap();
+        let settings = d.path().join(".claude").join("settings.local.json");
+        let mut inbox = Inbox::default();
+        inbox.add_from_retro(d.path(), &signals(), &[], vec![draft(ProposalKind::PermissionRule, "Bash(cargo test:*)")]);
+        let id = inbox.items[0].id;
+        inbox.accept(id, None, &d.path().join("bk"), None).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+        assert_eq!(v["permissions"]["allow"][0], "Bash(cargo test:*)");
+        inbox.revert(id).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+        assert_eq!(v["permissions"]["allow"].as_array().unwrap().len(), 0);
+
+        std::fs::write(&settings, "{ broken").unwrap();
+        assert!(edit_allow(&settings, "Read", true).unwrap_err().contains("does not parse"));
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), "{ broken");
+
+        // An edit that widens the rule is refused at accept time.
+        inbox.add_from_retro(d.path(), &signals(), &[], vec![draft(ProposalKind::PermissionRule, "Bash(cargo build:*)")]);
+        let id = inbox.items[1].id;
+        assert!(inbox.accept(id, Some("Bash(*)"), &d.path().join("bk"), None).unwrap_err().contains("too broad"));
+    }
+
+    #[test]
+    fn reject_notes_and_store_round_trip() {
+        let d = tempfile::tempdir().unwrap();
+        let mut inbox = Inbox::default();
+        inbox.add_from_retro(d.path(), &signals(), &[], vec![draft(ProposalKind::Note, "Try plan mode first."), draft(ProposalKind::Note, "x")]);
+        let (a, b) = (inbox.items[0].id, inbox.items[1].id);
+        assert_eq!(inbox.accept(a, None, d.path(), None).unwrap(), None);
+        inbox.reject(b, " not useful ").unwrap();
+        assert!(inbox.reject(b, "again").is_err());
+        assert_eq!(inbox.rejected_for(d.path()), vec![("x".to_owned(), "not useful".to_owned())]);
+        assert_eq!(inbox.accepted_for(d.path()), vec!["Try plan mode first.".to_owned()]);
+        let path = d.path().join("improvements.json");
+        inbox.save(&path).unwrap();
+        assert_eq!(Inbox::load(&path).items, inbox.items);
+        std::fs::write(&path, "nope").unwrap();
+        assert!(Inbox::load(&path).items.is_empty());
+        assert!(path.with_extension("json.bad").exists());
+    }
+
+    #[test]
+    fn edit_changes_pending_text_and_keeps_the_rules() {
+        let d = tempfile::tempdir().unwrap();
+        let mut inbox = Inbox::default();
+        inbox.add_from_retro(d.path(), &signals(), &[], vec![draft(ProposalKind::ClaudeMd, "Use rtk."), draft(ProposalKind::PermissionRule, "Bash(cargo test:*)")]);
+        let (md, rule) = (inbox.items[0].id, inbox.items[1].id);
+        inbox.edit(md, "  Run cargo through `rtk`.\nNever bare cargo.  ").unwrap();
+        assert_eq!(inbox.get(md).unwrap().text, "Run cargo through `rtk`.\nNever bare cargo.");
+        assert!(inbox.edit(md, "   ").unwrap_err().contains("empty"));
+        assert!(inbox.edit(rule, "Bash(*)").unwrap_err().contains("too broad"));
+        inbox.edit(rule, "Bash(cargo check:*)").unwrap();
+        inbox.accept(md, None, &d.path().join("bk"), None).unwrap();
+        assert!(std::fs::read_to_string(d.path().join("CLAUDE.md")).unwrap().contains("Run cargo through `rtk`.\nNever bare cargo.\n"));
+        assert!(inbox.edit(md, "x").unwrap_err().contains("pending"));
+        // Revert still finds the edited, multi-line text.
+        inbox.revert(md).unwrap();
+        assert!(!d.path().join("CLAUDE.md").exists() || !std::fs::read_to_string(d.path().join("CLAUDE.md")).unwrap().contains("rtk"));
+    }
+
+    #[test]
+    fn friction_mean() {
+        let mut a = SessionSignals::default();
+        a.counts.insert(Kind::Correction, 3);
+        let b = SessionSignals::default();
+        assert_eq!(mean_friction(&[a, b]), Some(1.5));
+        assert_eq!(mean_friction(&[]), None);
+    }
+}

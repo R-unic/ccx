@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- ccx mark: a filled and an outlined rounded square, offset (a "session" and its fork). Master, 256 px. -->
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="#1d1c1a" stroke="#33302c" stroke-width="5"/>
+  <rect x="42" y="42" width="114" height="114" rx="30" fill="#e8884a"/>
+  <rect x="104" y="104" width="114" height="114" rx="30" fill="none" stroke="#d8d3ca" stroke-width="13"/>
+</svg>

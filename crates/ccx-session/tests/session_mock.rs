@@ -1,0 +1,362 @@
+//! End-to-end: real child process (mock-claude), real pipes, real Job Object.
+use ccx_proto::{ControlKind, Event};
+use ccx_session::*;
+use std::path::PathBuf;
+use std::sync::{mpsc, Arc, Once};
+use std::time::{Duration, Instant};
+
+fn mock_exe() -> PathBuf {
+    static BUILD: Once = Once::new();
+    let exe = std::env::current_exe().unwrap(); // <target>/debug/deps/x.exe
+    let p = exe.parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    BUILD.call_once(|| {
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+        let st = std::process::Command::new(cargo).args(["build", "-p", "mock-claude"]).status().expect("cargo build mock-claude");
+        assert!(st.success());
+    });
+    assert!(p.exists(), "{p:?}");
+    p
+}
+
+struct Harness {
+    s: Session,
+    q: Arc<EventQueue>,
+    wake: mpsc::Receiver<()>,
+    t: Transcript,
+}
+
+fn start(scenario: &str, extra_env: &[(&str, &str)], tweak: impl FnOnce(&mut SessionConfig)) -> Harness {
+    let (tx, wake) = mpsc::channel();
+    let q = EventQueue::new(move || {
+        let _ = tx.send(());
+    });
+    let mut cfg = SessionConfig::new(mock_exe(), std::env::temp_dir());
+    cfg.env.push(("MOCK_CLAUDE_SCENARIO".into(), scenario.into()));
+    for (k, v) in extra_env {
+        cfg.env.push((k.into(), v.into()));
+    }
+    tweak(&mut cfg);
+    let s = Session::start(cfg, q.clone()).unwrap();
+    Harness { s, q, wake, t: Transcript::new(None) }
+}
+
+impl Harness {
+    /// Drain frames until `pred` holds on the transcript or time runs out.
+    fn until(&mut self, what: &str, mut pred: impl FnMut(&Transcript) -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            self.t.begin_frame();
+            for e in self.q.drain() {
+                self.t.apply(&e);
+            }
+            self.t.end_frame();
+            if pred(&self.t) {
+                return;
+            }
+            assert!(Instant::now() < end, "timed out waiting for: {what}\nitems={} perms={:?}", self.t.items.len(), self.t.permissions);
+            let _ = self.wake.recv_timeout(Duration::from_millis(50));
+        }
+    }
+}
+
+fn wait_dead(pids: &[u32]) -> bool {
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        if pids.iter().all(|&p| !ccx_proc::is_alive(p)) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    false
+}
+
+#[test]
+fn simple_chat_round_trip_and_two_turns() {
+    let mut h = start("simple", &[], |_| {});
+    assert!(!h.s.is_busy());
+    h.s.send_user_text("ping").unwrap();
+    assert!(h.s.is_busy());
+    h.until("first result", |t| t.last_result.is_some());
+    assert!(!h.s.is_busy(), "busy clears on result");
+    assert_eq!(h.t.init.as_ref().unwrap().permission_mode, "default");
+    // second turn on the same process
+    h.t.last_result = None;
+    h.s.send_user_text("again").unwrap();
+    h.until("second result", |t| t.last_result.is_some());
+    assert_eq!(h.t.items.iter().filter(|i| matches!(i, Item::Text { .. })).count(), 2);
+}
+
+#[test]
+fn initialize_returns_commands() {
+    let mut h = start("simple", &[], |_| {});
+    h.s.initialize().unwrap();
+    h.until("commands", |t| !t.commands.is_empty());
+    assert_eq!(h.t.commands, vec!["mock-skill"]);
+}
+
+#[test]
+fn permission_allow_round_trip() {
+    let mut h = start("perm_allow", &[], |_| {});
+    h.s.send_user_text("write a file").unwrap();
+    h.until("permission request", |t| !t.permissions.is_empty());
+    assert!(h.s.is_busy(), "turn must stay open while a permission is pending");
+    let p = h.t.resolve_permission(&h.t.permissions[0].request_id.clone()).unwrap();
+    h.s.allow_tool(&p.request_id, &p.input).unwrap();
+    h.until("result", |t| t.last_result.is_some());
+    let tool = h.t.items.iter().find_map(|i| if let Item::Tool(t) = i { Some(t) } else { None }).unwrap();
+    assert_eq!(tool.status, ToolStatus::Done);
+}
+
+#[test]
+fn permission_deny_round_trip() {
+    let mut h = start("perm_allow", &[], |_| {});
+    h.s.send_user_text("write a file").unwrap();
+    h.until("permission request", |t| !t.permissions.is_empty());
+    let p = h.t.resolve_permission(&h.t.permissions[0].request_id.clone()).unwrap();
+    h.s.deny_tool(&p.request_id, "User denied").unwrap();
+    h.until("result", |t| t.last_result.is_some());
+    let tool = h.t.items.iter().find_map(|i| if let Item::Tool(t) = i { Some(t) } else { None }).unwrap();
+    assert_eq!(tool.status, ToolStatus::Error, "a denied tool must never be reported as run");
+}
+
+#[test]
+fn interrupt_mid_stream_keeps_the_process() {
+    let mut h = start("interrupt,simple", &[], |_| {});
+    h.s.send_user_text("write a long essay").unwrap();
+    h.until("streaming started", |t| t.is_streaming());
+    h.s.interrupt().unwrap();
+    h.until("result after interrupt", |t| t.last_result.is_some());
+    assert!(h.t.items.iter().any(|i| matches!(i, Item::Notice(Notice::Info(s)) if s == "Interrupted")));
+    assert!(h.s.is_alive(), "interrupt must not end the session");
+    // and the session still works afterwards
+    h.t.last_result = None;
+    h.s.send_user_text("ping").unwrap();
+    h.until("next turn", |t| t.last_result.as_ref().is_some_and(|r| r.subtype == "success"));
+}
+
+#[test]
+fn stream_scenario_delivers_many_deltas_through_few_wakes() {
+    let mut h = start("stream:600", &[], |_| {});
+    h.s.send_user_text("go").unwrap();
+    let mut frames = 0;
+    let end = Instant::now() + Duration::from_secs(20);
+    while h.t.last_result.is_none() {
+        assert!(Instant::now() < end);
+        let _ = h.wake.recv_timeout(Duration::from_millis(100));
+        h.t.begin_frame();
+        for e in h.q.drain() {
+            h.t.apply(&e);
+        }
+        h.t.end_frame();
+        frames += 1;
+    }
+    assert!(frames < 700, "frames={frames}");
+    let Item::Text { md, .. } = h.t.items.iter().find(|i| matches!(i, Item::Text { .. })).unwrap() else { unreachable!() };
+    assert!(md.committed().len() > 100);
+}
+
+#[test]
+fn args_are_exactly_the_documented_invocation() {
+    let log = std::env::temp_dir().join(format!("ccx-args-{}.log", std::process::id()));
+    let mut h = start("simple", &[("MOCK_CLAUDE_ARGS_LOG", log.to_str().unwrap())], |c| {
+        c.model = Some("haiku".into());
+        c.permission_mode = PermissionMode::AcceptEdits;
+        c.resume = Some("11111111-2222-3333-4444-555555555555".into());
+    });
+    h.s.send_user_text("x").unwrap();
+    h.until("result", |t| t.last_result.is_some());
+    let line = std::fs::read_to_string(&log).unwrap();
+    let args: Vec<String> = serde_json::from_str(line.lines().next().unwrap()).unwrap();
+    let s = args.join(" ");
+    assert!(s.starts_with("-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio --permission-mode acceptEdits"), "{s}");
+    assert!(s.contains("--model haiku") && s.contains("--resume 11111111-2222-3333-4444-555555555555"), "{s}");
+    assert!(!s.contains("dangerously"), "{s}");
+    // resumed session keeps its id
+    assert_eq!(h.t.init.as_ref().unwrap().session_id, "11111111-2222-3333-4444-555555555555");
+    std::fs::remove_file(log).ok();
+}
+
+#[test]
+fn no_mode_can_skip_permissions() {
+    for m in PermissionMode::ALL {
+        let mut c = SessionConfig::new("claude", ".");
+        c.permission_mode = m;
+        let a: Vec<String> = c.args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(!a.iter().any(|x| x.contains("dangerous") || x.contains("bypass")), "{a:?}");
+        assert!(a.windows(2).any(|w| w[0] == "--permission-prompt-tool" && w[1] == "stdio"));
+    }
+    assert_eq!(SessionConfig::new("claude", ".").permission_mode, PermissionMode::Default, "default mode is `default`");
+}
+
+#[test]
+fn crash_is_reported_and_busy_clears() {
+    let mut h = start("simple", &[("MOCK_CLAUDE_EXIT_AFTER", "1")], |_| {});
+    h.s.send_user_text("x").unwrap();
+    h.until("exit notice", |t| t.items.iter().any(|i| matches!(i, Item::Notice(Notice::Error(m)) if m.contains("code 3"))));
+    assert!(!h.s.is_busy());
+    assert!(!h.s.is_alive());
+    assert!(h.s.send_user_text("more").is_err() || !h.s.is_alive());
+}
+
+#[test]
+fn drop_leaves_no_orphan_processes() {
+    let mut h = start("interrupt", &[], |_| {});
+    h.s.send_user_text("long").unwrap();
+    h.until("streaming", |t| t.is_streaming());
+    let root = h.s.pid();
+    let mut pids = ccx_proc::tree::descendants(root);
+    pids.push(root);
+    assert!(pids.iter().all(|&p| ccx_proc::is_alive(p)));
+    drop(h);
+    assert!(wait_dead(&pids), "orphans: {:?}", pids.iter().filter(|&&p| ccx_proc::is_alive(p)).collect::<Vec<_>>());
+}
+
+#[test]
+fn shutdown_kills_a_session_that_is_waiting_on_a_permission() {
+    let mut h = start("perm_allow", &[], |_| {});
+    h.s.send_user_text("w").unwrap();
+    h.until("permission", |t| !t.permissions.is_empty());
+    let pid = h.s.pid();
+    h.s.shutdown();
+    assert!(wait_dead(&[pid]));
+    h.until("exit event", |t| t.items.iter().any(|i| matches!(i, Item::Notice(Notice::Error(_)))));
+    let _ = (ControlKind::Other(String::new()), Event::MessageStop); // keep imports honest
+}
+
+// ---- M3: permission decisions, streamed tool input, deny-on-interrupt ---------------------------------------------
+
+fn log_path(tag: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("ccx-resp-{tag}-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&p);
+    p
+}
+
+fn logged(p: &PathBuf) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(p).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
+fn edit_tool(t: &Transcript) -> &ToolItem {
+    t.items.iter().find_map(|i| if let Item::Tool(t) = i { Some(t) } else { None }).expect("a tool row")
+}
+
+#[test]
+fn edit_input_is_parsed_once_and_permission_carries_reason_and_safe_suggestions() {
+    let log = log_path("edit");
+    let mut h = start("perm_edit", &[("MOCK_CLAUDE_RESPONSES_LOG", log.to_str().unwrap())], |_| {});
+    h.s.send_user_text("fix it").unwrap();
+    h.until("permission request", |t| !t.permissions.is_empty());
+    let t = edit_tool(&h.t);
+    assert_eq!(t.status, ToolStatus::AwaitingPermission);
+    assert!(t.input.as_ref().is_some_and(|i| i["file_path"] == "src/lib.rs"), "partial JSON must be assembled at block stop");
+    assert_eq!(t.summary, "src/lib.rs");
+    assert!(!t.expanded, "cards start collapsed");
+    let p = &h.t.permissions[0];
+    assert_eq!(p.decision_reason.as_deref(), Some("Edits need approval in this mode."));
+    assert_eq!(p.suggestions.len(), 1, "the bypassPermissions suggestion must be dropped");
+    assert_eq!(p.suggestions[0]["mode"], "acceptEdits");
+    // allow once: no permission updates are sent
+    let p = h.t.resolve_permission(&h.t.permissions[0].request_id.clone()).unwrap();
+    h.s.allow_tool(&p.request_id, &p.input).unwrap();
+    h.until("result", |t| t.last_result.is_some());
+    assert_eq!(edit_tool(&h.t).status, ToolStatus::Done);
+    let sent = logged(&log);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["response"]["response"]["behavior"], "allow");
+    assert!(sent[0]["response"]["response"].get("updatedPermissions").is_none());
+    let _ = std::fs::remove_file(log);
+}
+
+#[test]
+fn allow_for_session_forwards_only_the_safe_suggestion() {
+    let log = log_path("sess");
+    let mut h = start("perm_edit", &[("MOCK_CLAUDE_RESPONSES_LOG", log.to_str().unwrap())], |_| {});
+    h.s.send_user_text("fix it").unwrap();
+    h.until("permission request", |t| !t.permissions.is_empty());
+    let p = h.t.resolve_permission(&h.t.permissions[0].request_id.clone()).unwrap();
+    h.s.allow_tool_for_session(&p.request_id, &p.input, &p.suggestions).unwrap();
+    h.until("result", |t| t.last_result.is_some());
+    let sent = logged(&log);
+    let up = &sent[0]["response"]["response"]["updatedPermissions"];
+    assert_eq!(up.as_array().map(Vec::len), Some(1));
+    assert_eq!(up[0]["mode"], "acceptEdits");
+    assert!(!sent[0].to_string().contains("bypassPermissions"));
+    let _ = std::fs::remove_file(log);
+}
+
+#[test]
+fn deny_with_message_reaches_the_cli_and_marks_the_tool_failed() {
+    let log = log_path("deny");
+    let mut h = start("perm_edit", &[("MOCK_CLAUDE_RESPONSES_LOG", log.to_str().unwrap())], |_| {});
+    h.s.send_user_text("fix it").unwrap();
+    h.until("permission request", |t| !t.permissions.is_empty());
+    let p = h.t.resolve_permission(&h.t.permissions[0].request_id.clone()).unwrap();
+    h.s.deny_tool(&p.request_id, "use compute(a, b) instead").unwrap();
+    h.until("result", |t| t.last_result.is_some());
+    let t = edit_tool(&h.t);
+    assert_eq!(t.status, ToolStatus::Error);
+    assert_eq!(t.result.as_deref(), Some("use compute(a, b) instead"));
+    let sent = logged(&log);
+    assert_eq!(sent[0]["response"]["response"]["behavior"], "deny");
+    assert_eq!(sent[0]["response"]["response"]["message"], "use compute(a, b) instead");
+    let _ = std::fs::remove_file(log);
+}
+
+#[test]
+fn interrupt_with_a_pending_permission_denies_it_and_the_tool_never_runs() {
+    let log = log_path("int");
+    let mut h = start("perm_edit,simple", &[("MOCK_CLAUDE_RESPONSES_LOG", log.to_str().unwrap())], |_| {});
+    h.s.send_user_text("fix it").unwrap();
+    h.until("permission request", |t| !t.permissions.is_empty());
+    // what ChatView does on Stop: deny every pending card, then interrupt
+    for p in h.t.take_all_permissions() {
+        h.s.deny_tool(&p.request_id, "Interrupted by the user.").unwrap();
+    }
+    h.s.interrupt().unwrap();
+    h.until("result", |t| t.last_result.is_some());
+    assert!(h.t.permissions.is_empty());
+    assert_ne!(edit_tool(&h.t).status, ToolStatus::Done);
+    let sent = logged(&log);
+    assert!(sent.iter().all(|m| m["response"]["response"]["behavior"] != "allow"), "{sent:?}");
+    // the session is still usable for the next turn
+    h.s.send_user_text("again").unwrap();
+    h.until("second result", |t| t.last_result.as_ref().is_some_and(|r| r.num_turns >= 1) && !t.items.is_empty());
+    let _ = std::fs::remove_file(log);
+}
+
+/// The app's checkpoint flow against a mock that really writes the file: snapshot before the allow, record after the
+/// result, then undo from the card restores the original bytes.
+#[test]
+fn edit_then_undo_restores_the_file_on_disk() {
+    use ccx_checkpoint::{edit_paths, Checkpoints};
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(work.join("src")).unwrap();
+    let file = work.join("src/lib.rs");
+    let original = "fn f() {\n    let value = compute(a, b);\n}\n";
+    std::fs::write(&file, original).unwrap();
+    let mut cp = Checkpoints::open(dir.path().join("cp")).unwrap();
+    cp.begin("u1").unwrap();
+
+    let mut h = start("perm_edit", &[("MOCK_CLAUDE_APPLY_EDITS", "1")], |c| c.cwd = work.clone());
+    h.s.send_user_text("fix it").unwrap();
+    h.until("permission request", |t| !t.permissions.is_empty());
+    let p = h.t.resolve_permission(&h.t.permissions[0].request_id.clone()).unwrap();
+    // The mock resolves the relative path against its cwd; the app resolves it against `opts.cwd`: same folder.
+    let paths = edit_paths(&p.tool_name, &p.input, &work);
+    assert_eq!(paths, vec![file.clone()]);
+    for q in &paths {
+        cp.track(q).unwrap();
+    }
+    h.s.allow_tool(&p.request_id, &p.input).unwrap();
+    h.until("result", |t| t.last_result.is_some());
+    for q in &paths {
+        cp.finish(q).unwrap();
+    }
+    let edited = std::fs::read_to_string(&file).unwrap();
+    assert_ne!(edited, original, "the mock must have changed the file");
+
+    let plan = cp.plan_undo("u1", None);
+    assert_eq!((plan.changing(), plan.conflicts().len()), (1, 0));
+    cp.apply(&plan, &Default::default());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+}

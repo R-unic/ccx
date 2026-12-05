@@ -1,0 +1,508 @@
+//! Small shared components on top of the theme tokens: buttons, chips, keycaps, live status dots, spinners, bars and
+//! the entrance animations. Everything here is stateless; callers add ids, handlers and children.
+//!
+//! Motion rule: repeating animations (spinner, pulse, activity bar) are only built while something is live, so an idle
+//! window requests no frames and idle CPU stays ~0 %. One-shot entrances run once per element id.
+
+use crate::theme;
+use gpui::prelude::FluentBuilder;
+use gpui::*;
+use std::time::Duration;
+
+pub const MONO: &str = "Cascadia Mono";
+
+/// UI zoom (1.0 = 100 %), stored as f32 bits. Everything sized with [`px`] or rems follows it.
+static ZOOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+/// Redraw rate for looping animations (frames per second).
+static FPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(60);
+
+pub fn zoom() -> f32 {
+    f32::from_bits(ZOOM.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+pub fn set_zoom(z: f32) {
+    ZOOM.store(z.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Logical pixels scaled by the UI zoom. Shadows `gpui::px` in the view modules; use `gpui::px` for real window
+/// coordinates (window bounds, mouse positions).
+#[inline]
+pub fn px(v: f32) -> Pixels {
+    gpui::px(v * zoom())
+}
+
+/// Rem size for the current zoom (GPUI's default is 16 px).
+pub fn rem_size() -> Pixels {
+    gpui::px(16.0 * zoom())
+}
+
+pub fn set_fps(fps: u32) {
+    FPS.store(fps.max(1), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Time between frames while a looping animation is live.
+pub fn frame_interval() -> Duration {
+    Duration::from_micros(1_000_000 / FPS.load(std::sync::atomic::Ordering::Relaxed).max(1) as u64)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Gradient fill, the one main action in a place.
+    Primary,
+    /// Quiet bordered button.
+    Secondary,
+    /// No border until hovered.
+    Ghost,
+    /// Destructive.
+    Danger,
+}
+
+pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Kind) -> Stateful<Div> {
+    let d = div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap_1p5()
+        .px_3()
+        .py(px(5.))
+        .rounded_lg()
+        .cursor_pointer()
+        .text_sm()
+        .child(label.into());
+    match kind {
+        Kind::Primary => d
+            .bg(theme::gradient(110.))
+            .text_color(theme::on_accent())
+            .font_weight(FontWeight::SEMIBOLD)
+            .hover(|s| s.opacity(0.9))
+            .active(|s| s.opacity(0.8)),
+        Kind::Secondary => d
+            .bg(theme::panel())
+            .border_1()
+            .border_color(theme::border())
+            .text_color(theme::text())
+            .hover(|s| s.bg(theme::surface()).border_color(theme::accent()))
+            .active(|s| s.opacity(0.75)),
+        Kind::Ghost => d.text_color(theme::dim()).hover(|s| s.bg(theme::panel()).text_color(theme::text())).active(|s| s.opacity(0.75)),
+        Kind::Danger => d
+            .border_1()
+            .border_color(theme::danger().opacity(0.6))
+            .text_color(theme::danger())
+            .hover(|s| s.bg(theme::danger().opacity(0.14)).border_color(theme::danger()))
+            .active(|s| s.opacity(0.75)),
+    }
+}
+
+/// Square icon button (one glyph).
+pub fn icon_button(id: impl Into<ElementId>, glyph: &'static str, on: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(28.))
+        .rounded_lg()
+        .cursor_pointer()
+        .text_color(if on { theme::accent() } else { theme::dim() })
+        .when(on, |d| d.bg(theme::accent_bg()))
+        .hover(|s| s.bg(theme::panel()).text_color(theme::text()))
+        .active(|s| s.opacity(0.7))
+        .child(glyph)
+}
+
+/// A keycap, e.g. `kbd("Ctrl+B")`.
+pub fn kbd(label: &'static str) -> Div {
+    div()
+        .flex_none()
+        .px(px(5.))
+        .py(px(1.))
+        .rounded(px(5.))
+        .border_1()
+        .border_b_2()
+        .border_color(theme::border())
+        .bg(theme::panel())
+        .text_color(theme::dim())
+        .text_xs()
+        .font_family(MONO)
+        .child(label)
+}
+
+/// Upper-case section label.
+pub fn label(text: &str) -> Div {
+    div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme::dim()).child(text.to_uppercase())
+}
+
+/// A small fixed-size box with a tinted background holding one glyph (tool and suggestion icons).
+pub fn glyph_tile(glyph: &'static str, color: Hsla, size: f32) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(size))
+        .rounded(px(size * 0.3))
+        .bg(color.opacity(0.1))
+        .text_color(color)
+        .text_size(px(size * 0.52))
+        .child(glyph)
+}
+
+static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+static LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Position (0..1) in a looping animation of `ms`. Marks the frame as animated so the ticker keeps redrawing.
+/// Looping animations use this instead of `with_animation`, which would redraw the whole window at the display rate.
+fn phase(ms: u64) -> f32 {
+    LIVE.store(true, std::sync::atomic::Ordering::Relaxed);
+    let t = START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64;
+    (t % ms) as f32 / ms as f32
+}
+
+/// True if the last frame drew a looping animation (clears the flag; the next render sets it again if still live).
+pub fn take_live() -> bool {
+    LIVE.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A status dot; when `live`, a ring pulses out of it (only build live dots for live states).
+pub fn dot(_id: impl Into<ElementId>, color: Hsla, live: bool) -> AnyElement {
+    let base = div().size(px(8.)).flex_none().rounded_full().bg(color);
+    if !live {
+        return base.into_any_element();
+    }
+    let d = ease_out_quint()(phase(1400));
+    let s = 8. + 12. * d;
+    div()
+        .relative()
+        .size(px(8.))
+        .flex_none()
+        .child(div().absolute().size(px(s)).top(px(-(s - 8.) / 2.)).left(px(-(s - 8.) / 2.)).rounded_full().border_1().border_color(color).opacity(1. - d))
+        .child(base)
+        .into_any_element()
+}
+
+const SPIN: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+/// Braille spinner (live only).
+pub fn spinner(_id: impl Into<ElementId>, color: Hsla) -> impl IntoElement {
+    let d = phase(900);
+    div().flex_none().w(px(12.)).text_color(color).font_family(MONO).child(SPIN[((d * SPIN.len() as f32) as usize).min(SPIN.len() - 1)])
+}
+
+/// Text that gently breathes while something is in progress (live only).
+pub fn breathing<E: IntoElement + Styled + 'static>(el: E, _id: impl Into<ElementId>) -> E {
+    el.opacity(pulsating_between(0.45, 1.0)(phase(1600)))
+}
+
+/// One-shot entrance: fade in while rising `rise` px. Layout size never changes, so list measurements stay valid.
+pub fn enter<E: IntoElement + Styled + 'static>(el: E, id: impl Into<ElementId>, ms: u64, rise: f32) -> AnimationElement<E> {
+    el.with_animation(id, Animation::new(Duration::from_millis(ms)).with_easing(ease_out_quint()), move |el, d| el.opacity(d).relative().top(px((1. - d) * rise)))
+}
+
+/// Entrance that starts after `delay` (0..1 of `ms`), for staggering a group.
+pub fn enter_staggered<E: IntoElement + Styled + 'static>(el: E, id: impl Into<ElementId>, ms: u64, delay: f32, rise: f32) -> AnimationElement<E> {
+    let ease = ease_out_quint();
+    el.with_animation(id, Animation::new(Duration::from_millis(ms)), move |el, t| {
+        let d = ease(((t - delay) / (1. - delay)).clamp(0., 1.));
+        el.opacity(d).relative().top(px((1. - d) * rise))
+    })
+}
+
+/// Thin progress bar filled with the brand gradient (or a warning/danger colour when nearly full).
+pub fn bar(frac: f32, height: f32) -> Div {
+    let f = frac.clamp(0.0, 1.0);
+    let fill = if f > 0.9 {
+        theme::gradient_of(90., theme::warn(), theme::danger())
+    } else if f > 0.7 {
+        theme::gradient_of(90., theme::accent(), theme::warn())
+    } else {
+        theme::gradient(90.)
+    };
+    div().w_full().h(px(height)).rounded_full().bg(theme::border()).overflow_hidden().child(div().h_full().w(relative(f)).rounded_full().bg(fill))
+}
+
+/// Activity glow (live only): the brand gradient line breathes in and out in place while a turn runs.
+/// Nothing travels across the screen, so it stays out of the way.
+pub fn activity_bar(_id: impl Into<ElementId>) -> impl IntoElement {
+    let t = phase(2400);
+    // Smooth 0..1..0 cosine wave.
+    let d = 0.5 - 0.5 * (t * std::f32::consts::TAU).cos();
+    div()
+        .w_full()
+        .h(px(2.))
+        .relative()
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .bg(theme::gradient(90.))
+                .opacity(0.25 + 0.65 * d)
+                .shadow(vec![BoxShadow { color: theme::accent().opacity(0.45 * d), offset: point(px(0.), px(0.)), blur_radius: px(6.), spread_radius: px(0.) }]),
+        )
+}
+
+/// The ccx mark (assets/brand/ccx.svg): a gradient and an outlined rounded square, offset.
+pub fn brand_mark(size: f32) -> Div {
+    let sq = size * 0.71;
+    let r = size * 0.22;
+    div()
+        .relative()
+        .flex_none()
+        .size(px(size))
+        .child(div().absolute().top_0().left_0().size(px(sq)).rounded(px(r)).bg(theme::gradient(135.)))
+        .child(div().absolute().bottom_0().right_0().size(px(sq)).rounded(px(r)).border(px((size * 0.055).max(1.5))).border_color(theme::text()))
+}
+
+/// Segmented control: `options` are (id, label, selected); `stretch` fills the width. Clicks go to `on_select(index)`.
+pub fn segmented<F>(options: Vec<(&'static str, &'static str, bool)>, stretch: bool, on_select: F) -> Div
+where
+    F: Fn(usize) -> Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+{
+    div().flex().gap(px(2.)).p(px(3.)).rounded_lg().bg(theme::panel()).border_1().border_color(theme::border()).children(options.into_iter().enumerate().map(|(i, (id, l, on))| {
+        let h = on_select(i);
+        div()
+            .id(id)
+            .when(stretch, |d| d.flex_1().flex().justify_center())
+            .px_3()
+            .py(px(3.))
+            .rounded_md()
+            .cursor_pointer()
+            .text_xs()
+            .when(on, |d| d.bg(theme::surface()).text_color(theme::text()).font_weight(FontWeight::SEMIBOLD).shadow(theme::elevation(1)))
+            .when(!on, |d| d.text_color(theme::dim()).hover(|s| s.text_color(theme::text())))
+            .active(|s| s.opacity(0.7))
+            .child(l)
+            .on_click(move |e, w, cx| h(e, w, cx))
+    }))
+}
+
+// ---- scrollbars ---------------------------------------------------------------------------------------------------
+
+/// Width of the strip a scrollbar takes at the right edge of a scroll area.
+pub const SCROLLBAR_W: f32 = 10.;
+
+/// Something a scrollbar can drive. Offsets are positive downwards, `0..=max`.
+pub trait ScrollSource: Clone + 'static {
+    /// (current offset, maximum offset) from the last layout.
+    fn metrics(&self) -> (Pixels, Pixels);
+    fn set(&self, y: Pixels);
+    /// Drag started (`true`) or ended. Lists freeze their measured height while dragging.
+    fn drag(&self, _on: bool) {}
+}
+
+impl ScrollSource for ListState {
+    fn metrics(&self) -> (Pixels, Pixels) {
+        (-self.scroll_px_offset_for_scrollbar().y, self.max_offset_for_scrollbar().height)
+    }
+    fn set(&self, y: Pixels) {
+        self.set_offset_from_scrollbar(point(px(0.), -y));
+    }
+    fn drag(&self, on: bool) {
+        if on {
+            self.scrollbar_drag_started()
+        } else {
+            self.scrollbar_drag_ended()
+        }
+    }
+}
+
+impl ScrollSource for ScrollHandle {
+    fn metrics(&self) -> (Pixels, Pixels) {
+        (-self.offset().y, self.max_offset().height)
+    }
+    fn set(&self, y: Pixels) {
+        self.set_offset(point(self.offset().x, -y));
+    }
+}
+
+thread_local! {
+    /// The scrollbar being dragged (key, grab point inside the thumb). One mouse, so one drag at a time.
+    static DRAG: std::cell::Cell<Option<(u64, Pixels)>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn scroll_key(id: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    id.hash(&mut h);
+    h.finish()
+}
+
+/// Thumb (top, height) inside a track of height `track` for offset `off` of `max`; `None` when nothing scrolls.
+pub fn thumb_geometry(track: Pixels, off: Pixels, max: Pixels) -> Option<(Pixels, Pixels)> {
+    if max <= px(0.5) || track <= px(0.) {
+        return None;
+    }
+    let h = (track * (track / (track + max))).max(px(24.)).min(track);
+    let room = track - h;
+    let top = if room > px(0.) { room * (off / max).clamp(0., 1.) } else { px(0.) };
+    Some((top, h))
+}
+
+/// Offset for a thumb whose top is at `thumb_top` (inverse of [`thumb_geometry`]).
+pub fn offset_for_thumb(track: Pixels, thumb_h: Pixels, thumb_top: Pixels, max: Pixels) -> Pixels {
+    let room = track - thumb_h;
+    if room <= px(0.) {
+        return px(0.);
+    }
+    max * (thumb_top / room).clamp(0., 1.)
+}
+
+/// Overlay scrollbar for a scroll area: put it last inside a `relative()` parent that also holds the scrolling element.
+/// Click the track to jump there, drag the thumb; the wheel still scrolls the content underneath.
+pub fn scrollbar(id: &'static str, source: impl ScrollSource) -> impl IntoElement {
+    let key = scroll_key(id);
+    let s2 = source.clone();
+    div().absolute().top_0().bottom_0().right_0().w(px(SCROLLBAR_W)).child(
+        canvas(
+            move |bounds, window, _| {
+                let (_, max) = source.metrics();
+                // No hitbox when nothing scrolls, so the strip never eats clicks meant for the content.
+                (max > px(0.5)).then(|| window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll))
+            },
+            move |bounds, hitbox, window, cx| {
+                let Some(hitbox) = hitbox else { return };
+                let (off, max) = s2.metrics();
+                let s = s2.clone();
+                paint_scrollbar(key, bounds, &hitbox, off, max, std::rc::Rc::new(move |y, _: &mut Window, _: &mut App| s.set(y)), { let s = s2.clone(); std::rc::Rc::new(move |on| s.drag(on)) }, window, cx);
+            },
+        )
+        .size_full(),
+    )
+}
+
+/// Paint a scrollbar into `track` and wire its mouse handling (paint phase only). `set` scrolls to an offset.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_scrollbar(
+    key: u64,
+    track: Bounds<Pixels>,
+    hitbox: &Hitbox,
+    off: Pixels,
+    max: Pixels,
+    set: std::rc::Rc<dyn Fn(Pixels, &mut Window, &mut App)>,
+    on_drag: std::rc::Rc<dyn Fn(bool)>,
+    window: &mut Window,
+    _cx: &mut App,
+) {
+    let Some((top, h)) = thumb_geometry(track.size.height, off, max) else { return };
+    let dragging = DRAG.get().is_some_and(|(k, _)| k == key);
+    let hovered = hitbox.is_hovered(window);
+    window.set_cursor_style(CursorStyle::Arrow, hitbox);
+    if hovered || dragging {
+        window.paint_quad(fill(Bounds::new(point(track.right() - px(SCROLLBAR_W), track.top()), size(px(SCROLLBAR_W), track.size.height)), theme::border().opacity(0.35)));
+    }
+    let w = if hovered || dragging { px(7.) } else { px(4.) };
+    let alpha = if dragging { 0.75 } else if hovered { 0.55 } else { 0.3 };
+    let thumb = Bounds::new(point(track.right() - w - px(2.), track.top() + top), size(w, h));
+    window.paint_quad(fill(thumb, theme::dim().opacity(alpha)).corner_radii(w / 2.));
+
+    let tr = track;
+    {
+        let (set, on_drag) = (set.clone(), on_drag.clone());
+        let hb = hitbox.clone();
+        window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+            if phase != DispatchPhase::Bubble || e.button != MouseButton::Left || !hb.is_hovered(window) {
+                return;
+            }
+            let y = e.position.y - tr.top();
+            let grab = if y >= top && y <= top + h {
+                y - top
+            } else {
+                // Track click: jump so the thumb centres on the pointer.
+                set(offset_for_thumb(tr.size.height, h, y - h / 2., max), window, cx);
+                h / 2.
+            };
+            DRAG.set(Some((key, grab)));
+            on_drag(true);
+            cx.stop_propagation();
+            window.refresh();
+        });
+    }
+    {
+        let (set, on_drag) = (set.clone(), on_drag.clone());
+        let hb = hitbox.clone();
+        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+            match DRAG.get() {
+                Some((k, grab)) if k == key => {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    if e.pressed_button != Some(MouseButton::Left) {
+                        DRAG.set(None);
+                        on_drag(false);
+                    } else {
+                        set(offset_for_thumb(tr.size.height, h, e.position.y - tr.top() - grab, max), window, cx);
+                        cx.stop_propagation();
+                    }
+                    window.refresh();
+                }
+                _ if phase == DispatchPhase::Bubble && hb.is_hovered(window) != hovered => window.refresh(),
+                _ => {}
+            }
+        });
+    }
+    window.on_mouse_event(move |e: &MouseUpEvent, phase, window, _| {
+        if phase == DispatchPhase::Capture && e.button == MouseButton::Left && DRAG.get().is_some_and(|(k, _)| k == key) {
+            DRAG.set(None);
+            on_drag(false);
+            window.refresh();
+        }
+    });
+}
+
+/// Tooltip body.
+pub struct Tip(SharedString);
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(theme::surface())
+            .border_1()
+            .border_color(theme::border())
+            .shadow(theme::elevation(2))
+            .font_family("Segoe UI")
+            .text_xs()
+            .text_color(theme::text())
+            .child(self.0.clone())
+    }
+}
+
+/// Builder for `.tooltip(...)` on any stateful element.
+pub fn tip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |_, cx| cx.new(|_| Tip(text.into())).into()
+}
+
+/// [`tip`] for text built at runtime.
+pub fn tip_owned(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text: SharedString = text.into();
+    move |_, cx| cx.new(|_| Tip(text.clone())).into()
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: that brings in gpui's own `test` macro.
+    use super::{offset_for_thumb, thumb_geometry};
+    use gpui::px;
+
+    #[test]
+    fn scrollbar_thumb_geometry() {
+        assert_eq!(thumb_geometry(px(400.), px(0.), px(0.)), None, "nothing to scroll, no thumb");
+        // Content twice the viewport: half-height thumb, at the top, then at the bottom.
+        assert_eq!(thumb_geometry(px(400.), px(0.), px(400.)), Some((px(0.), px(200.))));
+        assert_eq!(thumb_geometry(px(400.), px(400.), px(400.)), Some((px(200.), px(200.))));
+        // Huge content: the thumb keeps a grabbable minimum.
+        let (_, h) = thumb_geometry(px(400.), px(0.), px(1_000_000.)).unwrap();
+        assert_eq!(h, px(24.));
+        // Dragging the thumb maps back to the offset it shows.
+        for off in [0., 123., 400.] {
+            let (top, h) = thumb_geometry(px(400.), px(off), px(400.)).unwrap();
+            assert!((offset_for_thumb(px(400.), h, top, px(400.)) - px(off)).abs() < px(0.01));
+        }
+        assert_eq!(offset_for_thumb(px(400.), px(200.), px(-50.), px(400.)), px(0.), "clamped above");
+        assert_eq!(offset_for_thumb(px(400.), px(200.), px(900.), px(400.)), px(400.), "clamped below");
+    }
+}

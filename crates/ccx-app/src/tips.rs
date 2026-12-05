@@ -1,0 +1,333 @@
+//! Hints about things that make Claude slower, costlier or less accurate, shown as a small chip with a tooltip in
+//! the composer row: a very long message, a nearly full context window, code files that have grown long, and bulky
+//! CLAUDE.md / AGENTS.md files (loaded into every session). Pure functions so the thresholds are unit tested.
+//!
+//! Part of the ccx goal (`docs/03-token-saving.md`): visibly better throughput, efficiency, quality and usage than
+//! plain Claude Code. These only advise; nothing is changed automatically.
+
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tip {
+    /// Stable identity for "Dismiss": the rule plus what it is about, so a dismissed tip stays gone but the same rule
+    /// can fire again for something new (another file, a later failure run, the next 10 % of context).
+    pub key: String,
+    pub warn: bool,
+    pub text: String,
+}
+
+/// ~3K tokens: past this a message is usually a pasted log or file that would be cheaper as an attachment or excerpt.
+pub const LONG_MESSAGE_CHARS: usize = 12_000;
+/// Context share at which a /compact (or a fresh session) starts to pay off.
+pub const CONTEXT_WARN: f32 = 0.8;
+/// Files past this make every Read of them expensive and edits error-prone.
+pub const LONG_FILE_LINES: usize = 1_500;
+/// ~4K tokens of instructions sent with every session.
+pub const BULKY_MEMORY_BYTES: u64 = 16 * 1024;
+
+/// Rough token count (4 bytes per token), always shown as an estimate.
+pub fn approx_tokens(bytes: usize) -> usize {
+    bytes.div_ceil(4)
+}
+
+fn thousands(n: usize) -> String {
+    if n >= 1000 { format!("{:.1}K", n as f64 / 1000.0) } else { n.to_string() }
+}
+
+pub fn long_message(text: &str) -> Option<Tip> {
+    (text.len() > LONG_MESSAGE_CHARS).then(|| Tip {
+        key: format!("long-message:{}", text.len() / LONG_MESSAGE_CHARS),
+        warn: true,
+        text: format!(
+            "Long message (~{} tokens). It stays in context for every later turn; attach big logs or files, or paste only the part that matters.",
+            thousands(approx_tokens(text.len()))
+        ),
+    })
+}
+
+pub fn context(fraction: Option<f32>) -> Option<Tip> {
+    let f = fraction?;
+    (f >= CONTEXT_WARN).then(|| Tip {
+        key: format!("context:{}", (f * 10.0) as u32),
+        warn: f >= 0.9,
+        text: format!("Context {:.0}% full. Send /compact (or start a new session) to keep replies fast and cheap.", f * 100.0),
+    })
+}
+
+/// `files`: (path, line count) of files edited in this session.
+pub fn long_files(files: &[(PathBuf, usize)]) -> Option<Tip> {
+    let mut long: Vec<&(PathBuf, usize)> = files.iter().filter(|(_, n)| *n > LONG_FILE_LINES).collect();
+    if long.is_empty() {
+        return None;
+    }
+    long.sort_by(|a, b| b.1.cmp(&a.1));
+    let names: Vec<String> = long.iter().take(3).map(|(p, n)| format!("{} ({} lines)", p.file_name().map_or_else(|| p.display().to_string(), |f| f.to_string_lossy().into_owned()), thousands(*n))).collect();
+    Some(Tip {
+        key: format!("long-files:{}", names.join(",")),
+        warn: false,
+        text: format!("Long code file{}: {}. Splitting it lets Claude read only what it needs, with fewer mistakes.", if long.len() == 1 { "" } else { "s" }, names.join(", ")),
+    })
+}
+
+/// Instruction files the CLI loads for `cwd` (project and user level).
+pub fn memory_files(cwd: &Path) -> Vec<PathBuf> {
+    let mut v = vec![cwd.join("CLAUDE.md"), cwd.join("AGENTS.md"), cwd.join("CLAUDE.local.md"), cwd.join(".claude").join("CLAUDE.md")];
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        v.push(PathBuf::from(home).join(".claude").join("CLAUDE.md"));
+    }
+    v
+}
+
+/// `files`: (path, size in bytes) of the instruction files that exist.
+pub fn bulky_memory(files: &[(PathBuf, u64)]) -> Option<Tip> {
+    let big: Vec<String> = files
+        .iter()
+        .filter(|(_, b)| *b > BULKY_MEMORY_BYTES)
+        .map(|(p, b)| format!("{} (~{} tokens)", p.display(), thousands(approx_tokens(*b as usize))))
+        .collect();
+    (!big.is_empty()).then(|| Tip {
+        key: format!("bulky:{}", big.join(",")),
+        warn: false,
+        text: format!("Bulky instructions: {}. They load into every session and every turn; trim them or move rarely needed parts into separate docs.", big.join(", ")),
+    })
+}
+
+// ---- Usage guidance (`docs/03-token-saving.md` 3b C): advice from what this session did, one concrete action each.
+
+/// One tool call as the rules see it.
+#[derive(Debug, Clone, Copy)]
+pub struct ToolUse<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub input: Option<&'a serde_json::Value>,
+    /// Characters of the result (0 while running).
+    pub result_len: usize,
+    pub failed: bool,
+}
+
+/// Failed calls in a row before suggesting a re-plan.
+pub const FAILED_RUN: usize = 3;
+/// Full reads of one file before suggesting ranged reads or a search.
+pub const REPEATED_READS: usize = 3;
+/// ~10K tokens: one tool result this size is a big share of a turn and stays in context afterwards.
+pub const BIG_OUTPUT_CHARS: usize = 40_000;
+/// The measured prompt-cache lifetime (`01-findings.md`: `ephemeral_1h_input_tokens`).
+pub const CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(3600);
+/// Below this, re-reading the context after the cache expires costs little.
+pub const CACHE_COLD_MIN_TOKENS: u64 = 30_000;
+/// Sub-agent runs in one session before suggesting a narrower task.
+pub const MANY_SUBAGENTS: usize = 5;
+/// 5-hour use at which the pace hint starts, if the reset is still more than an hour away.
+pub const PACE_PCT: f64 = 75.0;
+
+fn file_name(p: &str) -> &str {
+    p.rsplit(['/', '\\']).next().unwrap_or(p)
+}
+
+/// The latest tool calls failed one after another: more of the same rarely works, and each try costs a round trip.
+pub fn failed_run(tools: &[ToolUse]) -> Option<Tip> {
+    let run: Vec<&ToolUse> = tools.iter().rev().take_while(|t| t.failed).collect();
+    (run.len() >= FAILED_RUN).then(|| Tip {
+        key: format!("failed-run:{}", run.last().map_or("", |t| t.id)),
+        warn: true,
+        text: format!(
+            "The last {} tool calls failed. Stop the turn (Esc) and say what is wrong, or ask Claude to re-plan: repeating a failing approach spends usage without progress.",
+            run.len()
+        ),
+    })
+}
+
+/// The same file read whole several times: each read puts all of it into context again.
+pub fn repeated_reads(tools: &[ToolUse]) -> Option<Tip> {
+    let mut by: std::collections::HashMap<&str, (usize, usize)> = std::collections::HashMap::new();
+    for t in tools.iter().filter(|t| t.name == "Read" && !t.failed) {
+        let Some(i) = t.input else { continue };
+        if i.get("offset").is_some() || i.get("limit").is_some() {
+            continue; // a ranged read is the good case
+        }
+        let Some(p) = i.get("file_path").and_then(|v| v.as_str()) else { continue };
+        let e = by.entry(p).or_default();
+        e.0 += 1;
+        e.1 += t.result_len;
+    }
+    let (path, (n, chars)) = by.into_iter().filter(|(_, (n, _))| *n >= REPEATED_READS).max_by_key(|(_, (n, c))| (*n, *c))?;
+    Some(Tip {
+        key: format!("reads:{path}:{}", n / REPEATED_READS),
+        warn: false,
+        text: format!(
+            "{} was read in full {n} times (~{} tokens in all). Ask Claude to search it (Grep) or read only the lines it needs.",
+            file_name(path),
+            thousands(approx_tokens(chars))
+        ),
+    })
+}
+
+/// One tool result big enough to matter for the rest of the session.
+pub fn big_output(tools: &[ToolUse]) -> Option<Tip> {
+    let t = tools.iter().filter(|t| t.name != "Read" && t.result_len > BIG_OUTPUT_CHARS).max_by_key(|t| t.result_len)?;
+    let shell = matches!(t.name, "Bash" | "PowerShell");
+    Some(Tip {
+        key: format!("output:{}", t.id),
+        warn: false,
+        text: format!(
+            "A {} result was ~{} tokens and stays in context for every later turn. {}",
+            t.name,
+            thousands(approx_tokens(t.result_len)),
+            if shell { "Ask for filtered output (grep, head, --quiet, or rtk) when only part of it matters." } else { "Ask for a narrower query when only part of it matters." }
+        ),
+    })
+}
+
+/// Idle past the cache lifetime with a large context: the next message pays full price to re-read all of it.
+/// `turn` makes the key, so the tip can come back after the next idle spell.
+pub fn cache_cold(idle: Option<std::time::Duration>, context_tokens: u64, turn: u64) -> Option<Tip> {
+    let idle = idle?;
+    (idle >= CACHE_TTL && context_tokens >= CACHE_COLD_MIN_TOKENS).then(|| Tip {
+        key: format!("cache-cold:{turn}"),
+        warn: context_tokens >= 100_000,
+        text: format!(
+            "Idle {} min: the prompt cache has likely expired, so your next message re-reads ~{} tokens at full price. Switching tasks? Start a new session or send /compact first.",
+            idle.as_secs() / 60,
+            thousands(context_tokens as usize)
+        ),
+    })
+}
+
+/// Many sub-agent runs: each starts a fresh context and reads files again.
+pub fn subagents(tools: &[ToolUse]) -> Option<Tip> {
+    let n = tools.iter().filter(|t| matches!(t.name, "Task" | "Agent")).count();
+    (n >= MANY_SUBAGENTS).then(|| Tip {
+        key: format!("subagents:{}", n / MANY_SUBAGENTS),
+        warn: false,
+        text: format!("{n} sub-agent runs this session. Each builds its own context from scratch; for a focused task, asking Claude to work directly is usually cheaper."),
+    })
+}
+
+/// The 5-hour window is filling while a heavy model or high effort is in use and the reset is far off.
+/// `reset_at` is the window's reset (unix seconds) and makes the key: one hint per window.
+pub fn limit_pace(five_hour_pct: Option<f64>, secs_to_reset: Option<u64>, reset_at: Option<u64>, heavy: Option<&str>) -> Option<Tip> {
+    let (pct, left, heavy) = (five_hour_pct?, secs_to_reset?, heavy?);
+    (pct >= PACE_PCT && left > 3600).then(|| Tip {
+        key: format!("pace:{}", reset_at.unwrap_or(0)),
+        warn: pct >= 90.0,
+        text: format!(
+            "5-hour limit at {pct:.0}% with {}h {:02}m to go, on {heavy}. For routine steps a smaller model or lower effort stretches what is left (model and effort pickers in the status row).",
+            left / 3600,
+            left % 3600 / 60
+        ),
+    })
+}
+
+/// Dismissed tip keys, kept in `%APPDATA%\\ccx\\dismissed-tips.json` so a dismissed tip stays gone after a restart.
+/// Newest last; capped so the file cannot grow without bound.
+pub const DISMISSED_CAP: usize = 500;
+
+pub fn dismissed_path() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("ccx").join("dismissed-tips.json"))
+}
+
+pub fn load_dismissed(p: &Path) -> Vec<String> {
+    std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+pub fn save_dismissed(p: &Path, keys: &[String]) -> std::io::Result<()> {
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let keep = &keys[keys.len().saturating_sub(DISMISSED_CAP)..];
+    let tmp = p.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec(keep).map_err(std::io::Error::other)?)?;
+    std::fs::rename(&tmp, p)
+}
+
+/// Line count of a file (newlines, plus a last line without one). None when unreadable.
+pub fn line_count(p: &Path) -> Option<usize> {
+    let b = std::fs::read(p).ok()?;
+    let n = b.iter().filter(|&&c| c == b'\n').count();
+    Some(n + usize::from(b.last().is_some_and(|&c| c != b'\n')))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thresholds() {
+        assert!(long_message(&"x".repeat(LONG_MESSAGE_CHARS)).is_none());
+        let t = long_message(&"x".repeat(20_000)).unwrap();
+        assert!(t.warn && t.text.contains("~5.0K tokens"), "{}", t.text);
+
+        assert!(context(None).is_none() && context(Some(0.5)).is_none());
+        assert!(!context(Some(0.82)).unwrap().warn);
+        assert!(context(Some(0.95)).unwrap().warn);
+
+        let files = vec![(PathBuf::from("a/small.rs"), 200), (PathBuf::from("a/chat.rs"), 4443), (PathBuf::from("b/mid.rs"), 1600)];
+        let t = long_files(&files).unwrap();
+        assert!(t.text.starts_with("Long code files: chat.rs (4.4K lines), mid.rs (1.6K lines)"), "{}", t.text);
+        assert!(long_files(&files[..1]).is_none());
+
+        assert!(bulky_memory(&[(PathBuf::from("CLAUDE.md"), 2_000)]).is_none());
+        assert!(bulky_memory(&[(PathBuf::from("AGENTS.md"), 40_000)]).unwrap().text.contains("~10.0K tokens"));
+    }
+
+    fn tool<'a>(id: &'a str, name: &'a str, input: Option<&'a serde_json::Value>, len: usize, failed: bool) -> ToolUse<'a> {
+        ToolUse { id, name, input, result_len: len, failed }
+    }
+
+    #[test]
+    fn usage_guidance_rules() {
+        // Failed run: only a trailing run counts.
+        let t = [tool("a", "Bash", None, 10, true), tool("b", "Bash", None, 10, true), tool("c", "Bash", None, 10, true)];
+        let tip = failed_run(&t).unwrap();
+        assert!(tip.warn && tip.text.starts_with("The last 3 tool calls failed"));
+        assert_eq!(tip.key, "failed-run:a");
+        let mut ok_after = t.to_vec();
+        ok_after.push(tool("d", "Bash", None, 10, false));
+        assert!(failed_run(&ok_after).is_none());
+
+        // Repeated full reads; ranged reads do not count.
+        let full = serde_json::json!({"file_path": "C:\\x\\chat.rs"});
+        let ranged = serde_json::json!({"file_path": "C:\\x\\chat.rs", "offset": 10, "limit": 50});
+        let reads = [tool("1", "Read", Some(&full), 40_000, false), tool("2", "Read", Some(&ranged), 2_000, false), tool("3", "Read", Some(&full), 40_000, false)];
+        assert!(repeated_reads(&reads).is_none());
+        let mut more = reads.to_vec();
+        more.push(tool("4", "Read", Some(&full), 40_000, false));
+        let tip = repeated_reads(&more).unwrap();
+        assert!(tip.text.starts_with("chat.rs was read in full 3 times (~30.0K tokens"), "{}", tip.text);
+
+        // Big output, but a Read is the long-file tip's business.
+        assert!(big_output(&[tool("r", "Read", None, 90_000, false)]).is_none());
+        let tip = big_output(&[tool("b1", "Bash", None, 50_000, false), tool("b2", "Bash", None, 80_000, false)]).unwrap();
+        assert_eq!(tip.key, "output:b2");
+        assert!(tip.text.contains("~20.0K tokens") && tip.text.contains("rtk"));
+
+        // Cold cache: needs both the idle time and a context worth re-reading.
+        let h = std::time::Duration::from_secs(3600);
+        assert!(cache_cold(Some(h / 2), 200_000, 3).is_none());
+        assert!(cache_cold(Some(h), 10_000, 3).is_none());
+        assert!(cache_cold(None, 200_000, 3).is_none());
+        let tip = cache_cold(Some(h * 2), 150_000, 3).unwrap();
+        assert!(tip.warn && tip.text.contains("Idle 120 min") && tip.text.contains("~150.0K tokens"));
+
+        let agents: Vec<ToolUse> = (0..5).map(|_| tool("x", "Agent", None, 1, false)).collect();
+        assert!(subagents(&agents).unwrap().text.starts_with("5 sub-agent runs"));
+        assert!(subagents(&agents[..4]).is_none());
+
+        // Pace: high use, reset far, heavy setting.
+        assert!(limit_pace(Some(80.0), Some(2 * 3600 + 600), Some(99), Some("Opus")).unwrap().text.contains("80% with 2h 10m to go, on Opus"));
+        assert!(limit_pace(Some(80.0), Some(1800), Some(99), Some("Opus")).is_none(), "reset is close: nothing to stretch");
+        assert!(limit_pace(Some(80.0), Some(9000), Some(99), None).is_none(), "already on a light setting");
+        assert!(limit_pace(Some(50.0), Some(9000), Some(99), Some("Opus")).is_none());
+    }
+
+    #[test]
+    fn counts_lines() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("f.rs");
+        std::fs::write(&p, "a\nb\nc").unwrap();
+        assert_eq!(line_count(&p), Some(3));
+        std::fs::write(&p, "a\nb\n").unwrap();
+        assert_eq!(line_count(&p), Some(2));
+        assert_eq!(line_count(&d.path().join("missing")), None);
+    }
+}

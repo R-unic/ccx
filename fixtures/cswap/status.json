@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "active": {
+    "number": 1,
+    "email": "<email>",
+    "organizationName": "<email>'s Organization",
+    "organizationUuid": "64e33cf7-fc87-408f-bbc9-346971ab1213",
+    "isOrganization": true,
+    "managed": true,
+    "usageStatus": "unavailable",
+    "usage": null,
+    "lastGoodUsage": {
+      "fiveHour": {
+        "pct": 6.0,
+        "resetsAt": "2026-12-05T06:49:59.757417+00:00",
+        "countdown": "0m",
+        "clock": "01:49"
+      },
+      "sevenDay": {
+        "pct": 94.0,
+        "resetsAt": "2026-12-05T13:59:59.757439+00:00",
+        "countdown": "6h 57m",
+        "clock": "08:59",
+        "expectedPct": 95.7,
+        "aheadOfPace": false,
+        "projectedExhaustionAt": "2026-12-05T17:03:06Z",
+        "willLastToReset": true
+      }
+    },
+    "lastGoodFetchedAt": "2026-12-05T06:47:19Z",
+    "lastGoodAgeSeconds": 890.5,
+    "usageError": "http-429",
+    "usageRetryAt": "2026-12-05T08:17:01Z"
+  },
+  "totalManagedAccounts": 3
+}
+

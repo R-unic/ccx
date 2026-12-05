@@ -1,0 +1,31 @@
+//! Workflows (W5 in `docs/07-automation-and-shell.md`): repeatable `claude` jobs that send prompts, run a check command
+//! after a step, feed a failing check back to Claude, and leave a run record. This is the base the self-improvement loop
+//! (W6: retros, proposals, evals) is built on.
+//!
+//! The crate has no GPUI and no session code. [`Runner`] is a pure state machine: the app feeds it turn ends and check
+//! results and does what the returned [`Action`] says (send through the session's queue, run the check, pause, stop).
+//! That keeps every pause rule testable without a process, and lets the same runner drive a visible session or a
+//! headless one.
+//!
+//! * [`spec`]: the `<name>.toml` format, loading and validation (never `bypassPermissions`, hard rule 5).
+//! * [`runner`]: steps, goal loops, budget guard, pause rules.
+//! * [`check`]: runs a check command hidden, with a timeout, and keeps the tail of its output.
+//! * [`record`]: run records under `%APPDATA%\ccx\runs\<workflow>\`.
+//!
+//! Self-improvement (W6): [`signals`] (friction from saved history, no tokens) → [`retro`] (one tool-less `claude -p`
+//! run that proposes small changes) → [`inbox`] (Accept with backup / Reject with reason / Revert), tied together by
+//! [`improve::retro_session`].
+
+pub mod check;
+pub mod improve;
+pub mod inbox;
+pub mod record;
+pub mod retro;
+pub mod runner;
+pub mod signals;
+pub mod spec;
+
+pub use check::{run_check, CheckResult};
+pub use record::RunRecord;
+pub use runner::{Action, BudgetInput, Outcome, PauseReason, Runner, TurnEnd};
+pub use spec::{load_dir, LoadError, PermissionMode, Source, Step, Trigger, Workflow};
