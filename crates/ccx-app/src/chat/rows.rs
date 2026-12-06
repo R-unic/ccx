@@ -224,7 +224,7 @@ impl ChatView {
                         div()
                             .w_full()
                             .flex()
-                            .items_start()
+                            .items_center()
                             .gap_2()
                             .px_2()
                             .py(px(3.))
@@ -234,7 +234,7 @@ impl ChatView {
                             .border_color(c.opacity(0.6))
                             .text_xs()
                             .text_color(c)
-                            .child(div().flex_none().mt(px(1.)).child(ui::glyph(glyph, 13., c)))
+                            .child(div().flex_none().child(ui::glyph(glyph, 13., c)))
                             .child(div().flex_1().min_w_0().child(t)),
                     )
                     .into_any_element()
