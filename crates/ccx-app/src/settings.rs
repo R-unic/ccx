@@ -169,7 +169,12 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// `None` in test builds: tests click settings controls, and a save would change the user's real settings under a
+    /// running ccx. Everything kept next to this file (theme, search index, reload request) follows it.
     pub fn path() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         Some(PathBuf::from(std::env::var_os("APPDATA")?).join("ccx").join("settings.json"))
     }
 
@@ -345,6 +350,12 @@ fn auto_json(a: &AutoOptions) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tests_never_reach_the_real_settings_file() {
+        assert_eq!(Settings::path(), None);
+        assert_eq!(crate::theme_file::path(), None);
+    }
 
     #[test]
     fn look_settings_are_clamped_and_named() {

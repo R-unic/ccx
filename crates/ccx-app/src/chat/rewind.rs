@@ -8,7 +8,8 @@ impl ChatView {
     pub(super) fn checkpoints_mut(&mut self) -> Option<&mut Checkpoints> {
         if self.checkpoints.is_none() {
             let id = self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty())?;
-            let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+            // Tests must never write to the real %APPDATA%.
+            let base = std::env::var_os("APPDATA").filter(|_| !cfg!(test)).map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
             match Checkpoints::open(base.join("ccx").join("checkpoints").join(id)) {
                 Ok(c) => self.checkpoints = Some(c),
                 Err(e) => {
