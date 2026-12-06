@@ -208,7 +208,7 @@ fn main() {
     Application::new().run(move |cx: &mut App| {
         composer::bind_keys(cx);
         cx.bind_keys([KeyBinding::new("escape", Interrupt, None), KeyBinding::new("ctrl-q", Quit, None), KeyBinding::new("ctrl-b", ToggleSidebar, None), KeyBinding::new("shift-tab", CycleMode, None), KeyBinding::new("ctrl-l", FocusComposer, None), KeyBinding::new("ctrl-shift-l", ToggleTheme, None), KeyBinding::new("ctrl-,", ToggleSettings, None), KeyBinding::new("ctrl-shift-b", ToggleContext, None), KeyBinding::new("ctrl-n", NewSession, None), KeyBinding::new("ctrl-shift-r", Rebuild, None), KeyBinding::new("ctrl-=", ZoomIn, None), KeyBinding::new("ctrl-+", ZoomIn, None), KeyBinding::new("ctrl-shift-=", ZoomIn, None), KeyBinding::new("ctrl--", ZoomOut, None), KeyBinding::new("ctrl-0", ZoomReset, None), KeyBinding::new("ctrl-c", composer::Copy, None)]);
-        cx.on_action(|_: &Quit, cx| cx.quit());
+        // Ctrl+Q is handled by the chat view (`request_quit`), which warns when sessions are busy.
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
                 cx.quit();

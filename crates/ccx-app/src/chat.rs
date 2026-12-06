@@ -377,6 +377,8 @@ pub struct ChatView {
     rc_new: crate::new_session::Host,
     /// Unsent drafts and queues of every session, mirrored to `%APPDATA%/ccx/drafts.json`.
     drafts: ccx_history::Drafts,
+    /// Quit was asked for while sessions were busy: the "Quit anyway?" banner is up (a second Ctrl+Q confirms).
+    confirm_quit: bool,
     drafts_flush_pending: bool,
     /// Tray icon, window handle and notification state (`shell.rs`).
     shell: shell::Shell,
@@ -938,6 +940,7 @@ impl ChatView {
             drafts: if cfg!(test) { Default::default() } else { ccx_history::Drafts::default_path().map(|p| ccx_history::Drafts::load(&p)).unwrap_or_default() },
             drafts_flush_pending: false,
             shell: Default::default(),
+            confirm_quit: false,
             improve: improve::Improve::load(),
             max_live: settings_pages::max_live_env().unwrap_or(crate::settings::Settings::load().max_live as usize),
             theme_stamp: None,

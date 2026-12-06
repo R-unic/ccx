@@ -79,6 +79,11 @@ impl ChatView {
     fn should_close(&mut self, cx: &mut Context<Self>) -> bool {
         let (Some(hwnd), Some(tray)) = (self.shell.hwnd, self.shell.tray.as_ref()) else { return true };
         if !self.settings.close_to_tray {
+            // Closing the window quits: warn first when sessions are busy.
+            if !self.confirm_quit && !self.busy_sessions().is_empty() {
+                self.request_quit(cx);
+                return false;
+            }
             return true;
         }
         win::hide(hwnd);
@@ -88,6 +93,70 @@ impl ChatView {
         }
         self.flush_drafts(cx);
         false
+    }
+
+    /// Sessions that would lose work if ccx quit now: working, waiting for a permission, or with background tasks.
+    pub(super) fn busy_sessions(&self) -> Vec<(String, LiveStatus)> {
+        self.live_rows().into_iter().filter(|r| matches!(r.1, LiveStatus::Working | LiveStatus::NeedsPermission | LiveStatus::Background)).map(|r| (r.2, r.1)).collect()
+    }
+
+    /// Quit now, or (first time, with busy sessions) bring the window up with the "Quit anyway?" banner.
+    /// Asking again while the banner is up quits.
+    pub(super) fn request_quit(&mut self, cx: &mut Context<Self>) {
+        if self.confirm_quit || self.busy_sessions().is_empty() {
+            self.flush_drafts(cx);
+            cx.quit();
+            return;
+        }
+        self.confirm_quit = true;
+        self.show_window();
+        cx.notify();
+    }
+
+    /// Banner listing what is still running, with "Quit anyway" and "Keep running".
+    pub(super) fn quit_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.confirm_quit {
+            return None;
+        }
+        let busy = self.busy_sessions();
+        if busy.is_empty() {
+            return None;
+        }
+        let what = |s: LiveStatus| match s {
+            LiveStatus::NeedsPermission => "waiting for permission",
+            LiveStatus::Working => "working",
+            _ => "background tasks running",
+        };
+        let mut lines: Vec<String> = busy.iter().take(5).map(|(t, s)| format!("• {t}: {}", what(*s))).collect();
+        if busy.len() > 5 {
+            lines.push(format!("• and {} more", busy.len() - 5));
+        }
+        let head = if busy.len() == 1 { "1 session is still running".to_owned() } else { format!("{} sessions are still running", busy.len()) };
+        Some(
+            div()
+                .flex_none()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .border_1()
+                .border_color(theme::warn().opacity(0.6))
+                .bg(theme::panel())
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("⚠ {head}. Quit ccx anyway?")))
+                .child(div().text_color(theme::dim()).child(lines.join("\n")))
+                .child(div().text_xs().text_color(theme::dim()).child("Quitting stops their processes and background tasks; unfinished turns are lost."))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(ui::button("quit-anyway", "Quit anyway", ui::Kind::Danger).on_click(cx.listener(|this, _, _, cx| this.request_quit(cx))))
+                        .child(ui::button("quit-cancel", "Keep running", ui::Kind::Ghost).on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm_quit = false;
+                            cx.notify();
+                        }))),
+                ),
+        )
     }
 
     /// Window not drawn (hidden to the tray or minimised): GPUI will not render, so pump from the wake-up task.
@@ -121,8 +190,7 @@ impl ChatView {
                 }
             }
             TrayEvent::Quit => {
-                self.flush_drafts(cx);
-                cx.quit();
+                self.request_quit(cx);
                 return;
             }
             TrayEvent::Forwarded(args) => {

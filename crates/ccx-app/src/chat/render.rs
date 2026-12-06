@@ -138,7 +138,10 @@ impl Render for ChatView {
             .text_sm()
             .font_family("Segoe UI")
             .on_action(cx.listener(|this, _: &Interrupt, w, cx| {
-                if this.lightbox.take().is_some() {
+                if this.confirm_quit {
+                    this.confirm_quit = false;
+                    cx.notify();
+                } else if this.lightbox.take().is_some() {
                     cx.notify();
                 } else if this.bg_view.as_ref().is_some_and(|v| v.uid == this.uid) {
                     this.close_bg_output(cx);
@@ -167,7 +170,10 @@ impl Render for ChatView {
                     this.interrupt(cx)
                 }
             }))
+            .on_action(cx.listener(|this, _: &Quit, _, cx| this.request_quit(cx)))
             .on_action(cx.listener(|this, _: &Rebuild, _, cx| this.rebuild(cx)))
+            .on_action(cx.listener(|this, _: &ToggleSearch, w, cx| this.toggle_search(None, w, cx)))
+            .on_action(cx.listener(|this, _: &ToggleUsage, _, cx| this.toggle_usage(cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_step(1, cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom_step(-1, cx)))
             .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.set_zoom(100, cx)))
@@ -205,6 +211,7 @@ impl Render for ChatView {
             .children(self.settings.sidebar_open.then(|| self.resize_handle("rs-sidebar", Resize::Sidebar, cx)))
             .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(self.header(cx))
             .child(div().flex_1().min_h_0().w_full().relative().child(if self.list.item_count() == 0 { self.empty_state(cx).into_any_element() } else { list.into_any_element() }).children((self.list.item_count() > 0).then(|| ui::scrollbar("transcript", self.list.clone()))).children(self.jump_pill(cx)))
+            .children(self.quit_banner(cx))
             .children(self.background_card(cx))
             .children(self.activity_card(cx))
             .children(self.limit_banner(cx))
@@ -255,5 +262,7 @@ impl Render for ChatView {
             .children(self.settings_modal(cx))
             .children(self.bg_output_view(cx))
             .children(self.lightbox_view(cx))
+            .children(self.usage_overlay(cx))
+            .children(self.search_overlay(cx))
     }
 }
