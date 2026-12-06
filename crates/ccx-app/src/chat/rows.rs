@@ -215,27 +215,27 @@ impl ChatView {
                     Notice::Info(t) => (t.clone(), theme::dim(), "ℹ"),
                     Notice::Error(t) => (t.clone(), theme::danger(), "⚠"),
                 };
+                // Left-aligned with the reply text and tool cards, with a slim accent bar instead of a centered pill.
                 div()
                     .w_full()
                     .flex()
-                    .justify_center()
-                    .py_1()
+                    .py_0p5()
                     .child(
                         div()
-                            .max_w_full()
+                            .w_full()
                             .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .px_3()
-                            .py(px(4.))
-                            .rounded(ui::radius(12.))
-                            .bg(c.opacity(0.1))
-                            .border_1()
-                            .border_color(c.opacity(0.35))
+                            .items_start()
+                            .gap_2()
+                            .px_2()
+                            .py(px(3.))
+                            .rounded(ui::radius(6.))
+                            .bg(c.opacity(0.06))
+                            .border_l_2()
+                            .border_color(c.opacity(0.6))
                             .text_xs()
                             .text_color(c)
-                            .child(div().flex_none().child(ui::glyph(glyph, 13., c)))
-                            .child(div().min_w_0().child(t)),
+                            .child(div().flex_none().mt(px(1.)).child(ui::glyph(glyph, 13., c)))
+                            .child(div().flex_1().min_w_0().child(t)),
                     )
                     .into_any_element()
             }
