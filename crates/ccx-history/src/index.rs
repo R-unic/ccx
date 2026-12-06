@@ -161,7 +161,7 @@ fn tail_names(f: &mut File, len: u64) -> Option<(Option<String>, Option<String>)
             continue;
         }
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
-        let text = |k: &str| v.get(k).and_then(Value::as_str).filter(|t| !t.trim().is_empty()).map(str::to_owned);
+        let text = |k: &str| v.get(k).and_then(Value::as_str).filter(|t| !t.trim().is_empty()).map(|t| typed_command(t).unwrap_or_else(|| t.to_owned()));
         match v.get("type").and_then(Value::as_str) {
             Some("custom-title") => custom = text("customTitle"),
             Some("ai-title") => ai = text("aiTitle"),
@@ -221,13 +221,14 @@ fn tag_body<'a>(s: &'a str, tag: &str) -> Option<&'a str> {
 /// The CLI stores a typed slash command as `<command-message>..</command-message><command-name>/x</command-name>
 /// <command-args>..</command-args>`; this returns what the person typed (`/x args`), or `None` for any other text.
 fn typed_command(s: &str) -> Option<String> {
-    let name = tag_body(s, "command-name")?;
-    if name.is_empty() {
-        return None;
-    }
+    let name = match tag_body(s, "command-name") {
+        Some(n) if !n.is_empty() => n.to_owned(),
+        // Only `<command-message>x</command-message>` (e.g. in a saved title): the command is `/x`.
+        _ => format!("/{}", tag_body(s, "command-message").filter(|m| !m.is_empty())?.trim_start_matches('/')),
+    };
     Some(match tag_body(s, "command-args").filter(|a| !a.is_empty()) {
         Some(args) => format!("{name} {args}"),
-        None => name.to_owned(),
+        None => name,
     })
 }
 
@@ -576,6 +577,7 @@ mod load_tests {
         let wrapped = "<command-message>triage-feedback</command-message>\n<command-name>/triage-feedback</command-name>\n<command-args>check the thread</command-args>";
         assert_eq!(typed_command(wrapped).as_deref(), Some("/triage-feedback check the thread"));
         assert_eq!(typed_command("<command-name>/x</command-name><command-args></command-args>").as_deref(), Some("/x"));
+        assert_eq!(typed_command("<command-message>triage-feedback</command-message>").as_deref(), Some("/triage-feedback"));
         assert_eq!(typed_command("plain text"), None);
     }
 
