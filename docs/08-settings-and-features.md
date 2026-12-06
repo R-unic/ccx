@@ -41,7 +41,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `sidebar_w`, `context_w` | 180 to 480, 220 to 520 (px) | 250, 280 | drag the edge | Panel widths |
 | `close_to_tray` | bool | true | Window | Close button hides to the tray instead of quitting (Ctrl+Q always quits) |
 | `minimize_to_tray` | bool | false | Window | Minimise hides to the tray |
-| `discord_rpc` | bool | false | Window | Discord Rich Presence, see [Discord Rich Presence](#discord-rich-presence) |
+| `discord_rpc` | bool | true | Window | Discord Rich Presence, see [Discord Rich Presence](#discord-rich-presence) |
 | `discord_app_id` | 15 to 22 digits | empty | Window | Application id for the presence; pasted in the Window page. Invalid values are dropped |
 | `rc_new_session` | bool | false | Window | A Remote Control prompt starting with `rc_prefix` opens a new session (M7) |
 | `rc_prefix` | non-blank string | `ccx new ` | settings.json only | The prefix above. `CCX_NEW_PREFIX` also exists |
@@ -100,7 +100,7 @@ The box at the top searches across pages.
 Shows "Coding with Claude" and "in ccx", plus the elapsed time since ccx started, on your Discord profile. Nothing else
 is ever sent: no project names, prompts, paths or account details (`crates/ccx-app/src/discord.rs`).
 
-**Setup:** none. Switch on **Discord Rich Presence** in Settings > Window. ccx ships its own application id, so the
+**Setup:** none. It is on by default; switch **Discord Rich Presence** off in Settings > Window. ccx ships its own application id, so the
 profile shows "Playing ccx".
 
 **Custom id (optional):** to show a different name, create an application at <https://discord.com/developers/applications>

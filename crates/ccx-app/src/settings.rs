@@ -44,7 +44,7 @@ pub struct Settings {
     pub read_dedup: bool,
     /// Filter even when the global `rtk` hook is on (otherwise Bash is left to rtk; two rewriting hooks would race).
     pub filter_over_rtk: bool,
-    /// Discord Rich Presence (`discord.rs`); off unless the user turns it on.
+    /// Discord Rich Presence (`discord.rs`); on by default, the user can turn it off.
     pub discord_rpc: bool,
     /// Application id for Discord Rich Presence, pasted in Settings > Window. Digits only (a Discord snowflake).
     pub discord_app_id: String,
@@ -127,7 +127,7 @@ pub const CONTEXT_W: (f32, f32, f32) = (220.0, 280.0, 520.0);
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, fps: 60, efficiency: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, notify_done: false, auto_update: true, output_filter: true, read_dedup: true, filter_over_rtk: false, discord_rpc: false, discord_app_id: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true }
+        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, fps: 60, efficiency: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, notify_done: false, auto_update: true, output_filter: true, read_dedup: true, filter_over_rtk: false, discord_rpc: true, discord_app_id: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true }
     }
 }
 

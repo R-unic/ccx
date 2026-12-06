@@ -55,7 +55,7 @@ Savings are only worth having if the model still sees what it needs.
 - **Git:** branch chip, Git card, commits only after an explicit confirmation, worktree merge and remove. ccx never passes `--no-verify` or `--force`.
 - **Workflows and retro:** a workflow runner (runs are sessions, with triggers and a budget guard) and a retro-to-inbox improvement loop.
 - **Remote Control:** start a new session from a phone prompt.
-- **Tray and notifications:** close to tray, a notification when a turn finishes while you are elsewhere, optional Discord Rich Presence (sends only "Coding with Claude" and elapsed time).
+- **Tray and notifications:** close to tray, a notification when a turn finishes while you are elsewhere, Discord Rich Presence, on by default and switchable off (sends only "Coding with Claude" and elapsed time).
 - **Theming:** live `theme.json` with enforced contrast floors (text 4.5:1, accent 3:1), saved themes, and "make my theme pink" handled by Claude itself.
 - **Hot reload:** ask Claude to change ccx, and ccx rebuilds and reopens on the same session. A failed build sends the compiler errors back to Claude.
 

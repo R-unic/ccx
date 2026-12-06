@@ -1,4 +1,4 @@
-//! Discord Rich Presence ("Playing ccx"), opt-in via Settings > Window (`discord_rpc`, off by default, no setup needed).
+//! Discord Rich Presence ("Playing ccx"), on by default, switch off in Settings > Window (`discord_rpc`).
 //!
 //! One background thread per ccx process ([`start`] from `main`, never with `--mock` and never in tests). It polls the
 //! setting, connects to the local Discord client over its IPC pipe when switched on, and drops the connection when
