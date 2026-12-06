@@ -28,6 +28,13 @@ fn background_tasks_outlive_the_turn_and_end_with_the_process() {
 }
 
 #[test]
+fn background_tasks_listed_under_a_sub_agent_still_count() {
+    let mut t = Transcript::new(None);
+    feed(&mut t, r#"{"type":"system","subtype":"background_tasks_changed","parent_tool_use_id":"toolu_1","tasks":[{"task_id":"b1","task_type":"local_bash","description":"Dev server"}]}"#);
+    assert_eq!(t.background.len(), 1);
+}
+
+#[test]
 fn a_rejected_window_marks_the_turn_as_limited() {
     let mut t = Transcript::new(None);
     t.push_user("hi");

@@ -497,6 +497,8 @@ impl Transcript {
             }
             // results and permission requests resolve against the tool map like any other tool
             Event::User(_) | Event::ControlRequest(_) => self.apply_proto(ev),
+            // the CLI sends the whole task list on every change; a sub-agent's tag must not hide it (shows "Idle")
+            Event::BackgroundTasks(_) => self.apply_proto(ev),
             _ => {}
         }
     }
