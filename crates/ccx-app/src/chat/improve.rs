@@ -6,6 +6,7 @@ use super::*;
 use std::path::Path;
 use ccx_workflow::inbox::{Inbox, Proposal, Status as PStatus};
 use ccx_workflow::retro::{ProposalKind, RetroRun};
+use ccx_workflow::signals::SessionSignals;
 
 /// Model and cap for a retro: a short structured answer, so a mid-size model and a small cap are enough.
 const RETRO_MODEL: &str = "sonnet";
