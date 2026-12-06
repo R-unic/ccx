@@ -1,6 +1,6 @@
 # M4b: multi-session (several live `claude` processes), plan
 
-Status: **P0-P3 built** (see `00-milestones.md`; P4 measurements open). Implementation note: instead of a `Vec<LiveSession>` with `cur()`, the visible session stays in `ChatView` and the others are parked and swapped in with `swap_live!`. Read `00-milestones.md` (hard rules) first. Delivers the deferred M4 item:
+Status: **Built, P0-P4 done** (see `00-milestones.md`; P4 measurements in `01-findings.md`). Implementation note: instead of a `Vec<LiveSession>` with `cur()`, the visible session stays in `ChatView` and the others are parked and swapped in with `swap_live!`. Read `00-milestones.md` (hard rules) first. Delivers the deferred M4 item:
 badges for other folders' running or permission-waiting sessions, plus switching away from a busy session without
 killing it.
 
@@ -80,10 +80,8 @@ Tests use `mock-claude` scenarios (`stream:N`, `perm_edit`, `simple`); nothing h
 
 ## 4. Coordination and open questions
 
-- **Conflict risk:** the "App redesign" session is rewriting the render functions in `chat.rs` right now. P0 touches
+- **Conflict risk (historical, resolved):** the "App redesign" session is rewriting the render functions in `chat.rs` right now. P0 touches
   almost every line of `chat.rs`, so it must start only after that session finishes and its changes are merged. Until
   then nothing in this plan should be built.
-- Open question for the owner: should a background session that finishes a turn raise a Windows toast, or only a
-  badge? Default proposed: badge only, toast as an opt-in setting.
-- Open question: cap default of 4 live sessions, or lower given 16 GB of RAM and a 150 MB app budget? Measure in P4
-  before fixing the default.
+- Resolved: a badge always; a tray balloon is an opt-in setting (`07`, W3: Settings > Window).
+- Resolved: cap default 4 (`max_live` setting, `CCX_MAX_LIVE`), measured in P4.

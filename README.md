@@ -1,14 +1,17 @@
 # ccx
 
-Personal native-Rust (GPUI) front end for the `claude` CLI and `cswap`. Status: **Milestones 2, 3, 4 and 4b done** (streaming chat; permissions, tool cards, diffs, checkpoints, rewind; environments, session history, search, rename, idle-exit). M4b (several live sessions, badges, process cap) is built; both await owner review and a screenshot pass of the sidebar. The M2.5 UI pass is done except the final light/narrow screenshot review.
+Personal native-Rust (GPUI) front end for the `claude` CLI and `cswap`. Status (2026-12-05): **M2, M3, M4 and M4b done; M5 (accounts, auto-switch, usage-limit modal) built, first slice awaiting owner review; M6 in progress (measured baseline, install script); M7 (new sessions from a Remote Control prompt) built, awaiting a phone test.** Also built: output filter and token ledger (`03`), message queue, drafts, tray and the retro-to-inbox improvement loop (`07`), live `theme.json` theming. The M2.5 UI pass is done except the light/narrow screenshot review. Everything else in `docs/05-feature-plan.md` is still plan.
 
 - `docs/00-milestones.md`: handoff guide and milestone status (read first)
 - `docs/01-findings.md`: environment, verified CLI protocol, cswap, measurements (M1 and M2 notes)
-- `docs/02-architecture.md`: plan, plus "As built in M2" deviations
-- `docs/05-feature-plan.md`: planned post-M3 features (live Claude-editable settings, search, analytics, git, and more)
-- `docs/07-automation-and-shell.md`: workflows (W5 core built) and the self-improvement loop (W6: manual retro → Improvements inbox built), message queue, drafts, tray, Task Manager grouping
+- `docs/02-architecture.md`: plan, plus "As built" deviations
+- `docs/03-token-saving.md`: output filter and token ledger (built), the rest of the token-saving plan
+- `docs/04-ui-pass.md`: M2.5 UI pass design (built)
+- `docs/05-feature-plan.md`: post-M3 feature plan X0 to X10, with a built/not-built table at the top
+- `docs/06-multi-session.md`: M4b design (built)
+- `docs/07-automation-and-shell.md`: message queue, drafts, tray, Task Manager (W1–W4 built), workflow runner (W5, crate only) and the self-improvement loop (W6: manual retro → Improvements inbox built)
 - `fixtures/`: recorded real output (`claude/`, `cswap/`), emails scrubbed
-- `crates/`, `tools/mock-claude`: the workspace
+- `crates/`, `tools/` (`mock-claude`, `mock-cswap`, `install.ps1`, `measure.ps1`): the workspace and its scripts
 - `proto/`: M1 GPUI feasibility prototype (not part of the workspace)
 
 ## Run the app

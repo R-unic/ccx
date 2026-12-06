@@ -11,12 +11,14 @@ ccx/
     ccx-proto/    stream-json + control-protocol types and parser (pure, no UI, fixture-tested)
     ccx-proc/     hidden child spawn: CREATE_NO_WINDOW, Job Object (KILL_ON_JOB_CLOSE) for tree kill,
                   .exe/.cmd resolution, quoted paths with spaces
-    ccx-backend/  trait `Backend` (spawn/exec/read-file/list-dir): LocalBackend now; Wsl/Ssh later
+    (ccx-backend/ was planned; the `Backend` trait lives in ccx-history, local only, see "As built" below)
     ccx-session/  SessionActor: owns one `claude` process, state machine, idle-exit/respawn --resume
     ccx-history/  read-only indexer for ~/.claude/projects (mmap + lazy, bounded cache, search)
     ccx-accounts/ cswap wrapper: list/status/switch, `auto` event stream, usage cache
     ccx-md/       incremental markdown -> block model, highlighting on a worker thread
     ccx-app/      GPUI UI: sidebar, chat list, composer, permission modals, tool cards, diffs
+    added since:  ccx-diff, ccx-checkpoint, ccx-filter, ccx-usage, ccx-log, ccx-tray, ccx-workflow
+                  (what each does: `00-milestones.md` section 3)
   fixtures/       recorded real output; mock-claude and mock-cswap replay these
   tools/          mock-claude.exe, mock-cswap.exe (small Rust bins) for tests
   proto/          M1 feasibility prototype (kept for benchmarks)
@@ -84,7 +86,7 @@ Ctrl+K environment/session switcher, Ctrl+N new session.
 6. Cold start was 2.4 s on the first run of a fresh exe (AV scan), and 0.66 s after.
 7. Per-session `claude` RAM is about 210–270 MB, so the idle-exit policy matters more than the UI's footprint.
 
-## As built in M2 (deviations from the plan above)
+## As built (deviations from the plan above; M2 notes first, later ones at the end)
 
 - **No tokio.** `Session` uses three std threads (stdout, stderr, exit watch) and an `EventQueue` the UI drains once per
   frame; the queue wakes the UI only for the first push after a drain. Simpler and lighter than an async runtime.
@@ -99,3 +101,7 @@ Ctrl+K environment/session switcher, Ctrl+N new session.
   Cards, "allow for session" and diffs are M3.
 - **Image/file attach: deferred to M3** (image content blocks are still unverified).
 - Composer is our own multi-line editor (`shape_text`, IME via `EntityInputHandler`), with undo/redo.
+- **Later changes:** several live sessions are a swap of `LiveSession` into `ChatView` (`06-multi-session.md`), not a
+  `SessionActor` per session. There is no Ctrl+K switcher (shortcuts built: Ctrl+N, B, L,
+  Q, comma, Shift+B, Shift+L, Shift+R). WSL/SSH backends are not started. The account strip is the Accounts card in
+  the context panel and a composer chip.

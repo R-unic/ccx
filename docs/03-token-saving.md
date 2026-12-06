@@ -93,14 +93,14 @@ real command output, not from memory.
 - `crates/ccx-filter` (pure): `wrap_target`, `classify`, `filter`, and `perm` (when wrapping is allowed). Filters:
   `git status` (hints out), `git log` default format (one line per commit, 3 body lines, `[+N lines omitted]`),
   `git diff` / `show` (`index` lines out), `cargo build|check|clippy` (progress lines out), `cargo test` (passing-test
-  lines and empty test binaries out), and the generic pass on all of them (ANSI, `` redraws, `line (×N)`, head and
+  lines and empty test binaries out), and the generic pass on all of them (ANSI, `\r` redraws, `line (×N)`, head and
   tail window with every error-like line of the middle kept, doubled on failure). Golden tests over recorded real output
   in `fixtures/filter/<case>/{cmd,raw,expected}.txt` (`UPDATE_GOLDEN=1` rewrites); each also checks no error line is lost.
 - Only **native** programs are wrapped (git, cargo): Git Bash rewrites POSIX-looking arguments when it starts a native
   exe, so wrapping its own `grep` / `find` / `ls` in `ccx.exe` would change their arguments.
 - `ccx.exe filter -- <argv>` and `ccx.exe hook pre-tool` (`crates/ccx-app/src/filter_cmd.rs`), dispatched before any
   GUI setup. Exit codes preserved (checked: 0, 1, 127 for a missing program); `CCX_RAW=1` passes through; raw output
-  teed to `%APPDATA%\ccx	ee` (newest 100 kept) and named in a `[full output: <path>]` line when anything with
+  teed to `%APPDATA%\ccx\tee` (newest 100 kept) and named in a `[full output: <path>]` line when anything with
   information was dropped; a filter panic falls back to the raw output.
 - Hook injected through the one inline `--settings` object (merged with `ultracode`). **Verified with real haiku runs:**
   the CLI checks permissions against the *rewritten* command, so a plain rewrite made `Bash(git log:*)` stop matching

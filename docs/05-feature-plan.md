@@ -1,6 +1,23 @@
-# Feature plan: X0 to X8 (post-M3 additions)
+# Feature plan: X0 to X10 (post-M3 additions)
 
-Status: **plan only**, nothing built. Read `00-milestones.md` (hard rules), `02-architecture.md` and `03-token-saving.md`
+Status (audited 2026-12-05): **mostly plan.** A few pieces were built in another shape, listed below; everything not
+listed is not built. The detailed sections that follow are the original designs and have not been rewritten.
+
+| ID | Built | Not built |
+|---|---|---|
+| X0 | Live theming by a different design: `%APPDATA%\ccx\theme.json`, watched, palette derived from `accent`, contrast floors enforced, 8 presets, Appearance page, and a short system-prompt paragraph telling Claude how to edit it (`theme_file.rs`, `customize.rs`; setting "Claude can restyle ccx"). No MCP tool, by choice (schema tokens every turn). | `ThemeSpec`, settings.json watcher and `rev` echo suppression, `ccx mcp-settings`, locked tokens, font/density/radius settings, saved themes folder, undo toast, settings policy (Ask/Allow/Off) |
+| X1 | Message queue (as W1 in `07`, with persisted drafts) | Prompt library, `{{variables}}`, Ctrl+Shift+P palette, `---` step separators |
+| X2 | Worktree toggle chip using the CLI's own `claude --worktree` (X2c, simplest form); worktree sessions are recognised in the history list | `ccx-git`, branch chip, dirty-files list, commit flow, worktree lifecycle (keep/merge/delete), git-object checkpoints |
+| X3 | Only the older cancellable file-scan search in `ccx-history` (M4) | `ccx-index` (SQLite FTS5), query filters, Ctrl+Shift+F overlay, jump-to-message, "sessions that edited this file" |
+| X4 | Live ledger and Usage page rows (`03` section 3); plan-usage bars | Historical analytics, backfill, charts, credits strip, price table |
+| X5 | Nothing as an editor. The retro inbox writes `permissions.allow` to `.claude/settings.local.json` with backup and revert (`ccx-workflow::inbox`) | Rule viewer/editor, matcher, "Always allow in this project" on the card, hygiene warnings, fired-rule log, `ccx-config` crate |
+| X6 | Plugins page (read-only, from `system/init`) | Inventory of CLAUDE.md/skills/hooks/MCP, all editing |
+| X7 | Fork and rewind (M3) | Branches view, tree, compare |
+| X8 | Accounts card, usage-limit modal with auto-continue (M5) | Account tagging of sessions, pre-flight warning, preferred account per folder |
+| X9 | Nothing (tips in `tips.rs` and the efficiency prompt are from `03`, not X9) | X9.1 to X9.6, all |
+| X10 | Per-account 5h/7d bars in the Accounts card | Dashboard with best-account marker, policy routing, burn forecast |
+
+Read `00-milestones.md` (hard rules), `02-architecture.md` and `03-token-saving.md`
 first. Items marked *(verify)* need a recorded fixture or a real check before we rely on them (hard rule 3).
 Everything here stays inside the existing rules: only supported `claude` / `cswap` surfaces, no credentials read or
 copied, no API calls, no skip-permissions, no real account changes without asking.

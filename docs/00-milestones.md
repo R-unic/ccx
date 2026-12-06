@@ -47,23 +47,29 @@ Ryzen 5 5600X, RTX 3060 Ti, 16 GB RAM, Windows 11 Home.
   `Process.WorkingSet64` is not the same thing. State which one you used.
 - Official Claude desktop app is installed and is the comparison baseline (M6).
 
-## 3. Repository state after M2
+## 3. Repository layout (updated 2026-12-05)
 
 ```
-Cargo.toml, .cargo/config.toml     workspace (target dir on D:); git repo initialised, nothing committed yet
-crates/ccx-proto     stream-json types + parser + outgoing line builders (fixture-tested)
-crates/ccx-proc      hidden spawn, Job Object (KILL_ON_JOB_CLOSE), PATH/.cmd resolution, process-tree helpers
-crates/ccx-md        incremental markdown, block model, tree-sitter highlighting on a worker thread
-crates/ccx-session   Session (process + reader threads + EventQueue) and Transcript (pure event reducer)
-crates/ccx-app       GPUI app `ccx.exe`: chat view, composer (own multi-line editor), markdown view
-tools/mock-claude    replays fixtures + control protocol (scenarios: simple, perm_allow, perm_deny, interrupt, stream:N)
-fixtures/claude/*.jsonl  simple, perm_allow, perm_deny, interrupt, resume (new, real)
-proto/               M1 prototype, excluded from the workspace
+Cargo.toml, .cargo/config.toml     workspace (target dir on D:)
+crates/ccx-proto      stream-json types + parser + outgoing line builders (fixture-tested)
+crates/ccx-proc       hidden spawn, Job Object (KILL_ON_JOB_CLOSE), PATH/.cmd resolution, process-tree helpers
+crates/ccx-md         incremental markdown, block model, tree-sitter highlighting on a worker thread
+crates/ccx-session    Session (process + reader threads + EventQueue) and Transcript (pure event reducer)
+crates/ccx-history    read-only history index, search, state.json, drafts; holds the `Backend` trait (no separate ccx-backend crate)
+crates/ccx-diff, ccx-checkpoint   line/word diff; file snapshots for Undo and rewind
+crates/ccx-accounts   `cswap list/status/auto --json` wrapper (M5)
+crates/ccx-filter, ccx-usage, ccx-log   output filter, token ledger, logging (see `03`)
+crates/ccx-tray       Win32 tray icon, hide/show, single instance (W3)
+crates/ccx-workflow   workflow spec/runner (not wired into the app) and the retro signals/inbox (W5, W6)
+crates/ccx-app        GPUI app `ccx.exe`: chat view (`chat/` modules), composer, markdown view, settings
+tools/mock-claude, tools/mock-cswap   replay fixtures + control protocol (`simple`, `perm_allow`, `perm_deny`, `perm_edit`, `interrupt`, `error`, `image`, `ask`, `limit`, `stream:N`, ...)
+tools/install.ps1, measure.ps1, make-icon.ps1   per-user install, measurements, icon generation
+fixtures/claude, cswap, filter   recorded real output (scrubbed)
+proto/                M1 prototype, excluded from the workspace
 ```
-Run: `cargo build --release -p ccx-app -p mock-claude`, then `D:\ccx-target
-elease\ccx.exe` (real CLI) or
+Run: `cargo build --release -p ccx-app -p mock-claude`, then `D:\ccx-target\release\ccx.exe` (real CLI) or
 `ccx.exe --mock --scenario stream:300 --delay-ms 5` (no tokens). Options are listed at the top of `crates/ccx-app/src/main.rs`.
-Tests: `cargo test --workspace` (44 tests). Opt-in real-CLI test: `cargo test -p ccx-session --test real_claude -- --ignored`.
+Tests: `cargo test --workspace` (about 270 tests as of 2026-12-05; `chat::tests::remote_prompt_starts_a_parked_session_with_the_parents_mode` timed out once under full-suite load and passes alone). Opt-in real-CLI test: `cargo test -p ccx-session --test real_claude -- --ignored`.
 
 ## 4. Verified protocol cheat sheet (details in 01-findings.md)
 
@@ -82,10 +88,11 @@ Tests: `cargo test --workspace` (44 tests). Opt-in real-CLI test: `cargo test -p
   exit code encodes the outcome (2 was `no-switch`/stale usage). Usage refresh can 429, so show `usageAgeSeconds`.
 
 Verified in M2: `--resume` round trip (`fixtures/claude/resume.jsonl`).
-Still unverified (verify and record a fixture before relying on it):
-`set_model` / `set_permission_mode` control requests, image content blocks, `--replay-user-messages`,
-session rename mechanism, whether a live `claude` notices swapped credentials, the `cswap auto` event names for a real
-switch (use the mock + README), and the full `cswap auto` exit-code table.
+Verified since (see `01-findings.md`): `set_model` / `set_permission_mode`, image content blocks, session rename
+(`custom-title` lines), `--resume-session-at` + `--fork-session`, `UserPromptSubmit` hook blocking.
+Still unverified (verify and record a fixture before relying on it): `--replay-user-messages`, whether a live `claude`
+notices swapped credentials, the `cswap auto` event names for a real switch (use the mock + README), the full
+`cswap auto` exit-code table, and whether `UserPromptSubmit` fires for prompts typed in a Remote Control client.
 
 ## 5. Targets (release build; measure and report, don't claim)
 
@@ -190,8 +197,8 @@ line, a shared-folder warning and a close button (a busy or waiting session need
 the most urgent badge. Opening a saved session that is already live switches to it. Idle-exit applies per session.
 Cap: 4 live processes (`CCX_MAX_LIVE`); starting another stops the least recently active idle one and refuses to start
 when every other process is busy or waiting. Tests: `background_session_keeps_its_permission_card`,
-`live_sessions_switch_and_close`, `live_cap_stops_idle_sessions_only`. Not done: memory table for 1/2/4 sessions
-(P4, now measured), screenshot review.
+`live_sessions_switch_and_close`, `live_cap_stops_idle_sessions_only`. Memory table for 1/2/4 sessions
+measured (P4, `01-findings.md`). Not done: screenshot review.
 ### M5: Accounts and auto-switch: **IN PROGRESS** (first slice built, awaiting owner review)
 Built: `ccx-accounts` (parses `cswap list/status --json`, `Cswap` runner with timeout, `AutoRun` for `cswap auto --json`),
 `tools/mock-cswap` (records every argv, keeps fake accounts in a temp file, exits 64 on any command the app should not run),

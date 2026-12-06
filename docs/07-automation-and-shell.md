@@ -215,8 +215,7 @@ New crate `crates/ccx-workflow` (no GPUI, no session code), 15 tests:
   check still failing after its last round ends the run as `check_failed`.
 - `check.rs`: runs the check through `cmd.exe /d /s /c` hidden, in a kill-on-close Job Object, with a timeout; merged
   output, last 200 lines / 12 000 chars kept. The job is terminated after every check, so nothing it started survives.
-- `record.rs`: `RunRecord` JSON under `%APPDATA%\ccx
-uns\<workflow>\<started ms>.json`, atomic write, `list` newest
+- `record.rs`: `RunRecord` JSON under `%APPDATA%\ccx\runs\<workflow>\<started ms>.json`, atomic write, `list` newest
   first.
 
 Not yet: wiring into `ccx-app` (a job session, the Workflows sidebar, feeding `result` cost into the record), porting

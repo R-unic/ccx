@@ -1,6 +1,6 @@
 # UI pass (M2.5, before M3)
 
-Status: **plan only**. Goal: someone who lives in the Claude Code desktop app should open ccx and know where
+Status: **built** (U1 to U4 and most of U5; see `00-milestones.md` M2.5 for the list and what is left: light/narrow screenshot review, code-block wrap toggle, context-chip popover). The text below is the original design. Goal: someone who lives in the Claude Code desktop app should open ccx and know where
 everything is within seconds, and it should look better. Familiar means **layout, behaviour, shortcuts and
 vocabulary**. It does not mean copying logos, names, icons or exact artwork (branding rule in `02-architecture.md`).
 
@@ -300,7 +300,7 @@ Acceptance:
 
 - Fuller settings pages (the modal shell and Appearance page ship in this pass): density, tool-row defaults, shortcut
   remapping, notifications, privacy, code/permission defaults, usage page, plugins.
-- User themes: load a `Theme` from TOML in `%APPDATA%\ccx\themes\`, live reload, import/export, built-in presets.
+- User themes: built differently: one live `%APPDATA%\ccx\theme.json` with derived palette, contrast floors and 8 presets (`theme_file.rs`). Still not built: a `themes\` folder of named themes and import/export.
 - Syntax theme selection, code block options, custom accent colour, window transparency/blur if GPUI supports it.
 - Split view, multi-window, detachable sessions, compact/dense mode.
 
