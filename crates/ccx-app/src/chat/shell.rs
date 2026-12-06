@@ -144,7 +144,7 @@ impl ChatView {
                 .border_1()
                 .border_color(theme::warn().opacity(0.6))
                 .bg(theme::panel())
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("⚠ {head}. Quit ccx anyway?")))
+                .child(div().flex().items_center().gap_1p5().font_weight(FontWeight::SEMIBOLD).child(ui::glyph("⚠", 14., theme::warn())).child(format!("{head}. Quit ccx anyway?")))
                 .child(div().text_color(theme::dim()).child(lines.join("\n")))
                 .child(div().text_xs().text_color(theme::dim()).child("Quitting stops their processes and background tasks; unfinished turns are lost."))
                 .child(
@@ -287,7 +287,7 @@ impl ChatView {
         } else {
             ("Not an application id: it is 17 to 20 digits", false)
         };
-        let id_box = div().w(px(300.)).flex().flex_col().items_end().gap_1().child(div().w_full().px_2().py_1().rounded_lg().bg(theme::panel()).border_1().border_color(theme::border()).child(self.discord_id_input.clone())).child(div().text_xs().text_color(if id_ok { theme::dim() } else { theme::warn() }).child(id_note));
+        let id_box = div().w(px(300.)).flex().flex_col().items_end().gap_1().child(div().w_full().px_2().py_1().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::border()).child(self.discord_id_input.clone())).child(div().text_xs().text_color(if id_ok { theme::dim() } else { theme::warn() }).child(id_note));
         let rc = ui::toggle("set-rc-new", s.rc_new_session).on_click(cx.listener(|t, _, _, cx| t.set_window_setting(|s| s.rc_new_session = !s.rc_new_session, cx)));
         vec![
             ("Close button", "Hide to tray keeps sessions running; quit from the tray icon or Ctrl+Q.", close.into_any_element()),

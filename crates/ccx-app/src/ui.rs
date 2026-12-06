@@ -23,6 +23,42 @@ pub fn zoom() -> f32 {
     f32::from_bits(ZOOM.load(std::sync::atomic::Ordering::Relaxed))
 }
 
+/// Look settings (UI font px, code font px, density 0..=2, corner radius percent, animations), all live.
+static UI_FONT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(14);
+static CODE_FONT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(14);
+static DENSITY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+static RADIUS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
+static ANIMATIONS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn set_look(ui_font: u32, code_font: u32, density: u32, radius: u32, animations: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    UI_FONT.store(ui_font, Relaxed);
+    CODE_FONT.store(code_font, Relaxed);
+    DENSITY.store(density, Relaxed);
+    RADIUS.store(radius, Relaxed);
+    ANIMATIONS.store(animations, Relaxed);
+}
+
+/// Code block text size, scaled by the zoom.
+pub fn code_size() -> Pixels {
+    px(CODE_FONT.load(std::sync::atomic::Ordering::Relaxed) as f32)
+}
+
+/// Transcript spacing: logical pixels scaled by the density (compact 0.5, normal 1, roomy 2) and the zoom.
+pub fn dpx(v: f32) -> Pixels {
+    let k = match DENSITY.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => 0.5,
+        2 => 2.0,
+        _ => 1.0,
+    };
+    px(v * k)
+}
+
+/// Corner radius for a Tailwind-style step (`base` px at 100 %), scaled by the corner-radius setting and the zoom.
+pub fn radius(base: f32) -> Pixels {
+    px(base * RADIUS.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0)
+}
+
 pub fn set_zoom(z: f32) {
     ZOOM.store(z.to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
@@ -36,7 +72,7 @@ pub fn px(v: f32) -> Pixels {
 
 /// Rem size for the current zoom (GPUI's default is 16 px).
 pub fn rem_size() -> Pixels {
-    gpui::px(16.0 * zoom())
+    gpui::px(16.0 * zoom() * UI_FONT.load(std::sync::atomic::Ordering::Relaxed) as f32 / 14.0)
 }
 
 pub fn set_fps(fps: u32) {
@@ -70,10 +106,16 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Ki
         .gap_1p5()
         .px_3()
         .py(px(5.))
-        .rounded_lg()
+        .rounded(radius(8.))
         .cursor_pointer()
-        .text_sm()
-        .child(label.into());
+        .text_sm();
+    let label: SharedString = label.into();
+    let d = match kind {
+        Kind::Primary => d.child(spaced_glyph(&label, 14., theme::on_accent())),
+        Kind::Secondary => d.child(spaced_glyph(&label, 14., theme::text())),
+        Kind::Ghost => d.child(spaced_glyph(&label, 14., theme::dim())),
+        Kind::Danger => d.child(spaced_glyph(&label, 14., theme::danger())),
+    };
     match kind {
         Kind::Primary => d
             .bg(theme::gradient(110.))
@@ -100,6 +142,21 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Ki
 
 /// Square icon button (one glyph).
 pub fn icon_button(id: impl Into<ElementId>, glyph: &'static str, on: bool) -> Stateful<Div> {
+    icon_button_plain(id, glyph, on).hover(|s| s.bg(theme::hover_bg()).text_color(theme::text()))
+}
+
+/// Eases a button's hover look in (`hot`) or out (`fading`) instead of snapping; `look(el, d)` draws it at strength `d` (0..1).
+/// `ids` are the element ids for the out and in runs (the animation restarts when `hot` flips).
+pub fn hover_fx<E: IntoElement + 'static>(el: E, ids: [&'static str; 2], hot: bool, fading: bool, look: impl Fn(E, f32) -> E + 'static) -> AnyElement {
+    if !(hot || fading) || !ANIMATIONS.load(std::sync::atomic::Ordering::Relaxed) {
+        return el.into_any_element();
+    }
+    el.with_animation(ids[hot as usize], Animation::new(Duration::from_millis(150)).with_easing(ease_out_quint()), move |el, t| look(el, if hot { t } else { 1. - t }))
+        .into_any_element()
+}
+
+/// An icon button with no hover style of its own (see `icon_button`, `hover_fx`).
+pub fn icon_button_plain(id: impl Into<ElementId>, glyph: &'static str, on: bool) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -107,13 +164,95 @@ pub fn icon_button(id: impl Into<ElementId>, glyph: &'static str, on: bool) -> S
         .items_center()
         .justify_center()
         .size(px(28.))
-        .rounded_lg()
+        .rounded(radius(8.))
         .cursor_pointer()
         .text_color(if on { theme::accent() } else { theme::dim() })
         .when(on, |d| d.bg(theme::selected_bg()))
-        .hover(|s| s.bg(theme::hover_bg()).text_color(theme::text()))
         .active(|s| s.opacity(0.7))
-        .child(glyph)
+        .child(glyph_el(glyph, 16., None))
+}
+
+/// The SVG icon (assets.rs) standing in for a unicode glyph, if there is one.
+pub fn icon_path(g: &str) -> Option<&'static str> {
+    Some(match g {
+        "◧" => "icons/file-text.svg",
+        "◩" => "icons/image.svg",
+        "▤" => "icons/file.svg",
+        "✎" => "icons/pencil.svg",
+        "❯" => "icons/terminal.svg",
+        "⌕" => "icons/search.svg",
+        "◎" => "icons/globe.svg",
+        "✦" => "icons/sparkles.svg",
+        "☰" => "icons/menu.svg",
+        "◆" => "icons/diamond.svg",
+        "◐" => "icons/circle-half.svg",
+        "◔" => "icons/circle-quarter.svg",
+        "◉" => "icons/circle-dot.svg",
+        "○" => "icons/circle.svg",
+        "●" => "icons/dot.svg",
+        "↻" => "icons/refresh.svg",
+        "▴" => "icons/chevron-up.svg",
+        "▾" => "icons/chevron-down.svg",
+        "▸" => "icons/chevron-right.svg",
+        "✓" => "icons/check.svg",
+        "↗" => "icons/external.svg",
+        "✕" => "icons/x.svg",
+        "◫" => "icons/panel-right.svg",
+        "⇤" => "icons/panel-left-close.svg",
+        "⚙" => "icons/sliders.svg",
+        "◈" => "icons/cpu.svg",
+        "⚡" => "icons/zap.svg",
+        "⎇" => "icons/git.svg",
+        "↑" => "icons/arrow-up.svg",
+        "↓" => "icons/arrow-down.svg",
+        "←" => "icons/arrow-left.svg",
+        "→" => "icons/arrow-right.svg",
+        "➤" => "icons/send.svg",
+        "⚠" => "icons/alert.svg",
+        "ℹ" => "icons/info.svg",
+        "💡" => "icons/lightbulb.svg",
+        "↶" => "icons/undo.svg",
+        "↺" => "icons/rewind.svg",
+        "⧉" => "icons/copy.svg",
+        "⇣" => "icons/archive.svg",
+        "↥" => "icons/archive-restore.svg",
+        "⌂" => "icons/folder.svg",
+        "⌫" => "icons/trash.svg",
+        "☾" => "icons/moon.svg",
+        "☼" => "icons/sun.svg",
+        "★" => "icons/star-fill.svg",
+        "☆" => "icons/star.svg",
+        "↵" => "icons/enter.svg",
+        "▲" => "icons/triangle-fill.svg",
+        _ => return None,
+    })
+}
+
+/// An SVG icon for `g` at `size` px, tinted `color` (an SVG ignores the inherited text colour, so pass it; `None` = dim).
+/// Glyphs without an icon (and the empty string) fall back to plain text.
+pub fn glyph_el(g: &str, size: f32, color: Option<Hsla>) -> AnyElement {
+    match icon_path(g) {
+        Some(p) => svg().path(p).size(px(size)).flex_none().text_color(color.unwrap_or_else(theme::dim)).into_any_element(),
+        None => div().child(g.to_owned()).into_any_element(),
+    }
+}
+
+/// `label` as text; a leading icon glyph and the spaces after it become an SVG icon before the rest (`"✎ Edit"`).
+pub fn spaced_glyph(label: &str, size: f32, color: Hsla) -> AnyElement {
+    let mut chars = label.chars();
+    let first = chars.next().map(|c| c.to_string()).unwrap_or_default();
+    let rest = chars.as_str();
+    match icon_path(&first) {
+        Some(_) if rest.starts_with(' ') => {
+            div().flex().items_center().gap_1().child(glyph(&first, size, color)).child(rest.trim_start().to_owned()).into_any_element()
+        }
+        _ => div().child(label.to_owned()).into_any_element(),
+    }
+}
+
+/// `glyph_el` with a colour.
+pub fn glyph(g: &str, size: f32, color: Hsla) -> AnyElement {
+    glyph_el(g, size, Some(color))
 }
 
 /// A keycap, e.g. `kbd("Ctrl+B")`.
@@ -175,7 +314,7 @@ pub fn glyph_tile(glyph: &'static str, color: Hsla, size: f32) -> Div {
         .bg(color.opacity(0.1))
         .text_color(color)
         .text_size(px(size * 0.52))
-        .child(glyph)
+        .child(self::glyph(glyph, size * 0.55, color))
 }
 
 static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -187,6 +326,29 @@ fn phase(ms: u64) -> f32 {
     LIVE.store(true, std::sync::atomic::Ordering::Relaxed);
     let t = START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64;
     (t % ms) as f32 / ms as f32
+}
+
+static BLINK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The composer calls this just before it notifies for a caret blink.
+pub fn mark_blink() {
+    BLINK.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// True once if a blink notify happened since the last call.
+pub fn take_blink_only() -> bool {
+    BLINK.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+static ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Recorded by `render`: whether the window is focused and visible. The slow animation ticker idles while it is not.
+pub fn set_window_active(active: bool) {
+    ACTIVE.store(active, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn window_active() -> bool {
+    ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// True if the last frame drew a looping animation (clears the flag; the next render sets it again if still live).
@@ -226,12 +388,14 @@ pub fn breathing<E: IntoElement + Styled + 'static>(el: E, _id: impl Into<Elemen
 
 /// One-shot entrance: fade in while rising `rise` px. Layout size never changes, so list measurements stay valid.
 pub fn enter<E: IntoElement + Styled + 'static>(el: E, id: impl Into<ElementId>, ms: u64, rise: f32) -> AnimationElement<E> {
+    let ms = if ANIMATIONS.load(std::sync::atomic::Ordering::Relaxed) { ms } else { 1 };
     el.with_animation(id, Animation::new(Duration::from_millis(ms)).with_easing(ease_out_quint()), move |el, d| el.opacity(d).relative().top(px((1. - d) * rise)))
 }
 
 /// Entrance that starts after `delay` (0..1 of `ms`), for staggering a group.
 pub fn enter_staggered<E: IntoElement + Styled + 'static>(el: E, id: impl Into<ElementId>, ms: u64, delay: f32, rise: f32) -> AnimationElement<E> {
     let ease = ease_out_quint();
+    let ms = if ANIMATIONS.load(std::sync::atomic::Ordering::Relaxed) { ms } else { 1 };
     el.with_animation(id, Animation::new(Duration::from_millis(ms)), move |el, t| {
         let d = ease(((t - delay) / (1. - delay)).clamp(0., 1.));
         el.opacity(d).relative().top(px((1. - d) * rise))
@@ -308,20 +472,20 @@ pub fn segmented<F>(options: Vec<(&'static str, &'static str, bool)>, stretch: b
 where
     F: Fn(usize) -> Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
 {
-    div().flex().gap(px(2.)).p(px(3.)).rounded_lg().bg(theme::panel()).border_1().border_color(theme::border()).children(options.into_iter().enumerate().map(|(i, (id, l, on))| {
+    div().flex().gap(px(2.)).p(px(3.)).rounded(radius(8.)).bg(theme::panel()).border_1().border_color(theme::border()).children(options.into_iter().enumerate().map(|(i, (id, l, on))| {
         let h = on_select(i);
         div()
             .id(id)
             .when(stretch, |d| d.flex_1().flex().justify_center())
             .px_3()
             .py(px(3.))
-            .rounded_md()
+            .rounded(radius(6.))
             .cursor_pointer()
             .text_xs()
             .when(on, |d| d.bg(theme::surface()).text_color(theme::text()).font_weight(FontWeight::SEMIBOLD).shadow(theme::elevation(1)))
             .when(!on, |d| d.text_color(theme::dim()).hover(|s| s.text_color(theme::text())))
             .active(|s| s.opacity(0.7))
-            .child(l)
+            .child(spaced_glyph(l, 14., if on { theme::text() } else { theme::dim() }))
             .on_click(move |e, w, cx| h(e, w, cx))
     }))
 }
@@ -507,7 +671,7 @@ impl Render for Tip {
         div()
             .px_2()
             .py_1()
-            .rounded_md()
+            .rounded(radius(6.))
             .bg(theme::surface())
             .border_1()
             .border_color(theme::border())

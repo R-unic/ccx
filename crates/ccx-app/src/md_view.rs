@@ -140,7 +140,7 @@ fn render_block(b: &Block, id: usize, p: &mut Pieces) -> AnyElement {
                 .w_full()
                 .flex()
                 .flex_col()
-                .rounded_lg()
+                .rounded(ui::radius(8.))
                 .overflow_hidden()
                 .border_1()
                 .border_color(theme::border())
@@ -170,7 +170,7 @@ fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
     div()
         .w_full()
         .my_1()
-        .rounded_lg()
+        .rounded(ui::radius(8.))
         .overflow_hidden()
         .bg(theme::code_bg())
         .text_color(theme::code_text())
@@ -200,12 +200,12 @@ fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
                         .gap_1()
                         .px_2()
                         .py(px(2.))
-                        .rounded_md()
+                        .rounded(ui::radius(6.))
                         .cursor_pointer()
                         .when(copied, |d| d.text_color(theme::ok()))
                         .hover(|s| s.bg(theme::surface()).text_color(theme::text()))
                         .active(|s| s.opacity(0.7))
-                        .child(if copied { "✓  Copied" } else { "⧉  Copy" })
+                        .child(ui::spaced_glyph(if copied { "✓ Copied" } else { "⧉ Copy" }, 14., if copied { theme::ok() } else { theme::dim() }))
                         .on_click(move |_, w, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
                             if let Ok(mut g) = COPIED.lock() {
@@ -220,6 +220,6 @@ fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
                         }),
                 ),
         )
-        .child(div().px_3().py_2().font_family(ui::MONO).text_sm().child(select::text(p.next(), body, text)))
+        .child(div().px_3().py_2().font_family(ui::MONO).text_size(ui::code_size()).child(select::text(p.next(), body, text)))
         .into_any_element()
 }

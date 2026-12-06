@@ -326,7 +326,7 @@ impl ChatView {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().w_full().px_2().py_1p5().rounded_lg().bg(theme::panel()).border_1().border_color(theme::border()).font_family(ui::MONO).child(self.cfg.input.clone()))
+            .child(div().w_full().px_2().py_1p5().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::border()).font_family(ui::MONO).child(self.cfg.input.clone()))
             .child(
                 div()
                     .flex()
@@ -357,7 +357,7 @@ impl ChatView {
                     .child(ui::button("rule-test", "Test a call", Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.test_call(cx)))),
             )
             .children(msg)
-            .children(self.cfg.tested.clone().map(|lines| div().p_1p5().rounded_lg().bg(theme::code_bg()).text_xs().font_family(ui::MONO).children(lines.into_iter().map(|l| div().child(l))).child(div().pt_1().text_color(theme::dim()).child("Approximate: built from the documented rule forms. Claude Code decides."))));
+            .children(self.cfg.tested.clone().map(|lines| div().p_1p5().rounded(ui::radius(8.)).bg(theme::code_bg()).text_xs().font_family(ui::MONO).children(lines.into_iter().map(|l| div().child(l))).child(div().pt_1().text_color(theme::dim()).child("Approximate: built from the documented rule forms. Claude Code decides."))));
         let mut rows: Vec<(&'static str, &'static str, AnyElement)> = vec![(
             "Add a rule",
             "Forms: Tool, Tool(specifier), Bash(prefix:*), Edit(src/**), WebFetch(domain:example.com), mcp__server__tool. Written to Claude Code's own settings file, with a backup; local is the narrowest scope. Enter adds. \"Test a call\" takes `Tool argument`.",

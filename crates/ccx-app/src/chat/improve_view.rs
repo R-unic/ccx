@@ -65,7 +65,7 @@ pub(super) fn first_after(sessions: &[Point], at_ms: u64) -> Option<usize> {
 }
 
 fn panel(title: &str) -> Div {
-    div().flex().flex_col().gap_2().p_3().rounded_lg().bg(theme::surface()).border_1().border_color(theme::border()).child(ui::label(title))
+    div().flex().flex_col().gap_2().p_3().rounded(ui::radius(8.)).bg(theme::surface()).border_1().border_color(theme::border()).child(ui::label(title))
 }
 
 fn tile(caption: &str, value: String, sub: Option<String>, accent: Option<Hsla>) -> Div {
@@ -76,7 +76,7 @@ fn tile(caption: &str, value: String, sub: Option<String>, accent: Option<Hsla>)
         .flex_col()
         .gap(px(2.))
         .p_3()
-        .rounded_lg()
+        .rounded(ui::radius(8.))
         .bg(theme::surface())
         .border_1()
         .border_color(theme::border())
@@ -200,12 +200,12 @@ impl ChatView {
         let markers = (0..n).map(|i| {
             let m = div().id(("imp-mark", i)).flex_1().min_w(px(3.)).h(px(12.)).flex().justify_center();
             match marks.get(&i) {
-                Some(texts) => m.text_xs().text_color(theme::ok()).tooltip(ui::tip_owned(format!("Accepted: {}", texts.join("\n")))).child("▲"),
+                Some(texts) => m.text_xs().text_color(theme::ok()).tooltip(ui::tip_owned(format!("Accepted: {}", texts.join("\n")))).child(ui::glyph("▲", 8., theme::ok())),
                 None => m,
             }
         });
         panel("Friction and wasted context per session")
-            .child(div().flex().gap_3().text_xs().children([("Friction (corrections, denials, repeated failures)", theme::danger()), ("Waste (huge outputs, repeated reads)", theme::warn()), ("▲ change accepted", theme::ok())].map(|(t, c)| div().flex().items_center().gap_1().child(div().size(px(8.)).rounded_sm().bg(c)).child(t))))
+            .child(div().flex().gap_3().text_xs().children([("Friction (corrections, denials, repeated failures)", theme::danger()), ("Waste (huge outputs, repeated reads)", theme::warn()), ("▲ change accepted", theme::ok())].map(|(t, c)| div().flex().items_center().gap_1().child(div().size(px(8.)).rounded(ui::radius(4.)).bg(c)).child(t))))
             .child(div().w_full().h(px(h)).flex().items_end().gap(px(if n > 30 { 1. } else { 3. })).border_b_1().border_color(theme::border()).children(bars))
             .child(div().w_full().flex().gap(px(if n > 30 { 1. } else { 3. })).children(markers))
             .child(div().flex().justify_between().text_xs().text_color(theme::dim()).child("older").child("newer"))
@@ -347,7 +347,7 @@ impl ChatView {
                         .max_h_full()
                         .flex()
                         .flex_col()
-                        .rounded_2xl()
+                        .rounded(ui::radius(16.))
                         .overflow_hidden()
                         .bg(theme::bg())
                         .border_1()

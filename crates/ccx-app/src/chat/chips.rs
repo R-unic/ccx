@@ -13,13 +13,13 @@ impl ChatView {
             .gap_1p5()
             .px_2()
             .py(px(3.))
-            .rounded_lg()
+            .rounded(ui::radius(8.))
             .text_xs()
             .when(on, |d| d.bg(theme::accent_bg()).text_color(theme::accent()))
             .when(!on, |d| d.text_color(theme::dim()))
-            .child(div().text_color(glyph_color).child(glyph))
+            .child(ui::glyph(glyph, 13., glyph_color))
             .child(label)
-            .child(div().text_color(theme::dim()).child(if on { "▴" } else { "▾" }));
+            .child(ui::glyph(if on { "▴" } else { "▾" }, 12., theme::dim()));
         if enabled { d.cursor_pointer().hover(|s| s.bg(theme::surface()).text_color(theme::text())).active(|s| s.opacity(0.7)) } else { d.opacity(0.5) }
     }
 
@@ -69,6 +69,10 @@ impl ChatView {
         let (mg, mc) = mode_glyph(self.mode);
         let toggle = |p: Pop| {
             move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                // Model and effort are grayed out mid-turn: a click must not arm a popover that pops up later.
+                if p != Pop::Mode && this.busy() {
+                    return;
+                }
                 this.pop = if this.pop == Some(p) { None } else { Some(p) };
                 cx.notify();
             }
@@ -84,8 +88,32 @@ impl ChatView {
             .child(self.chip("chip-model", "◈", theme::dim(), model_label, self.pop == Some(Pop::Model), !busy).tooltip(ui::tip("Model and version")).on_click(cx.listener(toggle(Pop::Model))))
             .child(self.chip("chip-effort", "◔", if self.ultracode { theme::accent() } else { theme::dim() }, effort_label, self.pop == Some(Pop::Effort), !busy).tooltip(ui::tip("Effort and Ultracode")).on_click(cx.listener(toggle(Pop::Effort))))
             .child(self.chip("chip-mode", mg, mc, self.mode.label().to_owned(), self.pop == Some(Pop::Mode), true).tooltip(ui::tip("Permission mode  ·  Shift+Tab")).on_click(cx.listener(toggle(Pop::Mode))))
+            .children(self.fast_chip(cx))
             .children(self.worktree_chip(cx))
             .children(self.account_chip(cx))
+    }
+
+    /// The Fast chip: a one-click toggle for fast mode with the measured output speed of each mode.
+    pub(super) fn fast_chip(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.settings.fast_chip {
+            return None;
+        }
+        if let Some(why) = self.fast_blocked() {
+            let label = format!("Fast unavailable · {}", why.replace('_', " "));
+            return Some(self.chip("chip-fast", "⚡", theme::dim(), label, false, false).tooltip(ui::tip("Claude Code reports that fast mode cannot serve on this account right now")));
+        }
+        let on = self.fast_on();
+        let sp = self.transcript.speed;
+        let label = match (on, sp.fast, sp.standard) {
+            (true, Some(f), Some(s)) if s > 0.0 => format!("Fast · {f:.0} tok/s ({:.1}x)", f / s),
+            (true, Some(f), _) => format!("Fast · {f:.0} tok/s"),
+            (true, None, _) => "Fast".to_owned(),
+            (false, _, Some(s)) => format!("Fast off · {s:.0} tok/s"),
+            (false, _, None) => "Fast off".to_owned(),
+        };
+        let cooling = self.transcript.last_result.as_ref().and_then(|r| r.fast_mode_state.as_deref()) == Some("cooldown");
+        let tip = if cooling { "Fast mode is paused after a rate limit; requests run at standard speed for now" } else { "Fast mode: faster output on the same model, at a higher price per token. Speeds are measured on this session's replies of 100+ tokens. Applies from the next request." };
+        Some(self.chip("chip-fast", "⚡", if on { theme::accent() } else { theme::dim() }, label, on, true).tooltip(ui::tip(tip)).on_click(cx.listener(|this, _, _, cx| this.toggle_fast(cx))))
     }
 
     /// The Worktree toggle. Offered for a session that has not started yet, in a git repository; afterwards it only
@@ -175,15 +203,15 @@ impl ChatView {
                 .gap_2()
                 .px_2()
                 .py(px(6.))
-                .rounded_lg()
+                .rounded(ui::radius(8.))
                 .cursor_pointer()
                 .when(on, |d| d.bg(theme::accent_bg()).text_color(theme::accent()))
                 .when(!on, |d| d.text_color(theme::text()))
                 .hover(|s| s.bg(theme::accent_bg()))
                 .active(|s| s.opacity(0.7))
-                .child(div().w(px(16.)).flex_none().text_color(c).child(g))
+                .child(div().w(px(16.)).flex_none().child(ui::glyph(g, 14., c)))
                 .child(div().flex_1().min_w_0().flex().flex_col().child(label).children(sub.map(|t| div().text_xs().text_color(theme::dim()).child(t))))
-                .child(div().flex_none().text_color(theme::accent()).child(if on { "✓" } else { "" }))
+                .child(div().flex_none().w(px(14.)).children(on.then(|| ui::glyph("✓", 14., theme::accent()))))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     act(this, cx);
                     this.pop = None;
@@ -201,13 +229,13 @@ impl ChatView {
                 .mt_1()
                 .px_2()
                 .py(px(6.))
-                .rounded_lg()
+                .rounded(ui::radius(8.))
                 .border_t_1()
                 .border_color(theme::border())
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::accent_bg()))
                 .active(|s| s.opacity(0.7))
-                .child(div().w(px(16.)).flex_none().text_color(theme::accent()).child("✦"))
+                .child(div().w(px(16.)).flex_none().child(ui::glyph("✦", 14., theme::accent())))
                 .child(div().flex_1().min_w_0().flex().flex_col().child("Ultracode").child(div().text_xs().text_color(theme::dim()).child("Applies at the next message")))
                 .child(switch(self.ultracode))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_ultracode(cx)))
@@ -226,7 +254,7 @@ impl ChatView {
                         .flex_col()
                         .gap(px(2.))
                         .p_1p5()
-                        .rounded_xl()
+                        .rounded(ui::radius(12.))
                         .bg(theme::surface())
                         .border_1()
                         .border_color(theme::border())
@@ -235,6 +263,7 @@ impl ChatView {
                         .children((which == Pop::Effort).then(|| self.with_cli_defaults(|d| d.effort_env.clone())).flatten().map(|e| {
                             div().flex_none().px_2().pb_1().text_xs().text_color(theme::warn()).child(format!("CLAUDE_CODE_EFFORT_LEVEL={e} is set and overrides the level picked here."))
                         }))
+                        .children((which == Pop::Effort && !self.busy()).then(|| self.effective_effort().0.and_then(|e| crate::effort_hint::suggest(&self.transcript.items, &e))).flatten().map(|h| div().flex_none().px_2().pb_1().text_xs().text_color(theme::dim()).child(h)))
                         .child(div().relative().flex().flex_col().min_h_0().child(div().id("pop-scroll").track_scroll(&self.scrolls.pop).flex().flex_col().gap(px(2.)).min_h_0().overflow_y_scroll().children(items)).child(ui::scrollbar("pop", self.scrolls.pop.clone())))
                         .children(ultracode)
                         .with_animation(

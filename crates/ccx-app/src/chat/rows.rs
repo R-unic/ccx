@@ -32,19 +32,19 @@ impl ChatView {
                 let anchor = self.user_anchors.get(&item_ix).cloned();
                 let g = format!("user-{item_ix}");
                 let copied = self.copied.is_some_and(|(i, t)| i == item_ix && t.elapsed() < Duration::from_millis(1500));
-                let action = |id: (&'static str, usize), label: &'static str| {
+                let action = |id: (&'static str, usize), label: &'static str, color: Hsla| {
                     div()
                         .id(id)
                         .flex_none()
                         .px_2()
                         .py(px(2.))
-                        .rounded_md()
+                        .rounded(ui::radius(6.))
                         .text_xs()
                         .text_color(theme::dim())
                         .cursor_pointer()
                         .hover(|s| s.bg(theme::hover_bg()).text_color(theme::text()))
                         .active(|s| s.opacity(0.7))
-                        .child(label)
+                        .child(ui::spaced_glyph(label, 12., color))
                 };
                 let thumbs = self.user_images.get(&item_ix).cloned().map(|set| {
                     let mut strip = div().flex().flex_wrap().justify_end().gap_2().max_w(relative(0.85));
@@ -57,7 +57,7 @@ impl ChatView {
                                 .w(px(tw))
                                 .h(px(th))
                                 .flex_none()
-                                .rounded_lg()
+                                .rounded(ui::radius(8.))
                                 .overflow_hidden()
                                 .border_1()
                                 .border_color(theme::border())
@@ -82,7 +82,7 @@ impl ChatView {
                     .invisible()
                     .group_hover(g.clone(), |s| s.visible())
                     .when(copied, |d| d.visible())
-                    .child(action(("copy-msg", item_ix), if copied { "✓ Copied" } else { "⧉ Copy" }).when(copied, |d| d.text_color(theme::ok())).on_click(cx.listener(move |this, _, _, cx| {
+                    .child(action(("copy-msg", item_ix), if copied { "✓ Copied" } else { "⧉ Copy" }, if copied { theme::ok() } else { theme::dim() }).when(copied, |d| d.text_color(theme::ok())).on_click(cx.listener(move |this, _, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(t_copy.clone()));
                         this.copied = Some((item_ix, Instant::now()));
                         cx.notify();
@@ -95,8 +95,8 @@ impl ChatView {
                 if let Some(a) = anchor {
                     let (a1, t) = (a.clone(), text.clone());
                     actions = actions
-                        .child(action(("edit", item_ix), "✎ Edit").on_click(cx.listener(move |this, _, w, cx| this.open_edit(&a1, &t, w, cx))))
-                        .child(action(("rewind", item_ix), "↺ Rewind").on_click(cx.listener(move |this, _, _, cx| this.open_rewind(&a, cx))));
+                        .child(action(("edit", item_ix), "✎ Edit", theme::dim()).on_click(cx.listener(move |this, _, w, cx| this.open_edit(&a1, &t, w, cx))))
+                        .child(action(("rewind", item_ix), "↺ Rewind", theme::dim()).on_click(cx.listener(move |this, _, _, cx| this.open_rewind(&a, cx))));
                 }
                 div()
                     .group(g)
@@ -113,10 +113,10 @@ impl ChatView {
                                 .max_w(relative(0.85))
                                 .px_4()
                                 .py_2p5()
-                                .rounded_2xl()
+                                .rounded(ui::radius(16.))
                                 .bg(theme::user_bg())
                                 .text_color(theme::user_text())
-                                .child(select::text((ix, 0), StyledText::new(text.clone()), text.clone().into())),
+                                .child(select::text((ix, 0), StyledText::new(text.clone()).with_highlights(mention_runs(text)), text.clone().into())),
                         )
                     })
                     .child(actions)
@@ -165,11 +165,11 @@ impl ChatView {
                             .gap_2()
                             .px_2()
                             .py_1()
-                            .rounded_lg()
+                            .rounded(ui::radius(8.))
                             .when(!empty, |d| d.cursor_pointer().hover(|s| s.bg(theme::hover_bg()).text_color(theme::text())))
                             .child(label)
                             .children((live && !open).then(|| div().flex_1().min_w_0().truncate().italic().child(tail.replace('\n', " "))))
-                            .children((!empty).then(|| div().flex_none().w(px(10.)).child(if open { "▾" } else { "▸" })))
+                            .children((!empty).then(|| div().flex_none().w(px(10.)).child(ui::glyph(if open { "▾" } else { "▸" }, 10., theme::dim()))))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if empty {
                                     return;
@@ -227,14 +227,14 @@ impl ChatView {
                             .items_center()
                             .gap_1p5()
                             .px_3()
-                            .py(px(3.))
-                            .rounded_lg()
+                            .py(px(4.))
+                            .rounded(ui::radius(12.))
                             .bg(c.opacity(0.1))
                             .border_1()
                             .border_color(c.opacity(0.35))
                             .text_xs()
                             .text_color(c)
-                            .child(div().flex_none().child(glyph))
+                            .child(div().flex_none().child(ui::glyph(glyph, 13., c)))
                             .child(div().min_w_0().child(t)),
                     )
                     .into_any_element()
@@ -270,10 +270,10 @@ impl ChatView {
             .flex()
             .justify_center()
             .px(px(STAMP_GUTTER))
-            .py(px(3.))
+            .py(ui::dpx(3.))
             // Breathing room between the end of the conversation and the composer (and whatever sits above it).
             .when(ix + 1 == *self.starts.last().unwrap(), |d| d.pb(px(TAIL_PAD)))
-            .children(stamp.map(|t| div().absolute().left_3().top(px(if user { 22. } else { 6. })).text_xs().text_color(theme::dim()).opacity(0.8).child(t)));
+            .children(stamp.map(|t| div().absolute().left_3().top(px(if user { 22. } else { 6. })).text_xs().text_color(theme::dim()).opacity(0.65).child(t)));
         if item_ix >= self.live_from && item_ix + 4 >= self.transcript.items.len() {
             outer.child(ui::enter(row, ("row-in", ix), 360, 8.)).into_any_element()
         } else {
@@ -369,7 +369,7 @@ impl ChatView {
         let lead: AnyElement = if live {
             ui::spinner(("run-spin", ix), theme::accent()).into_any_element()
         } else {
-            div().flex_none().child("✓").text_color(theme::ok()).into_any_element()
+            div().flex_none().child(ui::glyph("✓", 12., theme::ok())).into_any_element()
         };
         Some(
             div()
@@ -379,14 +379,14 @@ impl ChatView {
                 .gap_2()
                 .px_2()
                 .py_1()
-                .rounded_lg()
+                .rounded(ui::radius(8.))
                 .text_xs()
                 .text_color(theme::dim())
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::hover_bg()).text_color(theme::text()))
                 .child(lead)
                 .child(div().flex_1().min_w_0().truncate().child(text))
-                .child(div().flex_none().w(px(10.)).child(if collapsed { "▸" } else { "▾" }))
+                .child(div().flex_none().w(px(10.)).child(ui::glyph(if collapsed { "▸" } else { "▾" }, 10., theme::dim())))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !this.runs_open.remove(&ix) {
                         this.runs_open.insert(ix);
@@ -424,7 +424,7 @@ impl ChatView {
                     .shadow(theme::elevation(2))
                     .hover(|s| s.border_color(theme::accent()))
                     .active(|s| s.opacity(0.8))
-                    .child("↓")
+                    .child(ui::glyph("↓", 14., theme::text()))
                     .child("Jump to latest")
                     .on_click(cx.listener(|this, _, _, cx| {
                         let n = this.list.item_count();
@@ -477,8 +477,8 @@ impl ChatView {
         let status: AnyElement = match t.status {
             ToolStatus::Running if self.busy() => div().flex().flex_none().items_center().gap_1().text_xs().text_color(color).child(ui::spinner(("tool-spin", item_ix), color)).child(label).into_any_element(),
             ToolStatus::AwaitingPermission => div().flex_none().text_xs().text_color(color).child(label).into_any_element(),
-            ToolStatus::Done => div().flex_none().text_xs().text_color(color).child("✓").into_any_element(),
-            _ => div().flex_none().px_1p5().rounded_md().bg(color.opacity(0.12)).text_xs().text_color(color).child(label).into_any_element(),
+            ToolStatus::Done => div().flex_none().child(ui::glyph("✓", 12., color)).into_any_element(),
+            _ => div().flex_none().px_1p5().rounded(ui::radius(6.)).bg(color.opacity(0.12)).text_xs().text_color(color).child(label).into_any_element(),
         };
         let detail = t.result.as_deref().filter(|_| t.status == ToolStatus::Error && !t.expanded).and_then(|r| r.lines().next()).map(str::to_owned);
         // Collapsed calls are one slim line, like the "Thought" and run-summary rows; the card frame only appears when
@@ -490,12 +490,12 @@ impl ChatView {
             .items_center()
             .gap_2()
             .cursor_pointer()
-            .child(div().w(px(if framed { 22. } else { 16. })).flex_none().flex().justify_center().text_color(gcolor).child(glyph))
+            .child(div().w(px(if framed { 22. } else { 16. })).flex_none().flex().justify_center().child(ui::glyph(glyph, 14., gcolor)))
             .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).when(!framed, |d| d.text_color(theme::text())).child(t.name.clone()))
             .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::dim()).font_family(ui::MONO).child(t.summary.clone()))
             .children(preview.map(|p| tool_card::counts(&p.diff)))
             .child(status)
-            .child(div().flex_none().w(px(10.)).text_xs().text_color(theme::dim()).child(if t.expanded { "▾" } else { "▸" }))
+            .child(div().flex_none().w(px(10.)).child(ui::glyph(if t.expanded { "▾" } else { "▸" }, 10., theme::dim())))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.transcript.toggle_tool(item_ix);
                 cx.notify();
@@ -517,17 +517,27 @@ impl ChatView {
                 .pl_1p5()
                 .pr_3()
                 .py(px(5.))
-                .rounded_xl()
+                .rounded(ui::radius(12.))
                 .border_1()
                 .text_sm()
                 .bg(theme::panel())
                 .border_color(if t.status == ToolStatus::AwaitingPermission { theme::warn().opacity(0.5) } else { theme::border() })
-                .hover(|s| s.bg(theme::surface()))
+                .hover(|s| s.bg(theme::surface()).border_color(theme::dim().opacity(0.35)))
         } else {
-            card.px_2().py(px(2.)).rounded_lg().text_xs().text_color(theme::dim()).hover(|s| s.bg(theme::hover_bg()))
+            card.px_2().py(px(2.)).rounded(ui::radius(8.)).text_xs().text_color(theme::dim()).hover(|s| s.bg(theme::hover_bg()))
         };
         let strip = self.image_strip(item_ix, [t], if framed { 30. } else { 24. }, cx);
+        // The user's answers to an AskUserQuestion show under the row without opening it.
+        let answers = (t.name == ask::ASK_TOOL && t.status == ToolStatus::Done && !t.expanded)
+            .then(|| t.result.as_deref().map(ask::answers_from_result).unwrap_or_default())
+            .filter(|a| !a.is_empty())
+            .map(|a| {
+                div().pl(px(24.)).flex().flex_col().gap_0p5().text_xs().children(a.into_iter().map(|(q, a)| {
+                    div().flex().gap_1p5().child(div().flex_none().max_w(px(280.)).truncate().text_color(theme::dim()).child(q)).child(div().flex_1().min_w_0().text_color(theme::text()).font_weight(FontWeight::SEMIBOLD).child(a))
+                }))
+            });
         card.child(header)
+            .children(answers)
             .children(detail.map(|d| div().pl(px(if framed { 30. } else { 24. })).text_xs().text_color(theme::danger()).truncate().child(d)))
             .children(body)
             .children(strip)
@@ -538,10 +548,10 @@ impl ChatView {
     pub(super) fn empty_state(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let env = self.cwd.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.cwd.display().to_string());
         let starters: [(&'static str, &'static str, &'static str, Hsla); 4] = [
-            ("◧", "Explain this codebase", "Give me a tour of how this project is put together and where to start reading.", theme::dim()),
-            ("⌕", "Hunt for bugs", "Look through the code I changed recently for likely bugs and explain each one.", theme::dim()),
-            ("✎", "Write tests", "Find the least-tested module in this project and add focused tests for it.", theme::dim()),
-            ("✦", "Review my changes", "Review my uncommitted changes and suggest concrete improvements.", theme::dim()),
+            ("◧", "Explain this codebase", "Give me a tour of how this project is put together and where to start reading.", theme::accent()),
+            ("⌕", "Hunt for bugs", "Look through the code I changed recently for likely bugs and explain each one.", theme::accent()),
+            ("✎", "Write tests", "Find the least-tested module in this project and add focused tests for it.", theme::accent()),
+            ("✦", "Review my changes", "Review my uncommitted changes and suggest concrete improvements.", theme::accent()),
         ];
         let cards = starters.into_iter().enumerate().map(|(i, (glyph, title, prompt, color))| {
             ui::enter_staggered(
@@ -551,12 +561,12 @@ impl ChatView {
                     .flex_col()
                     .gap_2()
                     .p_3()
-                    .rounded_xl()
+                    .rounded(ui::radius(12.))
                     .cursor_pointer()
                     .bg(theme::panel())
                     .border_1()
                     .border_color(theme::border())
-                    .hover(|s| s.bg(theme::surface()))
+                    .hover(|s| s.bg(theme::surface()).border_color(theme::accent().opacity(0.5)))
                     .active(|s| s.opacity(0.8))
                     .min_w_0()
                     // The title takes the row's remaining width so it wraps inside the card instead of being clipped
@@ -567,10 +577,10 @@ impl ChatView {
                             .flex()
                             .items_start()
                             .gap_2()
-                            .child(div().flex_none().text_color(color).child(glyph))
+                            .child(div().flex_none().child(ui::glyph(glyph, 16., color)))
                             .child(div().flex_1().min_w_0().line_height(rems(1.35)).font_weight(FontWeight::SEMIBOLD).child(title)),
                     )
-                    .child(div().text_xs().text_color(theme::dim()).child(prompt))
+                    .child(div().pl_5().text_xs().line_height(rems(1.2)).text_color(theme::dim()).child(prompt))
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.composer.update(cx, |c, cx| c.set_text(prompt, cx));
                         w.focus(&this.composer.focus_handle(cx));
@@ -609,4 +619,38 @@ impl ChatView {
             .child(div().w_full().max_w(px(600.)).grid().grid_cols(2).gap_2().children(cards));
         div().relative().size_full().child(home).child(ui::scrollbar("home", self.scrolls.home.clone()))
     }
+}
+
+/// Highlight runs for `/command` and `@file` tokens in a user message (a token starts the text or follows whitespace).
+fn mention_runs(text: &str) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+    let style = || HighlightStyle { color: Some(theme::accent()), background_color: Some(theme::accent_bg()), ..Default::default() };
+    let mut runs = Vec::new();
+    let mut start = None;
+    let mut push = |s: usize, e: usize, runs: &mut Vec<_>| {
+        let tok = &text[s..e];
+        let mut it = tok.chars();
+        let (lead, next) = (it.next(), it.next());
+        let ok = match lead {
+            Some('/') => next.is_some_and(|c| c.is_alphabetic()),
+            Some('@') => next.is_some(),
+            _ => false,
+        };
+        if ok {
+            runs.push((s..e, style()));
+        }
+    };
+    for (i, ch) in text.char_indices() {
+        match (ch.is_whitespace(), start) {
+            (false, None) => start = Some(i),
+            (true, Some(s)) => {
+                push(s, i, &mut runs);
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = start {
+        push(s, text.len(), &mut runs);
+    }
+    runs
 }

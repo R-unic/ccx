@@ -196,6 +196,7 @@ impl Composer {
                     // The caret is repainted as visible by the activation observer when the window comes back.
                     let settled = c.blink_since.elapsed().as_millis() >= BLINK_TIMEOUT_MS;
                     if crate::ui::window_active() {
+                        crate::ui::mark_blink();
                         cx.notify();
                     }
                     if settled {

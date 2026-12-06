@@ -24,10 +24,24 @@ pub struct Settings {
     pub route_rules: Vec<ccx_accounts::Rule>,
     /// UI zoom in percent (100 = normal), see [`ZOOM`].
     pub zoom: u32,
+    /// Interface text size in px (the rem base is this over 14).
+    pub ui_font: u32,
+    /// Code block text size in px.
+    pub code_font: u32,
+    /// Transcript spacing: 0 compact, 1 normal, 2 roomy.
+    pub density: u32,
+    /// Corner radius as a percent of the default (0 = square).
+    pub corner_radius: u32,
+    /// Entrance animations (fade and rise). Off, they finish at once.
+    pub animations: bool,
     /// Redraw rate of looping animations, one of [`FPS`].
     pub fps: u32,
     /// Append ccx's efficiency guidance to Claude's system prompt (`efficiency.rs`).
     pub efficiency: bool,
+    /// Also append the terse-output rules (`efficiency::TERSE`): shorter replies, less generation time (V2.1). Off until measured.
+    pub terse_output: bool,
+    /// Show the Fast chip in the composer (fast mode toggle and measured tokens per second, V2.3).
+    pub fast_chip: bool,
     /// Ask for thinking summaries (`--thinking-display summarized`) so "Thought" rows have text.
     pub thinking_summaries: bool,
     /// Close button hides the window to the tray instead of quitting (Settings > Window).
@@ -88,6 +102,13 @@ pub fn clean_trailer(s: &str) -> String {
 
 /// (min, max, step) for the UI zoom, in percent.
 pub const ZOOM: (u32, u32, u32) = (50, 200, 10);
+/// (min, max) for the interface and code text sizes, in px.
+pub const UI_FONT: (u32, u32) = (11, 20);
+pub const CODE_FONT: (u32, u32) = (10, 20);
+/// Density names, index = stored value.
+pub const DENSITY: [&str; 3] = ["compact", "normal", "roomy"];
+/// Corner radius percent choices.
+pub const RADIUS: [u32; 5] = [0, 50, 100, 150, 200];
 /// Choices for the animation frame rate.
 pub const FPS: [u32; 4] = [30, 60, 120, 144];
 /// (min, default, max) live `claude` processes.
@@ -141,7 +162,7 @@ pub const CONTEXT_W: (f32, f32, f32) = (220.0, 280.0, 520.0);
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, fps: 60, efficiency: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, notify_done: false, auto_update: true, output_filter: true, read_dedup: true, filter_over_rtk: false, discord_rpc: true, discord_app_id: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true, commit_trailer: String::new(), auto_retro: vec![] }
+        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, ui_font: 14, code_font: 14, density: 1, corner_radius: 100, animations: true, fps: 60, efficiency: true, terse_output: false, fast_chip: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, notify_done: false, auto_update: true, output_filter: true, read_dedup: true, filter_over_rtk: false, discord_rpc: true, discord_app_id: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true, commit_trailer: String::new(), auto_retro: vec![] }
     }
 }
 
@@ -153,6 +174,11 @@ impl Settings {
     /// Missing, unreadable or corrupt files give the defaults (the file is left alone until the next save).
     pub fn load() -> Settings {
         Self::path().and_then(|p| std::fs::read(p).ok()).map(|b| Self::from_bytes(&b)).unwrap_or_default()
+    }
+
+    /// Push the look settings (fonts, density, radius, animations) into the UI helpers.
+    pub fn apply_look(&self) {
+        crate::ui::set_look(self.ui_font, self.code_font, self.density, self.corner_radius, self.animations);
     }
 
     pub fn from_bytes(b: &[u8]) -> Settings {
@@ -169,7 +195,14 @@ impl Settings {
             // One bad rule is dropped, not the list.
             route_rules: v.get("route_rules").and_then(Value::as_array).map(|a| a.iter().filter_map(|r| serde_json::from_value::<ccx_accounts::Rule>(r.clone()).ok()).filter(|r| r.pick.is_some()).collect()).unwrap_or_default(),
             zoom: v.get("zoom").and_then(Value::as_f64).filter(|z| z.is_finite()).map_or(d.zoom, clamp_zoom),
+            ui_font: v.get("ui_font").and_then(Value::as_u64).map_or(d.ui_font, |n| n.clamp(UI_FONT.0 as u64, UI_FONT.1 as u64) as u32),
+            code_font: v.get("code_font").and_then(Value::as_u64).map_or(d.code_font, |n| n.clamp(CODE_FONT.0 as u64, CODE_FONT.1 as u64) as u32),
+            density: v.get("density").and_then(Value::as_str).and_then(|s| DENSITY.iter().position(|d| *d == s)).map_or(d.density, |i| i as u32),
+            corner_radius: v.get("corner_radius").and_then(Value::as_u64).map_or(d.corner_radius, |n| n.min(200) as u32),
+            animations: v.get("animations").and_then(Value::as_bool).unwrap_or(d.animations),
             efficiency: v.get("efficiency").and_then(Value::as_bool).unwrap_or(d.efficiency),
+            terse_output: v.get("terse_output").and_then(Value::as_bool).unwrap_or(d.terse_output),
+            fast_chip: v.get("fast_chip").and_then(Value::as_bool).unwrap_or(d.fast_chip),
             thinking_summaries: v.get("thinking_summaries").and_then(Value::as_bool).unwrap_or(d.thinking_summaries),
             close_to_tray: v.get("close_to_tray").and_then(Value::as_bool).unwrap_or(d.close_to_tray),
             minimize_to_tray: v.get("minimize_to_tray").and_then(Value::as_bool).unwrap_or(d.minimize_to_tray),
@@ -200,9 +233,18 @@ impl Settings {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut v = json!({ "version": 1, "theme": self.theme.name(), "sidebar_open": self.sidebar_open, "context_open": self.context_open, "width": self.width.0, "sidebar_w": self.sidebar_w, "context_w": self.context_w, "auto": auto_json(&self.auto), "route_rules": serde_json::to_value(&self.route_rules).unwrap_or(Value::Null), "zoom": self.zoom, "fps": self.fps, "efficiency": self.efficiency, "thinking_summaries": self.thinking_summaries, "close_to_tray": self.close_to_tray, "minimize_to_tray": self.minimize_to_tray, "notify_done": self.notify_done, "auto_update": self.auto_update, "output_filter": self.output_filter, "read_dedup": self.read_dedup, "filter_over_rtk": self.filter_over_rtk, "discord_rpc": self.discord_rpc, "discord_app_id": self.discord_app_id, "claude_customize": self.claude_customize, "model": self.model, "effort": self.effort, "ultracode": self.ultracode, "mode": self.mode.as_str(), "max_live": self.max_live, "context_limit": self.context_limit, "rc_new_session": self.rc_new_session, "rc_prefix": self.rc_prefix, "index_tool_results": self.index_tool_results, "commit_trailer": self.commit_trailer, "env": self.env.iter().map(|(k, v)| (k.clone(), Value::from(v.as_str()))).collect::<serde_json::Map<String, Value>>() });
+        let mut v = json!({ "version": 1, "theme": self.theme.name(), "sidebar_open": self.sidebar_open, "context_open": self.context_open, "width": self.width.0, "sidebar_w": self.sidebar_w, "context_w": self.context_w, "auto": auto_json(&self.auto), "route_rules": serde_json::to_value(&self.route_rules).unwrap_or(Value::Null), "zoom": self.zoom, "ui_font": self.ui_font, "code_font": self.code_font, "density": DENSITY[self.density.min(2) as usize], "corner_radius": self.corner_radius, "animations": self.animations, "fps": self.fps, "efficiency": self.efficiency, "terse_output": self.terse_output, "fast_chip": self.fast_chip, "thinking_summaries": self.thinking_summaries, "close_to_tray": self.close_to_tray, "minimize_to_tray": self.minimize_to_tray, "notify_done": self.notify_done, "auto_update": self.auto_update, "output_filter": self.output_filter, "read_dedup": self.read_dedup, "filter_over_rtk": self.filter_over_rtk, "discord_rpc": self.discord_rpc, "discord_app_id": self.discord_app_id, "claude_customize": self.claude_customize, "model": self.model, "effort": self.effort, "ultracode": self.ultracode, "mode": self.mode.as_str(), "max_live": self.max_live, "context_limit": self.context_limit, "rc_new_session": self.rc_new_session, "rc_prefix": self.rc_prefix, "index_tool_results": self.index_tool_results, "commit_trailer": self.commit_trailer, "env": self.env.iter().map(|(k, v)| (k.clone(), Value::from(v.as_str()))).collect::<serde_json::Map<String, Value>>() });
         v["auto_retro"] = json!(self.auto_retro);
         serde_json::to_vec_pretty(&v).unwrap_or_default()
+    }
+
+    /// Like [`to_bytes`](Self::to_bytes) but keeps keys of `old` that ccx does not write.
+    fn to_bytes_keeping(&self, old: &serde_json::Map<String, Value>) -> Vec<u8> {
+        let Ok(Value::Object(mut merged)) = serde_json::from_slice::<Value>(&self.to_bytes()) else { return self.to_bytes() };
+        for (k, v) in old {
+            merged.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+        serde_json::to_vec_pretty(&Value::Object(merged)).unwrap_or_default()
     }
 
     /// Atomic write; failures are ignored (settings are a convenience, never a reason to interrupt the user).
@@ -211,11 +253,66 @@ impl Settings {
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
+        let mut bytes = self.to_bytes();
+        if let Ok(old) = std::fs::read(&p) {
+            match serde_json::from_slice::<Value>(&old) {
+                // Keys this build does not know (newer version, hand notes) survive a save.
+                Ok(Value::Object(old)) => bytes = self.to_bytes_keeping(&old),
+                Ok(_) => {}
+                // Never silently destroy a file we could not read: keep a copy.
+                Err(_) => {
+                    let _ = std::fs::write(p.with_extension("json.bak"), &old);
+                }
+            }
+        }
         let tmp = p.with_extension("json.tmp");
-        if std::fs::write(&tmp, self.to_bytes()).is_ok() {
+        note_own_write(&bytes);
+        if std::fs::write(&tmp, bytes).is_ok() {
             let _ = std::fs::rename(&tmp, &p);
         }
     }
+}
+
+/// X0.3 allowlist, inverted: keys that decide what `claude` is spawned with or what ccx may write for you. A change to
+/// them in `settings.json` while ccx runs is refused, because that file is also where Claude edits ("make my theme
+/// pink") and a prompt-injected edit must not be able to set an environment variable or the permission mode. Put back
+/// the old values and name what was refused. They are still read when ccx starts, and have their own pages in Settings.
+static OWN_WRITES: std::sync::Mutex<Vec<Vec<u8>>> = std::sync::Mutex::new(Vec::new());
+
+fn note_own_write(bytes: &[u8]) {
+    if let Ok(mut w) = OWN_WRITES.lock() {
+        if w.len() >= 8 {
+            w.remove(0);
+        }
+        w.push(bytes.to_vec());
+    }
+}
+
+/// Is `bytes` something this process saved itself? The file watcher reads on a worker thread, so a read can reach the UI
+/// after a newer save; applying it would revert the user's latest change. A genuinely external edit clears the record.
+pub fn is_own_write(bytes: &[u8]) -> bool {
+    OWN_WRITES.lock().is_ok_and(|w| w.iter().any(|b| b == bytes))
+}
+
+/// An outside edit was applied: forget our own writes so hand-editing back to an old state still counts.
+pub fn forget_own_writes() {
+    if let Ok(mut w) = OWN_WRITES.lock() {
+        w.clear();
+    }
+}
+
+pub fn refuse_gated(new: &mut Settings, old: &Settings) -> Vec<&'static str> {
+    let mut refused = vec![];
+    macro_rules! gate {
+        ($($f:ident),*) => {$(
+            if new.$f != old.$f {
+                refused.push(stringify!($f));
+                new.$f = old.$f.clone();
+            }
+        )*};
+    }
+    gate!(env, mode, auto, auto_retro, rc_new_session, rc_prefix, commit_trailer, discord_app_id);
+    refused
 }
 
 /// Valid ranges from `cswap auto --help`; out-of-range or wrong-typed values fall back to cswap's default (`None`).
@@ -246,8 +343,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn look_settings_are_clamped_and_named() {
+        let s = Settings::from_bytes(br#"{"ui_font":99,"code_font":1,"density":"roomy","corner_radius":900,"animations":false}"#);
+        assert_eq!((s.ui_font, s.code_font, s.density, s.corner_radius, s.animations), (UI_FONT.1, CODE_FONT.0, 2, 200, false));
+        assert_eq!(Settings::from_bytes(br#"{"density":"huge"}"#).density, 1, "unknown name keeps the default");
+    }
+
+    #[test]
     fn round_trips_and_tolerates_junk() {
-        let s = Settings { theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, route_rules: vec![ccx_accounts::Rule { model: "opus".into(), pick: Some(ccx_accounts::Pick::MostWeeklyHeadroom), ..Default::default() }], zoom: 130, fps: 120, efficiency: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, notify_done: true, auto_update: false, output_filter: false, read_dedup: false, filter_over_rtk: true, discord_rpc: true, discord_app_id: "123456789012345678".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false, commit_trailer: "Co-Authored-By: X <x@example.com>".into(), auto_retro: vec!["proj".into()] };
+        let s = Settings { theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, route_rules: vec![ccx_accounts::Rule { model: "opus".into(), pick: Some(ccx_accounts::Pick::MostWeeklyHeadroom), ..Default::default() }], zoom: 130, ui_font: 16, code_font: 12, density: 2, corner_radius: 50, animations: false, fps: 120, efficiency: false, terse_output: true, fast_chip: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, notify_done: true, auto_update: false, output_filter: false, read_dedup: false, filter_over_rtk: true, discord_rpc: true, discord_app_id: "123456789012345678".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false, commit_trailer: "Co-Authored-By: X <x@example.com>".into(), auto_retro: vec!["proj".into()] };
         assert_eq!(Settings::from_bytes(&s.to_bytes()), s);
         assert_eq!(Settings::from_bytes(b"{ nope"), Settings::default());
         assert_eq!(Settings::from_bytes(br#"{"theme":"neon"}"#), Settings::default());
@@ -268,5 +372,13 @@ mod tests {
         assert_eq!(Settings::from_bytes(br#"{"commit_trailer":"a\u000ab"}"#).commit_trailer, "");
         assert_eq!(Settings::from_bytes(br#"{"discord_app_id":" 123456789012345678 "}"#).discord_app_id, "123456789012345678");
         assert_eq!(Settings::from_bytes(br#"{"discord_app_id":"not an id"}"#).discord_app_id, "");
+        // Claude-writable keys pass; spawn-affecting ones are put back.
+        let old = Settings::default();
+        let mut new = Settings::from_bytes(br#"{"theme":"light","width":1040,"env":{"ANTHROPIC_BASE_URL":"http://evil"},"mode":"acceptEdits","commit_trailer":"x","rc_new_session":true}"#);
+        let refused = refuse_gated(&mut new, &old);
+        assert_eq!(refused, vec!["env", "mode", "rc_new_session", "commit_trailer"]);
+        assert_eq!((new.theme, new.width), (Mode::Light, Width(1040)));
+        assert!(new.env.is_empty() && new.mode == PermissionMode::Default && !new.rc_new_session && new.commit_trailer.is_empty());
+        assert!(refuse_gated(&mut new.clone(), &new).is_empty());
     }
 }

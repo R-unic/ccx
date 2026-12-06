@@ -22,6 +22,15 @@ unsure of a range, read 10 lines of margin rather than paying for a second call.
 calls in one turn.
 - An edit that reports success applied; don't re-read the file only to check it.
 - After a failure, read the error and change something before retrying; never repeat an identical failing call.
+- Saving tokens never means doing less. Finish the whole task: no placeholders, stubs, \"rest unchanged\" elisions or skipped steps, and verify before claiming done.
+";
+
+/// Opt-in (Settings > Behaviour): cuts output tokens, the slowest resource. Never trims what the user needs to verify.
+pub const TERSE: &str = "# Terse replies (from the ccx app)
+- Do not restate the request or narrate what you are about to do; start with the action.
+- Do not recap a diff the user can see in the tool card. After edits, say only what changed in one line and what to check.
+- End without a closing summary unless something failed, was skipped, or needs a decision. Report failures in full.
+- Brevity applies to prose only. Never shorten code, analysis, tool use, or thoroughness: write complete code, handle every part of the request, and give full explanations when asked or when the answer needs them.
 ";
 
 #[cfg(test)]
@@ -30,8 +39,9 @@ mod tests {
 
     #[test]
     fn prompt_stays_small() {
+        assert!(TERSE.len() < 900 && !TERSE.contains('\r'));
         // It rides along with every API call: keep it under ~300 tokens (about 4 bytes per token).
-        assert!(PROMPT.len() < 1400, "{} bytes", PROMPT.len());
+        assert!(PROMPT.len() < 1600, "{} bytes", PROMPT.len());
         assert!(!PROMPT.contains('\r'));
     }
 }

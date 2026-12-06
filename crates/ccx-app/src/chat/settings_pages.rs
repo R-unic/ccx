@@ -323,6 +323,8 @@ impl ChatView {
                 .into_any_element()
         };
         let eff = switch("set-eff", self.settings.efficiency, |s| s.efficiency = !s.efficiency, cx);
+        let terse = switch("set-terse", self.settings.terse_output, |s| s.terse_output = !s.terse_output, cx);
+        let fastchip = switch("set-fastchip", self.settings.fast_chip, |s| s.fast_chip = !s.fast_chip, cx);
         let think = switch("set-think", self.settings.thinking_summaries, |s| s.thinking_summaries = !s.thinking_summaries, cx);
         let s = &self.settings;
         let remembered = s.model.is_some() || s.effort.is_some() || s.ultracode || s.mode != PermissionMode::Default;
@@ -389,6 +391,8 @@ impl ChatView {
             ("Live session limit", "Most claude processes at once (1-8). Starting another stops the least recently used idle one.", stepper),
             ("Context window limit", "Caps the context window Claude Code works with (it compacts near the cap) and the meter. New sessions; Model = the model's own window.", limit_ctl.into_any_element()),
             ("Efficiency guidance", "A short guide in Claude's system prompt: trust output over misleading exit codes, fetch cut-off output, get line ranges right. New sessions.", eff),
+            ("Terse replies", "Asks Claude to skip restating the request, recapping diffs and adding closing summaries, so replies are shorter and turns finish sooner. Applies to new sessions.", terse),
+            ("Fast mode chip", "A Fast chip in the composer: switch Claude Code's fast mode on or off for this session and see the measured output speed next to it.", fastchip),
             ("Thinking summaries", "Show what Claude thought in the Thought rows (otherwise the API sends no thinking text). New sessions.", think),
             ("Environment variables", "For every session, from \"env\" in settings.json (values not shown). Per-folder variables are in the context panel.", env.into_any_element()),
         ]
@@ -411,6 +415,18 @@ impl ChatView {
         let log = ccx_log::default_dir().map(|d| d.join("ccx.log"));
         vec![
             ("ccx", "This app: a native front end for the claude CLI and cswap.", Self::info(vec![format!("Version {}{}", env!("CARGO_PKG_VERSION"), if cfg!(debug_assertions) { " (debug build)" } else { "" })])),
+            (
+                "Source code",
+                "ccx is open source. Issues and pull requests are welcome.",
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .gap_1()
+                    .child(Self::info(vec!["github.com/R-unic/ccx".into()]))
+                    .child(ui::button("set-about-source", "Open on GitHub", ui::Kind::Ghost).text_xs().on_click(|_, _, cx| cx.open_url("https://github.com/R-unic/ccx")))
+                    .into_any_element(),
+            ),
             ("Claude Code", "The CLI version the current session runs.", Self::info(vec![claude])),
             ("Keep claude, cswap and ccx updated", "Runs `claude update` and `cswap upgrade`, and installs new ccx releases from GitHub (installed copies whose source is unedited), in the background every 12 hours. Running sessions keep their version; new ones use the update; ccx needs a restart.", self.updates_control(cx)),
             ("Settings file", "Applied when ccx changes it. Hand edits and Claude's edits apply live.", path_row("set-about-settings", crate::settings::Settings::path(), cx)),

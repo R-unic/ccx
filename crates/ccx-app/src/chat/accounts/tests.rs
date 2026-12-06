@@ -22,7 +22,7 @@ fn plan_usage_helpers() {
 
 #[test]
 fn live_rate_limits_beat_a_stale_cswap_figure() {
-    let w = Arc::new(Waker { tx: async_channel::unbounded().0, pending: AtomicBool::new(false) });
+    let w = Arc::new(Waker::new(async_channel::unbounded().0));
     let mut a = AccountsState::with_cswap(None, w);
     assert_eq!(a.limit(FIVE_HOUR), None);
     let ev = ccx_proto::parse_line(r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day","utilization":0.95,"resetsAt":20,"unifiedWindows":{"five_hour":{"utilization":0.12,"resetsAt":10},"seven_day":{"utilization":0.95,"resetsAt":20}}}}"#).unwrap().unwrap();
@@ -47,7 +47,7 @@ fn mock_cswap(dir: &std::path::Path) -> Cswap {
 
 fn waker() -> Arc<Waker> {
     let (tx, _rx) = async_channel::unbounded();
-    Arc::new(Waker { tx, pending: AtomicBool::new(false) })
+    Arc::new(Waker::new(tx))
 }
 
 fn wait(a: &mut AccountsState, done: impl Fn(&AccountsState) -> bool) {
@@ -72,7 +72,7 @@ fn lists_then_switches_and_flags_the_change() {
     assert!(a.active_changed, "a changed active account must trigger session restarts");
     assert!(a.last_switch.as_deref().is_some_and(|s| s.contains("#2")));
     // The chip names the account each session runs on: the old one until it restarts, else the active one.
-    a.needs_restart.insert(7);
+    a.needs_restart.insert(7, 1);
     assert_eq!(a.previous, Some(1));
     assert_eq!(a.session_account(7).map(|x| x.number), Some(1));
     assert_eq!(a.session_account(8).map(|x| x.number), Some(2));
@@ -143,11 +143,12 @@ fn sessions_restart_when_quiet_after_a_switch(cx: &mut gpui::TestAppContext) {
     // Mid-turn: the account changes, but the working session is left alone.
     view.update(cx, |v, _| {
         assert!(v.busy());
+        v.accounts.previous = Some(1); // the account the running process was started under
         v.accounts.active_changed = true;
         v.pump_accounts();
         v.restart_if_due();
         assert!(v.session.is_some(), "a working session must finish its turn first");
-        assert!(v.accounts.needs_restart.contains(&v.uid));
+        assert!(v.accounts.needs_restart.contains_key(&v.uid));
     });
     let end = Instant::now() + Duration::from_secs(20);
     loop {
@@ -310,6 +311,9 @@ fn heavy_thresholds_and_the_cheaper_model_step(cx: &mut gpui::TestAppContext) {
     let (view, cx) = mock_view(cx);
     view.update(cx, |v, _| {
         assert!(!v.is_heavy(route_ui::HEAVY_CHARS - 1) && v.is_heavy(route_ui::HEAVY_CHARS), "a long prompt is heavy exactly at the limit");
+        v.heavy_prompt = true;
+        assert!(v.is_heavy(1) && !v.is_heavy(0), "a heavy library prompt in the box is a heavy send, an emptied box is not");
+        v.heavy_prompt = false;
         for (model, want) in [("claude-opus-5-5", Some("claude-sonnet-5-5")), ("claude-fable-5-2", Some("claude-sonnet-5-5")), ("claude-sonnet-5-5", Some("claude-haiku-5-5")), ("claude-haiku-5-5", None)] {
             v.model = Some(model);
             assert_eq!(v.smaller_model().map(|m| m.1), want, "{model}");

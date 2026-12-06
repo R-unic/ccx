@@ -177,6 +177,12 @@ pub struct TurnResult {
     /// `usage.cache_creation_input_tokens` / `cache_read_input_tokens` of this turn (the token ledger).
     pub cache_write_tokens: u64,
     pub cache_read_tokens: u64,
+    /// Time spent in API calls this turn (tool time excluded), the denominator for tokens per second.
+    pub api_ms: u64,
+    /// `fast_mode_state` of the result line (`on`, `off`, `cooldown`); `None` when the CLI did not say.
+    pub fast_mode_state: Option<String>,
+    /// Why fast mode cannot serve (`extra_usage_disabled`, ...); absent when nothing blocks it.
+    pub fast_mode_disabled_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -264,6 +270,9 @@ pub fn parse_line(line: &str) -> Result<Option<Parsed>, ParseError> {
             context_window: v["modelUsage"].as_object().map_or(0, |m| m.values().filter_map(|u| u["contextWindow"].as_u64()).max().unwrap_or(0)),
             cache_write_tokens: v["usage"]["cache_creation_input_tokens"].as_u64().unwrap_or(0),
             cache_read_tokens: v["usage"]["cache_read_input_tokens"].as_u64().unwrap_or(0),
+            api_ms: v["duration_api_ms"].as_u64().unwrap_or(0),
+            fast_mode_state: v["fast_mode_state"].as_str().map(str::to_owned),
+            fast_mode_disabled_reason: v["fast_mode_disabled_reason"].as_str().map(str::to_owned),
         }),
         "control_request" => parse_control_request(&v),
         "control_response" => {

@@ -74,6 +74,8 @@ pub struct SessionConfig {
     pub effort: Option<String>,
     /// Ultracode on: passed as inline settings (`{"ultracode":true}`), the same switch `/effort ultracode` flips.
     pub ultracode: bool,
+    /// Fast mode requested for this process (inline settings `fastMode`); `None` leaves the user's own setting.
+    pub fast: Option<bool>,
     /// `--thinking-display` (`summarized`, `omitted`, `highlights`; hidden flag, verified on CLI 2.1.336). Without
     /// it newer models send thinking blocks with no text, so the transcript only ever showed "Thought, 0 words".
     pub thinking_display: Option<String>,
@@ -96,7 +98,7 @@ pub struct SessionConfig {
 
 impl SessionConfig {
     pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
-        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, ledger: None, allowed_tools: Vec::new() }
+        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, ledger: None, allowed_tools: Vec::new() }
     }
 
     /// The exact argument list. There is no code path that adds `--dangerously-skip-permissions`.
@@ -156,23 +158,34 @@ impl SessionConfig {
     }
 
     /// The `--settings` JSON: one object, since the flag is given once.
+    /// The WSL distro this session runs in: its folder is under `\\wsl$\<distro>` or `\\wsl.localhost\<distro>`.
+    pub fn wsl_distro(&self) -> Option<String> {
+        ccx_proc::wsl::distro_of(&self.cwd)
+    }
+
     fn inline_settings(&self) -> Option<String> {
         let mut s = serde_json::Map::new();
+        // ccx's hooks are Windows commands and `ccx.exe` paths mean nothing inside a distro, so a WSL session runs without them.
+        let wsl = self.wsl_distro().is_some();
+        let (bash_hook, read_hook, prompt_hook) = if wsl { (None, None, None) } else { (self.bash_hook.as_ref(), self.read_hook.as_ref(), self.prompt_hook.as_ref()) };
         if self.ultracode {
             s.insert("ultracode".into(), true.into());
         }
+        if let Some(f) = self.fast {
+            s.insert("fastMode".into(), f.into());
+        }
         let mut hooks = serde_json::Map::new();
         let mut pre = Vec::new();
-        if let Some(cmd) = &self.bash_hook {
+        if let Some(cmd) = bash_hook {
             pre.push(serde_json::json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": cmd }] }));
         }
-        if let Some(cmd) = &self.read_hook {
+        if let Some(cmd) = read_hook {
             pre.push(serde_json::json!({ "matcher": "Read", "hooks": [{ "type": "command", "command": cmd }] }));
         }
         if !pre.is_empty() {
             hooks.insert("PreToolUse".into(), pre.into());
         }
-        if let Some(cmd) = &self.prompt_hook {
+        if let Some(cmd) = prompt_hook {
             // The hook may wait for the new session's Remote Control URL, so it gets more than the default time.
             hooks.insert("UserPromptSubmit".into(), serde_json::json!([{ "hooks": [{ "type": "command", "command": cmd, "timeout": 60 }] }]));
         }
@@ -185,7 +198,14 @@ impl SessionConfig {
     fn spec(&self) -> SpawnSpec {
         let mut s = SpawnSpec::new(&self.program).args(self.args()).cwd(&self.cwd);
         s.env = self.env.clone();
-        s
+        match self.wsl_distro() {
+            // `claude` is found on the distro's own PATH; a mock (tests) keeps its program name.
+            Some(d) => {
+                let name = self.program.file_stem().and_then(|n| n.to_str()).filter(|n| *n != "claude").unwrap_or("claude").to_owned();
+                ccx_proc::wsl::wrap(&s, &d, &name)
+            }
+            None => s,
+        }
     }
 }
 
@@ -417,6 +437,11 @@ impl Session {
         Ok(id)
     }
 
+    /// Turn fast mode on or off live. The answer arrives as an `Event::ControlResponse`.
+    pub fn set_fast_mode(&self, on: bool) -> std::io::Result<()> {
+        self.write_line(&out::set_fast_mode(&self.next_request_id("fast"), on))
+    }
+
     pub fn set_permission_mode(&self, mode: PermissionMode) -> std::io::Result<()> {
         self.write_line(&out::set_permission_mode(&self.next_request_id("mode"), mode.as_str()))
     }
@@ -519,5 +544,32 @@ mod tests {
         let a: Vec<String> = c.args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(a[a.iter().position(|x| x == "--allowedTools").unwrap() + 1], "Read,Bash(cargo test:*)");
         assert!(!a.iter().any(|x| x.contains("dangerously")));
+    }
+}
+
+#[cfg(test)]
+mod wsl_tests {
+    use super::*;
+
+    #[test]
+    fn a_wsl_folder_runs_in_the_distro_without_ccx_hooks() {
+        let mut c = SessionConfig::new(r"C:\tools\claude.exe", r"\\wsl.localhost\Ubuntu\home\me\proj");
+        c.bash_hook = Some("ccx.exe hook bash".into());
+        c.ultracode = true;
+        let spec = c.spec();
+        assert_eq!(spec.program, std::path::PathBuf::from("wsl.exe"));
+        let a: Vec<String> = spec.args.iter().map(|s| s.to_string_lossy().into_owned()).collect();
+        assert_eq!(&a[..4], ["-d", "Ubuntu", "--cd", "/home/me/proj"]);
+        assert!(a.contains(&"claude".to_owned()) && !a.iter().any(|x| x.contains("claude.exe")));
+        let settings = a.iter().find(|x| x.starts_with('{')).expect("inline settings");
+        assert!(settings.contains("ultracode") && !settings.contains("hooks"), "{settings}");
+        assert!(!a.contains(&"--dangerously-skip-permissions".to_owned()));
+    }
+
+    #[test]
+    fn a_windows_folder_is_spawned_as_before() {
+        let c = SessionConfig::new(r"C:\tools\claude.exe", r"C:\proj");
+        assert!(c.wsl_distro().is_none());
+        assert_eq!(c.spec().program, std::path::PathBuf::from(r"C:\tools\claude.exe"));
     }
 }

@@ -537,7 +537,7 @@ impl ChatView {
                 .flex_col()
                 .gap_1()
                 .p_2()
-                .rounded_lg()
+                .rounded(ui::radius(8.))
                 .border_1()
                 .border_color(theme::border())
                 .bg(theme::panel())

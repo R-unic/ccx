@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -33,7 +33,7 @@ mod bg_output;
 mod images;
 use accounts::AccountsState;
 
-actions!(ccx, [ToggleSearch, ToggleUsage, Interrupt, Quit, ToggleSidebar, ToggleTheme, CycleMode, FocusComposer, ToggleSettings, ToggleContext, NewSession, NextSession, PrevSession, NextAttention, Rebuild, ZoomIn, ZoomOut, ZoomReset, ToggleDictation]);
+actions!(ccx, [ToggleSearch, ToggleUsage, Interrupt, Quit, ToggleSidebar, ToggleTheme, CycleMode, FocusComposer, ToggleSettings, ToggleContext, NewSession, NextSession, PrevSession, NextAttention, Rebuild, ZoomIn, ZoomOut, ZoomReset, ToggleDictation, OpenPrompts]);
 
 pub struct Options {
     pub claude: PathBuf,
@@ -60,12 +60,48 @@ pub struct Options {
 struct Waker {
     tx: async_channel::Sender<()>,
     pending: AtomicBool,
+    /// `LiveSession::uid` of the session on screen; wakes from other sessions are rate limited (`wake_for`).
+    visible: AtomicU64,
+    base: Instant,
+    /// Milliseconds after `base` of the last background wake that went through.
+    bg_last: AtomicU64,
+    bg_deferred: AtomicBool,
 }
 
+/// Background sessions wake the UI at most this often; the visible session and everything else wake at once.
+const BG_WAKE_GAP: Duration = Duration::from_millis(150);
+
 impl Waker {
+    fn new(tx: async_channel::Sender<()>) -> Self {
+        Self { tx, pending: AtomicBool::new(false), visible: AtomicU64::new(0), base: Instant::now(), bg_last: AtomicU64::new(0), bg_deferred: AtomicBool::new(false) }
+    }
+
     fn wake(&self) {
         if !self.pending.swap(true, Ordering::SeqCst) {
             let _ = self.tx.try_send(());
+        }
+    }
+
+    /// A wake from session `uid`'s reader thread. A parked session streaming at full speed would otherwise cause a
+    /// redraw per frame for nothing the user can see; its events wait in the queue for at most `BG_WAKE_GAP`, and a
+    /// pump of the visible session drains them earlier anyway.
+    fn wake_for(self: &Arc<Self>, uid: u64) {
+        if uid == self.visible.load(Ordering::Relaxed) {
+            return self.wake();
+        }
+        let now = self.base.elapsed().as_millis() as u64;
+        let gap = BG_WAKE_GAP.as_millis() as u64;
+        if now.saturating_sub(self.bg_last.load(Ordering::Relaxed)) >= gap {
+            self.bg_last.store(now, Ordering::Relaxed);
+            self.wake();
+        } else if !self.bg_deferred.swap(true, Ordering::SeqCst) {
+            let w = self.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(BG_WAKE_GAP);
+                w.bg_deferred.store(false, Ordering::SeqCst);
+                w.bg_last.store(w.base.elapsed().as_millis() as u64, Ordering::Relaxed);
+                w.wake();
+            });
         }
     }
 }
@@ -179,11 +215,15 @@ struct MenuState {
     trigger: menu::Trigger,
     items: Vec<String>,
     sel: usize,
+    /// The first `n_prompts` items are library prompts (X1), the rest slash commands.
+    n_prompts: usize,
 }
 
 /// Rebuild-and-relaunch state (see `hot.rs`).
 struct HotState {
     building: bool,
+    /// Set to stop the build in flight (it kills cargo and puts the running exe back).
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Newest source mtime already built (or being built).
     stamp: std::time::SystemTime,
     /// Failed builds handed back to Claude in a row.
@@ -194,6 +234,10 @@ struct HotState {
     requested: bool,
     /// That request came from Claude, so a failed build goes back to it like with `--hot`.
     from_claude: bool,
+    /// Claude's request is waiting for the user to approve it (Ctrl+Shift+R); nothing builds until they do.
+    awaiting: bool,
+    /// A build succeeded while turns were still running: the new exe is in place, and the relaunch waits for idle.
+    built: Option<Duration>,
 }
 
 /// Pages of the settings modal, in nav order (`settings_pages.rs`).
@@ -227,8 +271,15 @@ pub struct ChatView {
     idx: search_view::IndexUi,
     usage: usage_view::UsageUi,
     menu: Option<MenuState>,
+    /// X1 prompt library, read from `%APPDATA%\ccx\prompts` when the `/` menu opens.
+    prompts: Vec<crate::prompts::Prompt>,
+    /// The message box holds a library prompt marked `heavy`; X8 pre-flight treats it as a heavy send.
+    heavy_prompt: bool,
+    /// The Prompts page is showing (`prompt_lib.rs`).
+    prompts_open: bool,
     /// Project file index for `@` mentions, filled by a background thread.
-    files: Arc<std::sync::Mutex<Vec<String>>>,
+    /// `@` file index and the directory it was built for; rebuilt when the session's `cwd` differs.
+    files: Arc<std::sync::Mutex<(PathBuf, Vec<String>)>>,
     /// Working folder ("environment") of the current session; starts as `opts.cwd`, changed by `new_session`.
     cwd: PathBuf,
     env_menu: bool,
@@ -297,6 +348,9 @@ pub struct ChatView {
     pasted: usize,
     /// Voice dictation into the composer (`dictation.rs`).
     dictation: dictation::DictationUi,
+    /// Composer button under the pointer, and the one it just left (eases out), for hover animation.
+    hot_btn: Option<&'static str>,
+    cooled_btn: Option<&'static str>,
     /// Edit/Write diffs, computed once per tool call when first shown.
     previews: HashMap<String, Option<Rc<EditPreview>>>,
     session: Option<Session>,
@@ -311,6 +365,8 @@ pub struct ChatView {
     model: Option<&'static str>,
     effort: Option<&'static str>,
     ultracode: bool,
+    /// Fast mode picked in the Fast chip for this session; `None` = whatever the CLI reports (its own settings).
+    fast: Option<bool>,
     mode: PermissionMode,
     /// When the turn in flight was sent (for the elapsed time on the activity card).
     turn_started: Option<Instant>,
@@ -332,6 +388,10 @@ pub struct ChatView {
     pending_auto: Option<String>,
     renders: u64,
     first_frame_logged: bool,
+    /// The transcript pane as its own cached view (`transcript_view.rs`): a caret blink redraws the composer only.
+    transcript_view: Entity<transcript_view::TranscriptView>,
+    /// Set when this view itself was notified since the last render (as opposed to a child such as the composer).
+    self_notified: bool,
     /// Per transcript item: (list rows, committed rows). A text item is one list row per markdown block so only the
     /// blocks on screen are ever built, and only the changing tail is re-spliced.
     snap: Vec<(usize, usize)>,
@@ -448,6 +508,8 @@ struct LiveSession {
     model: Option<&'static str>,
     effort: Option<&'static str>,
     ultracode: bool,
+    /// Fast mode picked in the Fast chip for this session; `None` = whatever the CLI reports (its own settings).
+    fast: Option<bool>,
     mode: PermissionMode,
     turn_started: Option<Instant>,
     resume: Option<String>,
@@ -488,7 +550,7 @@ struct LiveSession {
 /// Exchange every per-session field of `$a` and `$b` (same names on both).
 macro_rules! swap_live {
     ($a:expr, $b:expr) => {
-        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, mode, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox)
+        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, fast, mode, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox)
     };
     (@ $a:expr, $b:expr; $($f:ident),*) => { $( std::mem::swap(&mut $a.$f, &mut $b.$f); )* };
 }
@@ -501,6 +563,7 @@ mod dictation;
 mod rewind;
 mod rows;
 mod slash_menu;
+mod prompt_lib;
 mod live;
 mod history;
 mod hot_reload;
@@ -518,6 +581,7 @@ mod cards;
 mod panel;
 mod settings_view;
 mod render;
+mod transcript_view;
 mod outbox;
 mod rc_spawn;
 mod shell;
@@ -567,7 +631,8 @@ impl LiveStatus {
         } else if session.as_ref().is_some_and(|s| s.is_busy()) {
             LiveStatus::Working
         } else if session.as_ref().is_some_and(|s| s.is_alive()) {
-            if transcript.background.is_empty() { LiveStatus::Idle } else { LiveStatus::Background }
+            // A tool card still running counts too: the CLI's background-task list can lag or miss a command.
+            if has_running_work(transcript) { LiveStatus::Background } else { LiveStatus::Idle }
         } else {
             LiveStatus::Stopped
         }
@@ -693,13 +758,13 @@ fn idle_exit_due(alive: bool, busy: bool, awaiting_permission: bool, background:
 impl ChatView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>, opts: Arc<Options>) -> Self {
         let (tx, rx) = async_channel::unbounded();
-        let waker = Arc::new(Waker { tx, pending: AtomicBool::new(false) });
+        let waker = Arc::new(Waker::new(tx));
         let w2 = waker.clone();
         let highlighter = Highlighter::spawn(move || w2.wake());
         let w3 = waker.clone();
         crate::updates::set_waker(move || w3.wake());
         let w3 = waker.clone();
-        let queue = EventQueue::new(move || w3.wake());
+        let queue = EventQueue::new(move || w3.wake_for(0));
 
         // One task turns "something arrived" into a redraw; the redraw drains everything in one go.
         let w4 = waker.clone();
@@ -723,23 +788,17 @@ impl ChatView {
         // Looping animations (spinners, pulses) draw from a clock. `render` chains vsync frames while one is live; this
         // slow ticker only restarts the chain when the flag is still set (a live element first drawn by a child view).
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(ui::frame_interval().max(Duration::from_millis(33))).await;
-            if ui::take_live() && this.update(cx, |_, cx| cx.notify()).is_err() {
+            // Unfocused or minimised: frames are frozen on purpose (see `render`), so poll slowly and never redraw.
+            let wait = if ui::window_active() { ui::frame_interval().max(Duration::from_millis(33)) } else { Duration::from_millis(500) };
+            cx.background_executor().timer(wait).await;
+            if ui::window_active() && ui::take_live() && this.update(cx, |_, cx| cx.notify()).is_err() {
                 break;
             }
         })
         .detach();
 
-        let files: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
-        {
-            let (files, root) = (files.clone(), opts.cwd.clone());
-            std::thread::spawn(move || {
-                let list = menu::index_files(&root);
-                if let Ok(mut f) = files.lock() {
-                    *f = list;
-                }
-            });
-        }
+        let files: Arc<std::sync::Mutex<(PathBuf, Vec<String>)>> = Arc::new(std::sync::Mutex::new((opts.cwd.clone(), Vec::new())));
+        Self::index_files_for(&files, opts.cwd.clone());
         let composer = cx.new(|cx| Composer::new(cx, "How can I help you today?"));
         cx.subscribe(&composer, |this, _, ev: &ComposerEvent, cx| match ev {
             ComposerEvent::Submit(text) => {
@@ -782,7 +841,8 @@ impl ChatView {
             }
         })
         .detach();
-        let plan_feedback = cx.new(|cx| Composer::new(cx, "What should Claude change in the plan?"));
+        cx.observe(&ask_other, |_, _, cx| cx.notify()).detach();
+        let plan_feedback =cx.new(|cx| Composer::new(cx, "What should Claude change in the plan?"));
         cx.subscribe_in(&plan_feedback, window, |this, _, ev: &ComposerEvent, w, cx| {
             if let ComposerEvent::Submit(text) = ev {
                 this.plan_keep_planning(text.clone(), w, cx);
@@ -842,6 +902,14 @@ impl ChatView {
         .detach();
         // Animations stop while the window is inactive (see `render`); resume them the moment it is active again.
         cx.observe_window_activation(window, |_, _, cx| cx.notify()).detach();
+        // Anything that notifies this view may change the transcript; a child's notify (the caret blink) does not.
+        let weak_chat = cx.weak_entity();
+        let transcript_view_entity = cx.new(|_| transcript_view::TranscriptView::new(weak_chat));
+        cx.observe(&cx.entity(), |this, _, cx| {
+            this.self_notified = true;
+            this.transcript_view.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
         if let Some(limit) = opts.idle_exit {
             let every = (limit / 4).clamp(Duration::from_secs(1), Duration::from_secs(30));
             cx.spawn(async move |this, cx| loop {
@@ -933,6 +1001,8 @@ impl ChatView {
             attachments: Vec::new(),
             pasted: 0,
             dictation: Default::default(),
+            hot_btn: None,
+            cooled_btn: None,
             previews: HashMap::new(),
             session: None,
             queue,
@@ -943,6 +1013,7 @@ impl ChatView {
             model: MODELS.iter().find(|(_, m)| *m == opts.model.as_deref()).and_then(|(_, m)| *m),
             effort: None,
             ultracode: false,
+            fast: None,
             mode: opts.mode,
             turn_started: None,
             resizing: None,
@@ -955,9 +1026,14 @@ impl ChatView {
             pending_auto: opts.auto_prompt.clone(),
             renders: 0,
             first_frame_logged: false,
+            transcript_view: transcript_view_entity,
+            self_notified: false,
             snap: Vec::new(),
             starts: vec![0],
             menu: None,
+            prompts: vec![],
+            heavy_prompt: false,
+            prompts_open: false,
             files,
             settings: crate::settings::Settings::load(),
             checkpoints: None,
@@ -1052,7 +1128,7 @@ impl ChatView {
             gsearch: search_view::SearchUi::new(),
             idx: { let mut i = search_view::IndexUi::new(); i.include_tool_results = crate::settings::Settings::load().index_tool_results; i },
             usage: usage_view::UsageUi::new(),
-            hot: HotState { building: false, stamp: std::time::SystemTime::now(), fixes: 0, bounds: None, requested: false, from_claude: false },
+            hot: HotState { building: false, cancel: Default::default(), stamp: std::time::SystemTime::now(), fixes: 0, bounds: None, requested: false, from_claude: false, awaiting: false, built: None },
             opts,
         };
         if !cfg!(test) {
@@ -1089,7 +1165,7 @@ fn bottom_card(width: f32, id: impl Into<ElementId>, color: Hsla, content: impl 
             .max_w(px(width))
             .flex()
             .flex_col()
-            .rounded_xl()
+            .rounded(ui::radius(12.))
             .overflow_hidden()
             .bg(theme::panel())
             .border_1()

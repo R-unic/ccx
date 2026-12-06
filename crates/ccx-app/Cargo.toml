@@ -3,6 +3,11 @@ name = "ccx-app"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "ccx: a native desktop front end for the Claude CLI"
 
 [[bin]]
 name = "ccx"

@@ -188,7 +188,7 @@ impl ChatView {
             .gap_1p5()
             .px_3()
             .py_2p5()
-            .rounded_xl()
+            .rounded(ui::radius(12.))
             .bg(theme::panel())
             .border_1()
             .border_color(theme::border())
@@ -202,7 +202,7 @@ impl ChatView {
                     .cursor_pointer()
                     .tooltip(ui::tip(if expanded { "Collapse" } else { "Show edited files" }))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_edit_card(&a3, item_ix, cx)))
-                    .child(div().w(px(22.)).flex_none().flex().justify_center().text_color(theme::dim()).child(if expanded { "▾" } else { "▸" }))
+                    .child(div().w(px(22.)).flex_none().flex().justify_center().child(ui::glyph(if expanded { "▾" } else { "▸" }, 12., theme::dim())))
                     .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(format!("Edited {n} file{}", if n == 1 { "" } else { "s" })))
                     .child(
                         div()
@@ -241,14 +241,14 @@ impl ChatView {
                             .hover(|s| s.opacity(0.8))
                             .tooltip(ui::tip(if open { "Hide changes" } else { "Show changes" }))
                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_edit_diff(&anchor, i, item_ix, cx)))
-                            .child(div().w(px(10.)).flex_none().text_color(theme::dim()).child(if open { "▾" } else { "▸" }))
+                            .child(div().w(px(10.)).flex_none().child(ui::glyph(if open { "▾" } else { "▸" }, 10., theme::dim())))
                             .child(div().flex_1().min_w_0().truncate().font_family(ui::MONO).text_color(if open { theme::text() } else { theme::dim() }).child(name(p)))
                             .child(div().w(px(34.)).text_right().font_family(ui::MONO).text_color(theme::ok()).child(format!("+{a}")))
                             .child(div().w(px(34.)).text_right().font_family(ui::MONO).text_color(theme::danger()).child(format!("−{r}"))),
                     )
                     .children(open.then(|| div().w_full().pl(px(30.)).child(crate::tool_card::diff_view(&card.diffs[i]))))
             }))
-            .children(note.map(|(t, c)| div().pl(px(30.)).text_xs().text_color(c).child(t)))
+            .children(note.map(|(t, c)| div().pl(px(30.)).text_xs().text_color(c).child(ui::spaced_glyph(&t, 12., c))))
             .into_any_element()
     }
 
@@ -434,7 +434,7 @@ impl ChatView {
             .gap_2()
             .px_2()
             .py(px(3.))
-            .rounded_lg()
+            .rounded(ui::radius(8.))
             .text_xs()
             .cursor_pointer()
             .text_color(if on { theme::text() } else { theme::dim() })
@@ -457,7 +457,7 @@ impl ChatView {
                 .gap_2()
                 .child(div().font_weight(FontWeight::SEMIBOLD).child("Edit message"))
                 .child(div().text_xs().text_color(theme::dim()).child("Everything after this message is dropped and the conversation continues from before it, in a forked session. Files you changed yourself are never overwritten."))
-                .child(div().w_full().px_3().py_2().rounded_lg().bg(theme::code_bg()).border_1().border_color(theme::border()).child(self.edit_composer.clone()))
+                .child(div().w_full().px_3().py_2().rounded(ui::radius(8.)).bg(theme::code_bg()).border_1().border_color(theme::border()).child(self.edit_composer.clone()))
                 .child(
                     div()
                         .flex()

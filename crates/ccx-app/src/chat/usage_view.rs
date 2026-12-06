@@ -20,11 +20,13 @@ pub(super) struct UsageData {
     pub saved: Savings,
 }
 
-/// What ccx kept out of the context in the range. Estimates (bytes / 4) from the ledger file, not exact counts.
+/// What ccx kept out of the context in the range. Bytes and counts are exact (from the ledger file); tokens are
+/// per-content-kind estimates of those bytes.
 #[derive(Clone, Default)]
 pub(super) struct Savings {
     pub filter: ccx_usage::FilterSummary,
     pub dedup_reads: u64,
+    pub dedup_bytes: u64,
     pub dedup_tokens: u64,
 }
 
@@ -34,7 +36,11 @@ impl Savings {
         let entries = ccx_usage::read(&p);
         let since = since.max(0) as u64;
         let (dedup_reads, bytes, _) = ccx_usage::read_dedup_summary(&entries, since, 0);
-        Savings { filter: ccx_usage::filter_summary(&entries, since), dedup_reads, dedup_tokens: ccx_usage::est_tokens(bytes) }
+        Savings { filter: ccx_usage::filter_summary(&entries, since), dedup_reads, dedup_bytes: bytes, dedup_tokens: ccx_usage::est_tokens_for("read", bytes) }
+    }
+
+    pub fn total_bytes(&self) -> u64 {
+        self.filter.saved_bytes() + self.dedup_bytes
     }
 
     pub fn total_tokens(&self) -> u64 {
@@ -151,7 +157,7 @@ impl ChatView {
 
     /// A rounded panel with a title, used for every section of the page.
     fn usage_panel(title: &str) -> Div {
-        div().flex().flex_col().gap_2().p_3().rounded_lg().bg(theme::surface()).border_1().border_color(theme::border()).child(ui::label(title))
+        div().flex().flex_col().gap_2().p_3().rounded(ui::radius(8.)).bg(theme::surface()).border_1().border_color(theme::border()).child(ui::label(title))
     }
 
     /// One figure with a caption; `accent` colours the number.
@@ -163,7 +169,7 @@ impl ChatView {
             .flex_col()
             .gap(px(2.))
             .p_3()
-            .rounded_lg()
+            .rounded(ui::radius(8.))
             .bg(theme::surface())
             .border_1()
             .border_color(theme::border())
@@ -194,22 +200,23 @@ impl ChatView {
     fn usage_savings(d: &UsageData) -> Div {
         let s = &d.saved;
         let none = s.total_tokens() == 0;
-        let mut top: Vec<_> = s.filter.per_filter.iter().map(|(k, (runs, raw, filt))| (k.clone(), *runs, ccx_usage::est_tokens(raw.saturating_sub(*filt)))).collect();
-        top.sort_by(|a, b| b.2.cmp(&a.2));
-        Self::usage_panel("Saved by ccx (estimated)")
+        let mut top: Vec<_> = s.filter.per_filter.iter().map(|(k, (runs, raw, filt))| { let saved = raw.saturating_sub(*filt); (k.clone(), *runs, saved, ccx_usage::est_tokens_for(k, saved)) }).collect();
+        top.sort_by_key(|t| std::cmp::Reverse(t.2));
+        let bytes = super::settings_pages::fmt_bytes;
+        Self::usage_panel("Saved by ccx")
             .child(
                 div().flex().flex_wrap().gap_3().children([
-                    Self::usage_tile("Tokens kept out of context", format!("~{}", fmt_n(s.total_tokens())), s.share_of(&d.total).map(|r| format!("≈{:.0}% of what would have been sent", r * 100.0)), Some(theme::accent())),
-                    Self::usage_tile("Output filter", format!("~{}", fmt_n(s.filter.est_tokens_saved())), Some(format!("{} commands trimmed", fmt_n(s.filter.runs))), None),
-                    Self::usage_tile("Read dedup", format!("~{}", fmt_n(s.dedup_tokens)), Some(format!("{} repeat reads skipped", fmt_n(s.dedup_reads))), None),
+                    Self::usage_tile("Kept out of context", bytes(s.total_bytes()), Some(format!("≈{} tokens (estimated){}", fmt_n(s.total_tokens()), s.share_of(&d.total).map(|r| format!(" · ≈{:.0}% of what would have been sent", r * 100.0)).unwrap_or_default())), Some(theme::accent())),
+                    Self::usage_tile("Output filter", bytes(s.filter.saved_bytes()), Some(format!("{} commands trimmed · ≈{} tokens", fmt_n(s.filter.runs), fmt_n(s.filter.est_tokens_saved()))), None),
+                    Self::usage_tile("Read dedup", bytes(s.dedup_bytes), Some(format!("{} repeat reads skipped · ≈{} tokens", fmt_n(s.dedup_reads), fmt_n(s.dedup_tokens))), None),
                 ]),
             )
             .children((!top.is_empty()).then(|| {
-                div().flex().flex_col().gap_1().text_xs().children(top.into_iter().take(4).map(|(name, runs, tok)| {
-                    div().flex().justify_between().gap_2().child(div().min_w_0().truncate().child(format!("{name}  ·  {runs} run{}", if runs == 1 { "" } else { "s" }))).child(div().flex_none().font_family(ui::MONO).text_color(theme::dim()).child(format!("~{}", fmt_n(tok))))
+                div().flex().flex_col().gap_1().text_xs().children(top.into_iter().take(4).map(|(name, runs, saved, tok)| {
+                    div().flex().justify_between().gap_2().child(div().min_w_0().truncate().child(format!("{name}  ·  {runs} run{}", if runs == 1 { "" } else { "s" }))).child(div().flex_none().font_family(ui::MONO).text_color(theme::dim()).child(format!("{} · ≈{} tok", bytes(saved), fmt_n(tok))))
                 }))
             }))
-            .child(div().text_xs().text_color(theme::dim()).child(if none { "Nothing saved in this range yet. Savings are estimates (bytes / 4), recorded as the output filter and read dedup run." } else { "Estimates (bytes / 4) from ccx's own ledger. Not part of the exact token counts above." }))
+            .child(div().text_xs().text_color(theme::dim()).child(if none { "Nothing saved in this range yet. Savings are recorded as the output filter and read dedup run." } else { "Bytes and counts are exact, from ccx's own ledger. Tokens are estimated from bytes (about 3 to 3.5 bytes per token for terminal and code output) and are not part of the exact token counts above." }))
     }
 
     pub(super) fn usage_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -284,7 +291,7 @@ impl ChatView {
                     .child(Self::usage_savings(d))
                     .child(
                         Self::usage_panel("Tokens per day")
-                            .child(div().flex().items_center().justify_end().child(div().flex().gap_3().text_xs().children(colors.iter().filter(|(n, _)| !(hide && *n == "Cache read")).map(|(n, c)| div().flex().items_center().gap_1().child(div().size(px(8.)).rounded_sm().bg(*c)).child(*n)))))
+                            .child(div().flex().items_center().justify_end().child(div().flex().gap_3().text_xs().children(colors.iter().filter(|(n, _)| !(hide && *n == "Cache read")).map(|(n, c)| div().flex().items_center().gap_1().child(div().size(px(8.)).rounded(ui::radius(4.)).bg(*c)).child(*n)))))
                             .child(div().w_full().h(px(h)).flex().items_end().gap(px(if n > 45 { 1. } else { 3. })).border_b_1().border_color(theme::border()).children(bars))
                             .child(div().flex().justify_between().text_xs().text_color(theme::dim()).child(first).child(last)),
                     )
@@ -300,7 +307,7 @@ impl ChatView {
                                     .gap_3()
                                     .px_2()
                                     .py(px(3.))
-                                    .rounded_md()
+                                    .rounded(ui::radius(6.))
                                     .cursor_pointer()
                                     .text_xs()
                                     .hover(|s| s.bg(theme::surface()))
@@ -345,7 +352,7 @@ impl ChatView {
                         .max_h_full()
                         .flex()
                         .flex_col()
-                        .rounded_2xl()
+                        .rounded(ui::radius(16.))
                         .overflow_hidden()
                         .bg(theme::bg())
                         .border_1()

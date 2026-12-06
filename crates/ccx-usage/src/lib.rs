@@ -3,8 +3,9 @@
 //! Two sources, both local and free: the `usage` / `total_cost_usd` of each `result` line the CLI already sends
 //! ([`TurnUsage`], summed per session in [`SessionLedger`]), and the byte counts of every `ccx filter` run
 //! ([`FilterRun`]). Both are appended to `%APPDATA%\ccx\ledger.jsonl`, one JSON object per line, so later views
-//! (history, suggestions) read the same file. Token savings of the output filter are estimates (bytes / 4) and are
-//! always labelled so; turn figures are exactly what the CLI reported.
+//! (history, suggestions) read the same file. Byte savings are exact; token savings of the output filter are
+//! per-content-kind estimates ([`est_tokens_for`]) and are always labelled so; turn figures are exactly what the CLI
+//! reported.
 
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -95,6 +96,23 @@ pub fn est_tokens(bytes: u64) -> u64 {
     bytes / 4
 }
 
+/// Bytes per token, times ten, for a kind of content. Terminal and code output is punctuation- and number-heavy and
+/// tokenizes denser than prose (about 4 bytes per token), so one ratio per content kind beats a fixed 4. Still an
+/// estimate (the real tokenizer is not available offline): the byte counts are the exact figures.
+fn bytes_per_token_x10(kind: &str) -> u64 {
+    match kind {
+        "git-status" | "git-branch" => 32,
+        "git-diff" | "cargo-build" | "cargo-test" => 30,
+        "git-log" | "read" | "generic" => 35,
+        _ => 35,
+    }
+}
+
+/// Estimated tokens for `bytes` of the given content kind (a filter id, or `"read"` for a refused file read).
+pub fn est_tokens_for(kind: &str, bytes: u64) -> u64 {
+    bytes * 10 / bytes_per_token_x10(kind)
+}
+
 /// A ledger line.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry {
@@ -165,9 +183,9 @@ impl FilterSummary {
         self.raw_bytes.saturating_sub(self.filtered_bytes)
     }
 
-    /// Estimated tokens kept out of the context (bytes / 4).
+    /// Estimated tokens kept out of the context, using each filter's own bytes-per-token ratio.
     pub fn est_tokens_saved(&self) -> u64 {
-        est_tokens(self.saved_bytes())
+        self.per_filter.iter().map(|(k, (_, raw, filt))| est_tokens_for(k, raw.saturating_sub(*filt))).sum()
     }
 }
 
@@ -288,7 +306,8 @@ mod tests {
         assert_eq!(es.len(), 4);
         let all = filter_summary(&es, 0);
         assert_eq!((all.runs, all.raw_bytes, all.filtered_bytes), (3, 6400, 1600));
-        assert_eq!(all.est_tokens_saved(), 1200);
+        // git-log: 3000 saved bytes at 3.5 per token; cargo-test: 1800 at 3.0.
+        assert_eq!(all.est_tokens_saved(), 857 + 600);
         assert_eq!(all.per_filter["git-log"], (2, 4400, 1400));
         let recent = filter_summary(&es, 20);
         assert_eq!((recent.runs, recent.saved_bytes()), (2, 1800));

@@ -29,10 +29,11 @@ impl ChatView {
             transcript,
             list,
             session: None,
-            queue: EventQueue::new(move || w.wake()),
+            queue: EventQueue::new(move || w.wake_for(uid)),
             model: self.model,
             effort: self.effort,
             ultracode: self.ultracode,
+            fast: self.fast,
             mode: self.mode,
             turn_started: None,
             resume: None,
@@ -89,6 +90,7 @@ impl ChatView {
     pub(super) fn after_switch(&mut self, cx: &mut Context<Self>) {
         // The session on screen gets full priority back; parked ones run in the background class (see `park`).
         self.set_background_of_active();
+        self.waker.visible.store(self.uid, Ordering::Relaxed);
         self.unread = false;
         select::clear();
         self.state.last_env = Some(self.cwd.clone());
@@ -101,8 +103,21 @@ impl ChatView {
         self.rename_live = false;
         self.session_menu = None;
         self.confirm_close = None;
+        self.splice_list();
         self.load_draft(cx);
         self.refresh_saved(cx);
+        // Don't wait for the file tick: drop the previous session's branch and read this one's now.
+        if self.git.cwd != self.cwd {
+            self.git.status = None;
+            self.git.worktree = None;
+            self.git.root = None;
+            self.git.selected.clear();
+            self.git.pending = None;
+            self.git.stamp = None;
+        }
+        if !cfg!(test) {
+            self.git_refresh(cx);
+        }
         if self.workflows.loaded_for().is_none_or(|f| *f != self.cwd) {
             self.workflows_reload(cx);
         }
@@ -236,7 +251,7 @@ impl ChatView {
     pub(super) fn make_room(&mut self) -> bool {
         loop {
             let alive = self.parked.iter().filter(|p| p.alive()).count();
-            if alive + 1 <= self.max_live {
+            if alive < self.max_live {
                 return true;
             }
             let victim = self.parked.iter_mut().filter(|p| p.stoppable()).min_by_key(|p| p.last_active);

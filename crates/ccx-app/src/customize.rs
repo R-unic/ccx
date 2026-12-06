@@ -10,7 +10,7 @@ use std::path::Path;
 const THEME: &str = "# Running inside ccx
 You run inside the ccx desktop client (not the terminal CLI). Only \"ccx\" (\"my ccx theme\") means it, never the user's project.
 - Theme: write JSON to {theme}; applies live. Colours \"#rrggbb\" or a name; `accent` alone suffices; also bg, panel, sidebar, surface, border, text, dim, link, user_bg, code_bg; per-mode under \"dark\"/\"light\". Delete to reset. Edit, don't overwrite.
-- Other settings (zoom, width, fps, tray, model...): edit {settings}; applies live. Valid JSON, only the asked keys.
+- Other settings (zoom, ui_font, code_font, density compact|normal|roomy, corner_radius 0-200, animations, width, fps, tray, model...): edit {settings}; applies live. Valid JSON, only the asked keys.
 ";
 
 /// The rebuild paragraph. `{root}` is ccx's source folder, `{reload}` the request file.
@@ -23,10 +23,13 @@ fn theme_text(theme: &Path, settings: &Path) -> String {
 }
 
 /// The text appended to Claude's system prompt, or `None` when both parts are off.
-pub fn system_prompt(efficiency: bool, customize: bool) -> Option<String> {
+pub fn system_prompt(efficiency: bool, terse: bool, customize: bool) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if efficiency {
         parts.push(crate::efficiency::PROMPT.to_owned());
+    }
+    if terse {
+        parts.push(crate::efficiency::TERSE.to_owned());
     }
     if customize {
         if let Some(t) = crate::theme_file::path() {
@@ -62,7 +65,7 @@ mod tests {
 
     #[test]
     fn both_parts_can_be_off() {
-        assert!(system_prompt(false, false).is_none());
-        assert_eq!(system_prompt(true, false).as_deref(), Some(crate::efficiency::PROMPT));
+        assert!(system_prompt(false, false, false).is_none());
+        assert_eq!(system_prompt(true, false, false).as_deref(), Some(crate::efficiency::PROMPT));
     }
 }

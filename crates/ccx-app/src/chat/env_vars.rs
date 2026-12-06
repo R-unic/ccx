@@ -91,7 +91,7 @@ impl ChatView {
                 .gap_1()
                 .pt_1()
                 .child(head(div().flex().gap_1().child(cancel).child(save).into_any_element()))
-                .child(div().p_1p5().rounded_lg().bg(theme::panel()).border_1().border_color(theme::accent()).font_family(ui::MONO).child(self.env_composer.clone()))
+                .child(div().p_1p5().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::accent()).font_family(ui::MONO).child(self.env_composer.clone()))
                 .children(self.env_error.clone().map(|e| div().text_color(theme::danger()).child(e)))
                 .child(div().text_color(theme::dim()).child("One KEY=value per line, # for comments. Shift+Enter adds a line, Enter saves, Esc cancels."));
         }

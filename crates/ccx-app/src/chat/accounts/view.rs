@@ -486,7 +486,7 @@ impl ChatView {
                 cx.notify();
             }))
             .child(format!("{}{}", shown.label(), if current.is_none() { " (default)" } else { "" }))
-            .child(div().text_color(theme::dim()).child(if open { "▴" } else { "▾" }));
+            .child(ui::glyph(if open { "▴" } else { "▾" }, 12., theme::dim()));
         let list = open.then(|| {
             div().flex().flex_col().mt_1().rounded(ui::radius(8.)).border_1().border_color(theme::border()).bg(theme::panel()).overflow_hidden().children(Strategy::ALL.into_iter().enumerate().map(|(i, s)| {
                 let on = s == shown;
@@ -506,7 +506,7 @@ impl ChatView {
                         this.settings.save();
                         cx.notify();
                     }))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{}{}", if on { "✓ " } else { "" }, s.label())))
+                    .child(div().flex().items_center().gap_1().font_weight(FontWeight::SEMIBOLD).children(on.then(|| ui::glyph("✓", 14., theme::accent()))).child(s.label()))
                     .child(div().text_xs().text_color(theme::dim()).child(s.describe()))
             }))
         });

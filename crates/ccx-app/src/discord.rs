@@ -8,13 +8,17 @@
 //! The application id is ccx's built-in [`APP_ID`]. Power users can override it in Settings > Window (`discord_app_id`)
 //! or with `CCX_DISCORD_APP_ID` at launch.
 
-use discord_rich_presence::{activity::{Activity, Timestamps}, DiscordIpc, DiscordIpcClient};
+use discord_rich_presence::{activity::{Activity, Assets, Button, Timestamps}, DiscordIpc, DiscordIpcClient};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// ccx's own Discord application id, shipped in the binary so users set nothing up. It is a public identifier, not a
 /// secret. The id of the "ccx" application at discord.com/developers/applications (set
 /// `CCX_DISCORD_APP_ID` at build time to override it).
 const APP_ID: &str = match option_env!("CCX_DISCORD_APP_ID") { Some(id) => id, None => "1579044857345740850" };
+/// Cover art and icon, served from the repo (Discord fetches https urls given as image keys).
+const COVER: &str = "https://raw.githubusercontent.com/R-unic/ccx/master/assets/brand/discord-rpc-cover.png";
+const REPO: &str = "https://github.com/R-unic/ccx";
+const RELEASES: &str = "https://github.com/R-unic/ccx/releases";
 const POLL: Duration = Duration::from_secs(5);
 
 /// The id to use: the override pasted in Settings, else `CCX_DISCORD_APP_ID`, else the built-in one.
@@ -26,7 +30,12 @@ pub fn app_id(setting: &str) -> Option<String> {
 /// What the thread asks for on every poll: `(switched on, id pasted in settings)`.
 pub fn start(config: impl Fn() -> (bool, String) + Send + 'static) {
     let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-    let activity = move || Activity::new().details("Coding with Claude").state("in ccx").timestamps(Timestamps::new().start(started));
+    let activity = move || Activity::new()
+        .details("Coding with Claude in ccx")
+        .state("Fast desktop client for Claude Code")
+        .assets(Assets::new().large_image(COVER).large_text("ccx, a native desktop client for Claude Code"))
+        .buttons(vec![Button::new("Releases", RELEASES), Button::new("GitHub", REPO)])
+        .timestamps(Timestamps::new().start(started));
     let spawned = std::thread::Builder::new().name("discord-rpc".into()).spawn(move || {
         let mut client: Option<(DiscordIpcClient, String)> = None;
         loop {

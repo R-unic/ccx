@@ -394,15 +394,15 @@ impl ChatView {
                                     .pl(px(*depth as f32 * 14.))
                                     .px_1()
                                     .py(px(2.))
-                                    .rounded_md()
+                                    .rounded(ui::radius(6.))
                                     .cursor_pointer()
                                     .when(on, |d| d.bg(theme::accent_bg()))
                                     .when(other, |d| d.bg(theme::surface()).border_1().border_color(theme::accent()))
                                     .hover(|s| s.bg(theme::hover_bg()))
                                     .on_click(cx.listener(move |t, _, _, cx| t.branch_pick(ix, cx)))
-                                    .child(div().w(px(12.)).flex_none().text_color(if node.current { theme::accent() } else { theme::dim() }).child(mark))
+                                    .child(div().w(px(12.)).flex_none().child(ui::glyph(mark, 8., if node.current { theme::accent() } else { theme::dim() })))
                                     .child(div().flex_1().min_w_0().truncate().text_color(if node.current { theme::text() } else { theme::dim() }).child(node.label.clone()))
-                                    .children((foreign || name.is_some()).then(|| div().flex_none().text_xs().text_color(theme::dim()).child(name.unwrap_or_else(|| format!("{}", node.session.chars().take(6).collect::<String>())))))
+                                    .children((foreign || name.is_some()).then(|| div().flex_none().text_xs().text_color(theme::dim()).child(name.unwrap_or_else(|| node.session.chars().take(6).collect::<String>()))))
                                     .children(branch_point.then(|| div().flex_none().text_color(theme::warn()).child("⑂"))),
                             );
                         }
@@ -424,7 +424,7 @@ impl ChatView {
     fn branch_detail(&self, t: &Tree, ix: usize, node: &ccx_history::Node, cx: &mut Context<Self>) -> Div {
         let b = &self.branches;
         let can_open = node.reply.is_some();
-        let mut d = div().flex().flex_col().gap_2().p_3().rounded_lg().bg(theme::panel()).border_1().border_color(theme::border());
+        let mut d = div().flex().flex_col().gap_2().p_3().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::border());
         d = d.child(div().font_weight(FontWeight::SEMIBOLD).child(ccx_log::clip(&node.label, 90)));
         d = d.child(div().text_xs().text_color(theme::dim()).child(format!("{} turn{} down this branch  ·  session {}", t.path_to(t.tip(ix)).len().saturating_sub(t.path_to(ix).len()) + 1, if t.path_to(t.tip(ix)).len() == t.path_to(ix).len() { "" } else { "s" }, node.session.chars().take(8).collect::<String>())));
         let mut row = div().flex().flex_wrap().gap_1p5();
@@ -442,7 +442,7 @@ impl ChatView {
         d = d.child(row);
         if b.renaming {
             if let Some(i) = b.name_input.clone() {
-                d = d.child(div().w_full().px_2().py_1().rounded_md().bg(theme::bg()).border_1().border_color(theme::border()).child(i)).child(div().text_xs().text_color(theme::dim()).child("Enter saves. Names the whole session this branch lives in; an empty name removes it."));
+                d = d.child(div().w_full().px_2().py_1().rounded(ui::radius(6.)).bg(theme::bg()).border_1().border_color(theme::border()).child(i)).child(div().text_xs().text_color(theme::dim()).child("Enter saves. Names the whole session this branch lives in; an empty name removes it."));
             }
         }
         if b.pending == Some(ix) {
@@ -493,7 +493,7 @@ impl ChatView {
 
     fn branch_compare_view(&self, t: &Tree, c: &Compare) -> Div {
         let side = |title: &str, only: &[usize], text: &Option<String>| {
-            let mut col = div().flex_1().min_w_0().flex().flex_col().gap_1().p_2().rounded_lg().bg(theme::panel()).border_1().border_color(theme::border());
+            let mut col = div().flex_1().min_w_0().flex().flex_col().gap_1().p_2().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::border());
             col = col.child(div().font_weight(FontWeight::SEMIBOLD).child(title.to_owned()));
             if only.is_empty() {
                 col = col.child(div().text_xs().text_color(theme::dim()).child("Nothing of its own: it ends where they split."));
@@ -570,11 +570,11 @@ impl ChatView {
                             .gap_1p5()
                             .pl(px(*depth as f32 * 12.))
                             .py(px(1.))
-                            .rounded_md()
+                            .rounded(ui::radius(6.))
                             .text_color(if node.current { theme::text() } else { theme::dim() })
                             .when(can_open, |d| d.cursor_pointer().hover(|s| s.bg(theme::accent_bg())))
                             .tooltip(ui::tip_owned(tip))
-                            .child(div().w(px(12.)).flex_none().text_color(if node.current { theme::accent() } else { theme::dim() }).child(mark))
+                            .child(div().w(px(12.)).flex_none().child(ui::glyph(mark, 8., if node.current { theme::accent() } else { theme::dim() })))
                             .child(div().flex_1().min_w_0().truncate().child(node.label.clone()))
                             .children(branch_point.then(|| div().flex_none().text_color(theme::warn()).child("⑂")))
                             .when(can_open, |d| {
@@ -595,7 +595,7 @@ impl ChatView {
                     .flex_col()
                     .gap_2()
                     .p_2()
-                    .rounded_lg()
+                    .rounded(ui::radius(8.))
                     .bg(theme::panel())
                     .border_1()
                     .border_color(theme::warn().opacity(0.6))

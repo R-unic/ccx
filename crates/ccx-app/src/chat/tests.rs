@@ -400,6 +400,25 @@ fn background_session_keeps_its_permission_card(cx: &mut TestAppContext) {
     });
 }
 
+/// A session that streams while parked skips list work; after switching back its list covers every transcript item
+/// and the content is the same as if it had been visible.
+#[gpui::test]
+fn parked_stream_is_spliced_on_switch_back(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("stream:60", Some("go"))));
+    let a = view.read_with(cx, |v, _| v.uid);
+    view.update(cx, |v, cx| v.new_session(folder("parity"), cx));
+    wait_for(&view, cx, "A finishes in the background", |v| v.parked.iter().any(|p| p.uid == a && p.turns == 1 && !p.turn_active));
+    let parked_rows = view.read_with(cx, |v, _| v.parked.iter().find(|p| p.uid == a).map(|p| (p.transcript.items.len(), *p.starts.last().unwrap())).unwrap());
+    assert!(parked_rows.0 > 1, "the stream produced items");
+    view.update(cx, |v, cx| v.switch_to(a, cx));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.uid, a);
+        assert_eq!(v.snap.len(), v.transcript.items.len(), "every item measured after the switch");
+        assert_eq!(v.list.item_count(), *v.starts.last().unwrap(), "list rows match the measured rows");
+    });
+}
+
 /// Opening a saved session that is already live switches to it instead of loading it again.
 #[gpui::test]
 fn live_sessions_switch_and_close(cx: &mut TestAppContext) {
@@ -624,6 +643,30 @@ fn ask_user_question_answers_reach_the_cli(cx: &mut TestAppContext) {
     assert_eq!(resp["updatedInput"]["answers"], serde_json::json!({"Which database should the service use?": "Postgres", "Which extras do you want?": "Metrics, Docs"}));
     assert!(resp["updatedInput"]["questions"].is_array(), "original input kept");
     view.read_with(cx, |v, _| assert!(v.ask.is_none()));
+}
+
+/// Text typed into "Other" counts as an answer right away: the Submit button works before anything saved the box.
+#[gpui::test]
+fn ask_submit_is_ready_while_other_is_being_typed(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let opts = opts_with("ask", "set up the service", &[]);
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    wait_for(&view, cx, "question", |v| !v.transcript.permissions.is_empty());
+    view.update(cx, |v, cx| v.ask_sync(cx));
+    // First question answered by an option; the last one only has an "Other" box.
+    view.update(cx, |v, _| {
+        let a = v.ask.as_mut().unwrap();
+        a.pick(0);
+        a.tab = a.qs.len() - 1;
+        a.other_on[a.tab] = true;
+    });
+    view.read_with(cx, |v, cx| assert!(!v.ask_ready(cx), "an empty Other is not an answer"));
+    let ed = view.read_with(cx, |v, _| v.ask_other.clone());
+    ed.update(cx, |c, cx| c.set_text("my own answer", cx));
+    view.read_with(cx, |v, cx| {
+        assert!(v.ask.as_ref().unwrap().other_text[v.ask.as_ref().unwrap().tab].is_empty(), "nothing has saved the box yet");
+        assert!(v.ask_ready(cx), "typed text is enough");
+    });
 }
 
 /// ExitPlanMode opens the plan card (not the Allow card); approving sends an allow that switches the session to the

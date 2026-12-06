@@ -21,6 +21,7 @@ use windows_sys::Win32::System::JobObjects::{
 use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
 pub mod tree;
+pub mod wsl;
 
 /// `CREATE_NO_WINDOW`. Asserted by a test so nobody drops it by accident.
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -207,6 +208,19 @@ pub fn resolve_program_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
 }
 
 /// `resolve_program_in` over PATH, then the usual per-user install dir of the Claude CLI (`~/.local/bin`).
+/// Stop Windows sleeping the machine (which would suspend running sessions) while this process lives. The display
+/// may still turn off. The execution state is per thread, so a dedicated thread holds it and parks forever.
+pub fn keep_system_awake() {
+    use windows_sys::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
+    let _ = std::thread::Builder::new().name("keep-awake".into()).spawn(|| {
+        // SAFETY: plain flag call with no pointers.
+        unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
+        loop {
+            std::thread::park();
+        }
+    });
+}
+
 pub fn resolve_program(name: &str) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     if let Some(home) = std::env::var_os("USERPROFILE") {

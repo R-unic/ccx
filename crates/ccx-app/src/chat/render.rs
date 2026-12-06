@@ -9,7 +9,13 @@ impl Render for ChatView {
         // evenly (Windows timers tick every ~15.6 ms, so a 16.6 ms timer lands on every second tick: ~30 fps).
         // Unfocused or minimized windows stop looping animations (spinners, glow, pulses): they sit frozen on the last
         // frame at zero frame cost, and the activation observer in `new` redraws when focus returns.
-        if ui::take_live() && window.is_window_active() {
+        let active = window.is_window_active();
+        ui::set_window_active(active);
+        // A frame that only redrew a child (the caret blink) reused the transcript's paint, so it didn't mark rows as
+        // animated; leave the flag for the next real frame instead of dropping the animation chain.
+        let blink_only = ui::take_blink_only() && !self.self_notified;
+        self.self_notified = false;
+        if !blink_only && ui::take_live() && active {
             window.request_animation_frame();
         }
         let b = window.bounds();
@@ -31,7 +37,6 @@ impl Render for ChatView {
             window.set_window_title(&title);
             self.window_title = title;
         }
-        let list = list(self.list.clone(), cx.processor(|this: &mut Self, ix: usize, w: &mut Window, cx: &mut Context<Self>| this.render_row(ix, w, cx))).size_full();
 
         let focused = self.composer.focus_handle(cx).is_focused(window);
         let ready = !self.composer.read(cx).text().trim().is_empty();
@@ -53,8 +58,9 @@ impl Render for ChatView {
                 .tooltip(ui::tip("Stop  ·  Esc"))
                 .child(div().size(px(10.)).rounded(px(2.)).bg(theme::danger()))
                 .on_click(cx.listener(|this, _, _, cx| this.interrupt(cx)))
+                .into_any_element()
         } else {
-            div()
+            let send = div()
                 .id("send")
                 .flex()
                 .flex_none()
@@ -65,11 +71,12 @@ impl Render for ChatView {
                 .cursor_pointer()
                 .text_base()
                 .font_weight(FontWeight::BOLD)
-                .when(ready, |d| d.bg(theme::accent()).text_color(theme::on_accent()).hover(|s| s.opacity(0.9)))
+                .when(ready, |d| d.bg(theme::accent()).text_color(theme::on_accent()))
                 .when(!ready, |d| d.bg(theme::surface()).border_1().border_color(theme::border()).text_color(theme::dim()))
                 .active(|s| s.opacity(0.75))
                 .tooltip(ui::tip("Send  ·  Enter"))
-                .child("↑")
+                .child(ui::glyph("↑", 16., if ready { theme::on_accent() } else { theme::dim() }))
+                .on_hover(cx.listener(|this, h: &bool, _, cx| this.set_hot_btn("send", *h, cx)))
                 .on_click(cx.listener(|this, _, w, cx| {
                     let text = this.composer.read(cx).text().to_owned();
                     if !text.trim().is_empty() {
@@ -77,7 +84,12 @@ impl Render for ChatView {
                         this.submit(text, cx);
                     }
                     w.focus(&this.composer.focus_handle(cx));
-                }))
+                }));
+            let (hot, fading) = self.btn_fx("send");
+            ui::hover_fx(send, ["send-out", "send-in"], hot, fading, move |el, d| {
+                let el = el.relative().top(px(-1.5 * d));
+                if ready { el.opacity(1. - 0.12 * d) } else { el.text_color(theme::text().opacity(0.4 + 0.6 * d)).border_color(theme::accent().opacity(0.6 * d)) }
+            })
         };
         let ctx_frac = self.context_fraction();
         let plan = self.plan_usage_short();
@@ -91,7 +103,7 @@ impl Render for ChatView {
                 .gap_1p5()
                 .px_2()
                 .py(px(3.))
-                .rounded_lg()
+                .rounded(ui::radius(8.))
                 .cursor_pointer()
                 .text_xs()
                 .hover(|s| s.bg(theme::surface()))
@@ -126,12 +138,12 @@ impl Render for ChatView {
                 .gap_1()
                 .px_2()
                 .py(px(3.))
-                .rounded_lg()
+                .rounded(ui::radius(8.))
                 .text_xs()
                 .text_color(color)
                 .hover(|s| s.bg(theme::surface()))
                 .when(self.tips_open.is_none(), |d| d.tooltip(ui::tip_owned(text)))
-                .child(if warn { "⚠" } else { "💡" })
+                .child(ui::glyph(if warn { "⚠" } else { "💡" }, 14., color))
                 .child(if tips.len() == 1 { "1 tip".to_owned() } else { format!("{} tips", tips.len()) })
         });
         let sidebar = self.settings.sidebar_open.then(|| self.sidebar(cx));
@@ -158,7 +170,8 @@ impl Render for ChatView {
                     this.plan_escape(w, cx);
                 } else if this.limit_card_open() {
                     this.limit_dismiss(cx);
-                } else if this.git.open || this.workflows.open || this.accounts.open {
+                } else if this.git.open || this.workflows.open || this.accounts.open || this.prompts_open {
+                    this.prompts_open = false;
                     this.accounts.open = false;
                     this.git.open = false;
                     this.workflows.open = false;
@@ -183,7 +196,11 @@ impl Render for ChatView {
                 }
             }))
             .on_action(cx.listener(|this, _: &Quit, _, cx| this.request_quit(cx)))
-            .on_action(cx.listener(|this, _: &Rebuild, _, cx| this.rebuild(cx)))
+            .on_action(cx.listener(|this, _: &Rebuild, _, cx| {
+                if !this.cancel_rebuild(cx) {
+                    this.rebuild(cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &ToggleSearch, w, cx| this.toggle_search(None, w, cx)))
             .on_action(cx.listener(|this, _: &ToggleUsage, _, cx| this.toggle_usage(cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_step(1, cx)))
@@ -196,6 +213,7 @@ impl Render for ChatView {
             .on_action(cx.listener(|this, _: &FocusComposer, w, cx| w.focus(&this.composer.focus_handle(cx))))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &ToggleContext, _, cx| this.toggle_context(cx)))
+            .on_action(cx.listener(|this, _: &OpenPrompts, w, cx| this.open_prompts(w, cx)))
             .on_action(cx.listener(|this, _: &ToggleDictation, _, cx| this.toggle_dictation(cx)))
             .on_action(cx.listener(|this, _: &ToggleSettings, w, cx| {
                 this.toggle_settings(cx);
@@ -226,7 +244,7 @@ impl Render for ChatView {
             .children(sidebar)
             .children(self.settings.sidebar_open.then(|| self.resize_handle("rs-sidebar", Resize::Sidebar, cx)))
             .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(self.header(cx))
-            .child(div().flex_1().min_h_0().w_full().relative().child(if self.list.item_count() == 0 { self.empty_state(cx).into_any_element() } else { list.into_any_element() }).children((self.list.item_count() > 0).then(|| ui::scrollbar("transcript", self.list.clone()))).children(self.jump_pill(cx)))
+            .child(div().flex_1().min_h_0().w_full().relative().child(AnyView::from(self.transcript_view.clone()).cached(StyleRefinement::default().size_full())))
             .children(self.quit_banner(cx))
             .children(self.background_card(cx))
             .children(self.activity_card(cx))
@@ -252,7 +270,7 @@ impl Render for ChatView {
                         .px_3()
                         .pt_3()
                         .pb_2()
-                        .rounded_2xl()
+                        .rounded(ui::radius(16.))
                         .bg(theme::composer_bg())
                         .border_1()
                         .border_color(if focused { theme::accent().opacity(0.4) } else { theme::composer_border() })
@@ -266,17 +284,20 @@ impl Render for ChatView {
                                 .flex()
                                 .items_center()
                                 .gap_1()
-                                .child(ui::icon_button("attach", "+", false).text_base().tooltip(ui::tip("Attach files  ·  or drop / paste")).on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))))
+                                .child(self.glyph_button_fx("attach", ui::icon_button_plain("attach", "+", false).text_base().tooltip(ui::tip("Attach files  ·  or drop / paste")).on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))), false, cx))
                                 .child(self.status_chips(cx))
                                 .children(tips_chip)
                                 .children(ctx_meter)
                                 .child(action_button)
-                                .child(
-                                    ui::icon_button("dictate", "🎤", self.dictation.active())
-                                        .text_sm()
+                                .child(self.glyph_button_fx(
+                                    "dictate",
+                                    ui::icon_button_plain("dictate", "", self.dictation.active())
+                                        .child(svg().path("icons/mic.svg").size(px(16.)).flex_none().text_color(if self.dictation.active() { theme::accent() } else { theme::dim() }))
                                         .tooltip(ui::tip(if self.dictation.active() { "Stop dictation  ·  Ctrl+Shift+D" } else { "Dictate  ·  Ctrl+Shift+D" }))
                                         .on_click(cx.listener(|this, _, _, cx| this.toggle_dictation(cx))),
-                                ),
+                                    self.dictation.active(),
+                                    cx,
+                                )),
                         ),
                 ),
             )
@@ -291,8 +312,40 @@ impl Render for ChatView {
             .children(self.git_page(cx))
             .children(self.workflows_page(cx))
             .children(self.accounts_page(cx))
+            .children(self.prompts_page(cx))
             .children(self.branches_page(cx))
             .children(self.confirm_modal(cx))
+            .children(self.rebuild_modal(cx))
             .children(self.search_overlay(cx))
+    }
+}
+
+impl ChatView {
+    /// Records which composer button the pointer is over; the one it left eases out.
+    fn set_hot_btn(&mut self, name: &'static str, hovered: bool, cx: &mut Context<Self>) {
+        if hovered {
+            self.hot_btn = Some(name);
+            self.cooled_btn = None;
+        } else if self.hot_btn == Some(name) {
+            self.hot_btn = None;
+            self.cooled_btn = Some(name);
+        }
+        cx.notify();
+    }
+
+    /// (hovered, easing out) for a composer button.
+    fn btn_fx(&self, name: &'static str) -> (bool, bool) {
+        (self.hot_btn == Some(name), self.cooled_btn == Some(name))
+    }
+
+    /// A composer icon button whose hover look (background, colour, a small lift) eases in and out.
+    fn glyph_button_fx(&self, name: &'static str, btn: Stateful<Div>, on: bool, cx: &mut Context<Self>) -> AnyElement {
+        let (hot, fading) = self.btn_fx(name);
+        let ids = if name == "attach" { ["attach-out", "attach-in"] } else { ["dictate-out", "dictate-in"] };
+        let btn = btn.on_hover(cx.listener(move |this, h: &bool, _, cx| this.set_hot_btn(name, *h, cx)));
+        ui::hover_fx(btn, ids, hot, fading, move |el, d| {
+            let el = el.relative().top(px(-1.5 * d)).text_color(theme::text().opacity(0.55 + 0.45 * d));
+            if on { el } else { el.bg(theme::hover_bg().opacity(d)) }
+        })
     }
 }

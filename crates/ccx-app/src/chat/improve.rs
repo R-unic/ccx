@@ -12,7 +12,6 @@ const RETRO_MODEL: &str = "sonnet";
 const RETRO_BUDGET_USD: f64 = 0.25;
 const RETRO_TIMEOUT: Duration = Duration::from_secs(180);
 /// Accepted proposals listed (newest first) with a Revert button.
-const SHOWN_ACCEPTED: usize = 3;
 /// Least time between automatic retros in one folder.
 const AUTO_RETRO_GAP: Duration = Duration::from_secs(3600);
 
@@ -112,7 +111,7 @@ impl ChatView {
 
     pub(super) fn auto_retro_enabled(&self, folder: &Path) -> bool {
         let key = ccx_history::canonical(folder).to_string_lossy().into_owned();
-        self.settings.auto_retro.iter().any(|f| *f == key)
+        self.settings.auto_retro.contains(&key)
     }
 
     pub(super) fn toggle_auto_retro(&mut self, folder: &Path) {
@@ -316,7 +315,7 @@ impl ChatView {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().p_1().rounded_md().bg(theme::surface()).border_1().border_color(theme::accent()).font_family(ui::MONO).child(ed))
+                .child(div().p_1().rounded(ui::radius(6.)).bg(theme::surface()).border_1().border_color(theme::accent()).font_family(ui::MONO).child(ed))
                 .child(div().text_color(theme::dim()).child("Enter saves, Shift+Enter adds a line"))
                 .into_any_element(),
             None => div().font_family(ui::MONO).whitespace_normal().child(p.text.clone()).into_any_element(),
@@ -334,7 +333,7 @@ impl ChatView {
             .flex_col()
             .gap_1()
             .p_2()
-            .rounded_lg()
+            .rounded(ui::radius(8.))
             .border_1()
             .border_color(theme::border())
             .bg(theme::panel())
@@ -342,7 +341,7 @@ impl ChatView {
             .child(text)
             .child(div().child(p.why.clone()))
             .children(evidence)
-            .children(rejecting.clone().map(|ed| div().p_1().rounded_md().bg(theme::surface()).border_1().border_color(theme::accent()).child(ed)))
+            .children(rejecting.clone().map(|ed| div().p_1().rounded(ui::radius(6.)).bg(theme::surface()).border_1().border_color(theme::accent()).child(ed)))
             .child(
                 div()
                     .flex()

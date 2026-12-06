@@ -122,6 +122,7 @@ impl ChatView {
         v.extend(crate::tips::context(self.context_fraction()));
         let idle = if self.busy() { None } else { self.transcript.last_result_at.map(|t| t.elapsed()) };
         v.extend(crate::tips::cache_cold(idle, self.transcript.context_tokens, self.turns));
+        v.extend(idle.and_then(|i| crate::tips::keep_warm(self.transcript.context_tokens, i, self.turns)));
         v.extend(self.pace_tip());
         v.extend(self.tips_disk.peek().unwrap_or_default());
         v.extend(self.tips_static.iter().cloned());
@@ -235,6 +236,30 @@ impl ChatView {
         cx.notify();
     }
 
+    /// X9.4: open a new session in this folder with a seed built from this one's records, put in the message box for the
+    /// user to read and edit (never sent automatically). This session is parked untouched and stays resumable.
+    pub(super) fn handoff(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let users: Vec<&str> = self.transcript.items.iter().filter_map(|i| match i { Item::User { text } => Some(text.as_str()), _ => None }).collect();
+        let (Some(task), Some(latest)) = (users.first().copied(), users.last().copied()) else { return };
+        let mut files: Vec<String> = self.edited.values().flat_map(|c| c.files.iter().map(|f| f.0.display().to_string())).collect();
+        files.sort();
+        files.dedup();
+        let todos = self.todos();
+        let failed = self.transcript.items.iter().rev().find_map(|i| match i {
+            Item::Tool(t) if t.status == ToolStatus::Error => Some((t.name.clone(), t.input.as_ref().map(tool_what).unwrap_or_default(), t.result.clone().unwrap_or_default())),
+            _ => None,
+        });
+        let original = self.current_session_id();
+        let title = self.title_for(&self.transcript, original.clone());
+        let text = crate::handoff::seed(&crate::handoff::Input { task, latest, files: &files, todos: &todos, failure: failed.as_ref().map(|(a, b, c)| (a.as_str(), b.as_str(), c.as_str())), original: original.as_deref() });
+        let cwd = self.cwd.clone();
+        self.new_session(cwd, cx);
+        self.transcript.push_notice(Notice::Info(format!("Handed off from \"{title}\". The summary below is in the message box: edit it, then send. The original session is untouched in the sidebar.")));
+        self.composer.update(cx, |c, cx| c.set_text(&text, cx));
+        w.focus(&self.composer.focus_handle(cx));
+        cx.notify();
+    }
+
     /// The list opened from the tips chip: every tip in full, each with Dismiss.
     pub(super) fn tips_popover(&self, pos: Point<Pixels>, tips: &[crate::tips::Tip], cx: &mut Context<Self>) -> impl IntoElement {
         let rows = tips.iter().enumerate().map(|(i, t)| {
@@ -245,11 +270,20 @@ impl ChatView {
                 .flex_col()
                 .gap_1()
                 .p_2()
-                .rounded_lg()
+                .rounded(ui::radius(8.))
                 .bg(theme::panel())
-                .child(div().flex().gap_1p5().child(div().flex_none().text_color(if t.warn { theme::warn() } else { theme::dim() }).child(if t.warn { "⚠" } else { "💡" })).child(div().flex_1().min_w_0().child(t.text.clone())))
+                .child(div().flex().gap_1p5().child(div().flex_none().child(ui::glyph(if t.warn { "⚠" } else { "💡" }, 14., if t.warn { theme::warn() } else { theme::dim() }))).child(div().flex_1().min_w_0().child(t.text.clone())))
                 .child(
-                    div().flex().justify_end().gap_1().children(self.tip_action(&t.key).map(|(label, tip, act)| {
+                    div().flex().justify_end().gap_1().children((!self.busy() && (t.key.starts_with("context:") || t.key.starts_with("cache-cold:"))).then(|| {
+                        ui::button(("tip-handoff", i), "Hand off (experimental)", Kind::Ghost)
+                            .text_xs()
+                            .tooltip(ui::tip("Starts a new session with a summary built from this one's records (task, files, todos, last failure) in the message box to edit. This session stays as it is in the sidebar."))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                cx.stop_propagation();
+                                this.tips_open = None;
+                                this.handoff(w, cx);
+                            }))
+                    })).children(self.tip_action(&t.key).map(|(label, tip, act)| {
                         ui::button(("tip-act", i), label, Kind::Primary).text_xs().tooltip(ui::tip(tip)).on_click(cx.listener(move |this, _, w, cx| {
                             cx.stop_propagation();
                             this.tips_open = None;
@@ -285,7 +319,7 @@ impl ChatView {
             .flex_col()
             .gap_1p5()
             .p_2()
-            .rounded_xl()
+            .rounded(ui::radius(12.))
             .bg(theme::surface())
             .border_1()
             .border_color(theme::border())

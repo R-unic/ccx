@@ -25,7 +25,7 @@ pub(super) fn page_frame(cx: &mut Context<ChatView>, id: &'static str, title: &s
                 .max_h_full()
                 .flex()
                 .flex_col()
-                .rounded_2xl()
+                .rounded(ui::radius(16.))
                 .overflow_hidden()
                 .bg(theme::bg())
                 .border_1()
@@ -106,7 +106,24 @@ impl ChatView {
     /// Bottom-left sidebar buttons that open the Accounts, Git and Workflows pages.
     pub(super) fn page_buttons(&self, cx: &mut Context<Self>) -> Div {
         let (_, running) = self.workflows.counts();
-        let btn = |id: &'static str, label: String, on: bool| div().id(id).flex_1().min_w_0().truncate().text_center().text_xs().px_2().py_1p5().rounded_lg().cursor_pointer().text_color(theme::sidebar_text()).bg(if on { theme::panel() } else { theme::sidebar() }).hover(|s| s.bg(theme::hover_bg())).child(label);
+        // SVG icons (assets.rs); the open page gets a panel background and accent tint.
+        let btn = |id: &'static str, icon: &'static str, tip: String, on: bool, dot: bool| {
+            div()
+                .id(id)
+                .relative()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .py_1p5()
+                .rounded(ui::radius(8.))
+                .cursor_pointer()
+                .bg(if on { theme::panel() } else { theme::sidebar() })
+                .hover(|s| s.bg(theme::hover_bg()))
+                .tooltip(ui::tip_owned(tip))
+                .child(svg().path(icon).size(px(18.)).flex_none().text_color(if on { theme::accent() } else { theme::sidebar_dim() }))
+                .children(dot.then(|| div().absolute().top(px(5.)).right(px(14.)).size(px(7.)).rounded_full().bg(theme::accent())))
+        };
         div()
             .flex_none()
             .flex()
@@ -115,8 +132,8 @@ impl ChatView {
             .pt_2()
             .border_t_1()
             .border_color(theme::sidebar_border())
-            .child(btn("sb-accounts", "Accounts".into(), self.accounts.open).on_click(cx.listener(|t, _, _, cx| t.toggle_accounts_page(cx))))
-            .child(btn("sb-git", "Git".into(), self.git.open).on_click(cx.listener(|t, _, _, cx| t.toggle_git_page(cx))))
-            .child(btn("sb-workflows", if running > 0 { format!("Workflows ({running})") } else { "Workflows".into() }, self.workflows.open).on_click(cx.listener(|t, _, _, cx| t.toggle_workflows_page(cx))))
+            .child(btn("sb-accounts", "icons/accounts.svg", "Accounts".into(), self.accounts.open, false).on_click(cx.listener(|t, _, _, cx| t.toggle_accounts_page(cx))))
+            .child(btn("sb-git", "icons/git.svg", "Git".into(), self.git.open, false).on_click(cx.listener(|t, _, _, cx| t.toggle_git_page(cx))))
+            .child(btn("sb-workflows", "icons/workflows.svg", if running > 0 { format!("Workflows ({running} running)") } else { "Workflows".into() }, self.workflows.open, running > 0).on_click(cx.listener(|t, _, _, cx| t.toggle_workflows_page(cx))))
     }
 }

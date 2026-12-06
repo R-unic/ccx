@@ -29,8 +29,9 @@ impl ChatView {
         cfg.model = self.model.map(str::to_owned);
         cfg.effort = self.effort.map(str::to_owned);
         cfg.ultracode = self.ultracode;
+        cfg.fast = self.fast;
         cfg.thinking_display = self.settings.thinking_summaries.then(|| "summarized".to_owned());
-        cfg.append_system_prompt = crate::customize::system_prompt(self.settings.efficiency, self.settings.claude_customize);
+        cfg.append_system_prompt = crate::customize::system_prompt(self.settings.efficiency, self.settings.terse_output, self.settings.claude_customize);
         cfg.bash_hook = crate::filter_cmd::hook_command(&self.settings);
         cfg.read_hook = crate::read_dedup::hook_command(&self.settings);
         cfg.prompt_hook = crate::new_session::hook_command(&self.settings);
@@ -54,7 +55,8 @@ impl ChatView {
         }
         // A fresh queue per process: late events from a replaced process can never reach the new transcript.
         let w = self.waker.clone();
-        self.queue = EventQueue::new(move || w.wake());
+        let uid = self.uid;
+        self.queue = EventQueue::new(move || w.wake_for(uid));
         match Session::start(cfg, self.queue.clone()) {
             Ok(s) => {
                 let _ = s.initialize(); // slash command list for the `/` menu
@@ -79,13 +81,14 @@ impl ChatView {
         if self.busy() || self.preparing {
             return;
         }
+        self.restart_before_send();
         if !self.ensure_session() {
             cx.notify();
-        self.restart_before_send();
             return;
         }
         self.last_active = Instant::now();
         self.accounts.route_dismissed.remove(&self.uid);
+        self.heavy_prompt = false;
         self.drafts_on_send();
         self.outbox.result_ok = None;
         ccx_log::info!("submit uid={} chars={} attachments={} turn={}", self.uid, text.chars().count(), self.attachments.len(), self.turns + 1);
@@ -215,6 +218,31 @@ impl ChatView {
         self.restart_for_settings(cx);
     }
 
+    /// Whether fast mode is on for this session: the pick, else what the CLI last reported.
+    pub(super) fn fast_on(&self) -> bool {
+        if self.fast_blocked().is_some() {
+            return false;
+        }
+        self.fast.unwrap_or_else(|| self.transcript.last_result.as_ref().and_then(|r| r.fast_mode_state.as_deref()) == Some("on"))
+    }
+
+    /// Why the CLI says fast mode cannot serve right now (for example `extra_usage_disabled`), from the last turn.
+    pub(super) fn fast_blocked(&self) -> Option<&str> {
+        self.transcript.last_result.as_ref().and_then(|r| r.fast_mode_disabled_reason.as_deref())
+    }
+
+    /// Fast mode applies live (control request, next request onward); with no process yet the pick goes in the spawn settings.
+    /// Allowed mid-turn: it only changes the next API request.
+    pub(super) fn toggle_fast(&mut self, cx: &mut Context<Self>) {
+        let on = !self.fast_on();
+        self.fast = Some(on);
+        ccx_log::info!("fast mode -> {on}");
+        if let Some(s) = self.session.as_ref().filter(|s| s.is_alive()) {
+            let _ = s.set_fast_mode(on);
+        }
+        cx.notify();
+    }
+
     pub(super) fn toggle_ultracode(&mut self, cx: &mut Context<Self>) {
         if self.busy() {
             return;
@@ -335,7 +363,7 @@ impl ChatView {
         for p in parked.iter_mut() {
             swap_live!(self, p);
             let was = self.turn_active;
-            self.pump_session();
+            self.pump_apply();
             // A background turn ended: the sidebar shows an unread dot until the user opens the session.
             if was && !self.turn_active {
                 self.unread = true;
@@ -347,6 +375,13 @@ impl ChatView {
 
     /// The per-session half of `pump`: apply queued events, sync checkpoints, finish the turn, splice the list.
     pub(super) fn pump_session(&mut self) {
+        self.pump_apply();
+        self.splice_list();
+    }
+
+    /// Everything `pump_session` does except syncing the list. A parked session runs only this: its markdown refresh and
+    /// row measuring wait (the transcript keeps its dirty mark) until the session is shown again and `splice_list` runs.
+    pub(super) fn pump_apply(&mut self) {
         let had_id = self.transcript.init.as_ref().is_some_and(|i| !i.session_id.is_empty());
         for ev in self.queue.drain() {
             self.last_active = Instant::now();
@@ -377,6 +412,11 @@ impl ChatView {
         self.restart_if_due();
         self.tag_session_account();
         self.record_pending_fork();
+    }
+
+    /// Refresh the markdown of the dirty tail and splice the list to match. A no-op when nothing changed, so it is also
+    /// what runs after a session is switched in.
+    pub(super) fn splice_list(&mut self) {
         if let Some(s) = self.transcript.end_frame() {
             let mut d = s.old.start;
             // A new tool row can add the run caption to the tool row before it: re-measure that one too.

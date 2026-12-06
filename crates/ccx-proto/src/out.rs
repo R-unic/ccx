@@ -69,6 +69,11 @@ pub fn remote_control(request_id: &str, enabled: bool) -> String {
     json!({"type":"control_request","request_id":request_id,"request":{"subtype":"remote_control","enabled":enabled}}).to_string()
 }
 
+/// Turn fast mode on or off for the running process (`apply_flag_settings` with `fastMode`). Takes effect on the next request.
+pub fn set_fast_mode(request_id: &str, on: bool) -> String {
+    json!({"type":"control_request","request_id":request_id,"request":{"subtype":"apply_flag_settings","settings":{"fastMode":on}}}).to_string()
+}
+
 pub fn set_permission_mode(request_id: &str, mode: &str) -> String {
     json!({"type":"control_request","request_id":request_id,"request":{"subtype":"set_permission_mode","mode":mode}}).to_string()
 }
@@ -85,5 +90,11 @@ mod tests {
         assert_eq!(c[0]["type"], "image");
         assert_eq!(c[0]["source"], json!({"type":"base64","media_type":"image/png","data":"AAAA"}));
         assert_eq!(c[1], json!({"type":"text","text":"hi"}));
+    }
+
+    #[test]
+    fn fast_mode_is_an_apply_flag_settings_request() {
+        let v: Value = serde_json::from_str(&set_fast_mode("r1", true)).unwrap();
+        assert_eq!(v["request"], json!({"subtype":"apply_flag_settings","settings":{"fastMode":true}}));
     }
 }

@@ -378,7 +378,7 @@ impl ChatView {
 
     /// Index of the loaded transcript item that best matches a hit (kind, tool and one telling word).
     pub(super) fn find_item(&self, needle: Option<&str>, kind: &str, tool: &str) -> Option<usize> {
-        let has = |hay: &str| needle.map_or(true, |n| hay.to_lowercase().contains(n));
+        let has = |hay: &str| needle.is_none_or(|n| hay.to_lowercase().contains(n));
         self.transcript.items.iter().position(|it| match (it, kind) {
             (Item::User { text }, "user") => has(text),
             (Item::Text { md, .. }, "assistant") => has(&format!("{:?}", md.committed())),
@@ -421,7 +421,7 @@ impl ChatView {
                 .gap_0p5()
                 .px_3()
                 .py_1p5()
-                .rounded_lg()
+                .rounded(ui::radius(8.))
                 .cursor_pointer()
                 .when(on, |d| d.bg(theme::surface()))
                 .hover(|s| s.bg(theme::surface()))
@@ -453,14 +453,14 @@ impl ChatView {
                         .max_h(px(560.))
                         .flex()
                         .flex_col()
-                        .rounded_2xl()
+                        .rounded(ui::radius(16.))
                         .overflow_hidden()
                         .bg(theme::bg())
                         .border_1()
                         .border_color(theme::border())
                         .shadow(theme::elevation(3))
                         .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(div().flex().items_center().gap_2().px_4().py_3().border_b_1().border_color(theme::border()).child(div().text_color(theme::dim()).child("⌕")).child(div().flex_1().min_w_0().child(input)))
+                        .child(div().flex().items_center().gap_2().px_4().py_3().border_b_1().border_color(theme::border()).child(ui::glyph("⌕", 16., theme::dim())).child(div().flex_1().min_w_0().child(input)))
                         .child(
                             div()
                                 .id("search-results")

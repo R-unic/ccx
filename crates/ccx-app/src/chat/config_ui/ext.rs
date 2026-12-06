@@ -300,7 +300,7 @@ impl ChatView {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().w_full().px_2().py_1p5().rounded_lg().bg(theme::panel()).border_1().border_color(theme::border()).font_family(ui::MONO).child(ext.input.clone()))
+            .child(div().w_full().px_2().py_1p5().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::border()).font_family(ui::MONO).child(ext.input.clone()))
             .child(actions)
             .children(ext.msg.clone().map(|(ok, t)| div().text_xs().text_color(if ok { theme::dim() } else { theme::danger() }).child(t)))
             .children(ext.dirty.then(|| ui::button("ext-restart", "Apply and restart session (resume)", Kind::Primary).text_xs().on_click(cx.listener(|t, _, _, cx| {
@@ -336,7 +336,7 @@ impl ChatView {
                     .flex_col()
                     .gap_1()
                     .child(dim(format!("Editing {}", p.display())))
-                    .child(div().w_full().max_h(px(240.)).overflow_hidden().p_1p5().rounded_lg().bg(theme::panel()).border_1().border_color(theme::accent()).font_family(ui::MONO).text_xs().child(ext.md_input.clone()))
+                    .child(div().w_full().max_h(px(240.)).overflow_hidden().p_1p5().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::accent()).font_family(ui::MONO).text_xs().child(ext.md_input.clone()))
                     .child(
                         div()
                             .flex()
@@ -388,7 +388,7 @@ impl ChatView {
                     .child(ui::icon_button(("hook-del", i), "×", false).tooltip(ui::tip("Remove this hook from its settings file (a backup is kept)")).on_click(cx.listener(move |t, _, _, cx| t.delete_hook(&del, cx))))
             }))
             .children(inv.hooks.is_empty().then(none))
-            .children(ext.hook_out.clone().map(|(cmd, out)| div().p_1p5().rounded_lg().bg(theme::code_bg()).text_xs().font_family(ui::MONO).child(div().text_color(theme::dim()).child(format!("$ {cmd}"))).children(out.lines().map(|l| div().child(l.to_owned())).collect::<Vec<_>>())));
+            .children(ext.hook_out.clone().map(|(cmd, out)| div().p_1p5().rounded(ui::radius(8.)).bg(theme::code_bg()).text_xs().font_family(ui::MONO).child(div().text_color(theme::dim()).child(format!("$ {cmd}"))).children(out.lines().map(|l| div().child(l.to_owned())).collect::<Vec<_>>())));
 
         let mcp = col()
             .children(inv.mcp.iter().map(|s| {

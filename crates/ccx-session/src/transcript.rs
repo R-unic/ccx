@@ -83,6 +83,28 @@ pub struct Splice {
     pub new_count: usize,
 }
 
+/// Output tokens per second of API time, kept per mode so the fast-mode chip can show the gain. Replies under
+/// [`Speed::MIN_TOKENS`] are skipped: they are dominated by time to first token, not generation speed.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Speed {
+    pub standard: Option<f64>,
+    pub fast: Option<f64>,
+}
+
+impl Speed {
+    pub const MIN_TOKENS: u64 = 100;
+
+    /// Fold one finished turn in (exponential average, so a single outlier does not stick).
+    pub fn record(&mut self, r: &TurnResult) {
+        if r.is_error || r.output_tokens < Self::MIN_TOKENS || r.api_ms == 0 {
+            return;
+        }
+        let tps = r.output_tokens as f64 / (r.api_ms as f64 / 1000.0);
+        let slot = if r.fast_mode_state.as_deref() == Some("on") { &mut self.fast } else { &mut self.standard };
+        *slot = Some(slot.map_or(tps, |old| old * 0.6 + tps * 0.4));
+    }
+}
+
 #[derive(Clone, Copy)]
 enum BlockRef {
     Text(usize),
@@ -103,6 +125,8 @@ pub struct Transcript {
     pub ledger: ccx_usage::SessionLedger,
     /// When `last_result` arrived (for "the prompt cache has gone cold" guidance).
     pub last_result_at: Option<std::time::Instant>,
+    /// Measured output speed of this session's turns, standard against fast mode (V2.3).
+    pub speed: Speed,
     /// The last turn failed on a plan usage limit (see [`LimitHit`]); cleared when the next turn is sent.
     pub limit_hit: Option<LimitHit>,
     /// A window the CLI reported as `rejected` during the current turn.
@@ -148,6 +172,7 @@ impl Transcript {
             last_result: None,
             ledger: ccx_usage::SessionLedger::default(),
             last_result_at: None,
+            speed: Speed::default(),
             limit_hit: None,
             rejected: None,
             context_tokens: 0,
@@ -469,6 +494,7 @@ impl Transcript {
                     ccx_log::info!("turn ended on a usage limit kind={} resets_at={:?}", l.kind, l.resets_at);
                 }
                 self.ledger.push(crate::turn_usage(r));
+                self.speed.record(r);
                 self.last_result = Some(r.clone());
                 self.last_result_at = Some(std::time::Instant::now());
                 self.status.clear();

@@ -15,7 +15,7 @@ impl ChatView {
     /// background agents). Shown whether or not a turn is running, since they outlive it. Static (no spinner): a task
     /// can run for hours and a looping animation would keep the window redrawing the whole time.
     pub(super) fn background_card(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        const SHOWN: usize = 4;
+        const SHOWN: usize = 3;
         let tasks = &self.transcript.background;
         if tasks.is_empty() {
             return None;
@@ -27,7 +27,7 @@ impl ChatView {
             .gap_2()
             .text_xs()
             .text_color(theme::dim())
-            .child(div().w(px(12.)).flex_none().text_color(theme::accent()).child("◉"))
+            .child(div().w(px(12.)).flex_none().child(ui::glyph("◉", 12., theme::accent())))
             .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(format!("{n} background task{}", if n == 1 { "" } else { "s" })))
             .child(div().flex_1().min_w_0().truncate().child(if self.busy() { "" } else { "running after the turn ended" }));
         let rows = tasks.iter().take(SHOWN).map(|t| {
@@ -38,14 +38,18 @@ impl ChatView {
                 .items_center()
                 .gap_2()
                 .text_sm()
-                .rounded_md()
+                .rounded(ui::radius(6.))
                 .cursor_pointer()
                 .hover(|d| d.bg(theme::accent().opacity(0.08)))
                 .tooltip(ui::tip("View output"))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_bg_output(&id, cx)))
                 .child(div().w(px(12.)).flex_none())
                 .child(div().flex_none().text_xs().text_color(theme::dim()).font_family(ui::MONO).child(bg_output::kind_label(&t.task_type)))
-                .child(div().flex_1().min_w_0().truncate().child(if t.description.is_empty() { t.task_id.clone() } else { t.description.clone() }))
+                .child(div().flex_1().min_w_0().truncate().child({
+                    // First line only: a multi-line command would otherwise stretch the row past one line.
+                    let first = t.description.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+                    if first.is_empty() { t.task_id.clone() } else { first.to_string() }
+                }))
                 .child(div().flex_none().text_xs().text_color(theme::dim()).child("view ›"))
         });
         let more = (n > SHOWN).then(|| div().pl(px(20.)).text_xs().text_color(theme::dim()).child(format!("and {} more", n - SHOWN)));
@@ -54,12 +58,14 @@ impl ChatView {
                 div()
                     .w_full()
                     .max_w(px(self.settings.width.px()))
+                    .max_h(px(130.))
+                    .overflow_hidden()
                     .flex()
                     .flex_col()
                     .gap(px(4.))
                     .px_3()
                     .py(px(7.))
-                    .rounded_xl()
+                    .rounded(ui::radius(12.))
                     .bg(theme::card_bg())
                     .border_1()
                     .border_color(theme::accent().opacity(0.15))
@@ -95,10 +101,10 @@ impl ChatView {
             .px_3()
             .py(px(7.))
             .when(!todos.is_empty(), |d| d.cursor_pointer())
-            .child(if busy && !waiting { ui::spinner("act-spin", theme::accent()).into_any_element() } else { div().w(px(12.)).flex_none().text_color(theme::warn()).child("◐").into_any_element() })
+            .child(if busy && !waiting { ui::spinner("act-spin", theme::accent()).into_any_element() } else { div().w(px(12.)).flex_none().child(ui::glyph("◐", 12., theme::warn())).into_any_element() })
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(if waiting { theme::warn() } else { theme::text() }).child(if busy && !waiting { format!("{head_label}…") } else { head_label }))
             .children((!todos.is_empty()).then(|| div().flex_none().text_xs().text_color(theme::dim()).child(format!("{done} of {} done", todos.len()))))
-            .children((!todos.is_empty()).then(|| div().flex_none().w(px(10.)).text_xs().text_color(theme::dim()).child(if collapsed { "▸" } else { "▾" })))
+            .children((!todos.is_empty()).then(|| div().flex_none().w(px(10.)).text_xs().text_color(theme::dim()).child(ui::glyph(if collapsed { "▸" } else { "▾" }, 10., theme::dim()))))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.todos_collapsed = !this.todos_collapsed;
                 cx.notify();
@@ -106,10 +112,10 @@ impl ChatView {
         let list = (!collapsed && !todos.is_empty()).then(|| {
             div().flex().flex_col().gap(px(5.)).px_3().pt_1().pb_2p5().border_t_1().border_color(theme::card_border()).children(todos.iter().enumerate().map(|(i, (st, text))| {
                 let (mark, text_el): (AnyElement, Div) = match st.as_str() {
-                    "completed" => (div().w(px(14.)).flex_none().text_color(theme::ok()).child("✓").into_any_element(), div().text_color(theme::dim()).line_through().child(text.clone())),
+                    "completed" => (div().w(px(14.)).flex_none().child(ui::glyph("✓", 13., theme::ok())).into_any_element(), div().text_color(theme::dim()).line_through().child(text.clone())),
                     "in_progress" if busy && !waiting => (div().w(px(14.)).flex_none().child(ui::spinner(("todo-spin", i), theme::accent())).into_any_element(), div().font_weight(FontWeight::MEDIUM).child(text.clone())),
-                    "in_progress" => (div().w(px(14.)).flex_none().text_color(theme::accent()).child("◐").into_any_element(), div().font_weight(FontWeight::MEDIUM).child(text.clone())),
-                    _ => (div().w(px(14.)).flex_none().text_color(theme::dim()).child("○").into_any_element(), div().text_color(theme::text()).child(text.clone())),
+                    "in_progress" => (div().w(px(14.)).flex_none().child(ui::glyph("◐", 13., theme::accent())).into_any_element(), div().font_weight(FontWeight::MEDIUM).child(text.clone())),
+                    _ => (div().w(px(14.)).flex_none().child(ui::glyph("○", 13., theme::dim())).into_any_element(), div().text_color(theme::text()).child(text.clone())),
                 };
                 div().flex().items_start().gap_2().text_sm().child(mark).child(text_el.flex_1().min_w_0())
             }))
@@ -121,7 +127,7 @@ impl ChatView {
                     .max_w(px(self.settings.width.px()))
                     .flex()
                     .flex_col()
-                    .rounded_xl()
+                    .rounded(ui::radius(12.))
                     .overflow_hidden()
                     .bg(theme::card_bg())
                     .border_1()
@@ -308,7 +314,7 @@ impl ChatView {
                 .children((preview.is_none() && !summary.is_empty()).then(|| div().text_xs().font_family(ui::MONO).text_color(theme::dim()).child(summary)))
                 .child(div().max_h(px(260.)).overflow_hidden().child(tool_card::input_body(&p.tool_name, Some(&p.input), preview.as_deref())))
                 .child(buttons)
-                .children(self.deny_open.then(|| div().w_full().px_3().py_2().rounded_lg().bg(theme::code_bg()).border_1().border_color(theme::border()).child(self.deny_composer.clone()))),
+                .children(self.deny_open.then(|| div().w_full().px_3().py_2().rounded(ui::radius(8.)).bg(theme::code_bg()).border_1().border_color(theme::border()).child(self.deny_composer.clone()))),
         ))
     }
 }

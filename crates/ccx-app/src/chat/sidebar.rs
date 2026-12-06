@@ -169,6 +169,7 @@ impl ChatView {
                                     .tooltip(ui::tip("Switch theme  ·  Ctrl+Shift+L"))
                                     .on_click(cx.listener(move |this, _, _, cx| this.set_theme(if dark { theme::Mode::Light } else { theme::Mode::Dark }, cx))),
                             )
+                            .child(ui::icon_button("sb-prompts", "¶", self.prompts_open).tooltip(ui::tip("Prompt library  ·  Ctrl+Shift+P opens the / menu")).on_click(cx.listener(|this, _, _, cx| this.toggle_prompts_page(cx))))
                             .child(ui::icon_button("sb-collapse", "⇤", false).tooltip(ui::tip("Hide sidebar  ·  Ctrl+B")).on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))),
                     ),
             )
@@ -192,13 +193,13 @@ impl ChatView {
                     .gap_2()
                     .px_2()
                     .py_1p5()
-                    .rounded_lg()
+                    .rounded(ui::radius(8.))
                     .cursor_pointer()
                     .when(self.env_menu, |d| d.bg(theme::panel()))
                     .hover(|s| s.bg(theme::hover_bg()))
                     .active(|s| s.opacity(0.7))
                     .child(div().flex_1().min_w_0().flex().flex_col().child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(env)).child(div().truncate().text_xs().text_color(theme::sidebar_dim()).child(ui::ellipsize(cx, &self.cwd.display().to_string(), ui::px(12.), ui::px(self.settings.sidebar_w - 62.0)))))
-                    .child(div().flex_none().text_xs().text_color(theme::sidebar_dim()).child(if self.env_menu { "▴" } else { "▾" }))
+                    .child(ui::glyph(if self.env_menu { "▴" } else { "▾" }, 12., theme::sidebar_dim()))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_env_menu(cx))),
             )
             .children(self.env_menu.then(|| {
@@ -216,9 +217,9 @@ impl ChatView {
                             .flex_none()
                             .px_2()
                             .py_1p5()
-                            .rounded_md()
+                            .rounded(ui::radius(6.))
                             .cursor_pointer()
-                            .rounded_lg()
+                            .rounded(ui::radius(8.))
                             .border_1()
                             .border_dashed()
                             .border_color(theme::sidebar_border())
@@ -248,7 +249,7 @@ impl ChatView {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .rounded_lg()
+                            .rounded(ui::radius(8.))
                             .overflow_hidden()
                             .bg(if cur { theme::selected_bg() } else { theme::panel() })
                             .child(
@@ -283,7 +284,7 @@ impl ChatView {
                                     .cursor_pointer()
                                     .text_color(if pinned { theme::accent() } else { theme::sidebar_dim() })
                                     .hover(|s| s.text_color(theme::accent()))
-                                    .child(if pinned { "★" } else { "☆" })
+                                    .child(ui::glyph(if pinned { "★" } else { "☆" }, 14., if pinned { theme::accent() } else { theme::sidebar_dim() }))
                                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_pin(&p3, cx))),
                             )
                     }))
@@ -312,7 +313,7 @@ impl ChatView {
                                 .id(("live", i))
                                 .flex_none()
                                 .p_1p5()
-                                .rounded_lg()
+                                .rounded(ui::radius(8.))
                                 .bg(theme::panel())
                                 .border_1()
                                 .border_color(theme::accent())
@@ -329,7 +330,7 @@ impl ChatView {
                             .gap_2()
                             .px_2p5()
                             .py_2()
-                            .rounded_lg()
+                            .rounded(ui::radius(8.))
                             .cursor_pointer()
                             .bg(if cur { theme::panel() } else { theme::sidebar() })
                             .hover(|d| d.bg(theme::hover_bg()))
@@ -385,7 +386,7 @@ impl ChatView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().flex().items_center().gap_2().px_2().py_1p5().rounded_lg().bg(theme::panel()).child(div().text_color(theme::sidebar_dim()).child("⌕")).child(div().flex_1().min_w_0().child(self.search.clone())))
+                    .child(div().flex().items_center().gap_2().px_2().py_1p5().rounded(ui::radius(8.)).bg(theme::panel()).child(ui::glyph("⌕", 16., theme::sidebar_dim())).child(div().flex_1().min_w_0().child(self.search.clone())))
                     .child(div().flex().items_center().justify_between().px_2().pt_2().text_xs().text_color(theme::sidebar_dim()).child(if searching {
                         if self.searching { "Searching…".to_owned() } else if self.search_hits.is_empty() { "No matches".to_owned() } else { format!("{} matches, all folders", self.search_hits.len()) }
                     } else if self.show_archived {
@@ -399,7 +400,7 @@ impl ChatView {
                             .id("saved-archived-toggle")
                             .cursor_pointer()
                             .hover(|d| d.text_color(theme::accent()))
-                            .child(if self.show_archived { "← Recent".to_owned() } else { format!("Archived ({archived_here})") })
+                            .child(ui::spaced_glyph(&if self.show_archived { "← Recent".to_owned() } else { format!("Archived ({archived_here})") }, 12., theme::sidebar_dim()))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.show_archived = !this.show_archived;
                                 cx.notify();
@@ -413,7 +414,7 @@ impl ChatView {
                                 .id(("saved", i))
                                 .w_full()
                                 .p_1p5()
-                                .rounded_lg()
+                                .rounded(ui::radius(8.))
                                 .bg(theme::panel())
                                 .border_1()
                                 .border_color(theme::accent())
@@ -438,7 +439,7 @@ impl ChatView {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .rounded_lg()
+                            .rounded(ui::radius(8.))
                             .hover(|d| d.bg(theme::hover_bg()))
                             .child(
                                 div()
@@ -466,7 +467,7 @@ impl ChatView {
                                     .invisible()
                                     .group_hover(format!("saved-row-{i}"), |d| d.visible())
                                     .hover(|d| d.text_color(theme::accent()))
-                                    .child("✎")
+                                    .child(ui::glyph("✎", 13., theme::sidebar_dim()))
                                     .on_click(cx.listener(move |this, _, w, cx| this.start_rename(rid.clone(), rtitle.clone(), w, cx))),
                             )
                             .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {

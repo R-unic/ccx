@@ -89,11 +89,11 @@ pub fn diff_view(p: &EditPreview) -> AnyElement {
     if total > shown {
         rows.push(div().px_2().text_xs().text_color(theme::tool_text()).child(format!("… {} more lines", total - shown)).into_any_element());
     }
-    div().w_full().flex().flex_col().py_1().rounded_lg().overflow_hidden().bg(theme::tool_bg()).border_1().border_color(theme::tool_border()).text_xs().font_family(mono()).children(rows).into_any_element()
+    div().w_full().flex().flex_col().py_1().rounded(crate::ui::radius(8.)).overflow_hidden().bg(theme::tool_bg()).border_1().border_color(theme::tool_border()).text_xs().font_family(mono()).children(rows).into_any_element()
 }
 
 fn code_block(text: String) -> Div {
-    div().w_full().px_3().py_2().rounded_lg().bg(theme::tool_bg()).border_1().border_color(theme::tool_border()).text_xs().font_family(mono()).child(text)
+    div().w_full().px_3().py_2().rounded(crate::ui::radius(8.)).bg(theme::tool_bg()).border_1().border_color(theme::tool_border()).text_xs().font_family(mono()).child(text)
 }
 
 fn clip_lines(s: &str, max: usize) -> String {

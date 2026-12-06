@@ -39,6 +39,25 @@ pub(super) fn questions(input: &Value) -> Vec<Question> {
         .unwrap_or_default()
 }
 
+/// The `(question, answer)` pairs in an `AskUserQuestion` result, which reads
+/// `User has answered your questions: "Q"="A", "Q2"="A2". You can now continue ...`. Empty when it doesn't match.
+pub(super) fn answers_from_result(result: &str) -> Vec<(String, String)> {
+    let Some((_, mut rest)) = result.split_once(": \"") else { return Vec::new() };
+    let mut out = Vec::new();
+    loop {
+        let Some((q, after)) = rest.split_once("\"=\"") else { break };
+        let end = after.find("\", \"").map(|i| (i, 4)).or_else(|| after.find("\". ").map(|i| (i, 3))).or_else(|| after.strip_suffix("\".").or(after.strip_suffix('"')).map(|a| (a.len(), after.len() - a.len())));
+        let Some((i, skip)) = end else { break };
+        out.push((q.to_owned(), after[..i].to_owned()));
+        if skip == 4 {
+            rest = &after[i + skip..];
+        } else {
+            break;
+        }
+    }
+    out
+}
+
 /// What the user has picked so far, per question.
 pub(super) struct AskState {
     pub request_id: String,
@@ -64,6 +83,11 @@ impl AskState {
             parts.push(other.to_owned());
         }
         (!parts.is_empty()).then(|| parts.join(", "))
+    }
+
+    /// A copy of the answer-relevant state, for checking readiness against not-yet-saved text.
+    fn clone_answers_view(&self) -> Self {
+        Self { request_id: self.request_id.clone(), qs: self.qs.clone(), tab: self.tab, picks: self.picks.clone(), other_on: self.other_on.clone(), other_text: self.other_text.clone() }
     }
 
     pub(super) fn complete(&self) -> bool {
@@ -137,6 +161,15 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Whether the primary button (Next / Submit) can go ahead. The "Other" box is only copied into `other_text` on
+    /// save, so this judges with its live text; otherwise the button stays dead while the answer is being typed.
+    pub(super) fn ask_ready(&self, cx: &App) -> bool {
+        let Some(a) = self.ask.as_ref() else { return false };
+        let mut cur = a.clone_answers_view();
+        cur.other_text[a.tab] = self.ask_other.read(cx).text().to_owned();
+        if a.tab + 1 == a.qs.len() { cur.complete() } else { cur.answer(a.tab).is_some() || a.qs[a.tab].multi }
+    }
+
     /// Store the "Other" text box into the state (it lives in a shared composer).
     fn ask_save_other(&mut self, cx: &mut Context<Self>) {
         let text = self.ask_other.read(cx).text().to_owned();
@@ -197,7 +230,7 @@ impl ChatView {
                     .border_1()
                     .when(on, |d| d.bg(theme::accent_bg()).border_color(theme::accent().opacity(0.6)).text_color(theme::text()).font_weight(FontWeight::SEMIBOLD))
                     .when(!on, |d| d.border_color(theme::border()).text_color(theme::dim()).hover(|s| s.bg(theme::panel())))
-                    .children(done.then(|| div().text_color(theme::ok()).child("✓")))
+                    .children(done.then(|| ui::glyph("✓", 12., theme::ok())))
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| this.ask_goto(i, cx)))
             }))
@@ -209,7 +242,7 @@ impl ChatView {
             if sel {
                 let base = base.border_color(theme::accent());
                 if multi {
-                    base.bg(theme::accent()).text_color(theme::on_accent()).text_xs().font_weight(FontWeight::BOLD).child("✓")
+                    base.bg(theme::accent()).text_color(theme::on_accent()).text_xs().font_weight(FontWeight::BOLD).child(ui::glyph("✓", 11., theme::on_accent()))
                 } else {
                     base.child(div().size(px(8.)).rounded_full().bg(theme::accent()))
                 }
@@ -226,7 +259,7 @@ impl ChatView {
                 .gap_3()
                 .px_3()
                 .py_2()
-                .rounded_xl()
+                .rounded(ui::radius(12.))
                 .border_1()
                 .cursor_pointer()
                 .when(sel, |d| d.bg(theme::accent_bg()).border_color(theme::accent().opacity(0.7)))
@@ -272,7 +305,7 @@ impl ChatView {
                         .gap_1p5()
                         .child(div().font_weight(FontWeight::SEMIBOLD).child("Other"))
                         .child(if other_on {
-                            div().w_full().px_2().py_1p5().rounded_lg().bg(theme::code_bg()).border_1().border_color(theme::border()).child(self.ask_other.clone()).into_any_element()
+                            div().w_full().px_2().py_1p5().rounded(ui::radius(8.)).bg(theme::code_bg()).border_1().border_color(theme::border()).child(self.ask_other.clone()).into_any_element()
                         } else {
                             div().text_xs().text_color(theme::dim()).child("Type your own answer").into_any_element()
                         }),
@@ -292,11 +325,11 @@ impl ChatView {
                 })),
         );
 
-        let ready = if last { a.complete() } else { a.answer(a.tab).is_some() || q.multi };
+        let ready = self.ask_ready(cx);
         let primary = ui::button("ask-next", if last { if n > 1 { "Submit answers" } else { "Submit" } } else { "Next" }, Kind::Primary)
             .when(!ready, |b| b.opacity(0.45).cursor_default())
             .on_click(cx.listener(move |this, _, w, cx| {
-                if ready {
+                if this.ask_ready(cx) {
                     this.ask_advance(w, cx)
                 }
             }));
@@ -327,7 +360,7 @@ impl ChatView {
                     .flex_col()
                     .gap_3()
                     .p_4()
-                    .rounded_xl()
+                    .rounded(ui::radius(12.))
                     .bg(theme::panel())
                     .border_1()
                     .border_color(theme::accent().opacity(0.4))
@@ -400,6 +433,13 @@ mod tests {
         let v = a.updated_input(&input()).unwrap();
         assert_eq!(v["answers"], json!({"Which database?": "SQLite", "Which extras?": "Logs, Metrics"}));
         assert_eq!(v["questions"], input()["questions"], "the original input is kept");
+    }
+
+    #[test]
+    fn parses_answers_from_the_result_text() {
+        let r = "User has answered your questions: \"Which database?\"=\"SQLite\", \"Which extras?\"=\"Logs, Metrics\". You can now continue with the user's answers in mind.";
+        assert_eq!(answers_from_result(r), vec![("Which database?".into(), "SQLite".into()), ("Which extras?".into(), "Logs, Metrics".into())]);
+        assert!(answers_from_result("The user declined").is_empty());
     }
 
     #[test]

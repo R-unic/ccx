@@ -8,6 +8,7 @@
 //!            [--idle-exit SECS (default 600, 0 = never)] [--auto-prompt TEXT] [--load N] [--stats] [--exit-after SECS]
 //! `--mock` runs tools/mock-claude instead of the real CLI (no tokens). `--load N` pre-fills N synthetic rows (benchmark).
 
+mod assets;
 mod attach;
 mod chat;
 mod cli_defaults;
@@ -15,13 +16,17 @@ mod composer;
 mod customize;
 mod editor;
 mod discord;
+mod effort_hint;
 mod efficiency;
 mod filter_cmd;
+mod handoff;
+mod keep_warm;
 mod read_dedup;
 mod hot;
 mod lazy;
 mod md_view;
 mod menu;
+mod prompts;
 mod new_session;
 mod select;
 mod selfupdate;
@@ -34,7 +39,7 @@ mod tool_card;
 mod ui;
 mod updates;
 
-use chat::{ToggleSearch, ToggleUsage, ChatView, Interrupt, Options, Quit, ToggleSidebar, ToggleTheme, CycleMode, FocusComposer, ToggleSettings, ToggleContext, NewSession, NextSession, PrevSession, NextAttention, Rebuild, ZoomIn, ZoomOut, ZoomReset, ToggleDictation};
+use chat::{OpenPrompts, ToggleSearch, ToggleUsage, ChatView, Interrupt, Options, Quit, ToggleSidebar, ToggleTheme, CycleMode, FocusComposer, ToggleSettings, ToggleContext, NewSession, NextSession, PrevSession, NextAttention, Rebuild, ZoomIn, ZoomOut, ZoomReset, ToggleDictation};
 use ccx_session::PermissionMode;
 use gpui::*;
 use std::sync::Arc;
@@ -187,6 +192,9 @@ fn main() {
         std::process::exit(code);
     }
     hot::init();
+    // A black screen must not end sessions: keep the machine from sleeping while ccx runs.
+    #[cfg(windows)]
+    ccx_proc::keep_system_awake();
     let started = Instant::now();
     let args: Vec<String> = std::env::args().skip(1).collect();
     // `--log` is applied while parsing arguments, so initialise the logger after that.
@@ -229,10 +237,11 @@ fn main() {
     }
     theme_store::note_change();
     ui::set_zoom(s.zoom as f32 / 100.0);
+    s.apply_look();
     ui::set_fps(s.fps);
-    Application::new().run(move |cx: &mut App| {
+    Application::new().with_assets(assets::Assets).run(move |cx: &mut App| {
         composer::bind_keys(cx);
-        cx.bind_keys([KeyBinding::new("escape", Interrupt, None), KeyBinding::new("ctrl-q", Quit, None), KeyBinding::new("ctrl-b", ToggleSidebar, None), KeyBinding::new("shift-tab", CycleMode, None), KeyBinding::new("ctrl-l", FocusComposer, None), KeyBinding::new("ctrl-shift-l", ToggleTheme, None), KeyBinding::new("ctrl-,", ToggleSettings, None), KeyBinding::new("ctrl-shift-b", ToggleContext, None), KeyBinding::new("ctrl-n", NewSession, None), KeyBinding::new("ctrl-tab", NextSession, None), KeyBinding::new("ctrl-shift-tab", PrevSession, None), KeyBinding::new("ctrl-j", NextAttention, None), KeyBinding::new("ctrl-shift-f", ToggleSearch, None), KeyBinding::new("ctrl-shift-u", ToggleUsage, None), KeyBinding::new("ctrl-shift-r", Rebuild, None), KeyBinding::new("ctrl-shift-d", ToggleDictation, None), KeyBinding::new("ctrl-=", ZoomIn, None), KeyBinding::new("ctrl-+", ZoomIn, None), KeyBinding::new("ctrl-shift-=", ZoomIn, None), KeyBinding::new("ctrl--", ZoomOut, None), KeyBinding::new("ctrl-0", ZoomReset, None), KeyBinding::new("ctrl-c", composer::Copy, None)]);
+        cx.bind_keys([KeyBinding::new("escape", Interrupt, None), KeyBinding::new("ctrl-q", Quit, None), KeyBinding::new("ctrl-b", ToggleSidebar, None), KeyBinding::new("shift-tab", CycleMode, None), KeyBinding::new("ctrl-l", FocusComposer, None), KeyBinding::new("ctrl-shift-l", ToggleTheme, None), KeyBinding::new("ctrl-,", ToggleSettings, None), KeyBinding::new("ctrl-shift-b", ToggleContext, None), KeyBinding::new("ctrl-n", NewSession, None), KeyBinding::new("ctrl-tab", NextSession, None), KeyBinding::new("ctrl-shift-tab", PrevSession, None), KeyBinding::new("ctrl-j", NextAttention, None), KeyBinding::new("ctrl-shift-f", ToggleSearch, None), KeyBinding::new("ctrl-shift-u", ToggleUsage, None), KeyBinding::new("ctrl-shift-p", OpenPrompts, None), KeyBinding::new("ctrl-shift-r", Rebuild, None), KeyBinding::new("ctrl-shift-d", ToggleDictation, None), KeyBinding::new("ctrl-=", ZoomIn, None), KeyBinding::new("ctrl-+", ZoomIn, None), KeyBinding::new("ctrl-shift-=", ZoomIn, None), KeyBinding::new("ctrl--", ZoomOut, None), KeyBinding::new("ctrl-0", ZoomReset, None), KeyBinding::new("ctrl-c", composer::Copy, None)]);
         // Ctrl+Q is handled by the chat view (`request_quit`), which warns when sessions are busy.
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {

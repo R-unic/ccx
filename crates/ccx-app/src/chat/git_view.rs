@@ -35,11 +35,13 @@ pub(super) struct GitUi {
     pub open: bool,
     /// A "Draft with Claude" run is in flight.
     pub drafting: bool,
+    /// A refresh was requested while one was running; rerun when it finishes.
+    pub stale: bool,
 }
 
 impl GitUi {
     pub fn new() -> Self {
-        GitUi { open: false, drafting: false, status: None, cwd: PathBuf::new(), loading: false, selected: HashSet::new(), pending: None, message: None, result: None, stamp: None, worktree: None, root: None }
+        GitUi { stale: false, open: false, drafting: false, status: None, cwd: PathBuf::new(), loading: false, selected: HashSet::new(), pending: None, message: None, result: None, stamp: None, worktree: None, root: None }
     }
 }
 
@@ -76,13 +78,17 @@ impl ChatView {
     }
 
     pub(super) fn git_refresh(&mut self, cx: &mut Context<Self>) {
-        if self.git.loading || !in_git_repo(&self.cwd) {
-            if !in_git_repo(&self.cwd) {
-                self.git.status = None;
-                self.git.cwd = self.cwd.clone();
-            }
+        if self.git.loading {
+            // A refresh is in flight and may have read the old HEAD: run once more when it lands.
+            self.git.stale = true;
             return;
         }
+        if !in_git_repo(&self.cwd) {
+            self.git.status = None;
+            self.git.cwd = self.cwd.clone();
+            return;
+        }
+        self.git.stale = false;
         self.git.loading = true;
         let cwd = self.cwd.clone();
         cx.spawn(async move |this, cx| {
@@ -114,6 +120,9 @@ impl ChatView {
                     t.git.worktree = wt;
                     t.git.root = root;
                     cx.notify();
+                }
+                if t.git.stale {
+                    t.git_refresh(cx);
                 }
             });
         })
@@ -284,7 +293,7 @@ impl ChatView {
                 .cursor_pointer()
                 .tooltip(ui::tip(if dirty == 0 { "Clean working tree  ·  open Git" } else { "Changed files  ·  open Git" }))
                 .on_click(cx.listener(|t, _, _, cx| t.toggle_git_page(cx)))
-                .child("⎇")
+                .child(ui::glyph("⎇", 14., theme::dim()))
                 .child(s.label())
                 .children((dirty > 0).then(|| div().size(px(6.)).rounded_full().bg(theme::warn()))),
         )
@@ -323,12 +332,12 @@ impl ChatView {
                             .rounded(px(3.))
                             .border_1()
                             .text_size(px(10.))
-                            .when(on, |d| d.bg(theme::accent()).border_color(theme::accent()).text_color(theme::bg()).child("✓"))
+                            .when(on, |d| d.bg(theme::accent()).border_color(theme::accent()).text_color(theme::bg()).child(ui::glyph("✓", 10., theme::bg())))
                             .when(!on, |d| d.border_color(theme::dim().opacity(0.6))),
                     )
                     .child(div().flex_none().w(px(22.)).font_family(ui::MONO).text_color(theme::dim()).child(code))
                     .child(div().flex_1().min_w_0().truncate().child(e.path.clone()))
-                    .children(mine.then(|| div().flex_none().text_color(theme::accent()).child("●")))
+                    .children(mine.then(|| ui::glyph("●", 8., theme::accent())))
             });
             card = card
                 .child(div().flex().flex_col().gap_1().children(list))
@@ -389,12 +398,12 @@ impl ChatView {
                     .flex_col()
                     .gap_1p5()
                     .p_2()
-                    .rounded_lg()
+                    .rounded(ui::radius(8.))
                     .bg(theme::surface())
                     .border_1()
                     .border_color(theme::border())
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Confirm: {title}")))
-                    .children((*a == GitAction::Commit).then(|| self.git.message.clone().map(|m| div().w_full().px_2().py_1().rounded_md().bg(theme::panel()).border_1().border_color(theme::border()).child(m))).flatten())
+                    .children((*a == GitAction::Commit).then(|| self.git.message.clone().map(|m| div().w_full().px_2().py_1().rounded(ui::radius(6.)).bg(theme::panel()).border_1().border_color(theme::border()).child(m))).flatten())
                     .child(div().font_family(ui::MONO).text_color(theme::dim()).child(cmd))
                     .child(
                         div()

@@ -63,6 +63,20 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Apply the look settings and measure every transcript list again (spacing and text size change row heights).
+    pub(super) fn apply_look(&mut self, cx: &mut Context<Self>) {
+        self.settings.apply_look();
+        let top = self.list.logical_scroll_top();
+        self.list.reset(self.list.item_count());
+        self.list.scroll_to(ListOffset { item_ix: top.item_ix, offset_in_item: gpui::px(0.) });
+        for p in &self.parked {
+            p.list.reset(p.list.item_count());
+            p.list.scroll_to(ListOffset { item_ix: usize::MAX, offset_in_item: gpui::px(0.) });
+        }
+        self.settings.save();
+        cx.notify();
+    }
+
     pub(super) fn zoom_step(&mut self, dir: i32, cx: &mut Context<Self>) {
         let step = crate::settings::ZOOM.2 as i32;
         self.set_zoom((self.settings.zoom as i32 + dir * step).max(0) as u32, cx);
@@ -153,6 +167,49 @@ impl ChatView {
                 Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_fps(f, cx)))
             },
         );
+        let stepper = |id: &'static str, val: u32, lo: u32, hi: u32, cx: &mut Context<Self>, set: fn(&mut crate::settings::Settings, u32)| {
+            let dn = cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| {
+                set(&mut t.settings, val.saturating_sub(1).clamp(lo, hi));
+                t.apply_look(cx);
+            });
+            let up = cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| {
+                set(&mut t.settings, (val + 1).clamp(lo, hi));
+                t.apply_look(cx);
+            });
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(ui::icon_button((id, 0usize), "−", false).on_click(dn))
+                .child(div().w(px(44.)).flex().justify_center().text_sm().child(format!("{val} px")))
+                .child(ui::icon_button((id, 1usize), "+", false).on_click(up))
+        };
+        let ui_font_ctl = stepper("set-ui-font", self.settings.ui_font, crate::settings::UI_FONT.0, crate::settings::UI_FONT.1, cx, |s, v| s.ui_font = v);
+        let code_font_ctl = stepper("set-code-font", self.settings.code_font, crate::settings::CODE_FONT.0, crate::settings::CODE_FONT.1, cx, |s, v| s.code_font = v);
+        let density_ctl = ui::segmented(
+            crate::settings::DENSITY.iter().enumerate().map(|(i, _)| (["set-dens-0", "set-dens-1", "set-dens-2"][i], ["Compact", "Normal", "Roomy"][i], self.settings.density == i as u32)).collect(),
+            false,
+            |i| {
+                Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| {
+                    t.settings.density = i as u32;
+                    t.apply_look(cx);
+                }))
+            },
+        );
+        let radius_ctl = ui::segmented(
+            crate::settings::RADIUS.iter().enumerate().map(|(i, r)| (["set-rad-0", "set-rad-1", "set-rad-2", "set-rad-3", "set-rad-4"][i], ["Square", "Subtle", "Default", "Round", "Rounder"][i], self.settings.corner_radius == *r)).collect(),
+            false,
+            |i| {
+                Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| {
+                    t.settings.corner_radius = crate::settings::RADIUS[i];
+                    t.apply_look(cx);
+                }))
+            },
+        );
+        let anim_ctl = ui::toggle("set-anim", self.settings.animations).on_click(cx.listener(|t, _, _, cx| {
+            t.settings.animations = !t.settings.animations;
+            t.apply_look(cx);
+        }));
         let open = self.settings.context_open;
         let panel_ctl = ui::toggle("set-ctx", open).on_click(cx.listener(|t, _, _, cx| t.toggle_context(cx)));
         let low = crate::theme_file::low_contrast();
@@ -220,6 +277,11 @@ impl ChatView {
                 ("Saved themes", "Copies of theme.json in the data folder's themes folder.", saved_ctl.into_any_element()),
                 ("Claude can restyle ccx", "Tells Claude where theme.json is and how to ask ccx to rebuild itself (\"hot reload ccx\"). Costs about 250 cached tokens per request. New sessions.", customize_ctl.into_any_element()),
                 ("Zoom", "Scales the whole interface. Ctrl+= / Ctrl+- / Ctrl+0.", zoom_ctl.into_any_element()),
+                ("Interface text size", "Size of the interface text in px (14 is the default). Scales spacing set in rems too.", ui_font_ctl.into_any_element()),
+                ("Code text size", "Size of text inside code blocks in px.", code_font_ctl.into_any_element()),
+                ("Density", "Spacing between transcript rows.", density_ctl.into_any_element()),
+                ("Corner radius", "How round buttons, cards and boxes are.", radius_ctl.into_any_element()),
+                ("Entrance animations", "Fade-and-rise when new rows appear. Off, they appear at once.", anim_ctl.into_any_element()),
                 ("Transcript width", "How wide the conversation column is. Drag the slider.", width_ctl.into_any_element()),
                 ("Animation frame rate", "Frames per second for spinners and the activity glow while Claude works.", fps_ctl.into_any_element()),
                 ("Context panel", "Environment and usage on the right. Ctrl+Shift+B toggles.", panel_ctl.into_any_element()),
@@ -267,7 +329,7 @@ impl ChatView {
                 .gap_2()
                 .px_2()
                 .py(px(5.))
-                .rounded_lg()
+                .rounded(ui::radius(8.))
                 .when(on, |d| d.bg(theme::panel()).text_color(theme::text()).font_weight(FontWeight::SEMIBOLD))
                 .when(!on, |d| d.text_color(theme::dim()))
                 .cursor_pointer()
@@ -298,7 +360,7 @@ impl ChatView {
                         .h(px(500.))
                         .max_h_full()
                         .flex()
-                        .rounded_2xl()
+                        .rounded(ui::radius(16.))
                         .overflow_hidden()
                         .bg(theme::bg())
                         .border_1()
@@ -320,7 +382,7 @@ impl ChatView {
                                 .bg(theme::sidebar())
                                 .border_r_1()
                                 .border_color(theme::border())
-                                .child(div().mb_2().flex().items_center().gap_2().px_2().py_1p5().rounded_lg().bg(theme::panel()).border_1().border_color(theme::border()).child(div().text_color(theme::dim()).child("⌕")).child(div().flex_1().min_w_0().child(self.settings_search.clone())))
+                                .child(div().mb_2().flex().items_center().gap_2().px_2().py_1p5().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::border()).child(ui::glyph("⌕", 16., theme::dim())).child(div().flex_1().min_w_0().child(self.settings_search.clone())))
                                 .children(SETTINGS_PAGES.map(|p| nav(p, cx))),
                         )
                         .child(

@@ -32,7 +32,7 @@ impl ChatView {
                 .items_center()
                 .gap_1()
                 .cursor_pointer()
-                .child(div().w(px(10.)).text_color(theme::dim()).child(if folded { "▸" } else { "▾" }))
+                .child(div().w(px(10.)).child(ui::glyph(if folded { "▸" } else { "▾" }, 10., theme::dim())))
                 .child(ui::label(t))
                 .on_click(move |_, _, cx| me.update(cx, |this, cx| this.toggle_card(key, cx)));
             let c = div().flex().flex_col().gap_2().pb_4().border_b_1().border_color(theme::border()).child(head);

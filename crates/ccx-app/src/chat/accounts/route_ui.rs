@@ -112,7 +112,7 @@ impl ChatView {
     }
 
     pub(super) fn is_heavy(&self, draft_chars: usize) -> bool {
-        draft_chars >= HEAVY_CHARS || self.attachments.len() >= HEAVY_FILES || self.outbox.items.len() >= HEAVY_QUEUE
+        draft_chars >= HEAVY_CHARS || (self.heavy_prompt && draft_chars > 0) || self.attachments.len() >= HEAVY_FILES || self.outbox.items.len() >= HEAVY_QUEUE
     }
 
     /// What the banner says, if anything: (message, switch target, tint). Pure over the current data.
@@ -139,7 +139,7 @@ impl ChatView {
                 };
                 let live = self.live_session_count();
                 let mut m = format!("By {why}, account #{account} is the one to use here (you are on #{}). Switching restarts {live} running session{}.", active.number, if live == 1 { "" } else { "s" });
-                if let Some(c) = ccx_accounts::cold_cache_note((self.turns > 0).then_some(self.transcript.context_tokens as u64)) {
+                if let Some(c) = ccx_accounts::cold_cache_note((self.turns > 0).then_some(self.transcript.context_tokens)) {
                     m = format!("{m} {c}");
                 }
                 return Some((m, Some(account), theme::accent(), None));

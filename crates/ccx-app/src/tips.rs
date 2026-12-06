@@ -241,6 +241,17 @@ pub fn cache_cold(idle: Option<std::time::Duration>, context_tokens: u64, turn: 
     })
 }
 
+/// X9.3 as advice: shortly before the cache expires, show what a ping would cost against a cold resume (the maths from
+/// `keep_warm`). Nothing is sent; a keep-alive that adds no turn is not verified yet.
+pub fn keep_warm(context_tokens: u64, idle: std::time::Duration, turn: u64) -> Option<Tip> {
+    let text = crate::keep_warm::explain(&crate::keep_warm::advise(context_tokens, CACHE_TTL, idle, crate::keep_warm::PRICE_RATIO))?;
+    matches!(crate::keep_warm::advise(context_tokens, CACHE_TTL, idle, crate::keep_warm::PRICE_RATIO), crate::keep_warm::Advice::KeepWarm { .. }).then(|| Tip {
+        key: format!("keep-warm:{turn}"),
+        warn: false,
+        text: format!("{text} Sending anything now (even a short message) keeps it warm."),
+    })
+}
+
 /// Switching model mid-session: the prompt cache is kept per model, so the next message re-reads the whole context at
 /// full price. Returns the one-line warning for the picker row, or None when the context is too small to matter or the
 /// size is unknown. Advice only; the switch itself is never blocked or delayed.

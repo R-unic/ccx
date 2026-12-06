@@ -147,7 +147,7 @@ impl ChatView {
                     .flex()
                     .items_end()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().px_3().py_2().rounded_lg().bg(theme::code_bg()).border_1().border_color(theme::border()).child(self.plan_feedback.clone()))
+                    .child(div().flex_1().min_w_0().px_3().py_2().rounded(ui::radius(8.)).bg(theme::code_bg()).border_1().border_color(theme::border()).child(self.plan_feedback.clone()))
                     .child(ui::button("plan-send-feedback", "Send feedback", Kind::Secondary).on_click(cx.listener(|this, _, w, cx| {
                         let text = this.plan_feedback.read(cx).text().to_owned();
                         this.plan_keep_planning(text, w, cx);
@@ -169,7 +169,7 @@ impl ChatView {
                     .flex_col()
                     .gap_3()
                     .p_4()
-                    .rounded_xl()
+                    .rounded(ui::radius(12.))
                     .bg(theme::panel())
                     .border_1()
                     .border_color(theme::accent().opacity(0.4))
@@ -199,7 +199,7 @@ impl ChatView {
                             .overflow_y_scroll()
                             .px_3()
                             .py_2()
-                            .rounded_lg()
+                            .rounded(ui::radius(8.))
                             .bg(theme::bg())
                             .border_1()
                             .border_color(theme::border())

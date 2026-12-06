@@ -94,3 +94,17 @@ fn labels_say_exactly_what_will_change() {
     assert_eq!(suggestions_label(&[rules]), "Allow for this session: Bash(npm test:*), Read");
     assert_eq!(suggestions_label(&[json!({"type":"addDirectories","directories":["a","b"]})]), "Allow for this session: 2 folders");
 }
+
+#[test]
+fn speed_is_kept_per_mode_and_skips_short_or_failed_turns() {
+    let turn = |out, api_ms, fast: Option<&str>, err| TurnResult { output_tokens: out, api_ms, fast_mode_state: fast.map(Into::into), is_error: err, ..Default::default() };
+    let mut s = Speed::default();
+    s.record(&turn(50, 1000, None, false)); // too short
+    s.record(&turn(500, 10_000, Some("off"), false));
+    s.record(&turn(500, 5_000, Some("on"), false));
+    s.record(&turn(500, 0, Some("on"), false)); // no API time reported
+    s.record(&turn(500, 1000, None, true)); // failed
+    assert_eq!((s.standard, s.fast), (Some(50.0), Some(100.0)));
+    s.record(&turn(1000, 10_000, Some("off"), false)); // 100 tok/s: 0.6 * 50 + 0.4 * 100
+    assert!((s.standard.unwrap() - 70.0).abs() < 1e-9);
+}

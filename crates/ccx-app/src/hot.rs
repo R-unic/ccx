@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::SystemTime;
 
@@ -145,12 +146,44 @@ impl Moved {
     }
 }
 
-/// Run `cargo build` for the app. `Err` carries the compiler errors, trimmed to what a person (or Claude) needs.
-pub fn build(root: &Path) -> Result<(), String> {
+/// The `Err` a build returns when it was cancelled; not a failure, so nothing is handed back to Claude.
+pub const CANCELLED: &str = "build cancelled";
+
+/// Run a command to the end like `Command::output`, but kill cargo and everything it started once `cancel` is set.
+fn run_cancellable(cmd: &mut Command, cancel: &AtomicBool) -> std::io::Result<Option<std::process::Output>> {
+    use std::io::Read;
+    let mut child = cmd.stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
+    let mut err = child.stderr.take().expect("stderr piped");
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = err.read_to_end(&mut buf);
+        buf
+    });
+    let status = loop {
+        if cancel.load(Ordering::SeqCst) {
+            // `taskkill /T` takes rustc and the linker with cargo; `kill` alone would leave them running.
+            let _ = Command::new("taskkill").args(["/F", "/T", "/PID", &child.id().to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = reader.join();
+            return Ok(None);
+        }
+        if let Some(st) = child.try_wait()? {
+            break st;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    let stderr = reader.join().unwrap_or_default();
+    Ok(Some(std::process::Output { status, stdout: Vec::new(), stderr }))
+}
+
+/// Run `cargo build` for the app. `Err` carries the compiler errors, trimmed to what a person (or Claude) needs, or
+/// [`CANCELLED`] when `cancel` was set (the running exe is put back).
+pub fn build(root: &Path, cancel: &AtomicBool) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     let exe = exe().ok_or("exe path unknown")?.clone();
     if installed_root().as_deref() == Some(root) {
-        return build_installed(root, &exe);
+        return build_installed(root, &exe, cancel);
     }
     let release = !exe.components().any(|c| c.as_os_str() == "debug");
     let moved = Moved::aside(&exe);
@@ -160,10 +193,14 @@ pub fn build(root: &Path) -> Result<(), String> {
     if release {
         cmd.arg("--release");
     }
-    let out = cmd.stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW).output();
+    let out = run_cancellable(cmd.stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW), cancel);
     match out {
-        Ok(o) if o.status.success() && exe.is_file() => Ok(()),
-        Ok(o) => {
+        Ok(None) => {
+            moved.restore();
+            Err(CANCELLED.into())
+        }
+        Ok(Some(o)) if o.status.success() && exe.is_file() => Ok(()),
+        Ok(Some(o)) => {
             moved.restore();
             if o.status.success() {
                 return Err(format!("cargo finished without errors but did not produce {}. The build may have written a different binary name or target folder.", exe.display()));
@@ -214,25 +251,26 @@ fn cargo_cmd() -> Command {
     }
 }
 
-/// Installed copy: build into `<src>	arget`, then swap the result over the running exe (a running exe can be
+/// Installed copy: build into `<src>/target`, then swap the result over the running exe (a running exe can be
 /// renamed but not overwritten). The old exe is put back if the copy fails.
-fn build_installed(root: &Path, exe: &Path) -> Result<(), String> {
+fn build_installed(root: &Path, exe: &Path, cancel: &AtomicBool) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     let target = root.join("target");
-    let out = cargo_cmd()
-        .current_dir(root)
-        .env("CARGO_TARGET_DIR", &target)
-        .args(["build", "--release", "-p", "ccx-app", "--color", "never"])
-        .stdin(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| cargo_start_error(&e))?;
+    let out = run_cancellable(
+        cargo_cmd().current_dir(root).env("CARGO_TARGET_DIR", &target).args(["build", "--release", "-p", "ccx-app", "--color", "never"]).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW),
+        cancel,
+    )
+    .map_err(|e| cargo_start_error(&e))?
+    .ok_or(CANCELLED)?;
     let built = target.join("release").join("ccx.exe");
     if !out.status.success() {
         return Err(failure_text(&out.stderr, out.status.code()));
     }
     if !built.is_file() {
         return Err(format!("cargo finished without errors but {} does not exist.", built.display()));
+    }
+    if cancel.load(Ordering::SeqCst) {
+        return Err(CANCELLED.into());
     }
     let moved = Moved::aside(exe);
     if let Err(e) = std::fs::copy(&built, exe) {

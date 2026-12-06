@@ -51,7 +51,7 @@ pub(super) fn read_dedup_line(on: bool, (n, bytes, _recent): &(u64, u64, Vec<(u6
     if *n == 0 {
         return "on".to_owned();
     }
-    format!("on · {n} skipped · ~{} saved", human(ccx_usage::est_tokens(*bytes)))
+    format!("on · {n} skipped · {} saved (~{} tokens)", super::settings_pages::fmt_bytes(*bytes), human(ccx_usage::est_tokens_for("read", *bytes)))
 }
 
 /// `(label, value)` pairs for the Context card.
@@ -68,7 +68,7 @@ pub(super) fn ledger_lines(ledger: &ccx_usage::SessionLedger, filter_status: &st
     let filter = if saved.runs == 0 {
         filter_status.to_owned()
     } else {
-        format!("{filter_status} · ~{} saved", human(saved.est_tokens_saved()))
+        format!("{filter_status} · {} saved (~{} tokens)", super::settings_pages::fmt_bytes(saved.saved_bytes()), human(saved.est_tokens_saved()))
     };
     out.push(("Output filter", filter));
     out
@@ -82,7 +82,7 @@ impl ChatView {
         let mut rows: Vec<AnyElement> = lines.into_iter().map(|(k, v)| row(k, v).into_any_element()).collect();
         let mut r = row("Read dedup", read_dedup_line(self.settings.read_dedup, &dedup)).id("ctx-read-dedup");
         if self.settings.read_dedup && dedup.0 > 0 {
-            let mut tip = format!("Reads refused in the last 24 h (estimated savings). Latest:");
+            let mut tip = "Reads refused in the last 24 h (estimated savings). Latest:".to_string();
             for (_, p, _) in &dedup.2 {
                 tip.push_str(&format!("
 {p}"));
@@ -104,7 +104,7 @@ mod ledger_tests {
         assert_eq!(read_dedup_line(false, &Default::default()), "off");
         assert_eq!(read_dedup_line(true, &Default::default()), "on");
         let r = (2, 8000, vec![(9, "C:/p/b.rs".to_owned(), 4000), (8, "C:\\p\\a.rs".to_owned(), 4000)]);
-        assert_eq!(read_dedup_line(true, &r), "on · 2 skipped · ~2K saved");
+        assert_eq!(read_dedup_line(true, &r), "on · 2 skipped · 8 KB saved (~2.3K tokens)");
     }
 
     #[test]

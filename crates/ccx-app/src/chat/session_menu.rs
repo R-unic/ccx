@@ -146,7 +146,7 @@ impl ChatView {
         };
         // (glyph, label, hint, enabled, danger, action)
         let mut rows: Vec<(&'static str, String, Option<&'static str>, bool, bool, Act)> = vec![
-            ("✎", "Rename".into(), None, has_id, false, {
+            ("✎", "Rename".into(), Some("Give this session a new title"), has_id, false, {
                 let (title, live) = (m.title.clone(), m.live);
                 let id = id.clone();
                 Box::new(move |t, w, cx| {
@@ -156,9 +156,9 @@ impl ChatView {
                     }
                 })
             }),
-            (if archived { "↥" } else { "⇣" }, if archived { "Unarchive" } else { "Archive" }.into(), None, has_id, false, if archived { with_id(|t, id, _, cx| t.set_archived(&id, false, cx)) } else { with_id(|t, id, _, cx| t.set_archived(&id, true, cx)) }),
-            ("⧉", "Copy session ID".into(), None, has_id, false, with_id(|_, id, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(id)))),
-            ("⌂", "Show in Explorer".into(), None, has_id, false, with_id(|t, id, _, _| t.reveal_session(id))),
+            (if archived { "↥" } else { "⇣" }, if archived { "Unarchive" } else { "Archive" }.into(), Some(if archived { "Move it back to the main session list" } else { "Hide it from the main list; it stays under Archived" }), has_id, false, if archived { with_id(|t, id, _, cx| t.set_archived(&id, false, cx)) } else { with_id(|t, id, _, cx| t.set_archived(&id, true, cx)) }),
+            ("⧉", "Copy session ID".into(), Some("Copy the CLI session id to the clipboard"), has_id, false, with_id(|_, id, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(id)))),
+            ("⌂", "Show in Explorer".into(), Some("Reveal its history file in Windows Explorer"), has_id, false, with_id(|t, id, _, _| t.reveal_session(id))),
         ];
         let retro_running = id.as_deref().is_some_and(|i| self.improve.is_running(i));
         rows.push((
@@ -186,13 +186,14 @@ impl ChatView {
                 .gap_2()
                 .px_2()
                 .py(px(5.))
-                .rounded_lg()
+                .rounded(ui::radius(8.))
                 .text_sm()
                 .text_color(color)
+                .when_some(hint, |d, h| d.tooltip(ui::tip(h)))
                 .when(i == last, |d| d.mt_1().border_t_1().border_color(theme::border()))
                 .when(!enabled, |d| d.opacity(0.5))
                 .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(if danger { theme::danger().opacity(0.12) } else { theme::accent_bg() })).active(|s| s.opacity(0.7)))
-                .child(div().w(px(16.)).flex_none().child(g))
+                .child(div().w(px(16.)).flex_none().child(ui::glyph(g, 14., color)))
                 .child(div().flex_1().min_w_0().flex().flex_col().child(label).children(hint.filter(|_| danger || !enabled).map(|h| div().text_xs().text_color(theme::dim()).child(h))))
                 .when(enabled, |d| {
                     d.on_click(cx.listener(move |this, _, w, cx| {
@@ -217,7 +218,7 @@ impl ChatView {
             .flex_col()
             .gap(px(1.))
             .p_1p5()
-            .rounded_xl()
+            .rounded(ui::radius(12.))
             .bg(theme::surface())
             .border_1()
             .border_color(theme::border())

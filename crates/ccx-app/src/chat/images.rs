@@ -92,7 +92,7 @@ impl ChatView {
                         .w(px(tw))
                         .h(px(th))
                         .flex_none()
-                        .rounded_lg()
+                        .rounded(ui::radius(8.))
                         .overflow_hidden()
                         .border_1()
                         .border_color(theme::border())
