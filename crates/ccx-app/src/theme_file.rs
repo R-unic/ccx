@@ -34,8 +34,15 @@ const LOW_CONTRAST: &str = "allow_low_contrast";
 /// Named in the file but never applied.
 const LOCKED: [&str; 3] = ["ok", "warn", "danger"];
 
-const NAMES: [(&str, u32); 12] = [
+const NAMES: [(&str, u32); 19] = [
     ("pink", 0xec6fa8),
+    ("hot pink", 0xff2d95),
+    ("hotpink", 0xff2d95),
+    ("coral", 0xf47c6c),
+    ("rose", 0xf06680),
+    ("indigo", 0x7c86f0),
+    ("lime", 0x9ccc4a),
+    ("slate", 0x8c9bb0),
     ("red", 0xe0605e),
     ("orange", 0xe0956a),
     ("yellow", 0xd9b44a),
@@ -50,15 +57,23 @@ const NAMES: [(&str, u32); 12] = [
 ];
 
 /// Accent presets for Settings > Appearance, in display order.
-pub const PRESETS: [(&str, u32); 8] = [
+pub const PRESETS: [(&str, u32); 16] = [
     ("Orange", 0xe0956a),
-    ("Pink", 0xec6fa8),
+    ("Coral", 0xf47c6c),
     ("Red", 0xe0605e),
+    ("Rose", 0xf06680),
+    ("Hot pink", 0xff2d95),
+    ("Pink", 0xec6fa8),
+    ("Magenta", 0xd05fc8),
     ("Purple", 0x9b7be0),
+    ("Indigo", 0x7c86f0),
     ("Blue", 0x5b9be0),
+    ("Cyan", 0x45b4d8),
     ("Teal", 0x3fb5a8),
     ("Green", 0x5fb878),
+    ("Lime", 0x9ccc4a),
     ("Yellow", 0xd9b44a),
+    ("Slate", 0x8c9bb0),
 ];
 
 static ACCENT: Mutex<Option<u32>> = Mutex::new(None);
@@ -513,6 +528,17 @@ mod tests {
         assert_ne!(d.accent_2, DARK.accent_2);
         assert!(!notes.iter().any(|n| n.starts_with("dark")), "{notes:?}");
         check(&d, "pink");
+    }
+
+    #[test]
+    fn presets_are_readable_and_shown_as_picked_in_dark_mode() {
+        for (name, rgb) in PRESETS {
+            let [d, l] = resolve_text(&format!(r##"{{"accent":"#{rgb:06x}"}}"##)).unwrap().0.unwrap();
+            assert_eq!(d.accent, rgb, "{name}");
+            check(&d, name);
+            check(&l, name);
+            assert_eq!(parse_color(name), Some(rgb), "{name}");
+        }
     }
 
     #[test]

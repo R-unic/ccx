@@ -215,7 +215,7 @@ impl ChatView {
         let low = crate::theme_file::low_contrast();
         let low_ctl = ui::toggle("set-lowcontrast", low).on_click(cx.listener(move |t, _, _, cx| t.set_low_contrast(!low, cx)));
         let current = crate::theme_file::accent();
-        let swatches = div().flex().flex_wrap().justify_end().gap_1p5().max_w(px(260.)).children(crate::theme_file::PRESETS.iter().enumerate().map(|(i, (name, rgb))| {
+        let swatches = div().flex().flex_wrap().justify_end().gap_1p5().max_w(px(222.)).children(crate::theme_file::PRESETS.iter().enumerate().map(|(i, (name, rgb))| {
             let (name, rgb) = (*name, *rgb);
             let on = current == Some(rgb) || (current.is_none() && i == 0);
             div()
