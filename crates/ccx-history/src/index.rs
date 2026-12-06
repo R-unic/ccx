@@ -210,44 +210,97 @@ fn one_line(s: &str, max: usize) -> String {
     }
 }
 
-/// Case-insensitive substring search over the text of user and assistant messages. Streams each file line by line (no
-/// whole-file reads), checks `cancel` between files and every few hundred lines, and stops at 200 hits.
+/// Case-insensitive substring search over the text of user and assistant messages. Files are scanned in parallel
+/// (one worker per core, pulling the next newest file), each streamed line by line into a reused buffer; the
+/// prefilter is an allocation-free ASCII case-insensitive byte scan, so JSON is parsed only for lines that match.
+/// Results keep the input (newest first) order, capped at 200; `cancel` is checked between files and every few
+/// hundred lines.
 pub fn search(sessions: &[SessionInfo], query: &str, cancel: &AtomicBool) -> Vec<SearchHit> {
+    use std::sync::atomic::AtomicUsize;
+    const MAX_HITS: usize = 200;
     let needle = query.trim().to_lowercase();
-    let mut hits = Vec::new();
-    if needle.is_empty() {
-        return hits;
+    if needle.is_empty() || sessions.is_empty() {
+        return Vec::new();
     }
-    'files: for s in sessions {
-        if cancel.load(Ordering::Relaxed) || hits.len() >= 200 {
-            break;
+    let next = AtomicUsize::new(0);
+    let found = AtomicUsize::new(0);
+    let slots: Vec<std::sync::Mutex<Option<SearchHit>>> = sessions.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8).min(sessions.len());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                if i >= sessions.len() || cancel.load(Ordering::Relaxed) || found.load(Ordering::Relaxed) >= MAX_HITS {
+                    break;
+                }
+                if let Some(hit) = search_one(&sessions[i], &needle, cancel) {
+                    found.fetch_add(1, Ordering::Relaxed);
+                    *slots[i].lock().unwrap() = Some(hit);
+                }
+            });
         }
-        if s.title.to_lowercase().contains(&needle) {
-            hits.push(SearchHit { session: s.clone(), snippet: s.title.clone() });
+    });
+    slots.into_iter().filter_map(|m| m.into_inner().unwrap()).take(MAX_HITS).collect()
+}
+
+fn search_one(s: &SessionInfo, needle: &str, cancel: &AtomicBool) -> Option<SearchHit> {
+    if s.title.to_lowercase().contains(needle) {
+        return Some(SearchHit { session: s.clone(), snippet: s.title.clone() });
+    }
+    let ascii = needle.is_ascii();
+    let mut r = BufReader::with_capacity(256 * 1024, File::open(&s.path).ok()?);
+    let mut buf: Vec<u8> = Vec::with_capacity(8 * 1024);
+    let mut n = 0usize;
+    loop {
+        buf.clear();
+        if r.read_until(b'\n', &mut buf).ok()? == 0 {
+            return None;
+        }
+        n += 1;
+        if n % 256 == 0 && cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        // Cheap pre-filter: skip UTF-8 decoding and JSON parsing for lines that cannot match.
+        let maybe = if ascii {
+            find_ascii_ci(&buf, needle.as_bytes())
+        } else {
+            String::from_utf8_lossy(&buf).to_lowercase().contains(needle)
+        };
+        if !maybe {
             continue;
         }
-        let Ok(f) = File::open(&s.path) else { continue };
-        for (n, line) in BufReader::new(f).lines().map_while(Result::ok).enumerate() {
-            if n % 256 == 0 && cancel.load(Ordering::Relaxed) {
-                break 'files;
-            }
-            // Cheap pre-filter: skip JSON parsing for lines that cannot match.
-            if !line.to_lowercase().contains(&needle) {
-                continue;
-            }
-            let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
-            if !matches!(v.get("type").and_then(Value::as_str), Some("user" | "assistant")) {
-                continue;
-            }
-            if let Some(text) = message_text(&v) {
-                if let Some(pos) = text.to_lowercase().find(&needle) {
-                    hits.push(SearchHit { session: s.clone(), snippet: snippet(&text, pos, needle.len()) });
-                    continue 'files;
-                }
+        let Ok(v) = serde_json::from_slice::<Value>(&buf) else { continue };
+        if !matches!(v.get("type").and_then(Value::as_str), Some("user" | "assistant")) {
+            continue;
+        }
+        if let Some(text) = message_text(&v) {
+            if let Some(pos) = text.to_lowercase().find(needle) {
+                return Some(SearchHit { session: s.clone(), snippet: snippet(&text, pos, needle.len()) });
             }
         }
     }
-    hits
+}
+
+/// Whether `hay` contains `needle` (already lowercase ASCII), ignoring ASCII case. No allocation; skips ahead with
+/// a scan for the needle's first byte in either case.
+fn find_ascii_ci(hay: &[u8], needle: &[u8]) -> bool {
+    let Some((&first, _)) = needle.split_first() else { return true };
+    let (lo, up) = (first, first.to_ascii_uppercase());
+    let Some(last_start) = hay.len().checked_sub(needle.len()) else { return false };
+    let mut i = 0;
+    while i <= last_start {
+        match hay[i..=last_start].iter().position(|&b| b == lo || b == up) {
+            None => return false,
+            Some(p) => {
+                i += p;
+                if hay[i..i + needle.len()].eq_ignore_ascii_case(needle) {
+                    return true;
+                }
+                i += 1;
+            }
+        }
+    }
+    false
 }
 
 fn message_text(v: &Value) -> Option<String> {
@@ -503,6 +556,20 @@ mod load_tests {
         assert_eq!(load_history(&p, 100), want);
         assert_eq!(load_messages(&p, 100).len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    #[test]
+    fn ascii_ci_finder() {
+        assert!(find_ascii_ci(b"Hello World", b"o w"));
+        assert!(find_ascii_ci(b"xxFOOxx", b"foo"));
+        assert!(!find_ascii_ci(b"fo", b"foo"));
+        assert!(!find_ascii_ci(b"fofofo", b"foo"));
+        assert!(find_ascii_ci(b"fofoFoO", b"foo"));
     }
 }
 
