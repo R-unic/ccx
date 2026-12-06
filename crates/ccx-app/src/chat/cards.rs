@@ -260,6 +260,19 @@ impl ChatView {
                 w.focus(&this.composer.focus_handle(cx));
             })));
         }
+        let always = (!matches!(p.tool_name.as_str(), "AskUserQuestion" | "ExitPlanMode")).then(|| ccx_config::rules::suggest(&p.tool_name, &p.input)).flatten();
+        if let Some(s) = always.clone() {
+            buttons = buttons.child(ui::button("perm-always", "Always allow in this project", Kind::Secondary).tooltip(ui::tip_owned(format!("Writes {} to .claude/settings.local.json ({})", s.rule, s.covers))).on_click(cx.listener(move |this, _, w, cx| {
+                match this.always_allow(&s.rule, cx) {
+                    Ok(()) => {
+                        this.transcript.push_notice(Notice::Info(format!("Always allowed in this project: {} ({}). Undo it in Settings > Permissions.", s.rule, s.covers)));
+                        this.answer_permission(Decision::Allow, cx);
+                    }
+                    Err(e) => this.transcript.push_notice(Notice::Error(format!("Could not save the rule: {e}"))),
+                }
+                w.focus(&this.composer.focus_handle(cx));
+            })));
+        }
         buttons = buttons
             .child(ui::button("perm-deny", "Deny", Kind::Danger).on_click(cx.listener(|this, _, w, cx| {
                 this.answer_permission(Decision::Deny(String::new()), cx);
@@ -289,6 +302,7 @@ impl ChatView {
                         .children((more > 0).then(|| div().px_2().rounded_full().bg(theme::surface()).text_xs().text_color(theme::dim()).child(format!("+{more} more waiting"))))
                         .child(div().flex_1()),
                 )
+                .children(always.map(|s| div().text_xs().text_color(theme::dim()).child(format!("\"Always allow\" saves {} to this project's settings.local.json: {}.", s.rule, s.covers))))
                 .children(p.decision_reason.clone().map(|r| div().text_xs().text_color(theme::dim()).child(r)))
                 .children((preview.is_none() && !summary.is_empty()).then(|| div().text_xs().font_family(ui::MONO).text_color(theme::dim()).child(summary)))
                 .child(div().max_h(px(260.)).overflow_hidden().child(tool_card::input_body(&p.tool_name, Some(&p.input), preview.as_deref())))

@@ -15,6 +15,7 @@ ccx-log.workspace = true
 ccx-accounts.workspace = true
 ccx-proc.workspace = true
 ccx-git.workspace = true
+ccx-config.workspace = true
 ccx-md.workspace = true
 ccx-diff.workspace = true
 ccx-checkpoint.workspace = true
