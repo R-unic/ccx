@@ -43,17 +43,14 @@ impl AccountsState {
         ccx_accounts::best_account(self.list.as_ref()?, epoch(SystemTime::now()))
     }
 
-    /// X10.3: "about 40 to 70 minutes left at the current pace, ..." for the account's nearest limit, or `None` while
-    /// there are not enough samples.
+    /// X10.3: one line per window that has something to say ("5-hour: runs out in about 35m, ..."), or `None`.
     pub(super) fn forecast_line(&self, acc: &Account) -> Option<String> {
         let now = epoch(SystemTime::now());
-        let both = [Window::FiveHour, Window::SevenDay].map(|w| (w, self.series.forecast(acc, w, now)));
-        let soonest = both.iter().filter_map(|(w, f)| if let Forecast::Range { lo_min, .. } = f { Some((*w, *f, *lo_min)) } else { None }).min_by(|a, b| a.2.total_cmp(&b.2));
-        match soonest {
-            Some((w, f, _)) => ccx_accounts::describe_forecast(&f).map(|t| format!("{}: {t}", w.label())),
-            // No range: say why only when it is informative (everything else stays hidden).
-            None => both.iter().find_map(|(w, f)| matches!(f, Forecast::FitsUntilReset).then(|| format!("{}: lasts until reset at the current pace", w.label()))),
-        }
+        let lines: Vec<String> = [Window::FiveHour, Window::SevenDay]
+            .into_iter()
+            .filter_map(|w| ccx_accounts::describe_forecast(&self.series.forecast(acc, w, now)).map(|t| format!("{}: {t}", w.label())))
+            .collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 }
 

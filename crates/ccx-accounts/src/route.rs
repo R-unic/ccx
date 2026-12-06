@@ -169,6 +169,8 @@ pub struct Warning {
     pub by_forecast: bool,
 }
 
+const PREFLIGHT_HORIZON_MIN: f64 = 5.0 * 60.0;
+
 /// Before sending a heavy prompt: is the active account close enough to a limit to say so? Hidden (`None`) for light
 /// prompts, stale data, and accounts with room. A forecast, where there is one, replaces the fixed threshold.
 pub fn preflight(active: &Account, heavy: bool, threshold: f64, forecasts: &[(Window, Forecast)], now: u64) -> Option<Warning> {
@@ -180,16 +182,14 @@ pub fn preflight(active: &Account, heavy: bool, threshold: f64, forecasts: &[(Wi
     let resets_at = w.resets_epoch().filter(|r| *r > now);
     // The forecast for a window decides for that window when it has an answer.
     for (win, f) in forecasts {
-        if let Forecast::Range { lo_min, .. } = f {
-            if let Some(uw) = win.of(active) {
-                let secs_to_reset = uw.resets_epoch().filter(|r| *r > now).map(|r| r - now);
-                if secs_to_reset.is_some_and(|r| (*lo_min as u64) * 60 < r) {
-                    return Some(Warning { window: *win, used: effective_pct(uw, now), resets_at: uw.resets_epoch().filter(|r| *r > now), by_forecast: true });
-                }
+        // A week that runs out days from now is no reason to stop at this prompt.
+        if let Forecast::RunsOut { in_min, spare_min: Some(_) } = f {
+            if let Some(uw) = win.of(active).filter(|_| *in_min <= PREFLIGHT_HORIZON_MIN) {
+                return Some(Warning { window: *win, used: effective_pct(uw, now), resets_at: uw.resets_epoch().filter(|r| *r > now), by_forecast: true });
             }
         }
     }
-    let answered = |win: Window| forecasts.iter().any(|(w, f)| *w == win && matches!(f, Forecast::Range { .. } | Forecast::FitsUntilReset | Forecast::Idle));
+    let answered = |win: Window| forecasts.iter().any(|(w, f)| *w == win && matches!(f, Forecast::RunsOut { .. } | Forecast::Lasts { .. } | Forecast::Idle));
     if answered(s.window) {
         return None;
     }
@@ -300,30 +300,27 @@ pub struct Sample {
     pub pct: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Confidence {
-    Low,
-    Medium,
-    High,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Forecast {
-    /// Too few samples (or too short a span) to say anything.
+    /// Too few samples (or too early in the week) to say anything.
     NotEnough,
-    /// The newest sample is old: the pace may have changed.
+    /// The newest figure is old: the pace may have changed.
     Stale,
     /// Nothing has been used lately.
     Idle,
-    /// At the current pace the window does not run out before it resets.
-    FitsUntilReset,
-    /// Minutes until 100% used, as a range.
-    Range { lo_min: f64, hi_min: f64, confidence: Confidence },
+    /// The window does not run out before it resets, and will be about this full when it does.
+    Lasts { pct_at_reset: f64 },
+    /// 100% used in `in_min` minutes. `spare_min` is how long before the reset that is, when the reset is known.
+    RunsOut { in_min: f64, spare_min: Option<f64> },
 }
 
-const MIN_SAMPLES: usize = 4;
-const MIN_SPAN_SECS: u64 = 15 * 60;
+/// Only this much history sets the 5-hour pace: older use (or older idle time) says nothing about the work going on now.
+const LOOKBACK_SECS: u64 = 45 * 60;
+const MIN_SPAN_SECS: u64 = 10 * 60;
 const MIN_RISE_PCT: f64 = 2.0;
+const WEEK_SECS: u64 = 7 * 86_400;
+/// A weekly average needs this much of the week behind it.
+const MIN_WEEK_ELAPSED_SECS: u64 = 12 * 3600;
 
 /// The last run of non-decreasing samples (a drop means the window reset in between).
 fn since_reset(s: &[Sample]) -> &[Sample] {
@@ -336,66 +333,72 @@ fn since_reset(s: &[Sample]) -> &[Sample] {
     &s[start..]
 }
 
-/// When will the window hit 100% at the pace seen in `samples` (oldest first)? `resets_at` is the window's reset time.
-/// The range runs from the fastest to the slowest of the overall and the recent pace, and says "if nothing else uses
-/// this account": other apps and devices move the same limit.
+/// Where a window at `pct`, filling at `per_min` percent per minute, ends up.
+fn project(pct: f64, per_min: f64, resets_at: Option<u64>, now: u64) -> Forecast {
+    let in_min = (100.0 - pct).max(0.0) / per_min;
+    let to_reset = resets_at.map(|r| r.saturating_sub(now) as f64 / 60.0);
+    match to_reset {
+        Some(r) if in_min > r => Forecast::Lasts { pct_at_reset: pct + per_min * r },
+        _ => Forecast::RunsOut { in_min, spare_min: to_reset.map(|r| r - in_min) },
+    }
+}
+
+/// The short window: when will it hit 100% at the pace of the current burst of work? `samples` are oldest first.
 pub fn forecast(samples: &[Sample], resets_at: Option<u64>, now: u64) -> Forecast {
     let s = since_reset(samples);
-    let (Some(first), Some(last)) = (s.first(), s.last()) else { return Forecast::NotEnough };
-    if s.len() < MIN_SAMPLES || last.t.saturating_sub(first.t) < MIN_SPAN_SECS {
-        return Forecast::NotEnough;
-    }
+    let Some(last) = s.last() else { return Forecast::NotEnough };
     if now.saturating_sub(last.t) as f64 > STALE_AFTER_SECS {
         return Forecast::Stale;
     }
-    let rate = |a: &Sample, b: &Sample| (b.pct - a.pct) / ((b.t - a.t).max(1) as f64 / 60.0); // percent per minute
-    if last.pct - first.pct < MIN_RISE_PCT {
-        return Forecast::Idle;
+    let s = &s[s.partition_point(|x| now.saturating_sub(x.t) > LOOKBACK_SECS)..];
+    let Some(first) = s.first() else { return Forecast::NotEnough };
+    let rise = last.pct - first.pct;
+    // The burst starts at the last sample still at the opening figure, so idle time before it does not dilute the pace.
+    let start = s.iter().rev().find(|x| x.pct <= first.pct).unwrap_or(first);
+    if rise < MIN_RISE_PCT {
+        return if last.t - first.t >= MIN_SPAN_SECS { Forecast::Idle } else { Forecast::NotEnough };
     }
-    let overall = rate(first, last);
-    let mid = &s[s.len() / 2];
-    let recent = if last.t > mid.t { rate(mid, last) } else { overall };
-    let (slow, fast) = (overall.min(recent).max(0.0), overall.max(recent));
-    if fast <= 0.0 {
-        return Forecast::Idle;
+    if last.t - start.t < MIN_SPAN_SECS {
+        return Forecast::NotEnough;
     }
-    let left = (100.0 - last.pct).max(0.0);
-    let lo = left / fast;
-    let hi = if slow > 0.0 { left / slow } else { f64::INFINITY };
-    if let Some(r) = resets_at {
-        let to_reset_min = r.saturating_sub(now) as f64 / 60.0;
-        if lo > to_reset_min {
-            return Forecast::FitsUntilReset;
-        }
-    }
-    let spread = if lo > 0.0 { hi / lo } else { f64::INFINITY };
-    let confidence = match (s.len(), spread) {
-        (n, sp) if n >= 8 && sp <= 1.5 => Confidence::High,
-        (n, sp) if n >= 5 && sp <= 3.0 => Confidence::Medium,
-        _ => Confidence::Low,
-    };
-    // A range with no upper end is capped at a day: "at least about N minutes" is shown as a range to that.
-    Forecast::Range { lo_min: lo, hi_min: hi.min(24.0 * 60.0), confidence }
+    project(last.pct, (last.pct - start.pct) / ((last.t - start.t) as f64 / 60.0), resets_at, now)
 }
 
-/// "about 40 to 70 minutes at the current pace (if nothing else uses this account)", or why there is no number.
+/// The weekly window: the average since the week began, which already includes nights and breaks. The pace of one
+/// afternoon, stretched over days, would not.
+pub fn week_forecast(pct: f64, resets_at: Option<u64>, now: u64) -> Forecast {
+    let Some(reset) = resets_at.filter(|r| *r > now) else { return Forecast::NotEnough };
+    let elapsed = WEEK_SECS.saturating_sub(reset - now);
+    if elapsed < MIN_WEEK_ELAPSED_SECS {
+        return Forecast::NotEnough;
+    }
+    if pct <= 0.0 {
+        return Forecast::Lasts { pct_at_reset: 0.0 };
+    }
+    project(pct, pct / (elapsed as f64 / 60.0), Some(reset), now)
+}
+
+/// Minutes -> "35m" / "1h 20m" / "2d 3h", rounded to what the estimate can bear.
+fn span_label(min: f64) -> String {
+    let m = (min / 5.0).round().max(1.0) as u64 * 5;
+    match (m / 1440, m % 1440 / 60, m % 60) {
+        (0, 0, m) => format!("{m}m"),
+        (0, h, 0) => format!("{h}h"),
+        (0, h, m) => format!("{h}h {m}m"),
+        (d, 0, _) => format!("{d}d"),
+        (d, h, _) => format!("{d}d {h}h"),
+    }
+}
+
+/// "runs out in about 35m, 1h 20m before the reset", or `None` when there is nothing worth saying.
 pub fn describe_forecast(f: &Forecast) -> Option<String> {
-    let mins = |m: f64| if m >= 90.0 { format!("{:.1} hours", m / 60.0) } else { format!("{} minutes", (m / 5.0).round().max(1.0) as u64 * 5) };
     Some(match f {
-        Forecast::NotEnough => return None,
-        Forecast::Stale => "forecast paused: the newest figure is old".to_owned(),
+        Forecast::NotEnough | Forecast::Stale => return None,
         Forecast::Idle => "no recent use".to_owned(),
-        Forecast::FitsUntilReset => "lasts until the window resets at the current pace".to_owned(),
-        Forecast::Range { lo_min, hi_min, confidence } => {
-            let c = match confidence {
-                Confidence::Low => "low confidence",
-                Confidence::Medium => "medium confidence",
-                Confidence::High => "high confidence",
-            };
-            let (lo, hi) = (mins(*lo_min), mins(*hi_min));
-            let span = if lo == hi { format!("about {lo}") } else { format!("about {} to {hi}", lo.trim_end_matches(" minutes").trim_end_matches(" hours")) };
-            let span = if lo.ends_with("minutes") != hi.ends_with("minutes") { format!("about {lo} to {hi}") } else { span };
-            format!("{span} left at the current pace, {c} (if nothing else uses this account)")
+        Forecast::Lasts { pct_at_reset } => format!("lasts, about {:.0}% used at the reset", pct_at_reset.min(100.0)),
+        Forecast::RunsOut { in_min, spare_min } => {
+            let early = spare_min.map(|s| format!(", {} before the reset", span_label(s))).unwrap_or_default();
+            format!("runs out in about {}{early}", span_label(*in_min))
         }
     })
 }
@@ -410,10 +413,9 @@ pub fn queue_fit(f: &Forecast, queued: usize, turn_min: f64) -> Option<String> {
     let mins = work.round().max(1.0);
     let n = if queued == 1 { "1 queued message".to_owned() } else { format!("{queued} queued messages") };
     match f {
-        Forecast::Idle | Forecast::FitsUntilReset => Some(format!("{n} should fit in this window at the current pace")),
-        Forecast::Range { lo_min, .. } if work <= *lo_min => Some(format!("{n} (about {mins} min of work) should fit in this window")),
-        Forecast::Range { hi_min, .. } if work > *hi_min => Some(format!("{n} (about {mins} min of work) will probably not fit: this window may run out first")),
-        Forecast::Range { .. } => Some(format!("{n} (about {mins} min of work) may not fit: this window could run out part way")),
+        Forecast::Idle | Forecast::Lasts { .. } => Some(format!("{n} should fit in this window at the current pace")),
+        Forecast::RunsOut { in_min, .. } if work <= *in_min => Some(format!("{n} (about {mins} min of work) should fit in this window")),
+        Forecast::RunsOut { .. } => Some(format!("{n} (about {mins} min of work) will probably not fit: this window may run out first")),
         Forecast::NotEnough | Forecast::Stale => None,
     }
 }
@@ -473,7 +475,13 @@ impl Series {
 
     /// Forecast for one account's window from its recorded series.
     pub fn forecast(&self, a: &Account, w: Window, now: u64) -> Forecast {
-        forecast(self.samples(a.number, w), w.of(a).and_then(UsageWindow::resets_epoch), now)
+        let resets_at = w.of(a).and_then(UsageWindow::resets_epoch);
+        match (w, w.of(a)) {
+            (Window::FiveHour, _) => forecast(self.samples(a.number, w), resets_at, now),
+            (Window::SevenDay, Some(u)) if !a.stale() => week_forecast(u.pct, resets_at, now),
+            (Window::SevenDay, Some(_)) => Forecast::Stale,
+            (Window::SevenDay, None) => Forecast::NotEnough,
+        }
     }
 
     pub fn load(path: &std::path::Path) -> Series {
@@ -580,11 +588,11 @@ mod tests {
         let l = list(vec![acct(1, 75.0, 10.0, true)]);
         let a = l.active_account().unwrap();
         // Running out in 20 minutes, reset in 106: warn even though a high threshold would not.
-        let runs_out = Forecast::Range { lo_min: 20.0, hi_min: 30.0, confidence: Confidence::Medium };
+        let runs_out = Forecast::RunsOut { in_min: 20.0, spare_min: Some(86.0) };
         let w = preflight(a, true, 99.0, &[(Window::FiveHour, runs_out)], NOW).unwrap();
         assert!(w.by_forecast);
         // Lasts to the reset: no warning although 75% is over the default threshold.
-        assert!(preflight(a, true, 70.0, &[(Window::FiveHour, Forecast::FitsUntilReset)], NOW).is_none());
+        assert!(preflight(a, true, 70.0, &[(Window::FiveHour, Forecast::Lasts { pct_at_reset: 90.0 })], NOW).is_none());
         // Not enough samples: fall back to the threshold.
         assert!(preflight(a, true, 70.0, &[(Window::FiveHour, Forecast::NotEnough)], NOW).is_some());
     }
@@ -637,12 +645,11 @@ mod tests {
     }
 
     #[test]
-    fn queued_work_is_compared_with_the_forecast_range() {
-        let r = Forecast::Range { lo_min: 40.0, hi_min: 70.0, confidence: Confidence::Medium };
+    fn queued_work_is_compared_with_the_forecast() {
+        let r = Forecast::RunsOut { in_min: 40.0, spare_min: None };
         assert!(queue_fit(&r, 3, 5.0).unwrap().contains("should fit"));
-        assert!(queue_fit(&r, 10, 5.0).unwrap().contains("may not fit"));
-        assert!(queue_fit(&r, 20, 5.0).unwrap().contains("probably not fit"));
-        assert!(queue_fit(&Forecast::FitsUntilReset, 20, 5.0).unwrap().contains("should fit"));
+        assert!(queue_fit(&r, 10, 5.0).unwrap().contains("probably not fit"));
+        assert!(queue_fit(&Forecast::Lasts { pct_at_reset: 50.0 }, 20, 5.0).unwrap().contains("should fit"));
         assert_eq!(queue_fit(&Forecast::NotEnough, 3, 5.0), None);
         assert_eq!(queue_fit(&Forecast::Stale, 3, 5.0), None);
         assert_eq!(queue_fit(&r, 0, 5.0), None);
@@ -654,43 +661,42 @@ mod tests {
     }
 
     #[test]
-    fn steady_use_gives_a_tight_range_that_contains_the_truth() {
-        // 0.5 %/min from 10%: 10 samples, 5 minutes apart. At the last sample (t = 1000+2700) pct = 32.5.
-        let s = steady(10, 0.5, 10.0, 300);
+    fn hours_of_idle_time_do_not_hide_a_burst() {
+        // Flat at 0 for four hours, then 0 -> 48% in 30 minutes: about half an hour left, not "lasts until reset".
+        let mut s = steady(25, 0.0, 0.0, 600);
+        let base = s.last().unwrap().t;
+        s.extend((1..=6).map(|i| Sample { t: base + i * 300, pct: 8.0 * i as f64 }));
         let now = s.last().unwrap().t + 60;
-        let f = forecast(&s, None, now);
-        let Forecast::Range { lo_min, hi_min, confidence } = f else { panic!("{f:?}") };
-        let truth = (100.0 - 32.5) / 0.5; // 135 minutes
-        assert!(lo_min <= truth && truth <= hi_min, "{lo_min}..{hi_min} must contain {truth}");
-        assert_eq!(confidence, Confidence::High);
-        assert!(describe_forecast(&f).unwrap().contains("if nothing else uses this account"));
+        let f = forecast(&s, Some(now + 4 * 3600), now);
+        let Forecast::RunsOut { in_min, spare_min: Some(spare) } = f else { panic!("{f:?}") };
+        assert!((in_min - 32.5).abs() < 0.1, "{in_min}");
+        assert!((spare - (240.0 - in_min)).abs() < 0.1);
+        assert_eq!(describe_forecast(&f).unwrap(), "runs out in about 35m, 3h 30m before the reset");
     }
 
     #[test]
-    fn bursty_use_widens_the_range_and_lowers_the_confidence() {
-        // Slow for a while, then a burst.
-        let mut s = steady(6, 0.1, 10.0, 300);
-        let last = *s.last().unwrap();
-        for i in 1..=3 {
-            s.push(Sample { t: last.t + i * 300, pct: last.pct + 3.0 * i as f64 });
-        }
-        let now = s.last().unwrap().t + 30;
-        let Forecast::Range { lo_min, hi_min, confidence } = forecast(&s, None, now) else { panic!() };
-        assert!(hi_min / lo_min > 1.5);
-        assert_ne!(confidence, Confidence::High);
+    fn the_week_is_judged_by_its_average_pace() {
+        let now = 10 * WEEK_SECS;
+        // Two of seven days gone.
+        let reset = Some(now + 5 * 86_400);
+        assert_eq!(week_forecast(20.0, reset, now), Forecast::Lasts { pct_at_reset: 70.0 });
+        assert_eq!(describe_forecast(&week_forecast(50.0, reset, now)).unwrap(), "runs out in about 2d, 3d before the reset");
+        assert_eq!(week_forecast(5.0, Some(now + WEEK_SECS - 3600), now), Forecast::NotEnough, "the week just began");
+        assert_eq!(week_forecast(50.0, None, now), Forecast::NotEnough);
     }
 
     #[test]
-    fn too_little_data_stale_idle_and_fits_are_reported_as_such() {
+    fn too_little_data_stale_idle_and_lasting_are_reported_as_such() {
         assert_eq!(forecast(&[], None, 0), Forecast::NotEnough);
-        assert_eq!(forecast(&steady(3, 1.0, 10.0, 600), None, 4000), Forecast::NotEnough, "fewer than 4 samples");
-        assert_eq!(forecast(&steady(6, 1.0, 10.0, 60), None, 4000), Forecast::NotEnough, "span under 15 minutes");
+        let short = steady(5, 1.0, 10.0, 60);
+        assert_eq!(forecast(&short, None, short[4].t), Forecast::NotEnough, "span under 10 minutes");
         let s = steady(8, 0.5, 10.0, 300);
         let end = s.last().unwrap().t;
         assert_eq!(forecast(&s, None, end + 3600), Forecast::Stale);
-        assert_eq!(forecast(&steady(8, 0.01, 10.0, 300), None, 1000 + 7 * 300 + 10), Forecast::Idle);
-        // Reset in 30 minutes, 110 minutes of room: fits.
-        assert_eq!(forecast(&s, Some(end + 60 + 1800), end + 60), Forecast::FitsUntilReset);
+        let flat = steady(8, 0.01, 10.0, 300);
+        assert_eq!(forecast(&flat, None, flat[7].t + 10), Forecast::Idle);
+        // Reset in 30 minutes, over an hour of room: lasts.
+        assert!(matches!(forecast(&s, Some(end + 1800), end), Forecast::Lasts { .. }));
         assert!(describe_forecast(&Forecast::NotEnough).is_none(), "hidden until there are enough samples");
     }
 

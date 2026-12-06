@@ -92,7 +92,7 @@ use a smaller model. A folder can have a preferred account, asked once at sessio
 ## X10. Accounts at a glance
 
 Per-account bars, a best-account marker with its reason, `route_rules` (folder, model, effort, tag; first match wins,
-only ever asks, never changes the model), a burn forecast as a range (hidden until enough samples), "does queued work
+only ever asks, never changes the model), a burn forecast (5-hour: pace of the last 45 minutes; weekly: average since the week began), "does queued work
 fit", and reset and threshold notices. Stale figures are never shown as zero. Logic is in `ccx-accounts::route`.
 
 ## Also

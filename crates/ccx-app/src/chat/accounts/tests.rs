@@ -185,7 +185,7 @@ fn forecast_line_is_hidden_without_samples_and_shows_a_range_with_them() {
         a.series.push(1, ccx_accounts::Window::FiveHour, ccx_accounts::Sample { t: now - 3000 + i * 300, pct: 20.0 + i as f64 * 2.0 });
     }
     let line = a.forecast_line(&acc).unwrap();
-    assert!(line.starts_with("5-hour: about "), "{line}");
+    assert!(line.starts_with("5-hour: runs out in about "), "{line}");
 }
 
 fn two_accounts(active_five: f64, other_five: f64) -> AccountList {
