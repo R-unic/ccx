@@ -88,6 +88,11 @@ impl ChatView {
         out.extend(crate::tips::repeated_reads(&tools));
         out.extend(crate::tips::big_output(&tools));
         out.extend(crate::tips::subagents(&tools));
+        if let Some(init) = self.transcript.init.as_ref() {
+            let servers: Vec<(&str, &str)> = init.mcp_servers.iter().map(|m| (m.name.as_str(), m.status.as_str())).collect();
+            let used: Vec<&str> = tools.iter().map(|t| t.name).collect();
+            out.extend(crate::tips::unused_mcp(&servers, &init.tools, &used, self.turns));
+        }
         self.tips_static = out;
         self.tips_key = Some((self.uid, self.turns, self.cwd.clone(), n, Instant::now()));
     }
