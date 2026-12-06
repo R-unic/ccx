@@ -63,7 +63,7 @@ pub(super) fn section_start(page: SettingsPage, label: &str) -> Option<&'static 
 
 /// Small dim heading over a nav group or a card.
 fn heading(text: &str) -> Div {
-    div().px_2().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme::dim()).child(text.to_uppercase())
+    div().px_2().text_xs().font_weight(FontWeight::BOLD).text_color(theme::dim()).child(text.to_uppercase())
 }
 
 fn setting_row(label: &'static str, desc: &'static str, ctl: AnyElement) -> Div {
