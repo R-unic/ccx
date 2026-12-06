@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/brand/ccx.svg" width="96" alt="ccx logo">
+
 # ccx
 
 **A native Rust desktop client for the `claude` CLI, built to spend fewer tokens without hiding anything the model needs.**
@@ -30,6 +32,12 @@ The headline goal is a measurable difference against plain Claude Code in throug
 | **Context cap and tips** | Cap the window at 100K to 600K; tips for long messages, context at 80 % or more, large edited files and oversized CLAUDE.md | |
 | **Read-dedup hook** | Refuses a repeat read of an unchanged file range | Honest result: across **1,632 recorded sessions** only 0.5 % of reads qualified, about **0.6 % of read tokens**. Kept on, but not a headline saving |
 
+<div align="center">
+
+<img src="docs/img/filter-savings.svg" alt="Bar chart of bytes removed by the output filter per recorded fixture" width="720">
+
+</div>
+
 The filter's savings are labelled estimates, and the fixtures are samples rather than a benchmark of your workload. The ledger shows your real numbers per session.
 
 ## Output quality
@@ -48,17 +56,49 @@ Savings are only worth having if the model still sees what it needs.
 
 ## Features
 
-- **Chat:** streaming transcript, collapsible Thought rows, run captions, permission and plan cards, tool-result images with a lightbox, `AskUserQuestion` modal, `/` command menu and `@` file mentions (gitignore-aware).
-- **Sessions:** several live `claude` processes at once (up to 8, default 4, least-recently-used idle one stopped), pins, archive, rename, full-text search across all folders, per-folder environment variables.
-- **Rewind:** content-addressed file checkpoints so you can undo what Claude edited.
-- **Queue and drafts:** queue messages while a turn runs; drafts survive restarts.
-- **Accounts:** active account and plan usage through `cswap`, auto-switch (off at every start, with a watch-only dry run), and a usage-limit modal with an opt-in auto-continue at the reset.
-- **Git:** branch chip, Git card, commits only after an explicit confirmation, worktree merge and remove. ccx never passes `--no-verify` or `--force`.
-- **Workflows and retro:** a workflow runner (runs are sessions, with triggers and a budget guard) and a retro-to-inbox improvement loop.
-- **Remote Control:** start a new session from a phone prompt.
-- **Tray and notifications:** close to tray, a notification when a turn finishes while you are elsewhere, Discord Rich Presence, on by default and switchable off (sends only "Coding with Claude" and elapsed time).
-- **Theming:** live `theme.json` with enforced contrast floors (text 4.5:1, accent 3:1), saved themes, and "make my theme pink" handled by Claude itself.
-- **Hot reload:** ask Claude to change ccx, and ccx rebuilds and reopens on the same session. A failed build sends the compiler errors back to Claude.
+### Talk to Claude
+
+| | |
+|---|---|
+| **Chat** | Streaming transcript, collapsible Thought rows, permission and plan cards |
+| **Input** | `/` command menu, `@` file mentions (gitignore-aware), `AskUserQuestion` modal |
+| **Results** | Tool-result images with a lightbox |
+| **Queue and drafts** | Queue messages while a turn runs; drafts survive restarts |
+
+### Run many sessions
+
+| | |
+|---|---|
+| **Parallel sessions** | Up to 8 live `claude` processes (default 4); the least-recently-used idle one is stopped |
+| **Organise** | Pins, archive, rename, full-text search across all folders |
+| **Environment** | Per-folder environment variables |
+| **Rewind** | Content-addressed file checkpoints to undo what Claude edited |
+
+### Accounts and git
+
+| | |
+|---|---|
+| **Accounts** | Active account and plan usage via `cswap` |
+| **Auto-switch** | Off at every start, with a watch-only dry run |
+| **Usage limit** | Modal with an opt-in auto-continue at the reset |
+| **Git** | Branch chip, Git card, worktree merge and remove. Commits only after you confirm; never `--no-verify` or `--force` |
+
+### Automation
+
+| | |
+|---|---|
+| **Workflows** | Runner with triggers and a budget guard; runs are sessions |
+| **Retro** | Improvement loop that feeds an inbox |
+| **Remote Control** | Start a new session from a phone prompt |
+| **Hot reload** | Ask Claude to change ccx; it rebuilds and reopens on the same session, and a failed build sends the errors back |
+
+### Desktop
+
+| | |
+|---|---|
+| **Tray** | Close to tray, plus a notification when a turn finishes while you are elsewhere |
+| **Discord Rich Presence** | On by default, switchable off; sends only "Coding with Claude" and elapsed time |
+| **Theming** | Live `theme.json` with contrast floors (text 4.5:1, accent 3:1), saved themes, "make my theme pink" handled by Claude |
 
 ## Performance
 
