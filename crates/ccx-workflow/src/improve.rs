@@ -38,6 +38,25 @@ pub fn folder_friction(session_file: &Path) -> Option<f32> {
     mean_friction(&s)
 }
 
+/// Fewest sessions since an accepted change before an "after" figure is shown.
+pub const MIN_AFTER_SESSIONS: usize = 3;
+
+/// Mean friction over the folder's sessions last written after `since_unix_ms` (an accept time), with how many there
+/// were (at most [`crate::inbox::METRIC_SESSIONS`], newest first). `None` until [`MIN_AFTER_SESSIONS`] exist.
+pub fn friction_since(session_file: &Path, since_unix_ms: u64) -> Option<(f32, usize)> {
+    let since = std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_millis(since_unix_ms))?;
+    let s: Vec<SessionSignals> = sibling_sessions(session_file, 200)
+        .iter()
+        .filter(|p| std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| t > since))
+        .take(crate::inbox::METRIC_SESSIONS)
+        .map(|p| signals::from_file(p))
+        .collect();
+    if s.len() < MIN_AFTER_SESSIONS {
+        return None;
+    }
+    mean_friction(&s).map(|m| (m, s.len()))
+}
+
 /// Run a retro on `session_file` (a `<id>.jsonl` from the CLI's history) for project `folder`, and add its proposals
 /// to the inbox at `inbox_path`. The inbox is re-read just before writing, so a long retro does not overwrite
 /// decisions made meanwhile.
@@ -81,6 +100,29 @@ mod tests {
     use super::*;
     use crate::retro::RetroRun;
     use std::time::Duration;
+
+    #[test]
+    fn friction_since_needs_enough_newer_sessions() {
+        let d = tempfile::tempdir().unwrap();
+        let mk = |n: &str, text: &str| {
+            let l = [
+                serde_json::json!({"type":"user","message":{"role":"user","content":"build it"}}),
+                serde_json::json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}),
+                serde_json::json!({"type":"user","message":{"role":"user","content":text}}),
+            ];
+            let f = d.path().join(n);
+            std::fs::write(&f, l.iter().map(|l| l.to_string() + "\n").collect::<String>()).unwrap();
+            f
+        };
+        let first = mk("a.jsonl", "No, do it differently.");
+        assert_eq!(friction_since(&first, 0).map(|x| x.1), None, "one session is too few");
+        mk("b.jsonl", "thanks");
+        mk("c.jsonl", "No, wrong.");
+        let (m, n) = friction_since(&first, 0).unwrap();
+        assert_eq!(n, 3);
+        assert!((m - 2.0 / 3.0).abs() < 0.01, "{m}");
+        assert_eq!(friction_since(&first, u64::MAX / 4), None, "nothing is newer than the far future");
+    }
 
     /// End to end against mock-claude: history file → signals → retro → inbox. Skipped when mock-claude is not built.
     #[test]

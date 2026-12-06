@@ -23,6 +23,8 @@ pub(super) struct Improve {
     confirm: Option<u64>,
     /// The proposal being edited and its editor (Enter saves, Cancel drops the change).
     editing: Option<(u64, Entity<Composer>)>,
+    /// "Friction since the change" per accepted proposal, recomputed at most once a minute (it reads session files).
+    after: std::cell::RefCell<HashMap<u64, (Instant, Option<(f32, usize)>)>>,
 }
 
 impl Improve {
@@ -204,6 +206,19 @@ impl ChatView {
         cx.notify();
     }
 
+    fn friction_after(&self, p: &Proposal, since_ms: u64) -> Option<(f32, usize)> {
+        if let Some((at, v)) = self.improve.after.borrow().get(&p.id) {
+            if at.elapsed() < Duration::from_secs(60) {
+                return *v;
+            }
+        }
+        let v = ccx_history::LocalBackend::default_dir()
+            .and_then(|d| ccx_history::session_path(&d, &p.session_id))
+            .and_then(|f| ccx_workflow::improve::friction_since(&f, since_ms));
+        self.improve.after.borrow_mut().insert(p.id, (Instant::now(), v));
+        v
+    }
+
     /// Improvements card: pending proposals for this folder (Accept / Reject), then the last few accepted (Revert).
     pub(super) fn improvements_section(&self, head: &dyn Fn(&str) -> Div, cx: &mut Context<Self>) -> Option<Div> {
         let items = &self.improve.inbox.items;
@@ -293,7 +308,10 @@ impl ChatView {
         for p in accepted.into_iter().take(SHOWN_ACCEPTED) {
             let id = p.id;
             let baseline = match &p.status {
-                PStatus::Accepted { baseline: Some(b), .. } => format!(" · friction before: {b:.1}/session"),
+                PStatus::Accepted { baseline: Some(b), at_unix_ms, .. } => match self.friction_after(p, *at_unix_ms) {
+                    Some((a, n)) => format!(" · friction {b:.1} → {a:.1}/session ({n} since)"),
+                    None => format!(" · friction before: {b:.1}/session (after: too few sessions yet)"),
+                },
                 _ => String::new(),
             };
             card = card.child(

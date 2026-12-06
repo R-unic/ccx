@@ -291,8 +291,9 @@ The loop runs end to end for one session at a time: **signals → retro → inbo
 - Tests: 15 more in `ccx-workflow` (signals, retro parsing and rule checks, inbox apply/revert/CRLF/broken settings),
   plus one end-to-end test through mock-claude (history file → inbox).
 
-Not built yet: automatic retros on session end (per-folder opt-in), "since this change: friction a → b" display
-(baseline is recorded; the after side is not computed), reject reasons in the UI, skill
+Also built (2026-12-06): the accepted rows show "friction a → b/session (n since)": the mean over the folder's sessions written after the accept, shown once ≥ 3 exist (`improve::friction_since`, cached a minute).
+
+Not built yet: automatic retros on session end (per-folder opt-in), reject reasons in the UI, skill
 edits/evals (W6.P2), and a screenshot pass of the card. Global `~/.claude/CLAUDE.md` is never a target (open question 4).
 
 ## W6. Self-improvement loop
