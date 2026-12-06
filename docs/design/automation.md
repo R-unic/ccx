@@ -75,7 +75,7 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
 1. **Signals** (`signals`, local, no tokens): corrections, interrupts, denials, failed and repeated calls, repeated
    instructions across sessions. Oversized outputs and repeated reads count as waste, not friction.
 2. **Retro** (`retro`): one capped `claude -p` run on sonnet with no tools and no saved session, answering a JSON
-   schema (`fixtures/claude/retro_json_schema.json`). A session with enough friction suggests one. Run it from the session menu, or automatically per folder
+   schema (`fixtures/claude/retro_json_schema.json`). A session with enough friction suggests one (and again only for friction since its last retro, kept in `improvements.json`). Run it from the session menu, or automatically per folder
    (`auto_retro`, off by default, only when the signals justify it, at most hourly).
 3. **Inbox** (`improvements.json`): kinds are CLAUDE.md line, permission allow rule, note, and workflow file. Each
    shows its evidence with Accept, Edit, Reject (with a reason fed to later retros) and Revert. Targets are backed up

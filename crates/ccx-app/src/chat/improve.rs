@@ -33,12 +33,10 @@ pub(super) struct Improve {
     auto_last: HashMap<PathBuf, Instant>,
     /// Signals of the session on screen, scored off the UI thread; keyed by (session id, time of its last result).
     friction: crate::lazy::Lazy<(String, Option<Instant>), ccx_workflow::signals::SessionSignals>,
-    /// Signals each session had at its last retro, so the hint only returns for new friction.
-    reviewed: HashMap<String, ccx_workflow::signals::SessionSignals>,
 }
 
 /// What the "retro suggested" chip says, or `None` while there is not enough (new) friction to pay for a retro.
-fn retro_hint(now: &SessionSignals, reviewed: Option<&SessionSignals>) -> Option<String> {
+fn retro_hint(now: &SessionSignals, reviewed: Option<&HashMap<ccx_workflow::signals::Kind, u32>>) -> Option<String> {
     let fresh = reviewed.map_or_else(|| now.clone(), |r| now.since(r));
     fresh.worth_a_retro().then(|| fresh.summary())
 }
@@ -96,7 +94,6 @@ impl ChatView {
                 match r {
                     Ok((rep, inbox)) => {
                         this.improve.inbox = inbox;
-                        this.improve.reviewed.insert(id.clone(), rep.signals.clone());
                         let msg = if rep.signals.evidence.is_empty() {
                             "Retro: no friction found in this session; nothing to propose.".to_owned()
                         } else if rep.added == 0 {
@@ -138,7 +135,7 @@ impl ChatView {
             file.map_or_else(|| SessionSignals { session_id: file_of, ..Default::default() }, |f| ccx_workflow::signals::from_file(&f))
         });
         // The value may still be the previous session's while this one is being scored.
-        let hint = signals.filter(|s| s.session_id == id).and_then(|s| retro_hint(&s, self.improve.reviewed.get(&id)));
+        let hint = signals.filter(|s| s.session_id == id).and_then(|s| retro_hint(&s, self.improve.inbox.reviewed.get(&id)));
         if hint.is_none() && !running {
             return None;
         }
@@ -218,7 +215,6 @@ impl ChatView {
                 match r {
                     Ok(Some((rep, inbox))) => {
                         this.improve.inbox = inbox;
-                        this.improve.reviewed.insert(id.clone(), rep.signals.clone());
                         ccx_log::info!("auto retro for {id}: {} proposals (${:.3})", rep.added, rep.cost_usd);
                         if rep.added > 0 {
                             let n = rep.added;
@@ -521,7 +517,7 @@ mod tests {
         assert_eq!(super::retro_hint(&s, None), None);
         s.counts.insert(ccx_workflow::signals::Kind::Denial, 3);
         assert_eq!(super::retro_hint(&s, None).as_deref(), Some("3 denied tool calls"));
-        assert_eq!(super::retro_hint(&s, Some(&s)), None, "already reviewed");
+        assert_eq!(super::retro_hint(&s, Some(&s.counts)), None, "already reviewed");
     }
 
     /// Usage guidance reaches the tips chip, and Dismiss hides exactly that tip (the cold-cache rule, driven by the

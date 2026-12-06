@@ -90,9 +90,9 @@ impl SessionSignals {
             || self.count(Kind::RepeatedRead) >= 3
     }
 
-    /// Only what happened after `earlier` (the signals at the last retro): counts are subtracted, evidence is dropped.
-    pub fn since(&self, earlier: &SessionSignals) -> SessionSignals {
-        let counts = self.counts.iter().map(|(k, n)| (*k, n.saturating_sub(earlier.count(*k)))).collect();
+    /// Only what happened after the counts in `earlier` (those at the last retro); evidence is dropped.
+    pub fn since(&self, earlier: &HashMap<Kind, u32>) -> SessionSignals {
+        let counts = self.counts.iter().map(|(k, n)| (*k, n.saturating_sub(earlier.get(k).copied().unwrap_or(0)))).collect();
         SessionSignals { session_id: self.session_id.clone(), counts, ..Default::default() }
     }
 
@@ -348,13 +348,13 @@ mod tests {
         let before = from_history("s", &h);
         assert!(before.worth_a_retro());
         assert_eq!(before.summary(), "2 corrections");
-        assert!(!before.since(&before).worth_a_retro());
+        assert!(!before.since(&before.counts).worth_a_retro());
         h.push(user("[Request interrupted by user]"));
-        let one_more = from_history("s", &h).since(&before);
+        let one_more = from_history("s", &h).since(&before.counts);
         assert_eq!(one_more.summary(), "1 interrupt");
         assert!(!one_more.worth_a_retro());
         h.push(user("don't do that"));
-        assert!(from_history("s", &h).since(&before).worth_a_retro());
+        assert!(from_history("s", &h).since(&before.counts).worth_a_retro());
     }
 
     #[test]

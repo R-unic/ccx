@@ -6,6 +6,7 @@
 //! (`permissions.allow` entry, rule re-checked with [`crate::retro::allow_rule_ok`]). No hooks, no MCP servers, no deny
 //! rule removal, no global files, no credentials. A target that does not parse is never rewritten.
 
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -13,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::retro::{allow_rule_ok, workflow_proposal, Draft, ProposalKind};
-use crate::signals::{Evidence, SessionSignals};
+use crate::signals::{Evidence, Kind, SessionSignals};
 
 /// Heading the accepted CLAUDE.md lines go under.
 pub const SECTION: &str = "## Learned from retros";
@@ -62,6 +63,9 @@ pub struct Inbox {
     pub version: u32,
     #[serde(default)]
     pub items: Vec<Proposal>,
+    /// Session id -> its signal counts at its last retro, so a retro is only suggested again for new friction.
+    #[serde(default)]
+    pub reviewed: HashMap<String, HashMap<Kind, u32>>,
 }
 
 fn now_ms() -> u64 {
@@ -114,9 +118,12 @@ impl Inbox {
         self.items.iter().find(|p| p.id == id)
     }
 
-    /// Add a retro's proposals. Ones already in the inbox for this folder (same kind and text, any status) are
+    /// Add a retro's proposals and note the session as reviewed. Ones already in the inbox for this folder (same kind and text, any status) are
     /// skipped. Returns how many were added.
     pub fn add_from_retro(&mut self, folder: &Path, signals: &SessionSignals, repeated: &[(String, usize)], drafts: Vec<Draft>) -> usize {
+        if !signals.session_id.is_empty() {
+            self.reviewed.insert(signals.session_id.clone(), signals.counts.clone());
+        }
         let base = now_ms() * 100;
         let mut added = 0;
         for (n, d) in drafts.into_iter().enumerate() {
@@ -131,7 +138,7 @@ impl Inbox {
                 .filter_map(|&i| {
                     signals.evidence.get(i - 1).cloned().or_else(|| {
                         repeated.get(i - 1 - signals.evidence.len()).map(|(s, k)| Evidence {
-                            kind: crate::signals::Kind::Correction,
+                            kind: Kind::Correction,
                             excerpt: s.clone(),
                             context: format!("typed in {k} sessions"),
                         })
@@ -385,6 +392,21 @@ pub fn mean_friction(sessions: &[SessionSignals]) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reviewed_session_is_remembered_across_restarts() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("improvements.json");
+        let mut s = SessionSignals { session_id: "s1".into(), ..Default::default() };
+        s.counts.insert(Kind::Denial, 3);
+        let mut ib = Inbox::default();
+        ib.add_from_retro(d.path(), &s, &[], Vec::new());
+        ib.save(&path).unwrap();
+        assert_eq!(Inbox::load(&path).reviewed.get("s1"), Some(&s.counts));
+        // A file written before this field existed still loads.
+        std::fs::write(&path, r#"{"version":1,"items":[]}"#).unwrap();
+        assert!(Inbox::load(&path).reviewed.is_empty());
+    }
     use crate::signals::Kind;
 
     fn signals() -> SessionSignals {
