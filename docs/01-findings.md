@@ -324,6 +324,18 @@ Open:
   `%LOCALAPPDATA%\AnthropicClaude`); waiting for the owner's OK to launch it.
 - Installer not started.
 
+### M6 idle CPU bisect (2026-12-06)
+
+`--stats` at idle showed 2 to 2.5 full-window draws per second with nothing happening: the composer's caret blink
+(530 ms phase) called `cx.notify()` even when the window was minimised or unfocused, and a draw with 2,000 rows costs
+about 8 ms. Fix: the blink task skips the notify while `ui::window_active()` is false. Idle CPU (2,000 rows, minimised,
+15 s): 1.88% (same machine, same day, before) to 1.04% of one core. Cold start 0.53 to 0.56 s, private working set 32 MB.
+
+Still open: with the window **focused** the blink still redraws the whole window twice a second (about 1.5 to 2%).
+Proposal: cache the transcript view (`AnyView::cached`) or paint the caret as its own layer so a blink does not redraw
+the list. Also still open: the official-app comparison (needs the owner's OK to launch it), session-switch, scroll and
+streaming fps, and total memory with real `claude` children. Installer is done (`tools/install.ps1`, `tools/release.ps1`).
+
 ### M4b P4: several live sessions (2026-12-05)
 
 `tools/measure.ps1` section 3, release build, `--mock` (so the child `claude` is the tiny mock: ccx's own cost per

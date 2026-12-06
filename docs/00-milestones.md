@@ -60,7 +60,11 @@ crates/ccx-diff, ccx-checkpoint   line/word diff; file snapshots for Undo and re
 crates/ccx-accounts   `cswap list/status/auto --json` wrapper (M5)
 crates/ccx-filter, ccx-usage, ccx-log   output filter, token ledger, logging (see `03`)
 crates/ccx-tray       Win32 tray icon, hide/show, single instance (W3)
-crates/ccx-workflow   workflow spec/runner (not wired into the app) and the retro signals/inbox (W5, W6)
+crates/ccx-workflow   workflow spec/runner (wired into the app: Workflows page, triggers, budget guard) and the retro signals/inbox (W5, W6)
+crates/ccx-config     safe JSON writer for Claude's settings files (X5, X6)
+crates/ccx-git        git runner, porcelain parser, commit, push, worktrees (X2)
+crates/ccx-index      SQLite FTS5 index over session history (X3, X4)
+crates/ccx-dictate    voice dictation through the Windows speech engine
 crates/ccx-app        GPUI app `ccx.exe`: chat view (`chat/` modules), composer, markdown view, settings
 tools/mock-claude, tools/mock-cswap   replay fixtures + control protocol (`simple`, `perm_allow`, `perm_deny`, `perm_edit`, `interrupt`, `error`, `image`, `ask`, `limit`, `stream:N`, ...)
 tools/install.ps1, measure.ps1, make-icon.ps1   per-user install, measurements, icon generation
@@ -69,7 +73,7 @@ proto/                M1 prototype, excluded from the workspace
 ```
 Run: `cargo build --release -p ccx-app -p mock-claude`, then `D:\ccx-target\release\ccx.exe` (real CLI) or
 `ccx.exe --mock --scenario stream:300 --delay-ms 5` (no tokens). Options are listed at the top of `crates/ccx-app/src/main.rs`.
-Tests: `cargo test --workspace` (about 270 tests as of 2026-12-05; `chat::tests::remote_prompt_starts_a_parked_session_with_the_parents_mode` timed out once under full-suite load and passes alone). Opt-in real-CLI test: `cargo test -p ccx-session --test real_claude -- --ignored`.
+Tests: `cargo test --workspace` (about 450 tests as of 2026-12-06, all passing; `chat::tests::remote_prompt_starts_a_parked_session_with_the_parents_mode` timed out once under full-suite load and passes alone). Opt-in real-CLI test: `cargo test -p ccx-session --test real_claude -- --ignored`.
 
 ## 4. Verified protocol cheat sheet (details in 01-findings.md)
 
@@ -137,7 +141,7 @@ Acceptance
 - Report numbers against targets, and any miss with a proposal.
 
 ### M2.5: UI pass: **IN PROGRESS** (inserted before M3)
-Done: U1 tokens (`Theme` with dark + light, orange accent, contrast floors and gentle surface steps enforced by tests in `theme.rs`), `settings.json` persistence (theme, sidebar), collapsible sidebar (Ctrl+B) with current-session status and a Dark/Light switch (Ctrl+Shift+L). Also done: model and permission-mode chips moved to a status row under the composer, simplified top bar, home empty state with a placeholder mark, Shift+Tab cycles permission mode, Ctrl+L focuses the composer. Checked once by screenshot (dark, mock). Also done (U4): `/` command menu (list from the `initialize` request, only at message start) and `@` file mentions (background, gitignore-aware index, quotes paths with spaces), fuzzy ranked, Up/Down/Enter/Tab/Esc/click (`menu.rs`, unit tests + a GPUI test). Also done: model and mode chips open popovers (Esc closes), top bar with the session title (first prompt) and environment chip, right context panel (Ctrl+Shift+B: Environment, plan usage bars, last turn), settings modal (Ctrl+, : left nav, search box, persisted in `settings.json`; all nine pages live as of 2026-12-05: Appearance, Accounts, Window, Usage, Notifications, Privacy, Plugins (read-only, from `system/init`), Code (session defaults, live-session cap `max_live`, efficiency and thinking switches), About (versions, updates, paths); pages in `chat/settings_pages.rs`), transcript width applied to the whole column. Checked once by screenshot (dark, mock) and by a GPUI test. Also done: transcript restyle (U3: collapsible "Thought" row, run captions such as "Read 4 files, ran 2 searches", Jump to latest pill; the code block header with Copy already existed), Outputs and Changes in the panel (from the Edited-files cards), context window % (prompt tokens of the latest API call from `message_start`, 200K or 1M; shown in the panel and as a chip in the status row), and the brand mark (`assets/brand/`: concepts in `docs/ref/brand/`, concept 1 chosen, icon regenerated in orange, mark drawn in the sidebar and home screen). Not done: light-theme and narrow-width screenshot review (U5), code-block wrap toggle, popover for the context chip (it opens the panel).
+Done: U1 tokens (`Theme` with dark + light, orange accent, contrast floors and gentle surface steps enforced by tests in `theme.rs`), `settings.json` persistence (theme, sidebar), collapsible sidebar (Ctrl+B) with current-session status and a Dark/Light switch (Ctrl+Shift+L). Also done: model and permission-mode chips moved to a status row under the composer, simplified top bar, home empty state with a placeholder mark, Shift+Tab cycles permission mode, Ctrl+L focuses the composer. Checked once by screenshot (dark, mock). Also done (U4): `/` command menu (list from the `initialize` request, only at message start) and `@` file mentions (background, gitignore-aware index, quotes paths with spaces), fuzzy ranked, Up/Down/Enter/Tab/Esc/click (`menu.rs`, unit tests + a GPUI test). Also done: model and mode chips open popovers (Esc closes), top bar with the session title (first prompt) and environment chip, right context panel (Ctrl+Shift+B: Environment, plan usage bars, last turn), settings modal (Ctrl+, : left nav, search box, persisted in `settings.json`; twelve pages as of 2026-12-06: Appearance, Accounts, Window, Usage, Notifications, Privacy, Plugins (read-only, from `system/init`), Permissions (X5), Extensions (X6), Code (session defaults, live-session cap `max_live`, efficiency and thinking switches), Help, About (versions, updates, paths); pages in `chat/settings_pages.rs`), transcript width applied to the whole column. Checked once by screenshot (dark, mock) and by a GPUI test. Also done: transcript restyle (U3: collapsible "Thought" row, run captions such as "Read 4 files, ran 2 searches", Jump to latest pill; the code block header with Copy already existed), Outputs and Changes in the panel (from the Edited-files cards), context window % (prompt tokens of the latest API call from `message_start`, 200K or 1M; shown in the panel and as a chip in the status row), and the brand mark (`assets/brand/`: concepts in `docs/ref/brand/`, concept 1 chosen, icon regenerated in orange, mark drawn in the sidebar and home screen). Not done: light-theme and narrow-width screenshot review (U5), code-block wrap toggle, popover for the context chip (it opens the panel).
 Theme tokens (dark + light, tuned so colours flow rather than everything being high-contrast), component library, sidebar shell, composer card with toolbar, restyled transcript,
 slash/`@` menus and familiar shortcuts, so a Claude Code desktop user feels at home. Also an original brand mark:
 a proper Windows app icon (`.ico` embedded in the exe, taskbar, title bar) and an in-app home mark. Full plan, phases and acceptance
@@ -195,14 +199,14 @@ same `pump_session`, so a background turn keeps streaming and a permission reque
 rows show every live session with a status dot (needs permission / working / idle / stopped), a "N need permission"
 line, a shared-folder warning and a close button (a busy or waiting session needs a second press). Folder-picker rows get
 the most urgent badge. Opening a saved session that is already live switches to it. Idle-exit applies per session.
-Cap: 4 live processes (`CCX_MAX_LIVE`); starting another stops the least recently active idle one and refuses to start
+Cap: 4 live processes by default, 1 to 8 in Settings > Code (`CCX_MAX_LIVE` overrides); starting another stops the least recently active idle one and refuses to start
 when every other process is busy or waiting. Tests: `background_session_keeps_its_permission_card`,
 `live_sessions_switch_and_close`, `live_cap_stops_idle_sessions_only`. Memory table for 1/2/4 sessions
 measured (P4, `01-findings.md`). Not done: screenshot review.
 ### M5: Accounts and auto-switch: **IN PROGRESS** (first slice built, awaiting owner review)
 Built: `ccx-accounts` (parses `cswap list/status --json`, `Cswap` runner with timeout, `AutoRun` for `cswap auto --json`),
 `tools/mock-cswap` (records every argv, keeps fake accounts in a temp file, exits 64 on any command the app should not run),
-the Accounts card in the context panel (`chat/accounts.rs`: per-account 5h/7d bars, plan, stale/cached marker with
+the Accounts page (bottom-left sidebar button) and a composer chip (`chat/accounts.rs`: per-account 5h/7d bars, plan, stale/cached marker with
 `usageError`, Refresh, **Switch** with a confirmation that shows the exact command), auto-switch toggle (off at every
 start and never remembered; own confirmation; a **Watch only** dry-run option; last event shown), restart of live
 sessions after the active account changes (a working session finishes its turn first, a pending permission is never
@@ -225,7 +229,7 @@ Original spec:
   Live checks stay read-only or `--dry-run`. Ask the owner before any real switch, and say exactly what will run.
 - Verify with the owner's permission only: whether a live `claude` picks up swapped credentials.
 
-### M6: Performance pass, comparison report, installer: **IN PROGRESS** (ccx baseline measured 2026-12-05; `tools/measure.ps1`)
+### M6: Performance pass, comparison report, installer: **MOSTLY DONE** (baseline and idle-CPU fix measured 2026-12-06 with `tools/measure.ps1`; installer built; official-app comparison and focused-window idle CPU still open, see `01-findings.md`)
 - Measure the official Claude desktop app on the same scenarios where possible: cold start, 2,000-message session open,
   scroll, streaming, idle memory (private working set per process and total), idle CPU. Present a table next to ccx.
 - Optimise against the data, in the order measured. Don't optimise blind.

@@ -189,7 +189,11 @@ impl Composer {
                         c.blink_task = None;
                         return false;
                     }
-                    cx.notify();
+                    // Minimised or unfocused window: nobody sees the caret, so skip the full-window redraw it costs.
+                    // The caret is repainted as visible by the activation observer when the window comes back.
+                    if crate::ui::window_active() {
+                        cx.notify();
+                    }
                     true
                 })
                 .unwrap_or(false);
