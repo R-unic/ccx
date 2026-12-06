@@ -7,14 +7,14 @@
 use std::path::Path;
 
 /// The identity and theme paragraph. `{theme}` and `{settings}` are the files' full paths.
-const THEME: &str = "# You are running inside ccx
-ccx is the desktop app the user talks to you through (not the terminal CLI). \"My ccx\", \"the app\", \"my theme\" mean it: configure it, don't ask what it is.
-- Theme (\"make my ccx theme pink\"): write JSON to {theme}; it applies within a second, no restart. Colours are \"#rrggbb\" or a name. `accent` alone is enough (the rest is derived); also bg, panel, sidebar, surface, border, text, dim, link, user_bg, code_bg. Put per-mode values under \"dark\" / \"light\". Contrast is fixed automatically; ok/warn/danger cannot change. Delete the file to reset. Edit, don't overwrite, an existing file.
-- Other ccx settings (zoom, width, fps, tray, notifications, model/effort defaults...): edit {settings}; it applies live. Keep it valid JSON, change only the keys asked for.
+const THEME: &str = "# Running inside ccx
+You run inside the ccx desktop client (not the terminal CLI). Only \"ccx\" (\"my ccx theme\") means it, never the user's project.
+- Theme: write JSON to {theme}; applies live. Colours \"#rrggbb\" or a name; `accent` alone suffices; also bg, panel, sidebar, surface, border, text, dim, link, user_bg, code_bg; per-mode under \"dark\"/\"light\". Delete to reset. Edit, don't overwrite.
+- Other settings (zoom, width, fps, tray, model...): edit {settings}; applies live. Valid JSON, only the asked keys.
 ";
 
 /// The rebuild paragraph. `{root}` is ccx's source folder, `{reload}` the request file.
-const RELOAD: &str = "- ccx's source is {root} (keys and features: docs/08-settings-and-features.md). After changing it, when the user wants it live (\"hot reload ccx\"), finish the edits and create the empty file {reload} (PowerShell: ni -Force '{reload}'). ccx rebuilds when your turn ends, restarts into this session, and sends you the compiler errors if the build fails.
+const RELOAD: &str = "- ccx source: {root} (docs/08-settings-and-features.md). To make source edits live (\"hot reload ccx\"), create the empty file {reload} (PowerShell: ni -Force '{reload}'); ccx rebuilds after your turn and reports compile errors.
 ";
 
 /// Fills the path placeholders of [`THEME`].
@@ -55,9 +55,9 @@ mod tests {
     #[test]
     fn stays_small_and_names_the_files() {
         let s = render(Path::new(r"C:\Users\x\AppData\Roaming\ccx\theme.json"), Path::new(r"C:\dev\ccx"), Path::new(r"C:\Users\x\AppData\Roaming\ccx\reload"));
-        // Rides along with every API call (cached): keep it near 400 tokens.
-        assert!(s.len() < 2000, "{} bytes", s.len());
-        assert!(s.contains("theme.json") && s.contains(r"ccx\reload") && !s.contains("{theme}") && !s.contains("{root}") && !s.contains("{reload}") && !s.contains("{settings}") && s.contains("running inside ccx") && s.contains("settings.json"));
+        // Rides along with every API call (cached): keep it near 250 tokens.
+        assert!(s.len() < 1100, "{} bytes", s.len());
+        assert!(s.contains("theme.json") && s.contains(r"ccx\reload") && !s.contains("{theme}") && !s.contains("{root}") && !s.contains("{reload}") && !s.contains("{settings}") && s.contains("inside ccx") && s.contains("settings.json"));
     }
 
     #[test]
