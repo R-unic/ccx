@@ -6,6 +6,7 @@
 | [performance.md](performance.md) | Missed or unmeasured targets, multi-session CPU and RAM |
 | [speed.md](speed.md) | V-series: finish tasks sooner |
 | [features.md](features.md) | Gaps in existing features |
+| [terminal.md](terminal.md) | M8: inline terminal, planned |
 | [quality.md](quality.md) | Q-series: parked after measurement |
 
 ## Suggested order
