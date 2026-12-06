@@ -17,6 +17,36 @@ pub(super) struct UsageData {
     pub by_env: Vec<(String, Totals)>,
     pub by_session: Vec<(String, Totals)>,
     pub top: Vec<TurnRow>,
+    pub saved: Savings,
+}
+
+/// What ccx kept out of the context in the range. Estimates (bytes / 4) from the ledger file, not exact counts.
+#[derive(Clone, Default)]
+pub(super) struct Savings {
+    pub filter: ccx_usage::FilterSummary,
+    pub dedup_reads: u64,
+    pub dedup_tokens: u64,
+}
+
+impl Savings {
+    pub fn load(since: i64) -> Savings {
+        let Some(p) = ccx_usage::default_path() else { return Savings::default() };
+        let entries = ccx_usage::read(&p);
+        let since = since.max(0) as u64;
+        let (dedup_reads, bytes, _) = ccx_usage::read_dedup_summary(&entries, since, 0);
+        Savings { filter: ccx_usage::filter_summary(&entries, since), dedup_reads, dedup_tokens: ccx_usage::est_tokens(bytes) }
+    }
+
+    pub fn total_tokens(&self) -> u64 {
+        self.filter.est_tokens_saved() + self.dedup_tokens
+    }
+
+    /// Saved tokens as a share of what would have entered the context without ccx (saved + new input + cache writes).
+    pub fn share_of(&self, t: &Totals) -> Option<f64> {
+        let saved = self.total_tokens();
+        let would = saved + t.input + t.cache_write;
+        (saved > 0 && would > 0).then(|| saved as f64 / would as f64)
+    }
 }
 
 pub(super) struct UsageUi {
@@ -88,6 +118,7 @@ impl ChatView {
                         by_env: ix.usage_by(GroupBy::Env, since, 6).map_err(e)?,
                         by_session: ix.usage_by(GroupBy::Session, since, 6).map_err(e)?,
                         top: ix.top_turns(since, 10).map_err(e)?,
+                        saved: if cfg!(test) { Savings::default() } else { Savings::load(since) },
                     })
                 })
                 .await;
@@ -118,19 +149,67 @@ impl ChatView {
         self.open_hit(&hit, cx);
     }
 
-    fn usage_table(&self, title: &str, rows: &[(String, Totals)]) -> Div {
+    /// A rounded panel with a title, used for every section of the page.
+    fn usage_panel(title: &str) -> Div {
+        div().flex().flex_col().gap_2().p_3().rounded_lg().bg(theme::surface()).border_1().border_color(theme::border()).child(ui::label(title))
+    }
+
+    /// One figure with a caption; `accent` colours the number.
+    fn usage_tile(caption: &str, value: String, sub: Option<String>, accent: Option<Hsla>) -> Div {
         div()
             .flex_1()
-            .min_w_0()
+            .min_w(px(120.))
             .flex()
             .flex_col()
-            .gap_1()
-            .child(ui::label(title))
+            .gap(px(2.))
+            .p_3()
+            .rounded_lg()
+            .bg(theme::surface())
+            .border_1()
+            .border_color(theme::border())
+            .child(div().text_xs().text_color(theme::dim()).child(caption.to_owned()))
+            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).text_color(accent.unwrap_or_else(theme::text)).child(value))
+            .children(sub.map(|s| div().text_xs().text_color(theme::dim()).child(s)))
+    }
+
+    fn usage_table(&self, title: &str, rows: &[(String, Totals)]) -> Div {
+        let max = rows.iter().map(|(_, t)| t.all()).max().unwrap_or(1).max(1);
+        Self::usage_panel(title)
+            .flex_1()
+            .min_w_0()
             .children(rows.iter().map(|(n, t)| {
-                let n = if n.len() > 22 { format!("{}…", n.chars().take(22).collect::<String>()) } else { n.clone() };
-                div().flex().justify_between().gap_2().text_xs().child(div().min_w_0().truncate().child(if n.is_empty() { "unknown".to_owned() } else { n })).child(div().flex_none().font_family(ui::MONO).text_color(theme::dim()).child(fmt_n(t.all())))
+                let n = if n.chars().count() > 22 { format!("{}…", n.chars().take(22).collect::<String>()) } else { n.clone() };
+                let frac = t.all() as f32 / max as f32;
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(div().flex().justify_between().gap_2().text_xs().child(div().min_w_0().truncate().child(if n.is_empty() { "unknown".to_owned() } else { n })).child(div().flex_none().font_family(ui::MONO).text_color(theme::dim()).child(fmt_n(t.all()))))
+                    .child(div().w_full().h(px(4.)).rounded_full().bg(theme::border()).child(div().h_full().w(relative(frac.clamp(0.02, 1.0))).rounded_full().bg(theme::accent())))
             }))
             .children(rows.is_empty().then(|| div().text_xs().text_color(theme::dim()).child("Nothing in this range.")))
+    }
+
+    /// What ccx saved in the range: output filter and read dedup, both estimates.
+    fn usage_savings(d: &UsageData) -> Div {
+        let s = &d.saved;
+        let none = s.total_tokens() == 0;
+        let mut top: Vec<_> = s.filter.per_filter.iter().map(|(k, (runs, raw, filt))| (k.clone(), *runs, ccx_usage::est_tokens(raw.saturating_sub(*filt)))).collect();
+        top.sort_by(|a, b| b.2.cmp(&a.2));
+        Self::usage_panel("Saved by ccx (estimated)")
+            .child(
+                div().flex().flex_wrap().gap_3().children([
+                    Self::usage_tile("Tokens kept out of context", format!("~{}", fmt_n(s.total_tokens())), s.share_of(&d.total).map(|r| format!("≈{:.0}% of what would have been sent", r * 100.0)), Some(theme::accent())),
+                    Self::usage_tile("Output filter", format!("~{}", fmt_n(s.filter.est_tokens_saved())), Some(format!("{} commands trimmed", fmt_n(s.filter.runs))), None),
+                    Self::usage_tile("Read dedup", format!("~{}", fmt_n(s.dedup_tokens)), Some(format!("{} repeat reads skipped", fmt_n(s.dedup_reads))), None),
+                ]),
+            )
+            .children((!top.is_empty()).then(|| {
+                div().flex().flex_col().gap_1().text_xs().children(top.into_iter().take(4).map(|(name, runs, tok)| {
+                    div().flex().justify_between().gap_2().child(div().min_w_0().truncate().child(format!("{name}  ·  {runs} run{}", if runs == 1 { "" } else { "s" }))).child(div().flex_none().font_family(ui::MONO).text_color(theme::dim()).child(format!("~{}", fmt_n(tok))))
+                }))
+            }))
+            .child(div().text_xs().text_color(theme::dim()).child(if none { "Nothing saved in this range yet. Savings are estimates (bytes / 4), recorded as the output filter and read dedup run." } else { "Estimates (bytes / 4) from ccx's own ledger. Not part of the exact token counts above." }))
     }
 
     pub(super) fn usage_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -193,37 +272,25 @@ impl ChatView {
                     .flex_col()
                     .gap_4()
                     .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_x_6()
-                            .gap_y_1()
-                            .children([
-                                ("Total", fmt_n(t.all())),
-                                ("New input", fmt_n(t.input)),
-                                ("Output", fmt_n(t.output)),
-                                ("Cache read", fmt_n(t.cache_read)),
-                                ("Cache write", fmt_n(t.cache_write)),
-                                ("Cache hit rate", t.cache_hit_rate().map_or("n/a".into(), |r| format!("{:.0}%", r * 100.0))),
-                                ("API messages", fmt_n(t.messages)),
-                            ].map(|(k, v)| div().flex().flex_col().child(div().text_xs().text_color(theme::dim()).child(k)).child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(v)))),
+                        div().flex().flex_wrap().gap_3().children([
+                            Self::usage_tile("Total tokens", fmt_n(t.all()), Some(format!("{} API messages", fmt_n(t.messages))), None),
+                            Self::usage_tile("New input", fmt_n(t.input), None, Some(colors[0].1)),
+                            Self::usage_tile("Output", fmt_n(t.output), None, Some(colors[3].1)),
+                            Self::usage_tile("Cache read", fmt_n(t.cache_read), None, None),
+                            Self::usage_tile("Cache write", fmt_n(t.cache_write), None, Some(colors[1].1)),
+                            Self::usage_tile("Cache hit rate", t.cache_hit_rate().map_or("n/a".into(), |r| format!("{:.0}%", r * 100.0)), None, None),
+                        ]),
                     )
+                    .child(Self::usage_savings(d))
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(div().flex().items_center().justify_between().child(ui::label("Tokens per day")).child(div().flex().gap_3().text_xs().children(colors.iter().filter(|(n, _)| !(hide && *n == "Cache read")).map(|(n, c)| div().flex().items_center().gap_1().child(div().size(px(8.)).rounded_sm().bg(*c)).child(*n)))))
+                        Self::usage_panel("Tokens per day")
+                            .child(div().flex().items_center().justify_end().child(div().flex().gap_3().text_xs().children(colors.iter().filter(|(n, _)| !(hide && *n == "Cache read")).map(|(n, c)| div().flex().items_center().gap_1().child(div().size(px(8.)).rounded_sm().bg(*c)).child(*n)))))
                             .child(div().w_full().h(px(h)).flex().items_end().gap(px(if n > 45 { 1. } else { 3. })).border_b_1().border_color(theme::border()).children(bars))
                             .child(div().flex().justify_between().text_xs().text_color(theme::dim()).child(first).child(last)),
                     )
                     .child(div().flex().gap_6().child(self.usage_table("By model", &d.by_model)).child(self.usage_table("By environment", &d.by_env)).child(self.usage_table("By session", &d.by_session)))
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(ui::label("Heaviest API messages"))
+                        Self::usage_panel("Heaviest API messages")
                             .children(d.top.iter().enumerate().map(|(i, tr)| {
                                 let tr2 = tr.clone();
                                 div()
@@ -245,11 +312,7 @@ impl ChatView {
                             })),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(ui::label("Credits"))
+                        Self::usage_panel("Credits")
                             .child(div().text_xs().text_color(theme::dim()).child("No credit-billed turns recorded. ccx cannot yet tell a turn paid with usage credits (or an API key) from plan usage, so it shows no dollar figures rather than guess.")),
                     )
                     .into_any_element()
