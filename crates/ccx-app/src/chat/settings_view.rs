@@ -2,21 +2,115 @@
 
 use super::*;
 
-/// Nav order of the settings modal.
+/// Nav order of the settings modal (`NAV_GROUPS` flattened).
 pub(super) const SETTINGS_PAGES: [SettingsPage; 12] = [
     SettingsPage::Appearance,
-    SettingsPage::Accounts,
     SettingsPage::Window,
-    SettingsPage::Usage,
     SettingsPage::Notifications,
-    SettingsPage::Privacy,
-    SettingsPage::Plugins,
+    SettingsPage::Code,
+    SettingsPage::Accounts,
+    SettingsPage::Usage,
     SettingsPage::Permissions,
     SettingsPage::Extensions,
-    SettingsPage::Code,
+    SettingsPage::Plugins,
+    SettingsPage::Privacy,
     SettingsPage::Help,
     SettingsPage::About,
 ];
+
+/// The nav's headings, each with how many of `SETTINGS_PAGES` sit under it.
+const NAV_GROUPS: [(&str, usize); 4] = [("General", 3), ("Claude", 4), ("Extend", 2), ("ccx", 3)];
+
+/// The heading of the card that starts at the row labelled `label`. Other rows stay in the card above them.
+pub(super) fn section_start(page: SettingsPage, label: &str) -> Option<&'static str> {
+    use SettingsPage::*;
+    Some(match (page, label) {
+        (Appearance, "Theme") => "Colours",
+        (Appearance, "Theme file") => "Theme file",
+        (Appearance, "Zoom") => "Size and layout",
+        (Appearance, "Entrance animations") => "Motion",
+        (Window, "Close button") => "Tray",
+        (Window, "Discord Rich Presence") => "Discord",
+        (Window, "New session from Remote Control (experimental)") => "Remote Control",
+        (Notifications, "Notify when Claude finishes") => "Notifications",
+        (Code, "New session defaults") => "Sessions",
+        (Code, "Efficiency guidance") => "Replies and composer",
+        (Code, "Environment variables") => "Environment",
+        (Accounts, "Check every") => "Auto-switch",
+        (Accounts, "This folder prefers") => "This folder",
+        (Accounts, "Reset to cswap defaults") => "Reset",
+        (Usage, "Token history") => "History and search",
+        (Usage, "Plan limits") => "Limits and current session",
+        (Permissions, "Add a rule") => "New rule",
+        (Permissions, "Mode and problems" | "Recent calls that ran without asking") => "Activity",
+        (Permissions, "Deny") => "Rules",
+        (Extensions, "Add or change") => "Manage",
+        (Extensions, "Instructions cost") => "Instructions",
+        (Extensions, "Skills on disk") => "Skills, hooks and servers",
+        (Plugins, "Nothing loaded yet" | "Plugins") => "Loaded in this session",
+        (Plugins, "Tools") => "Tools and output",
+        (Privacy, "Stored by ccx") => "On this computer",
+        (Privacy, "Credentials") => "Credentials and telemetry",
+        (Help, "Keyboard shortcuts") => "Using ccx",
+        (Help, "Editing settings.json") => "Configuration",
+        (Help, "Documentation") => "More",
+        (About, "ccx") => "Versions",
+        (About, "Keep claude, cswap and ccx updated") => "Updates",
+        (About, "Settings file") => "Files",
+        _ => return None,
+    })
+}
+
+/// Small dim heading over a nav group or a card.
+fn heading(text: &str) -> Div {
+    div().px_2().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme::dim()).child(text.to_uppercase())
+}
+
+fn setting_row(label: &'static str, desc: &'static str, ctl: AnyElement) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .justify_between()
+        .gap_x_6()
+        .gap_y_2()
+        .px_4()
+        .py_3()
+        // The text keeps a readable minimum width; a wide control wraps below it instead of squeezing it.
+        .child(div().flex_1().min_w(px(260.)).flex().flex_col().gap_0p5().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(label)).child(div().text_xs().text_color(theme::dim()).child(desc)))
+        .child(div().flex_none().max_w_full().child(ctl))
+}
+
+/// One titled card per section, its rows split by hairlines. A search keeps only matching rows (a section heading
+/// matches all of its rows) and drops cards left empty.
+fn section_cards(page: SettingsPage, rows: Vec<(&'static str, &'static str, AnyElement)>, q: &str) -> Vec<AnyElement> {
+    let mut sections: Vec<(&'static str, Vec<Div>)> = Vec::new();
+    let mut title = "";
+    for (label, desc, ctl) in rows {
+        title = section_start(page, label).unwrap_or(title);
+        if !q.is_empty() && ![title, label, desc].iter().any(|t| t.to_lowercase().contains(q)) {
+            continue;
+        }
+        let row = setting_row(label, desc, ctl);
+        match sections.last_mut() {
+            Some((t, list)) if *t == title => list.push(row.border_t_1().border_color(theme::divider())),
+            _ => sections.push((title, vec![row])),
+        }
+    }
+    sections
+        .into_iter()
+        .map(|(title, list)| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .pt_4()
+                .child(heading(title))
+                .child(div().flex().flex_col().rounded(ui::radius(12.)).bg(theme::card_bg()).border_1().border_color(theme::card_border()).children(list))
+                .into_any_element()
+        })
+        .collect()
+}
 
 fn page_title(p: SettingsPage) -> &'static str {
     match p {
@@ -271,20 +365,20 @@ impl ChatView {
             SettingsPage::Appearance => vec![
                 ("Theme", "Dark is the default. Ctrl+Shift+L switches.", theme_ctl.into_any_element()),
                 ("Accent colour", "Buttons, links and highlights. Orange is the default.", swatches.into_any_element()),
-                ("Theme file", "theme.json in the data folder sets any colour and applies live. Claude can write it: ask \"make my theme pink\".", file_ctl.into_any_element()),
                 ("Allow low contrast", "Use theme.json colours exactly as written. Off, ccx nudges text that would be hard to read (4.5:1).", low_ctl.into_any_element()),
+                ("Theme file", "theme.json in the data folder sets any colour and applies live. Claude can write it: ask \"make my theme pink\".", file_ctl.into_any_element()),
                 ("Undo theme change", "Every change to theme.json, by Claude or by you, keeps the previous file (last 50).", undo_ctl.into_any_element()),
                 ("Saved themes", "Copies of theme.json in the data folder's themes folder.", saved_ctl.into_any_element()),
                 ("Claude can restyle ccx", "Tells Claude where theme.json is and how to ask ccx to rebuild itself (\"hot reload ccx\"). Costs about 250 cached tokens per request. New sessions.", customize_ctl.into_any_element()),
                 ("Zoom", "Scales the whole interface. Ctrl+= / Ctrl+- / Ctrl+0.", zoom_ctl.into_any_element()),
-                ("Interface text size", "Size of the interface text in px (14 is the default). Scales spacing set in rems too.", ui_font_ctl.into_any_element()),
-                ("Code text size", "Size of text inside code blocks in px.", code_font_ctl.into_any_element()),
+                ("Interface text size", "In px (14 is the default). Scales spacing set in rems too.", ui_font_ctl.into_any_element()),
+                ("Code text size", "Text inside code blocks, in px.", code_font_ctl.into_any_element()),
                 ("Density", "Spacing between transcript rows.", density_ctl.into_any_element()),
-                ("Corner radius", "How round buttons, cards and boxes are.", radius_ctl.into_any_element()),
-                ("Entrance animations", "Fade-and-rise when new rows appear. Off, they appear at once.", anim_ctl.into_any_element()),
                 ("Transcript width", "How wide the conversation column is. Drag the slider.", width_ctl.into_any_element()),
-                ("Animation frame rate", "Frames per second for spinners and the activity glow while Claude works.", fps_ctl.into_any_element()),
+                ("Corner radius", "How round buttons, cards and boxes are.", radius_ctl.into_any_element()),
                 ("Context panel", "Environment and usage on the right. Ctrl+Shift+B toggles.", panel_ctl.into_any_element()),
+                ("Entrance animations", "Fade-and-rise when new rows appear. Off, they appear at once.", anim_ctl.into_any_element()),
+                ("Animation frame rate", "Frames per second for spinners and the activity glow while Claude works.", fps_ctl.into_any_element()),
             ],
             SettingsPage::Accounts => self.accounts_settings_rows(cx),
             SettingsPage::Window => self.window_settings_rows(cx),
@@ -298,26 +392,7 @@ impl ChatView {
             SettingsPage::Help => self.help_settings_rows(),
             SettingsPage::About => self.about_settings_rows(cx),
         };
-        let shown: Vec<AnyElement> = rows
-            .into_iter()
-            .filter(|(l, d, _)| q.is_empty() || l.to_lowercase().contains(&q) || d.to_lowercase().contains(&q))
-            .map(|(l, d, ctl)| {
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_wrap()
-                    .justify_between()
-                    .gap_x_4()
-                    .gap_y_2()
-                    .py_3()
-                    .border_b_1()
-                    .border_color(theme::border())
-                    // The text keeps a readable minimum width; a wide control wraps below it instead of squeezing it.
-                    .child(div().flex_1().min_w(px(260.)).flex().flex_col().gap_0p5().child(div().font_weight(FontWeight::SEMIBOLD).child(l)).child(div().text_xs().text_color(theme::dim()).child(d)))
-                    .child(div().flex_none().child(ctl))
-                    .into_any_element()
-            })
-            .collect();
+        let shown = section_cards(page, rows, &q);
         let empty = shown.is_empty();
         let nav = |p: SettingsPage, cx: &mut Context<Self>| {
             let label = page_title(p);
@@ -328,10 +403,11 @@ impl ChatView {
                 .items_center()
                 .gap_2()
                 .px_2()
-                .py(px(5.))
+                .py(px(4.))
+                .text_sm()
                 .rounded(ui::radius(8.))
-                .when(on, |d| d.bg(theme::panel()).text_color(theme::text()).font_weight(FontWeight::SEMIBOLD))
-                .when(!on, |d| d.text_color(theme::dim()))
+                .when(on, |d| d.bg(theme::selected_bg()).text_color(theme::text()).font_weight(FontWeight::SEMIBOLD))
+                .when(!on, |d| d.text_color(theme::dim()).hover(|s| s.bg(theme::hover_bg()).text_color(theme::text())))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_page = p;
@@ -339,6 +415,11 @@ impl ChatView {
                 }))
                 .child(label)
         };
+        let mut pages = SETTINGS_PAGES.into_iter();
+        let nav_groups: Vec<Div> = NAV_GROUPS
+            .iter()
+            .map(|&(title, n)| div().flex().flex_col().gap_0p5().pt_3().child(heading(title).pb_0p5()).children(pages.by_ref().take(n).map(|p| nav(p, cx))))
+            .collect();
         let scrim = if theme::mode() == theme::Mode::Dark { hsla(0., 0., 0., 0.5) } else { hsla(0., 0., 0., 0.22) };
         Some(
             div()
@@ -355,9 +436,9 @@ impl ChatView {
                 .child(ui::enter(
                     div()
                         .id("settings-card")
-                        .w(px(900.))
+                        .w(px(920.))
                         .max_w_full()
-                        .h(px(500.))
+                        .h(px(640.))
                         .max_h_full()
                         .flex()
                         .rounded(ui::radius(16.))
@@ -377,13 +458,12 @@ impl ChatView {
                                 .overflow_y_scroll()
                                 .flex()
                                 .flex_col()
-                                .gap_1()
                                 .p_3()
                                 .bg(theme::sidebar())
                                 .border_r_1()
                                 .border_color(theme::border())
-                                .child(div().mb_2().flex().items_center().gap_2().px_2().py_1p5().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::border()).child(ui::glyph("⌕", 16., theme::dim())).child(div().flex_1().min_w_0().child(self.settings_search.clone())))
-                                .children(SETTINGS_PAGES.map(|p| nav(p, cx))),
+                                .child(div().flex().flex_none().items_center().gap_2().px_2().py_1p5().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::border()).child(ui::glyph("⌕", 16., theme::dim())).child(div().flex_1().min_w_0().child(self.settings_search.clone())))
+                                .children(nav_groups),
                         )
                         .child(
                             div()
@@ -400,7 +480,9 @@ impl ChatView {
                                         .justify_between()
                                         .items_center()
                                         .px_5()
-                                        .pb_2()
+                                        .pb_3()
+                                        .border_b_1()
+                                        .border_color(theme::divider())
                                         .child(div().text_xl().font_weight(FontWeight::BOLD).child(page_title(page)))
                                         .child(ui::icon_button("settings-close", "✕", false).tooltip(ui::tip("Close  ·  Esc")).on_click(cx.listener(|this, _, _, cx| this.toggle_settings(cx)))),
                                 )
@@ -416,9 +498,9 @@ impl ChatView {
                                                 .size_full()
                                                 .overflow_y_scroll()
                                                 .px_5()
-                                                .pb_5()
+                                                .pb_6()
                                                 .children(shown)
-                                                .children(empty.then(|| div().py_4().text_color(theme::dim()).child("No settings match your search."))),
+                                                .children(empty.then(|| div().py_6().flex().justify_center().text_color(theme::dim()).child("No settings match your search."))),
                                         )
                                         .child(ui::scrollbar("settings", self.scrolls.settings.clone())),
                                 ),

@@ -74,6 +74,25 @@ fn settings_modal_and_chip_popovers(cx: &mut TestAppContext) {
         });
         assert!(rows > 0);
     }
+    // Every page opens with a section heading, so no card is drawn untitled.
+    view.update(cx, |v, cx| {
+        let first = [
+            (SettingsPage::Accounts, v.accounts_settings_rows(cx)),
+            (SettingsPage::Window, v.window_settings_rows(cx)),
+            (SettingsPage::Usage, v.usage_settings_rows(cx)),
+            (SettingsPage::Notifications, v.notification_settings_rows(cx)),
+            (SettingsPage::Privacy, v.privacy_settings_rows(cx)),
+            (SettingsPage::Plugins, v.plugin_settings_rows(cx)),
+            (SettingsPage::Permissions, v.permission_settings_rows(cx)),
+            (SettingsPage::Extensions, v.extension_settings_rows(cx)),
+            (SettingsPage::Code, v.code_settings_rows(cx)),
+            (SettingsPage::Help, v.help_settings_rows()),
+            (SettingsPage::About, v.about_settings_rows(cx)),
+        ];
+        for (p, rows) in first {
+            assert!(super::settings_view::section_start(p, rows[0].0).is_some(), "{}", rows[0].0);
+        }
+    });
     view.update(cx, |v, cx| v.set_width(crate::settings::Width::Wide, cx));
     assert_eq!(view.read_with(cx, |v, _| v.settings.width), crate::settings::Width::Wide);
     view.update(cx, |v, cx| v.toggle_settings(cx));
