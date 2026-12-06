@@ -26,10 +26,16 @@ The first run, with no tag yet, releases the version already in `Cargo.toml` (0.
 
 ## What the commit messages decide
 
+Commits are **conventional commits**: `type(scope): description`, type one of `feat fix perf refactor docs test chore ci
+build style revert`. Enforced by `tools/check-commit.sh`: a `commit-msg` hook (`.githooks`, enabled with
+`git config core.hooksPath .githooks` once per clone) and a `commits` job in `ci.yml` for pull requests. The release
+script still reads old free-form subjects (feature unless they start with "Fix"), which is how history before this rule
+is classified.
+
 | Subject | Changelog section | Version bump |
 |---|---|---|
-| `feat: ...`, or any free-form subject (the existing history) | Features | minor |
-| `fix: ...`, or a subject starting with "Fix" | Fixes | patch (when only fixes are pending) |
+| `feat: ...` (free-form legacy subjects count as this) | Features | minor |
+| `fix: ...` | Fixes | patch (when only fixes are pending) |
 | `perf:`, `refactor:` | Other changes | minor |
 | `docs:`, `readme:`, `test:`, `chore:`, `ci:`, `build:`, `style:` | hidden, not counted | none |
 | `type!: ...`, or `BREAKING CHANGE` in the body | as above | major (minor while 0.x) |

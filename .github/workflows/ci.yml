@@ -14,6 +14,21 @@ env:
   CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
 jobs:
+  commits:
+    # Release notes are generated from commit subjects, so they must be conventional (feat:, fix:, perf:, ...).
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check subjects
+        run: |
+          bad=0
+          for c in $(git rev-list --no-merges origin/${{ github.base_ref }}..HEAD); do
+            git log -1 --format=%B "$c" | sh tools/check-commit.sh - || bad=1
+          done
+          exit $bad
   test:
     runs-on: windows-latest
     timeout-minutes: 60
