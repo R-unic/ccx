@@ -1,4 +1,4 @@
-//! Todos and tips shown above the composer.
+//! Tips shown above the composer, and the session handoff they offer.
 
 use super::*;
 
@@ -11,56 +11,6 @@ enum TipAct {
 }
 
 impl ChatView {
-    /// The task checklist: (status, text shown). In-progress items show their `activeForm`. Built from `TodoWrite`
-    /// (each call replaces the list) and from the newer `TaskCreate` / `TaskUpdate` tools (applied in order).
-    pub(super) fn todos(&self) -> Vec<(String, String)> {
-        // (id, status, subject, activeForm)
-        let mut list: Vec<(String, String, String, Option<String>)> = Vec::new();
-        let mut next = 1u32;
-        for t in self.transcript.items.iter().filter_map(|i| match i {
-            Item::Tool(t) => Some(t),
-            _ => None,
-        }) {
-            let Some(inp) = t.input.as_ref() else { continue };
-            let s = |k: &str| inp.get(k).and_then(Value::as_str).map(str::to_owned);
-            match t.name.as_str() {
-                "TodoWrite" => {
-                    if let Some(a) = inp.get("todos").and_then(Value::as_array) {
-                        list = a
-                            .iter()
-                            .filter_map(|t| Some((String::new(), t.get("status")?.as_str()?.to_owned(), t.get("content")?.as_str()?.to_owned(), t.get("activeForm").and_then(Value::as_str).map(str::to_owned))))
-                            .collect();
-                    }
-                }
-                "TaskCreate" => {
-                    let Some(subject) = s("subject") else { continue };
-                    // The result reads "Task #3 created successfully: ..."; fall back to counting.
-                    let id = t.result.as_deref().and_then(|r| r.split('#').nth(1)).map(|r| r.chars().take_while(char::is_ascii_digit).collect::<String>()).filter(|d| !d.is_empty()).unwrap_or_else(|| next.to_string());
-                    next = id.parse::<u32>().map_or(next, |n| n + 1);
-                    list.push((id, "pending".into(), subject, s("activeForm")));
-                }
-                "TaskUpdate" => {
-                    let Some(id) = s("taskId") else { continue };
-                    if s("status").as_deref() == Some("deleted") {
-                        list.retain(|e| e.0 != id);
-                    } else if let Some(e) = list.iter_mut().find(|e| e.0 == id) {
-                        if let Some(st) = s("status") {
-                            e.1 = st;
-                        }
-                        if let Some(sub) = s("subject") {
-                            e.2 = sub;
-                        }
-                        if let Some(af) = s("activeForm") {
-                            e.3 = Some(af);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        list.into_iter().map(|(_, st, sub, af)| if st == "in_progress" { (st, af.unwrap_or(sub)) } else { (st, sub) }).collect()
-    }
-
     /// Recompute the disk-based tips when the session, turn count or folder changed, or every 30 s.
     pub(super) fn refresh_tips(&mut self) {
         // Disk reads (instruction file sizes) run on a worker thread; a frame only starts them.
@@ -203,7 +153,7 @@ impl ChatView {
         let mut files: Vec<String> = self.edited.values().flat_map(|c| c.files.iter().map(|f| f.0.display().to_string())).collect();
         files.sort();
         files.dedup();
-        let todos = self.todos();
+        let todos = crate::task_list::Checklist::read(&self.transcript.items).items;
         let failed = self.transcript.items.iter().rev().find_map(|i| match i {
             Item::Tool(t) if t.status == ToolStatus::Error => Some((t.name.clone(), t.input.as_ref().map(tool_what).unwrap_or_default(), t.result.clone().unwrap_or_default())),
             _ => None,

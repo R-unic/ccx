@@ -77,15 +77,16 @@ impl ChatView {
     }
 
     /// Above the composer: the task checklist (collapsible), only when Claude keeps one. What Claude is doing and the
-    /// elapsed time live in the header, so there is no separate status card. Stays after the turn only while the
-    /// checklist still has open items.
+    /// elapsed time live in the header, so there is no separate status card. Gone once every item is done or the turn
+    /// is stopped; a turn that merely ends with open items leaves it as "Paused".
     pub(super) fn activity_card(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let busy = self.busy();
-        let todos = self.todos();
-        let done = todos.iter().filter(|(s, _)| s == "completed").count();
-        if todos.is_empty() || (!busy && done == todos.len()) {
+        let list = crate::task_list::Checklist::read(&self.transcript.items);
+        if !list.open() {
             return None;
         }
+        let done = list.done();
+        let todos = list.items;
         let waiting = !self.transcript.permissions.is_empty();
         let collapsed = self.todos_collapsed;
         let head_label = if busy {
@@ -100,16 +101,16 @@ impl ChatView {
             .gap_2()
             .px_3()
             .py(px(7.))
-            .when(!todos.is_empty(), |d| d.cursor_pointer())
+            .cursor_pointer()
             .child(if busy && !waiting { ui::spinner("act-spin", theme::accent()).into_any_element() } else { div().w(px(12.)).flex_none().child(ui::glyph("◐", 12., theme::warn())).into_any_element() })
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(if waiting { theme::warn() } else { theme::text() }).child(if busy && !waiting { format!("{head_label}…") } else { head_label }))
-            .children((!todos.is_empty()).then(|| div().flex_none().text_xs().text_color(theme::dim()).child(format!("{done} of {} done", todos.len()))))
-            .children((!todos.is_empty()).then(|| div().flex_none().w(px(10.)).text_xs().text_color(theme::dim()).child(ui::glyph(if collapsed { "▸" } else { "▾" }, 10., theme::dim()))))
+            .child(div().flex_none().text_xs().text_color(theme::dim()).child(format!("{done} of {} done", todos.len())))
+            .child(div().flex_none().w(px(10.)).text_xs().text_color(theme::dim()).child(ui::glyph(if collapsed { "▸" } else { "▾" }, 10., theme::dim())))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.todos_collapsed = !this.todos_collapsed;
                 cx.notify();
             }));
-        let list = (!collapsed && !todos.is_empty()).then(|| {
+        let list = (!collapsed).then(|| {
             div().flex().flex_col().gap(px(5.)).px_3().pt_1().pb_2p5().border_t_1().border_color(theme::card_border()).children(todos.iter().enumerate().map(|(i, (st, text))| {
                 let (mark, text_el): (AnyElement, Div) = match st.as_str() {
                     "completed" => (div().w(px(14.)).flex_none().child(ui::glyph("✓", 13., theme::ok())).into_any_element(), div().text_color(theme::dim()).line_through().child(text.clone())),
