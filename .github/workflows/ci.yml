@@ -12,6 +12,9 @@ permissions:
 env:
   CARGO_TERM_COLOR: never
   CARGO_TARGET_DIR: ${{ github.workspace }}/target
+  # The action installs sccache and backs it with the Actions cache; the wrapper is opt-in per machine, so CI opts in here.
+  RUSTC_WRAPPER: sccache
+  SCCACHE_GHA_ENABLED: "true"
 
 jobs:
   commits:
@@ -35,5 +38,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
+      - uses: mozilla-actions/sccache-action@v0.0.9
       - run: cargo build --workspace --locked
       - run: cargo test --workspace --locked

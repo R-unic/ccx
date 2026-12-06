@@ -1,3 +1,8 @@
 # C: is nearly full, so build output always goes to D:.
 [build]
 target-dir = "D:/ccx-target"
+
+# sccache is opt-in per machine (tools/setup-sccache.ps1 sets RUSTC_WRAPPER); only its cache location lives here.
+[env]
+SCCACHE_DIR = "D:/sccache"
+SCCACHE_CACHE_SIZE = "20G"

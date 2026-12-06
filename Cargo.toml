@@ -28,6 +28,9 @@ exclude = ["proto"]
 version = "0.2.0"
 edition = "2021"
 license = "MIT"
+authors = ["R-unic"]
+repository = "https://github.com/R-unic/ccx"
+homepage = "https://github.com/R-unic/ccx"
 publish = false
 
 [workspace.dependencies]
@@ -56,3 +59,10 @@ ccx-workflow = { path = "crates/ccx-workflow" }
 opt-level = 3
 lto = "thin"
 codegen-units = 16
+
+# Dev builds: trim debuginfo (less to generate and link) while keeping usable backtraces.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
