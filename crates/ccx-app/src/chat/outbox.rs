@@ -303,11 +303,13 @@ impl ChatView {
                 .child(ui::icon_button(("queue-now", i), "➤", false).tooltip(ui::tip("Send now (stops the current turn)")).on_click(cx.listener(move |this, _, _, cx| this.send_now(i, cx))))
                 .child(ui::icon_button(("queue-rm", i), "×", false).tooltip(ui::tip("Remove")).on_click(cx.listener(move |this, _, _, cx| this.remove_queued(i, cx))))
         });
+        let fit = self.queue_fit_note();
+        let fit_warn = fit.as_ref().is_some_and(|f| !f.contains("should fit"));
         Some(bottom_card(
             self.settings.width.px(),
             "queue-in",
-            if paused.is_some() { theme::warn() } else { theme::accent() },
-            div().flex().flex_col().gap_1().text_sm().child(head).children(rows),
+            if paused.is_some() || fit_warn { theme::warn() } else { theme::accent() },
+            div().flex().flex_col().gap_1().text_sm().child(head).children(rows).children(fit.map(|f| div().text_xs().text_color(if fit_warn { theme::warn() } else { theme::dim() }).child(f))),
         ))
     }
 

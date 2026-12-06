@@ -153,6 +153,7 @@ impl ChatView {
             return;
         }
         self.confirm_close = None;
+        let ended_id = self.live_session_id(uid);
         let ended_in = if uid == self.uid { Some((self.cwd.clone(), self.is_job())) } else { self.parked.iter().find(|p| p.uid == uid).map(|p| (p.cwd.clone(), self.workflows.cfgs.contains_key(&p.uid))) };
         if uid == self.uid {
             self.stash_draft(cx);
@@ -167,6 +168,9 @@ impl ChatView {
             self.after_switch(cx);
         } else {
             self.parked.retain(|p| p.uid != uid);
+        }
+        if let (Some((folder, false)), Some(id)) = (&ended_in, ended_id) {
+            self.auto_retro_on_end(id, folder.clone(), cx);
         }
         if let Some((folder, false)) = ended_in {
             self.workflows.fire_event(ccx_workflow::spec::Event::SessionEnd, &folder);

@@ -400,6 +400,24 @@ pub fn describe_forecast(f: &Forecast) -> Option<String> {
     })
 }
 
+/// Does the queued work fit in the window at the current pace? `turn_min` is the typical length of one turn in minutes
+/// (from recent turns); advisory, and silent when there is no forecast or no turn estimate.
+pub fn queue_fit(f: &Forecast, queued: usize, turn_min: f64) -> Option<String> {
+    if queued == 0 || !(turn_min > 0.0) {
+        return None;
+    }
+    let work = queued as f64 * turn_min;
+    let mins = work.round().max(1.0);
+    let n = if queued == 1 { "1 queued message".to_owned() } else { format!("{queued} queued messages") };
+    match f {
+        Forecast::Idle | Forecast::FitsUntilReset => Some(format!("{n} should fit in this window at the current pace")),
+        Forecast::Range { lo_min, .. } if work <= *lo_min => Some(format!("{n} (about {mins} min of work) should fit in this window")),
+        Forecast::Range { hi_min, .. } if work > *hi_min => Some(format!("{n} (about {mins} min of work) will probably not fit: this window may run out first")),
+        Forecast::Range { .. } => Some(format!("{n} (about {mins} min of work) may not fit: this window could run out part way")),
+        Forecast::NotEnough | Forecast::Stale => None,
+    }
+}
+
 /// Recorded usage figures per account and window, so the forecast has a series to work with. Kept small: a sample is
 /// stored only when the figure changed or a few minutes passed.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -616,6 +634,19 @@ mod tests {
         assert_eq!(r.pick, Some(Pick::Account(2)));
         assert_eq!(cold_cache_note(Some(500)), None);
         assert!(cold_cache_note(Some(120_000)).unwrap().contains("120k"));
+    }
+
+    #[test]
+    fn queued_work_is_compared_with_the_forecast_range() {
+        let r = Forecast::Range { lo_min: 40.0, hi_min: 70.0, confidence: Confidence::Medium };
+        assert!(queue_fit(&r, 3, 5.0).unwrap().contains("should fit"));
+        assert!(queue_fit(&r, 10, 5.0).unwrap().contains("may not fit"));
+        assert!(queue_fit(&r, 20, 5.0).unwrap().contains("probably not fit"));
+        assert!(queue_fit(&Forecast::FitsUntilReset, 20, 5.0).unwrap().contains("should fit"));
+        assert_eq!(queue_fit(&Forecast::NotEnough, 3, 5.0), None);
+        assert_eq!(queue_fit(&Forecast::Stale, 3, 5.0), None);
+        assert_eq!(queue_fit(&r, 0, 5.0), None);
+        assert_eq!(queue_fit(&r, 3, 0.0), None);
     }
 
     fn steady(n: usize, per_min: f64, start_pct: f64, every: u64) -> Vec<Sample> {

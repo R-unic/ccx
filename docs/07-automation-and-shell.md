@@ -294,7 +294,9 @@ Also built (2026-12-06): the accepted rows show "friction a → b/session (n sin
 
 Reject now opens a one-line reason box (Enter or Reject confirms; empty is fine) and the reason goes into later retro prompts.
 
-Not built yet: automatic retros on session end (per-folder opt-in), skill
+Automatic retros (built 2026-12-06): the Self-improvement view has a per-folder "Automatic retros" toggle (`auto_retro` in settings.json, off by default). When a session in such a folder is closed, its saved history is scored locally and, only if `worth_a_retro`, one capped retro runs in the background, at most once an hour per folder; proposals go to the inbox and a notice appears, nothing is applied.
+
+Not built yet: skill
 edits/evals (W6.P2), and a screenshot pass of the card. Global `~/.claude/CLAUDE.md` is never a target (open question 4).
 
 ### As built: better self-improving workflows (2026-12-06)

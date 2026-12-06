@@ -276,6 +276,16 @@ impl ChatView {
             review = review.child(self.proposal_card(p, cx));
         }
         let can_retro = self.current_session_id().is_some_and(|id| !self.improve.is_running(&id)) && !self.busy();
+        let auto_on = self.auto_retro_enabled(&self.cwd);
+        review = review.child(
+            div().flex().items_center().gap_2().child(ui::button("imp-auto", if auto_on { "Automatic retros: on for this folder" } else { "Automatic retros: off" }, if auto_on { Kind::Primary } else { Kind::Ghost })
+                .tooltip(ui::tip("When a session in this folder ends with corrections, denials, repeated failures or wasted context, run one short capped claude retro (at most one an hour) and put the proposals here. Nothing is applied without you."))
+                .on_click(cx.listener(|t, _, _, cx| {
+                    let cwd = t.cwd.clone();
+                    t.toggle_auto_retro(&cwd);
+                    cx.notify();
+                }))),
+        );
         review = review.child(div().flex().child(
             ui::button("imp-retro", "Run retro on this session", if can_retro { Kind::Secondary } else { Kind::Ghost }).tooltip(ui::tip("One short claude run over this session's friction. Nothing is applied until you accept it.")).on_click(cx.listener(move |t, _, _, cx| {
                 if let Some(id) = t.current_session_id().filter(|id| !t.improve.is_running(id)).filter(|_| !t.busy()) {

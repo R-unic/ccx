@@ -13,6 +13,8 @@ const RETRO_BUDGET_USD: f64 = 0.25;
 const RETRO_TIMEOUT: Duration = Duration::from_secs(180);
 /// Accepted proposals listed (newest first) with a Revert button.
 const SHOWN_ACCEPTED: usize = 3;
+/// Least time between automatic retros in one folder.
+const AUTO_RETRO_GAP: Duration = Duration::from_secs(3600);
 
 #[derive(Default)]
 pub(super) struct Improve {
@@ -27,6 +29,8 @@ pub(super) struct Improve {
     rejecting: Option<(u64, Entity<Composer>)>,
     /// "Friction since the change" per accepted proposal, recomputed at most once a minute (it reads session files).
     after: std::cell::RefCell<HashMap<u64, (Instant, Option<(f32, usize)>)>>,
+    /// When an automatic retro last started per folder (the spacing rule).
+    auto_last: HashMap<PathBuf, Instant>,
 }
 
 impl Improve {
@@ -99,6 +103,69 @@ impl ChatView {
                         ccx_log::warn!("retro for {id} failed: {e}");
                         this.transcript.push_notice(Notice::Error(format!("Retro failed: {e}")));
                     }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn auto_retro_enabled(&self, folder: &Path) -> bool {
+        let key = ccx_history::canonical(folder).to_string_lossy().into_owned();
+        self.settings.auto_retro.iter().any(|f| *f == key)
+    }
+
+    pub(super) fn toggle_auto_retro(&mut self, folder: &Path) {
+        let key = ccx_history::canonical(folder).to_string_lossy().into_owned();
+        if let Some(i) = self.settings.auto_retro.iter().position(|f| *f == key) {
+            self.settings.auto_retro.remove(i);
+        } else {
+            self.settings.auto_retro.push(key);
+        }
+        self.settings.save();
+    }
+
+    /// A session just closed in a folder that opted in: if its saved history shows enough friction, run a retro in the
+    /// background (one short claude run, capped). Quiet otherwise; proposals only reach the inbox, nothing is applied.
+    /// At most one automatic retro per folder per [`AUTO_RETRO_GAP`], so a busy day cannot run up the cost.
+    pub(super) fn auto_retro_on_end(&mut self, id: String, folder: PathBuf, cx: &mut Context<Self>) {
+        if cfg!(test) || !self.auto_retro_enabled(&folder) || self.improve.running.contains(&id) {
+            return;
+        }
+        let now = Instant::now();
+        let key = ccx_history::canonical(&folder);
+        if self.improve.auto_last.get(&key).is_some_and(|t| now.duration_since(*t) < AUTO_RETRO_GAP) {
+            return;
+        }
+        let Some(dir) = ccx_history::LocalBackend::default_dir() else { return };
+        let Some(file) = ccx_history::session_path(&dir, &id) else { return };
+        let Some(inbox_path) = Inbox::default_path() else { return };
+        let run = RetroRun { program: self.opts.claude.clone(), model: RETRO_MODEL.into(), max_budget_usd: RETRO_BUDGET_USD, timeout: RETRO_TIMEOUT, cwd: std::env::temp_dir().join("ccx-retro") };
+        self.improve.auto_last.insert(key, now);
+        self.improve.running.insert(id.clone());
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_executor()
+                .spawn(async move {
+                    if !ccx_workflow::signals::from_file(&file).worth_a_retro() {
+                        return Ok(None);
+                    }
+                    ccx_workflow::improve::retro_session(&file, &folder, &inbox_path, &run).map(|r| Some((r, Inbox::load(&inbox_path))))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.improve.running.remove(&id);
+                match r {
+                    Ok(Some((rep, inbox))) => {
+                        this.improve.inbox = inbox;
+                        ccx_log::info!("auto retro for {id}: {} proposals (${:.3})", rep.added, rep.cost_usd);
+                        if rep.added > 0 {
+                            let n = rep.added;
+                            this.transcript.push_notice(Notice::Info(format!("Automatic retro of a session that just ended: {n} proposal{} waiting in the Self-improvement view (context panel → Improvements → Review).", if n == 1 { "" } else { "s" })));
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => ccx_log::warn!("auto retro for {id} failed: {e}"),
                 }
                 cx.notify();
             });

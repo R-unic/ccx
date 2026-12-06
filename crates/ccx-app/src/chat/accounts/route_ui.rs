@@ -99,6 +99,18 @@ impl ChatView {
         }
     }
 
+    /// X10.3: whether the queued messages fit in the active account's windows at the current pace. Advisory text for
+    /// the queue card; `None` without a forecast, a turn-length estimate (the last turn) or a queue. A warning from
+    /// either window wins over a "fits".
+    pub(in crate::chat) fn queue_fit_note(&self) -> Option<String> {
+        let a = &self.accounts;
+        let active = a.list.as_ref()?.active_account()?;
+        let turn_min = self.transcript.last_result.as_ref()?.duration_ms as f64 / 60_000.0;
+        let now = epoch(SystemTime::now());
+        let notes: Vec<String> = [Window::FiveHour, Window::SevenDay].into_iter().filter_map(|w| ccx_accounts::queue_fit(&a.series.forecast(active, w, now), self.outbox.items.len(), turn_min)).collect();
+        notes.iter().find(|n| !n.contains("should fit")).or(notes.first()).cloned()
+    }
+
     pub(super) fn is_heavy(&self, draft_chars: usize) -> bool {
         draft_chars >= HEAVY_CHARS || self.attachments.len() >= HEAVY_FILES || self.outbox.items.len() >= HEAVY_QUEUE
     }

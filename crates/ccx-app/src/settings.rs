@@ -65,11 +65,25 @@ pub struct Settings {
     pub rc_prefix: String,
     /// Put tool results (truncated) in the search index (X3). Off leaves them out; rebuild the index to apply.
     pub index_tool_results: bool,
+    /// Trailer line added to commits made from the Git page (X2b), e.g. `Co-Authored-By: Claude <noreply@anthropic.com>`.
+    /// Empty = none (the default). One line, at most [`TRAILER_MAX`] characters.
+    pub commit_trailer: String,
+    /// Folders (canonical paths) where a finished session with enough friction gets a retro on its own (W6). Opt-in per folder.
+    pub auto_retro: Vec<String>,
 }
 
 /// A Discord application id is a snowflake: 17 to 20 digits (a little slack either side).
 pub fn valid_discord_id(s: &str) -> bool {
     (15..=22).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Longest commit trailer kept.
+pub const TRAILER_MAX: usize = 200;
+
+/// A trailer must be a single line; anything else is dropped rather than half-kept.
+pub fn clean_trailer(s: &str) -> String {
+    let t = s.trim();
+    if t.chars().any(char::is_control) || t.chars().count() > TRAILER_MAX { String::new() } else { t.to_owned() }
 }
 
 /// (min, max, step) for the UI zoom, in percent.
@@ -127,7 +141,7 @@ pub const CONTEXT_W: (f32, f32, f32) = (220.0, 280.0, 520.0);
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, fps: 60, efficiency: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, notify_done: false, auto_update: true, output_filter: true, read_dedup: true, filter_over_rtk: false, discord_rpc: true, discord_app_id: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true }
+        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, fps: 60, efficiency: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, notify_done: false, auto_update: true, output_filter: true, read_dedup: true, filter_over_rtk: false, discord_rpc: true, discord_app_id: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true, commit_trailer: String::new(), auto_retro: vec![] }
     }
 }
 
@@ -175,6 +189,8 @@ impl Settings {
             max_live: v.get("max_live").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).filter(|n| (MAX_LIVE.0..=MAX_LIVE.2).contains(n)).unwrap_or(d.max_live),
             context_limit: v.get("context_limit").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).filter(|n| CONTEXT_LIMITS.contains(n)),
             index_tool_results: v.get("index_tool_results").and_then(Value::as_bool).unwrap_or(d.index_tool_results),
+            commit_trailer: v.get("commit_trailer").and_then(Value::as_str).map(clean_trailer).unwrap_or_default(),
+            auto_retro: v.get("auto_retro").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect()).unwrap_or_default(),
             rc_new_session: v.get("rc_new_session").and_then(Value::as_bool).unwrap_or(d.rc_new_session),
             // A prefix must be something you can type that is not blank (a blank one would match every prompt).
             rc_prefix: v.get("rc_prefix").and_then(Value::as_str).filter(|p| !p.trim().is_empty()).map_or(d.rc_prefix.clone(), str::to_owned),
@@ -184,7 +200,9 @@ impl Settings {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        serde_json::to_vec_pretty(&json!({ "version": 1, "theme": self.theme.name(), "sidebar_open": self.sidebar_open, "context_open": self.context_open, "width": self.width.0, "sidebar_w": self.sidebar_w, "context_w": self.context_w, "auto": auto_json(&self.auto), "route_rules": serde_json::to_value(&self.route_rules).unwrap_or(Value::Null), "zoom": self.zoom, "fps": self.fps, "efficiency": self.efficiency, "thinking_summaries": self.thinking_summaries, "close_to_tray": self.close_to_tray, "minimize_to_tray": self.minimize_to_tray, "notify_done": self.notify_done, "auto_update": self.auto_update, "output_filter": self.output_filter, "read_dedup": self.read_dedup, "filter_over_rtk": self.filter_over_rtk, "discord_rpc": self.discord_rpc, "discord_app_id": self.discord_app_id, "claude_customize": self.claude_customize, "model": self.model, "effort": self.effort, "ultracode": self.ultracode, "mode": self.mode.as_str(), "max_live": self.max_live, "context_limit": self.context_limit, "rc_new_session": self.rc_new_session, "rc_prefix": self.rc_prefix, "index_tool_results": self.index_tool_results, "env": self.env.iter().map(|(k, v)| (k.clone(), Value::from(v.as_str()))).collect::<serde_json::Map<String, Value>>() })).unwrap_or_default()
+        let mut v = json!({ "version": 1, "theme": self.theme.name(), "sidebar_open": self.sidebar_open, "context_open": self.context_open, "width": self.width.0, "sidebar_w": self.sidebar_w, "context_w": self.context_w, "auto": auto_json(&self.auto), "route_rules": serde_json::to_value(&self.route_rules).unwrap_or(Value::Null), "zoom": self.zoom, "fps": self.fps, "efficiency": self.efficiency, "thinking_summaries": self.thinking_summaries, "close_to_tray": self.close_to_tray, "minimize_to_tray": self.minimize_to_tray, "notify_done": self.notify_done, "auto_update": self.auto_update, "output_filter": self.output_filter, "read_dedup": self.read_dedup, "filter_over_rtk": self.filter_over_rtk, "discord_rpc": self.discord_rpc, "discord_app_id": self.discord_app_id, "claude_customize": self.claude_customize, "model": self.model, "effort": self.effort, "ultracode": self.ultracode, "mode": self.mode.as_str(), "max_live": self.max_live, "context_limit": self.context_limit, "rc_new_session": self.rc_new_session, "rc_prefix": self.rc_prefix, "index_tool_results": self.index_tool_results, "commit_trailer": self.commit_trailer, "env": self.env.iter().map(|(k, v)| (k.clone(), Value::from(v.as_str()))).collect::<serde_json::Map<String, Value>>() });
+        v["auto_retro"] = json!(self.auto_retro);
+        serde_json::to_vec_pretty(&v).unwrap_or_default()
     }
 
     /// Atomic write; failures are ignored (settings are a convenience, never a reason to interrupt the user).
@@ -229,7 +247,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_tolerates_junk() {
-        let s = Settings { theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, route_rules: vec![ccx_accounts::Rule { model: "opus".into(), pick: Some(ccx_accounts::Pick::MostWeeklyHeadroom), ..Default::default() }], zoom: 130, fps: 120, efficiency: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, notify_done: true, auto_update: false, output_filter: false, read_dedup: false, filter_over_rtk: true, discord_rpc: true, discord_app_id: "123456789012345678".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false };
+        let s = Settings { theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, route_rules: vec![ccx_accounts::Rule { model: "opus".into(), pick: Some(ccx_accounts::Pick::MostWeeklyHeadroom), ..Default::default() }], zoom: 130, fps: 120, efficiency: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, notify_done: true, auto_update: false, output_filter: false, read_dedup: false, filter_over_rtk: true, discord_rpc: true, discord_app_id: "123456789012345678".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false, commit_trailer: "Co-Authored-By: X <x@example.com>".into(), auto_retro: vec!["proj".into()] };
         assert_eq!(Settings::from_bytes(&s.to_bytes()), s);
         assert_eq!(Settings::from_bytes(b"{ nope"), Settings::default());
         assert_eq!(Settings::from_bytes(br#"{"theme":"neon"}"#), Settings::default());
@@ -246,6 +264,8 @@ mod tests {
         assert_eq!(Settings::from_bytes(br#"{"context_limit":12345}"#).context_limit, None);
         assert_eq!(Settings::from_bytes(br#"{"rc_prefix":"  "}"#).rc_prefix, crate::new_session::DEFAULT_PREFIX);
         assert!(!Settings::default().rc_new_session);
+        assert_eq!(Settings::default().commit_trailer, "");
+        assert_eq!(Settings::from_bytes(br#"{"commit_trailer":"a\u000ab"}"#).commit_trailer, "");
         assert_eq!(Settings::from_bytes(br#"{"discord_app_id":" 123456789012345678 "}"#).discord_app_id, "123456789012345678");
         assert_eq!(Settings::from_bytes(br#"{"discord_app_id":"not an id"}"#).discord_app_id, "");
     }
