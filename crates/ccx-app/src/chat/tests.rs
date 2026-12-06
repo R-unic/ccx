@@ -934,29 +934,3 @@ fn search_overlay_and_token_history(cx: &mut TestAppContext) {
     wait(cx, &view, &|v| !v.usage.loading);
     assert!(view.read_with(cx, |v, _| v.usage.data.as_ref().unwrap().days.len() <= 8), "shows the range picked last");
 }
-
-/// A rebuild request is put as a question card; answering "Not now" or declining builds nothing.
-#[gpui::test]
-fn rebuild_request_is_a_question(cx: &mut TestAppContext) {
-    cx.executor().allow_parking();
-    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
-    for pick in [Some(1), None, Some(0)] {
-        cx.update(|window, cx| {
-            view.update(cx, |v, cx| {
-                v.hot.awaiting = true;
-                v.ask_sync(cx);
-                assert!(v.ask_showing());
-                match pick {
-                    Some(j) => {
-                        v.ask.as_mut().unwrap().pick(j);
-                        v.ask_advance(window, cx);
-                    }
-                    None => v.ask_decline(window, cx),
-                }
-                assert!(!v.ask_showing() && !v.hot.awaiting);
-                assert_eq!(v.hot.requested, pick == Some(0), "only Rebuild starts a build");
-                v.hot.requested = false;
-            })
-        });
-    }
-}

@@ -160,6 +160,9 @@ impl Render for ChatView {
                 if this.confirm_quit {
                     this.confirm_quit = false;
                     cx.notify();
+                } else if this.hot.awaiting {
+                    this.hot.awaiting = false;
+                    cx.notify();
                 } else if this.lightbox.take().is_some() {
                     cx.notify();
                 } else if this.bg_view.as_ref().is_some_and(|v| v.uid == this.uid) {
@@ -315,6 +318,7 @@ impl Render for ChatView {
             .children(self.prompts_page(cx))
             .children(self.branches_page(cx))
             .children(self.confirm_modal(cx))
+            .children(self.rebuild_modal(cx))
             .children(self.search_overlay(cx))
             .children(self.toast_stack(cx))
     }

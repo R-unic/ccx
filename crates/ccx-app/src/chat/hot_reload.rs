@@ -137,12 +137,68 @@ impl ChatView {
         cx.notify();
     }
 
-    /// The user answered "Rebuild" to Claude's request: it starts once every turn and background task has finished.
+    /// The user clicked "Rebuild" on Claude's request: it starts once every turn and background task has finished.
     pub(super) fn approve_rebuild(&mut self, cx: &mut Context<Self>) {
         self.hot.awaiting = false;
         self.hot.requested = true;
         self.hot.from_claude = true;
         cx.notify();
+    }
+
+    /// Modal asking whether Claude may rebuild and restart ccx: a centred card over a scrim, above every page.
+    pub(super) fn rebuild_modal(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.hot.awaiting {
+            return None;
+        }
+        let scrim = if theme::mode() == theme::Mode::Dark { hsla(0., 0., 0., 0.5) } else { hsla(0., 0., 0., 0.22) };
+        let busy = if self.any_busy() { " A turn or background task is still running; it builds now and the restart waits for it to finish." } else { "" };
+        Some(
+            div()
+                .id("rebuild-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_4()
+                .bg(scrim)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.hot.awaiting = false;
+                    cx.notify();
+                }))
+                .child(ui::enter(
+                    div()
+                        .id("rebuild-card")
+                        .w(px(440.))
+                        .max_w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .p_4()
+                        .rounded(ui::radius(16.))
+                        .bg(theme::bg())
+                        .border_1()
+                        .border_color(theme::border())
+                        .shadow(theme::elevation(3))
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("Rebuild ccx?"))
+                        .child(div().text_color(theme::dim()).child(format!("Claude asked to rebuild ccx from its source and restart it. If the build succeeds, this window closes and the new build resumes your sessions; if it fails, nothing changes.{busy}")))
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(ui::button("rebuild-yes", "Rebuild", ui::Kind::Danger).on_click(cx.listener(|this, _, _, cx| this.approve_rebuild(cx))))
+                                .child(ui::button("rebuild-no", "Decline", ui::Kind::Ghost).on_click(cx.listener(|this, _, _, cx| {
+                                    this.hot.awaiting = false;
+                                    cx.notify();
+                                }))),
+                        ),
+                    "rebuild-in",
+                    200,
+                    10.,
+                )),
+        )
     }
 
     /// Stop a rebuild: kill the build in flight, or drop a request still waiting for turns to finish. `false` when
