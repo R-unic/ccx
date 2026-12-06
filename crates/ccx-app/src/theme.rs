@@ -3,7 +3,7 @@
 //! after a re-render. Original palette: soft, low-glare neutrals and a muted warm orange accent that blends gently into
 //! a coral (`accent_2`) on the primary action, the brand mark and progress. Surfaces step in small
 //! lightness deltas; borders are quiet; text is softened, not pure white.
-//! Contrast floors (checked in tests): body text 4.5:1, muted text 4.5:1, accent text 3:1 on every surface.
+//! Contrast floors (checked in tests): body, muted, accent and status text 4.5:1 on every surface.
 
 use ccx_md::Token;
 use crate::ui::px;
@@ -70,9 +70,9 @@ pub const DARK: Theme = Theme {
     panel: 0x222127,
     sidebar: 0x19181d,
     surface: 0x28272e,
-    border: 0x302e36,
+    border: 0x3b3943,
     text: 0xc6c2cc,
-    dim: 0x96929f,
+    dim: 0x9f9ba8,
     accent: 0xe0956a,
     accent_2: 0xd98074,
     on_accent: 0x1d130e,
@@ -95,11 +95,11 @@ pub const LIGHT: Theme = Theme {
     panel: 0xf0eeea,
     sidebar: 0xf2f1ed,
     surface: 0xfbfaf8,
-    border: 0xe1ded8,
+    border: 0xd6d2ca,
     text: 0x3b3941,
-    dim: 0x67646d,
-    accent: 0xb35a2e,
-    accent_2: 0xad5250,
+    dim: 0x5f5c66,
+    accent: 0xa5522a,
+    accent_2: 0xa44a49,
     on_accent: 0xffffff,
     accent_bg: 0xf5e7de,
     user_bg: 0xeeebe6,
@@ -110,7 +110,7 @@ pub const LIGHT: Theme = Theme {
     ok: 0x2f7448,
     warn: 0x83611a,
     danger: 0xae3d40,
-    selection: 0xb35a2e30,
+    selection: 0xa5522a30,
     shadow: 0x1e1a2812,
     syntax: [0x7445a0, 0x2b5aa3, 0x80590a, 0x37723f, 0x7d7a84, 0xa24e28, 0x1f6c7e, 0x5f5c66],
 };
@@ -233,11 +233,11 @@ mod tests {
                 for (fg_name, fg, floor) in [
                     ("text", t.text, 4.5),
                     ("dim", t.dim, 4.5),
-                    ("accent", t.accent, 3.0),
+                    ("accent", t.accent, 4.5),
                     ("link", t.link, 4.5),
-                    ("ok", t.ok, 3.0),
-                    ("warn", t.warn, 3.0),
-                    ("danger", t.danger, 3.0),
+                    ("ok", t.ok, 4.5),
+                    ("warn", t.warn, 4.5),
+                    ("danger", t.danger, 4.5),
                 ] {
                     let r = ratio(fg, surface);
                     assert!(r >= floor, "{name}: {fg_name} on {surface_name} is {r:.2}, floor {floor}");
@@ -249,7 +249,7 @@ mod tests {
                 assert!(r >= floor, "{name}: syntax[{i}] on code_bg is {r:.2}");
             }
             assert!(ratio(t.inline_code_fg, t.inline_code_bg) >= 4.5, "{name}: inline code");
-            assert!(ratio(t.accent, t.accent_bg) >= 3.0, "{name}: accent on accent_bg");
+            assert!(ratio(t.accent, t.accent_bg) >= 4.5, "{name}: accent on accent_bg");
             assert!(ratio(t.text, t.accent_bg) >= 4.5, "{name}: text on accent_bg");
             for (stop, v) in [("accent", t.accent), ("accent_2", t.accent_2)] {
                 let r = ratio(t.on_accent, v);

@@ -10,6 +10,9 @@ use gpui::*;
 use std::time::Duration;
 
 pub const MONO: &str = "Cascadia Mono";
+/// UI text face: Windows 11's optically-sized variable face (real Light..Bold weights); older Windows falls back to the
+/// system UI font automatically.
+pub const SANS: &str = "Segoe UI Variable Text";
 
 /// UI zoom (1.0 = 100 %), stored as f32 bits. Everything sized with [`px`] or rems follows it.
 static ZOOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
@@ -484,7 +487,7 @@ impl Render for Tip {
             .border_1()
             .border_color(theme::border())
             .shadow(theme::elevation(2))
-            .font_family("Segoe UI")
+            .font_family(SANS)
             .text_xs()
             .text_color(theme::text())
             .child(self.0.clone())

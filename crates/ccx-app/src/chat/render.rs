@@ -136,7 +136,7 @@ impl Render for ChatView {
             .bg(theme::bg())
             .text_color(theme::text())
             .text_sm()
-            .font_family("Segoe UI")
+            .font_family(ui::SANS)
             .on_action(cx.listener(|this, _: &Interrupt, w, cx| {
                 if this.confirm_quit {
                     this.confirm_quit = false;
