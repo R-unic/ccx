@@ -1,0 +1,12 @@
+[
+ "show running background tasks even for idle sessions like regular claude code",
+ "could we put ccx on mobile eventually?",
+ "show images that claude reads like the real claude code app, also show clean modals when you're asked questions or hit usage limits and always offer auto-continue on reset.",
+ "can i switch accounts and still have sessions running on the old account continue?",
+ "clicking switch in the accounts page shows the popup at the bottom, out of view, so at first it looks like clicking switch does nothing. make it a proper \"are you sure?\" modal.",
+ "can this tool be publicized since it uses claude cli?",
+ "what other features can we plan, especially for token-saving and multi-account purposes?",
+ "are we able to allow hot-reloads while ccx has running sessions?",
+ "can i close the gui and still have claude work in the background?",
+ "can we make the token history savings section accurate instead of estimates?"
+]
