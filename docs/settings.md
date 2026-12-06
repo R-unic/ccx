@@ -31,6 +31,7 @@ Labelled "(experimental)" in the UI because they are not verified or measured en
 
 | Feature | Why |
 |---|---|
+| Terse replies (`terse_output`) | Saved output tokens on short post-edit replies only, none on analysis turns ([V2.1](roadmap/speed.md)) |
 | Hand off (tips) | Saves tokens but outcome against `/compact` is not measured ([X9.4](design/features.md#x9-cache-and-context-savings)) |
 | Auto-switch (`auto`) | The event `cswap auto` emits for a real switch is [unverified](roadmap/verification.md) |
 | New session from Remote Control (`rc_new_session`) | Not tested with a [real phone session](roadmap/verification.md) |

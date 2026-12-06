@@ -391,7 +391,7 @@ impl ChatView {
             ("Live session limit", "Most claude processes at once (1-8). Starting another stops the least recently used idle one.", stepper),
             ("Context window limit", "Caps the context window Claude Code works with (it compacts near the cap) and the meter. New sessions; Model = the model's own window.", limit_ctl.into_any_element()),
             ("Efficiency guidance", "A short guide in Claude's system prompt: trust output over misleading exit codes, fetch cut-off output, get line ranges right. New sessions.", eff),
-            ("Terse replies", "Asks Claude to skip restating the request, recapping diffs and adding closing summaries, so replies are shorter and turns finish sooner. Applies to new sessions.", terse),
+            ("Terse replies (experimental)", "Asks Claude to skip restating the request, recapping diffs and adding closing summaries. In testing it shortened short replies after edits but not analysis answers. Applies to new sessions.", terse),
             ("Fast mode chip", "A Fast chip in the composer: switch Claude Code's fast mode on or off for this session and see the measured output speed next to it.", fastchip),
             ("Thinking summaries", "Show what Claude thought in the Thought rows (otherwise the API sends no thinking text). New sessions.", think),
             ("Environment variables", "For every session, from \"env\" in settings.json (values not shown). Per-folder variables are in the context panel.", env.into_any_element()),
