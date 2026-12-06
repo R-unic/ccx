@@ -920,6 +920,13 @@ fn search_overlay_and_token_history(cx: &mut TestAppContext) {
     let t = view.read_with(cx, |v, _| v.usage.data.as_ref().unwrap().total);
     assert_eq!((t.messages, t.input, t.output, t.cache_read, t.cache_write), (1, 3, 9, 50, 5));
     assert!(view.read_with(cx, |v, _| v.usage.data.as_ref().unwrap().days.len() > 100), "one column per day, gaps filled");
+    // A range picked while a load is running is loaded after it, not dropped.
+    view.update(cx, |v, cx| {
+        v.usage_load(cx);
+        v.usage_set_range(7, cx);
+    });
+    wait(cx, &view, &|v| !v.usage.loading);
+    assert!(view.read_with(cx, |v, _| v.usage.data.as_ref().unwrap().days.len() <= 8), "shows the range picked last");
 }
 
 /// A rebuild request is put as a question card; answering "Not now" or declining builds nothing.

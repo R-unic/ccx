@@ -62,12 +62,14 @@ pub(super) struct UsageUi {
     pub hide_cache_read: bool,
     pub data: Option<UsageData>,
     pub loading: bool,
+    /// A load was asked for while one was running (new range, newer index): run another when it ends.
+    again: bool,
     pub error: Option<String>,
 }
 
 impl UsageUi {
     pub fn new() -> Self {
-        UsageUi { open: false, range_days: 30, hide_cache_read: true, data: None, loading: false, error: None }
+        UsageUi { open: false, range_days: 30, hide_cache_read: true, data: None, loading: false, again: false, error: None }
     }
 }
 
@@ -101,6 +103,7 @@ impl ChatView {
 
     pub(super) fn usage_load(&mut self, cx: &mut Context<Self>) {
         if self.usage.loading {
+            self.usage.again = true;
             return;
         }
         self.usage.loading = true;
@@ -130,12 +133,18 @@ impl ChatView {
                 .await;
             let _ = this.update(cx, |t, cx| {
                 t.usage.loading = false;
-                match r {
-                    Ok(d) => {
-                        t.usage.data = Some(d);
-                        t.usage.error = None;
+                // Figures for a range that is no longer picked are dropped, not shown under the new one.
+                if t.usage.range_days == days {
+                    match r {
+                        Ok(d) => {
+                            t.usage.data = Some(d);
+                            t.usage.error = None;
+                        }
+                        Err(e) => t.usage.error = Some(e),
                     }
-                    Err(e) => t.usage.error = Some(e),
+                }
+                if std::mem::take(&mut t.usage.again) {
+                    t.usage_load(cx);
                 }
                 cx.notify();
             });
@@ -143,7 +152,7 @@ impl ChatView {
         .detach();
     }
 
-    fn usage_set_range(&mut self, days: u32, cx: &mut Context<Self>) {
+    pub(super) fn usage_set_range(&mut self, days: u32, cx: &mut Context<Self>) {
         self.usage.range_days = days;
         self.usage_load(cx);
         cx.notify();
