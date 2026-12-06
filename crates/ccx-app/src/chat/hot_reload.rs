@@ -25,9 +25,11 @@ pub(super) fn probe(i: WatchIn) -> Probe {
     let settings_path = crate::settings::Settings::path();
     let settings = mtime(settings_path.clone());
     let settings_bytes = if settings != i.settings_stamp { settings_path.and_then(|p| std::fs::read(p).ok()) } else { None };
+    // The file is always consumed, but only one written after this process started counts as a request.
     let reload_request = hot::reload_request_path().filter(|p| p.is_file()).is_some_and(|p| {
+        let fresh = std::fs::metadata(&p).and_then(|m| m.modified()).map_or(true, hot::request_is_fresh);
         let _ = std::fs::remove_file(p);
-        true
+        fresh
     });
     Probe { theme: mtime(crate::theme_file::path()), settings, settings_bytes, git: super::git_view::git_stamp(&i.cwd), reload_request, cwd: i.cwd }
 }
@@ -82,12 +84,16 @@ impl ChatView {
             if hot::workspace_root().is_some() {
                 self.hot.requested = true;
                 self.hot.from_claude = true;
+                if self.any_busy() {
+                    self.notice_all(Notice::Info("Claude asked for a rebuild. It starts when every running turn has finished.".into()));
+                    cx.notify();
+                }
             } else {
-                self.transcript.push_notice(Notice::Error("Claude asked for a rebuild, but ccx's source folder is not on disk.".into()));
+                self.notice_all(Notice::Error("Claude asked for a rebuild, but ccx's source folder was not found (looked next to the exe in `src`, then at the checkout this build came from), so nothing was rebuilt.".into()));
                 cx.notify();
             }
         }
-        if self.hot.requested && !self.hot.building && !self.busy() {
+        if self.hot.requested && !self.hot.building && !self.any_busy() {
             self.hot.requested = false;
             self.rebuild(cx);
         }
@@ -118,51 +124,99 @@ impl ChatView {
         if self.hot.building {
             return;
         }
-        if self.busy() {
-            self.transcript.push_notice(Notice::Info("Wait for the current turn to finish, then rebuild.".into()));
+        if self.any_busy() {
+            self.transcript.push_notice(Notice::Info("Cannot rebuild yet: a turn is still running in this session or another one, and quitting would kill it. Rebuild when they finish.".into()));
             return cx.notify();
         }
         let Some(root) = hot::workspace_root() else {
-            self.transcript.push_notice(Notice::Error("ccx's source folder is not on disk, so it cannot rebuild itself.".into()));
+            self.transcript.push_notice(Notice::Error("ccx's source folder was not found (looked next to the exe in `src`, then at the checkout this build came from), so it cannot rebuild itself.".into()));
             return cx.notify();
         };
         self.hot.building = true;
         self.hot.stamp = hot::source_stamp(&root);
-        self.transcript.push_notice(Notice::Info("Rebuilding ccx… (this window keeps working until the build succeeds)".into()));
+        self.notice_all(Notice::Info("Rebuilding ccx… (this window keeps working until the build succeeds)".into()));
         cx.notify();
         cx.spawn(async move |this, cx| {
+            let t0 = std::time::Instant::now();
             let r = cx.background_executor().spawn(async move { hot::build(&root) }).await;
-            let _ = this.update(cx, |this, cx| this.rebuilt(r, cx));
+            let _ = this.update(cx, |this, cx| this.rebuilt(r, t0.elapsed(), cx));
         })
         .detach();
     }
 
-    pub(super) fn rebuilt(&mut self, r: Result<(), String>, cx: &mut Context<Self>) {
+    /// Show a notice in every session of this window, not just the one on screen: the user may be looking at another
+    /// tab when a build starts, finishes or fails.
+    pub(super) fn notice_all(&mut self, n: Notice) {
+        for p in &mut self.parked {
+            p.transcript.push_notice(n.clone());
+        }
+        self.transcript.push_notice(n);
+    }
+
+    pub(super) fn rebuilt(&mut self, r: Result<(), String>, took: Duration, cx: &mut Context<Self>) {
         self.hot.building = false;
+        let secs = took.as_secs();
         match r {
             Ok(()) => {
-                let h = hot::Handoff { cwd: self.cwd.clone(), session: self.current_session_id(), bounds: self.hot.bounds };
+                let parked = self.parked.iter().filter_map(|p| p.session_id().map(|id| (id, p.cwd.clone()))).collect();
+                let h = hot::Handoff { cwd: self.cwd.clone(), session: self.current_session_id(), bounds: self.hot.bounds, parked };
                 match hot::relaunch(&h) {
                     Ok(()) => cx.quit(),
-                    Err(e) => self.transcript.push_notice(Notice::Error(format!("Built, but could not relaunch: {e}"))),
+                    Err(e) => self.notice_all(Notice::Error(format!("Built in {secs}s, but the new build did not start: {e}. This window is still the old build; the new exe is in place, so starting ccx again will use it."))),
                 }
             }
             Err(errors) => {
-                self.transcript.push_notice(Notice::Error(format!("Rebuild failed; still running the old build.
-{errors}")));
+                let head = hot::error_headline(&errors).map_or(String::new(), |h| format!(" ({h})"));
+                self.notice_all(Notice::Error(format!("Rebuild failed after {secs}s{head}. Still running the old build.\n{errors}")));
                 if (self.opts.hot || self.hot.from_claude) && !self.busy() {
                     if self.hot.fixes < hot::MAX_AUTO_FIXES {
                         self.hot.fixes += 1;
                         self.hot.requested = self.hot.from_claude;
+                        self.transcript.push_notice(Notice::Info(format!("Asking Claude to fix the build errors (attempt {} of {}).", self.hot.fixes, hot::MAX_AUTO_FIXES)));
                         self.submit(hot::fix_prompt(&errors), cx);
                     } else {
-                        self.transcript.push_notice(Notice::Info(format!("Stopped after {} failed builds. Fix the errors or press Ctrl+Shift+R to retry.", hot::MAX_AUTO_FIXES)));
+                        self.notice_all(Notice::Info(format!("Stopped after {} failed builds in a row. Fix the errors above, then press Ctrl+Shift+R to retry.", hot::MAX_AUTO_FIXES)));
                         self.hot.fixes = 0;
                     }
                 }
             }
         }
         cx.notify();
+    }
+
+    /// A turn is running in this session or in a parked one: quitting now would kill it.
+    pub(super) fn any_busy(&self) -> bool {
+        self.busy() || self.parked.iter().any(|p| p.session.as_ref().is_some_and(|s| s.is_busy()))
+    }
+
+    /// After a relaunch: bring back a session that was parked, idle, with its text; the next message `--resume`s it.
+    pub(super) fn restore_parked(&mut self, id: String, cwd: PathBuf, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn({
+                    let (id, cwd) = (id.clone(), cwd.clone());
+                    async move {
+                        use ccx_history::Backend;
+                        let dir = ccx_history::LocalBackend::default_dir()?;
+                        ccx_history::LocalBackend::new(dir).sessions(Some(&ccx_history::Environment::from_path(&cwd))).into_iter().find(|s| s.id == id)
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(info) = found else { return };
+                if this.current_session_id().as_deref() == Some(id.as_str()) || this.parked.iter().any(|p| p.session_id().as_deref() == Some(id.as_str())) {
+                    return;
+                }
+                let mut live = this.blank_live(cwd);
+                load_history_into(&mut live.transcript, &info.path);
+                live.live_from = live.transcript.items.len();
+                live.resume = Some(id);
+                this.parked.push(live);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// After a relaunch: show the old conversation's text and `--resume` it on the next message.

@@ -19,9 +19,17 @@ const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 pub const MAX_AUTO_FIXES: u8 = 3;
 
 static EXE: OnceLock<PathBuf> = OnceLock::new();
+static STARTED: OnceLock<SystemTime> = OnceLock::new();
+
+/// A `reload` file counts as a request only if it was written after this process started. One left over from an
+/// earlier run (or a crashed build) must not rebuild and relaunch the app by itself.
+pub fn request_is_fresh(written: SystemTime) -> bool {
+    STARTED.get().is_none_or(|s| written >= *s)
+}
 
 /// Call first thing in `main`. Remembers the exe path (it changes name while a build runs) and deletes leftovers.
 pub fn init() {
+    let _ = STARTED.set(SystemTime::now());
     let Ok(exe) = std::env::current_exe() else { return };
     if let Some(dir) = exe.parent() {
         sweep_old(dir);
@@ -157,12 +165,42 @@ pub fn build(root: &Path) -> Result<(), String> {
         Ok(o) if o.status.success() && exe.is_file() => Ok(()),
         Ok(o) => {
             moved.restore();
-            Err(trim_errors(&String::from_utf8_lossy(&o.stderr)))
+            if o.status.success() {
+                return Err(format!("cargo finished without errors but did not produce {}. The build may have written a different binary name or target folder.", exe.display()));
+            }
+            Err(failure_text(&o.stderr, o.status.code()))
         }
         Err(e) => {
             moved.restore();
-            Err(format!("could not run cargo: {e}"))
+            Err(cargo_start_error(&e))
         }
+    }
+}
+
+fn cargo_start_error(e: &std::io::Error) -> String {
+    format!("could not run cargo ({e}). Is the Rust toolchain installed (https://rustup.rs) and `cargo` on PATH or in %USERPROFILE%\\.cargo\\bin?")
+}
+
+/// The errors of a failed build, or, when cargo said nothing useful, the exit code so the failure is not blank.
+fn failure_text(stderr: &[u8], code: Option<i32>) -> String {
+    let t = trim_errors(&String::from_utf8_lossy(stderr));
+    if t.trim().is_empty() {
+        format!("cargo exited with {} and printed nothing on stderr.", code.map_or("no exit code (killed?)".to_owned(), |c| format!("code {c}")))
+    } else {
+        t
+    }
+}
+
+/// One line for the top of a failure notice: how many errors and where the first one is, e.g.
+/// `3 errors, first at crates/ccx-app/src/a.rs:3:18`.
+pub fn error_headline(errors: &str) -> Option<String> {
+    let n = errors.lines().filter(|l| l.starts_with("error") && !l.starts_with("error: could not compile")).count();
+    let first = errors.lines().find_map(|l| l.trim_start().strip_prefix("--> ").map(str::trim));
+    match (n, first) {
+        (0, None) => None,
+        (0, Some(f)) => Some(format!("first location: {f}")),
+        (n, None) => Some(format!("{n} error{}", if n == 1 { "" } else { "s" })),
+        (n, Some(f)) => Some(format!("{n} error{}, first at {f}", if n == 1 { "" } else { "s" })),
     }
 }
 
@@ -188,10 +226,13 @@ fn build_installed(root: &Path, exe: &Path) -> Result<(), String> {
         .stdin(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
         .output()
-        .map_err(|e| format!("could not run cargo ({e}). The Rust toolchain (https://rustup.rs) is needed to rebuild ccx."))?;
+        .map_err(|e| cargo_start_error(&e))?;
     let built = target.join("release").join("ccx.exe");
-    if !out.status.success() || !built.is_file() {
-        return Err(trim_errors(&String::from_utf8_lossy(&out.stderr)));
+    if !out.status.success() {
+        return Err(failure_text(&out.stderr, out.status.code()));
+    }
+    if !built.is_file() {
+        return Err(format!("cargo finished without errors but {} does not exist.", built.display()));
     }
     let moved = Moved::aside(exe);
     if let Err(e) = std::fs::copy(&built, exe) {
@@ -249,11 +290,27 @@ pub struct Handoff {
     pub session: Option<String>,
     /// x, y, width, height in logical pixels.
     pub bounds: Option<[f32; 4]>,
+    /// The other live sessions (id, folder), reopened parked and idle in the new process.
+    pub parked: Vec<(String, PathBuf)>,
+}
+
+/// The `--park-session ID@FOLDER` arguments this process was started with (see [`Handoff::parked`]).
+pub fn parked_from_args() -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        if a == "--park-session" {
+            if let Some((id, cwd)) = args.next().as_deref().and_then(|v| v.split_once('@')).filter(|(i, c)| !i.is_empty() && !c.is_empty()) {
+                out.push((id.to_owned(), PathBuf::from(cwd)));
+            }
+        }
+    }
+    out
 }
 
 /// Arguments for the new process: this process's own, minus the ones the hand-off replaces.
 pub fn relaunch_args(own: impl Iterator<Item = String>, h: &Handoff) -> Vec<String> {
-    const REPLACED: [&str; 4] = ["--cwd", "--resume-session", "--bounds", "--auto-prompt"];
+    const REPLACED: [&str; 5] = ["--cwd", "--resume-session", "--bounds", "--auto-prompt", "--park-session"];
     let mut out = Vec::new();
     let mut own = own;
     while let Some(a) = own.next() {
@@ -272,6 +329,10 @@ pub fn relaunch_args(own: impl Iterator<Item = String>, h: &Handoff) -> Vec<Stri
     if let Some([x, y, w, ht]) = h.bounds {
         out.push("--bounds".into());
         out.push(format!("{x},{y},{w},{ht}"));
+    }
+    for (id, cwd) in &h.parked {
+        out.push("--park-session".into());
+        out.push(format!("{id}@{}", cwd.display()));
     }
     out
 }
@@ -306,11 +367,11 @@ mod tests {
 
     #[test]
     fn relaunch_args_replace_handoff_flags_and_keep_the_rest() {
-        let own = ["--mock", "--cwd", "C:/old", "--resume-session", "x", "--scenario", "a,b", "--auto-prompt", "hi", "--hot"].map(String::from);
-        let h = Handoff { cwd: "C:/new".into(), session: Some("abc".into()), bounds: Some([1.0, 2.0, 800.0, 600.0]) };
+        let own = ["--mock", "--cwd", "C:/old", "--resume-session", "x", "--park-session", "p@C:/p", "--scenario", "a,b", "--auto-prompt", "hi", "--hot"].map(String::from);
+        let h = Handoff { cwd: "C:/new".into(), session: Some("abc".into()), bounds: Some([1.0, 2.0, 800.0, 600.0]), parked: vec![("q1".into(), "C:/q".into()), ("q2".into(), "D:/r".into())] };
         assert_eq!(
             relaunch_args(own.into_iter(), &h),
-            ["--mock", "--scenario", "a,b", "--hot", "--cwd", "C:/new", "--resume-session", "abc", "--bounds", "1,2,800,600"]
+            ["--mock", "--scenario", "a,b", "--hot", "--cwd", "C:/new", "--resume-session", "abc", "--bounds", "1,2,800,600", "--park-session", "q1@C:/q", "--park-session", "q2@D:/r"]
         );
     }
 
@@ -338,6 +399,14 @@ error: could not compile `ccx-app` (bin \"ccx\") due to 1 previous error; 1 warn
         assert!(t.ends_with("error: could not compile `ccx-app`"));
         // Not compiler output at all: the tail is passed through.
         assert_eq!(trim_errors("linker `link.exe` not found\n"), "linker `link.exe` not found");
+    }
+
+    #[test]
+    fn headline_counts_errors_and_names_the_first_location() {
+        let t = "error[E0308]: mismatched types\n --> src/a.rs:3:18\n  |\n\nerror[E0425]: nope\n --> src/b.rs:1:1\n\nerror: could not compile `x`";
+        assert_eq!(error_headline(t).as_deref(), Some("2 errors, first at src/a.rs:3:18"));
+        assert_eq!(error_headline("linker failed"), None);
+        assert!(failure_text(b"", Some(101)).contains("code 101"));
     }
 
     #[test]
