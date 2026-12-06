@@ -20,6 +20,8 @@ Line numbers shift after an edit above them: re-locate by searching for the text
 unsure of a range, read 10 lines of margin rather than paying for a second call.
 - Aim each call: search with line numbers before reading, read the needed range of large files, and batch independent \
 calls in one turn.
+- Don't poll with sleep: run long commands in the background and wait to be told they finished.
+- Keep output small: filter, limit lines or use quiet flags when only part of it matters.
 - An edit that reports success applied; don't re-read the file only to check it.
 - After a failure, read the error and change something before retrying; never repeat an identical failing call.
 - Saving tokens never means doing less. Finish the whole task: no placeholders, stubs, \"rest unchanged\" elisions or skipped steps, and verify before claiming done.
