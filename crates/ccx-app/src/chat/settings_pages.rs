@@ -129,7 +129,7 @@ impl ChatView {
     }
 
     /// Text block for a control column: wraps inside a fixed width so long values do not push the label away.
-    fn info(lines: Vec<String>) -> AnyElement {
+    pub(super) fn info(lines: Vec<String>) -> AnyElement {
         div().w(px(300.)).flex().flex_col().items_end().gap_0p5().children(lines.into_iter().map(|l| div().max_w_full().text_xs().text_right().child(l))).into_any_element()
     }
 
@@ -151,7 +151,34 @@ impl ChatView {
             |r| vec![format!("${:.3}  ·  {:.1} s  ·  {} API calls", r.total_cost_usd, r.duration_ms as f64 / 1000.0, r.num_turns), format!("{} in  ·  {} out tokens", human(r.input_tokens), human(r.output_tokens))],
         );
         let live = self.live_rows().len();
+        let history_ctl = ui::button("set-usage-history", "Open token history", ui::Kind::Secondary).text_xs().on_click(cx.listener(|t, _, _, cx| {
+            t.settings_open = false;
+            t.toggle_usage(cx);
+        }));
+        let tool_results_ctl = ui::toggle("set-index-results", self.settings.index_tool_results).on_click(cx.listener(|t, _, _, cx| {
+            t.settings.index_tool_results = !t.settings.index_tool_results;
+            t.settings.save();
+            t.idx.include_tool_results = t.settings.index_tool_results;
+            t.index_rebuild(cx);
+            cx.notify();
+        }));
+        let index_status = match (&self.idx.last, self.idx.running, self.idx.messages) {
+            (_, true, _) => "Indexing…".to_owned(),
+            (Some(Err(e)), _, _) => format!("Error: {e}"),
+            (_, _, Some(n)) => format!("{} messages{}", n, self.idx.db_bytes.map_or(String::new(), |b| format!("  ·  {:.0} MB", b as f64 / 1e6))),
+            _ => "Not built yet".into(),
+        };
+        let rebuild_ctl = div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap_1()
+            .child(Self::info(vec![index_status]))
+            .child(ui::button("set-index-rebuild", "Rebuild", ui::Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.index_rebuild(cx))));
         vec![
+            ("Token history", "Tokens per day, by model, environment and session, and your heaviest API messages. Ctrl+Shift+U.", history_ctl.into_any_element()),
+            ("Search index", "One local file (index.db in the data folder) that powers Ctrl+Shift+F search and the token history. Derived from the CLI's history, safe to delete, never uploaded.", rebuild_ctl.into_any_element()),
+            ("Index tool results", "Include what tools returned (cut to 4 KB each) in search. Turning this off rebuilds the index.", tool_results_ctl.into_any_element()),
             ("Plan limits", "The active account's 5-hour and weekly windows, updated live from any running session.", div().w(px(300.)).child(self.plan_usage()).into_any_element()),
             ("Context window", "How full the current session's context is. Claude Code compacts it near the limit.", Self::info(vec![ctx])),
             ("Last turn", "Cost as the CLI reports it (an API-price estimate; plan usage is not billed per turn), time, and tokens.", Self::info(last)),
@@ -379,6 +406,21 @@ impl ChatView {
             ("Keep claude and cswap updated", "Runs `claude update` and `cswap upgrade` in the background every 12 hours. Running sessions keep their version; new ones use the update.", self.updates_control(cx)),
             ("Settings file", "Applied when ccx changes it. Hand edits and Claude's edits apply live.", path_row("set-about-settings", crate::settings::Settings::path(), cx)),
             ("Log file", "Raise the detail with --log debug or CCX_LOG=debug.", path_row("set-about-log", log, cx)),
+        ]
+    }
+
+    /// Settings > Help: the short version of `docs/08-settings-and-features.md`.
+    pub(super) fn help_settings_rows(&self) -> Vec<(&'static str, &'static str, AnyElement)> {
+        let l = |v: &[&str]| Self::info(v.iter().map(|s| (*s).to_owned()).collect());
+        vec![
+            ("Keyboard shortcuts", "Ctrl+Shift+R needs ccx started with --hot.", l(&["Ctrl+,  Settings", "Ctrl+N  New session", "Ctrl+Tab / Ctrl+Shift+Tab  Next / previous session", "Ctrl+J  Jump to a session that needs you", "Ctrl+B  Sidebar", "Ctrl+Shift+B  Context panel", "Ctrl+Shift+L  Dark / light", "Ctrl+L  Focus the composer", "Shift+Tab  Cycle permission mode", "Esc  Interrupt the turn", "Ctrl+= / Ctrl+- / Ctrl+0  Zoom", "Ctrl+Shift+R  Rebuild and relaunch", "Ctrl+Q  Quit"])),
+            ("Composer", "Type / at the start of a message for slash commands, @ to mention a file (gitignore-aware).", l(&["/  commands", "@  files"])),
+            ("Editing settings.json", "Hand edits and Claude's edits apply live. A file that does not parse is ignored; a bad value falls back to its default. Every key, range and default: docs/08-settings-and-features.md.", l(&["Open it from About > Settings file", "Asking Claude to edit it works too"])),
+            ("Settings only in the file", "No switch in this window.", l(&["rc_prefix  Remote Control new-session prefix", "filter_over_rtk  filter even with the rtk hook", "env  variables for every claude process"])),
+            ("Environment variables", "Read at launch.", l(&["CCX_LOG  log filter (debug)", "CCX_MAX_LIVE  live session limit", "CCX_DISCORD_APP_ID  Discord id (optional)", "CCX_NEW_PREFIX  Remote Control prefix", "CCX_CSWAP  path to cswap", "CCX_RAW  unfiltered ccx filter output"])),
+            ("Command line", "Run ccx.exe with these. The full list is at the top of crates/ccx-app/src/main.rs.", l(&["--cwd DIR  --model  --mode", "--mock  no tokens, no real account", "--hot  rebuild and relaunch", "--log debug  more detail in the log", "--idle-exit SECS  (default 600, 0 = never)"])),
+            ("Theme file", "theme.json in the data folder. Ask Claude: \"make my theme pink\". Contrast floors always apply and ok / warn / danger cannot be changed.", l(&["Appearance > Theme file", "Appearance > Undo theme change"])),
+            ("Documentation", "In the ccx repository: README.md and docs/. 08-settings-and-features.md is the settings reference.", l(&["docs/08-settings-and-features.md"])),
         ]
     }
 }

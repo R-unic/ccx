@@ -33,7 +33,7 @@ mod bg_output;
 mod images;
 use accounts::AccountsState;
 
-actions!(ccx, [Interrupt, Quit, ToggleSidebar, ToggleTheme, CycleMode, FocusComposer, ToggleSettings, ToggleContext, NewSession, Rebuild, ZoomIn, ZoomOut, ZoomReset]);
+actions!(ccx, [ToggleSearch, ToggleUsage, Interrupt, Quit, ToggleSidebar, ToggleTheme, CycleMode, FocusComposer, ToggleSettings, ToggleContext, NewSession, NextSession, PrevSession, NextAttention, Rebuild, ZoomIn, ZoomOut, ZoomReset]);
 
 pub struct Options {
     pub claude: PathBuf,
@@ -204,7 +204,10 @@ enum SettingsPage {
     Notifications,
     Privacy,
     Plugins,
+    Permissions,
+    Extensions,
     Code,
+    Help,
     About,
 }
 
@@ -217,6 +220,10 @@ pub struct ChatView {
     settings_stamp: Option<std::time::SystemTime>,
     /// Git awareness (`git_view.rs`).
     git: git_view::GitUi,
+    /// Cross-session search overlay, the history indexer behind it, and the token-history overlay (X3, X4).
+    gsearch: search_view::SearchUi,
+    idx: search_view::IndexUi,
+    usage: usage_view::UsageUi,
     menu: Option<MenuState>,
     /// Project file index for `@` mentions, filled by a background thread.
     files: Arc<std::sync::Mutex<Vec<String>>>,
@@ -352,8 +359,12 @@ pub struct ChatView {
     /// Which page of the settings modal is showing.
     settings_page: SettingsPage,
     settings_search: Entity<Composer>,
+    /// Settings > Window: where the Discord application id is pasted.
+    discord_id_input: Entity<Composer>,
     /// Settings > Privacy: what ccx keeps on disk, (read at, rows); re-read at most every few seconds while shown.
     privacy_files: std::cell::RefCell<Option<(Instant, Vec<settings_pages::StoredItem>)>>,
+    /// Permission rule editor and extension inventory state (`config_ui.rs`).
+    cfg: config_ui::ConfigUi,
     /// Thinking rows (by item index) the user expanded.
     thinking_open: HashSet<usize>,
     /// Tool runs (by item index of their first tool) the user expanded; runs start collapsed to their summary header.
@@ -369,6 +380,8 @@ pub struct ChatView {
     parked: Vec<LiveSession>,
     /// Session whose close button was pressed once while busy or waiting for a permission (second press closes).
     confirm_close: Option<u64>,
+    /// Quit was asked for while sessions were busy: the "Quit anyway?" banner is up (a second Ctrl+Q confirms).
+    confirm_quit: bool,
     /// Most `claude` processes alive at once; creating another stops the least recently active idle one.
     max_live: usize,
     /// Messages queued behind the current turn (per session, see `outbox.rs`).
@@ -377,8 +390,6 @@ pub struct ChatView {
     rc_new: crate::new_session::Host,
     /// Unsent drafts and queues of every session, mirrored to `%APPDATA%/ccx/drafts.json`.
     drafts: ccx_history::Drafts,
-    /// Quit was asked for while sessions were busy: the "Quit anyway?" banner is up (a second Ctrl+Q confirms).
-    confirm_quit: bool,
     drafts_flush_pending: bool,
     /// Tray icon, window handle and notification state (`shell.rs`).
     shell: shell::Shell,
@@ -466,6 +477,8 @@ mod live;
 mod history;
 mod hot_reload;
 mod git_view;
+mod search_view;
+mod usage_view;
 mod sidebar;
 mod chips;
 mod tips_view;
@@ -480,6 +493,7 @@ mod shell;
 mod improve;
 mod env_vars;
 mod settings_pages;
+mod config_ui;
 
 // After `swap_live!`, which it uses.
 mod limit;
@@ -738,6 +752,22 @@ impl ChatView {
             }
         })
         .detach();
+        let discord_id_input = cx.new(|cx| {
+            let mut c = Composer::new(cx, "Paste the application id");
+            c.set_text(&crate::settings::Settings::load().discord_app_id, cx);
+            c
+        });
+        cx.subscribe(&discord_id_input, |this, input, ev: &ComposerEvent, cx| {
+            if matches!(ev, ComposerEvent::Changed) {
+                let t = input.read(cx).text().trim().to_owned();
+                // Save a valid id as soon as it is pasted; clearing the box clears it. Half-typed text is left alone.
+                if (crate::settings::valid_discord_id(&t) || t.is_empty()) && t != this.settings.discord_app_id {
+                    this.set_window_setting(|s| s.discord_app_id = t, cx);
+                }
+                cx.notify();
+            }
+        })
+        .detach();
         let rename_composer = cx.new(|cx| Composer::new(cx, "Session name"));
         cx.subscribe(&rename_composer, |this, _, ev: &ComposerEvent, cx| {
             if let ComposerEvent::Submit(text) = ev {
@@ -752,6 +782,7 @@ impl ChatView {
             }
         })
         .detach();
+        let cfg = config_ui::ConfigUi::new(cx);
         let search = cx.new(|cx| Composer::new(cx, "Search sessions"));
         cx.subscribe(&search, |this, _, ev: &ComposerEvent, cx| {
             if matches!(ev, ComposerEvent::Changed) {
@@ -892,7 +923,9 @@ impl ChatView {
             strategy_open: false,
             settings_page: SettingsPage::Appearance,
             settings_search,
+            discord_id_input,
             privacy_files: Default::default(),
+            cfg,
             cwd: opts.cwd.clone(),
             env_menu: false,
             envs_loading: false,
@@ -927,6 +960,7 @@ impl ChatView {
             next_uid: 1,
             parked: Vec::new(),
             confirm_close: None,
+            confirm_quit: false,
             images: Default::default(),
             lightbox: None,
             bg_view: None,
@@ -940,12 +974,14 @@ impl ChatView {
             drafts: if cfg!(test) { Default::default() } else { ccx_history::Drafts::default_path().map(|p| ccx_history::Drafts::load(&p)).unwrap_or_default() },
             drafts_flush_pending: false,
             shell: Default::default(),
-            confirm_quit: false,
             improve: improve::Improve::load(),
             max_live: settings_pages::max_live_env().unwrap_or(crate::settings::Settings::load().max_live as usize),
             theme_stamp: None,
             settings_stamp: None,
             git: git_view::GitUi::new(),
+            gsearch: search_view::SearchUi::new(),
+            idx: { let mut i = search_view::IndexUi::new(); i.include_tool_results = crate::settings::Settings::load().index_tool_results; i },
+            usage: usage_view::UsageUi::new(),
             hot: HotState { building: false, stamp: std::time::SystemTime::now(), fixes: 0, bounds: None, requested: false, from_claude: false },
             opts,
         };

@@ -3,7 +3,7 @@
 use super::*;
 
 /// Nav order of the settings modal.
-pub(super) const SETTINGS_PAGES: [SettingsPage; 9] = [
+pub(super) const SETTINGS_PAGES: [SettingsPage; 12] = [
     SettingsPage::Appearance,
     SettingsPage::Accounts,
     SettingsPage::Window,
@@ -11,7 +11,10 @@ pub(super) const SETTINGS_PAGES: [SettingsPage; 9] = [
     SettingsPage::Notifications,
     SettingsPage::Privacy,
     SettingsPage::Plugins,
+    SettingsPage::Permissions,
+    SettingsPage::Extensions,
     SettingsPage::Code,
+    SettingsPage::Help,
     SettingsPage::About,
 ];
 
@@ -24,7 +27,10 @@ fn page_title(p: SettingsPage) -> &'static str {
         SettingsPage::Notifications => "Notifications",
         SettingsPage::Privacy => "Privacy",
         SettingsPage::Plugins => "Plugins",
+        SettingsPage::Permissions => "Permissions",
+        SettingsPage::Extensions => "Extensions",
         SettingsPage::Code => "Code",
+        SettingsPage::Help => "Help",
         SettingsPage::About => "About",
     }
 }
@@ -197,7 +203,10 @@ impl ChatView {
             SettingsPage::Notifications => self.notification_settings_rows(cx),
             SettingsPage::Privacy => self.privacy_settings_rows(cx),
             SettingsPage::Plugins => self.plugin_settings_rows(cx),
+            SettingsPage::Permissions => self.permission_settings_rows(cx),
+            SettingsPage::Extensions => self.extension_settings_rows(cx),
             SettingsPage::Code => self.code_settings_rows(cx),
+            SettingsPage::Help => self.help_settings_rows(),
             SettingsPage::About => self.about_settings_rows(cx),
         };
         let shown: Vec<AnyElement> = rows

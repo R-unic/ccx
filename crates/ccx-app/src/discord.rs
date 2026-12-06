@@ -5,46 +5,51 @@
 //! switched off. Discord not running is normal: it just retries on the next poll. Only a static line and the elapsed
 //! time are shown, never project names, prompts or paths.
 //!
-//! The Discord application id comes from `CCX_DISCORD_APP_ID` or, failing that, the build-time [`APP_ID`].
+//! The application id comes from Settings > Window (`discord_app_id`), else `CCX_DISCORD_APP_ID`, else the build-time [`APP_ID`].
 
 use discord_rich_presence::{activity::{Activity, Timestamps}, DiscordIpc, DiscordIpcClient};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Build-time application id (create one at discord.com/developers and set it here or via `CCX_DISCORD_APP_ID`).
+/// Build-time application id (optional fallback; normally the id is pasted in Settings > Window).
 const APP_ID: &str = "";
-const POLL: Duration = Duration::from_secs(15);
+const POLL: Duration = Duration::from_secs(5);
 
-pub fn app_id() -> Option<String> {
-    std::env::var("CCX_DISCORD_APP_ID").ok().filter(|s| !s.trim().is_empty()).or_else(|| (!APP_ID.is_empty()).then(|| APP_ID.to_owned()))
+/// The id to use: the one pasted in Settings, else `CCX_DISCORD_APP_ID`, else the build-time one.
+pub fn app_id(setting: &str) -> Option<String> {
+    let setting = setting.trim();
+    (!setting.is_empty()).then(|| setting.to_owned()).or_else(|| std::env::var("CCX_DISCORD_APP_ID").ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())).or_else(|| (!APP_ID.is_empty()).then(|| APP_ID.to_owned()))
 }
 
-pub fn start(enabled: impl Fn() -> bool + Send + 'static) {
-    let Some(id) = app_id() else { return };
+/// What the thread asks for on every poll: `(switched on, id pasted in settings)`.
+pub fn start(config: impl Fn() -> (bool, String) + Send + 'static) {
     let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let activity = move || Activity::new().details("Coding with Claude").state("in ccx").timestamps(Timestamps::new().start(started));
     let spawned = std::thread::Builder::new().name("discord-rpc".into()).spawn(move || {
-        let mut client: Option<DiscordIpcClient> = None;
+        let mut client: Option<(DiscordIpcClient, String)> = None;
         loop {
-            match (enabled(), client.is_some()) {
-                (true, false) => {
-                    let mut c = DiscordIpcClient::new(&id);
-                    let act = Activity::new().details("Coding with Claude").state("in ccx").timestamps(Timestamps::new().start(started));
-                    if c.connect().is_ok() && c.set_activity(act).is_ok() {
-                        client = Some(c);
-                    }
+            let (on, pasted) = config();
+            let want = if on { app_id(&pasted) } else { None };
+            // Switched off, or a different id: drop the current connection first.
+            if client.as_ref().is_some_and(|(_, cur)| want.as_ref() != Some(cur)) {
+                if let Some((mut c, _)) = client.take() {
+                    let _ = c.clear_activity();
+                    let _ = c.close();
                 }
-                (false, true) => {
-                    if let Some(mut c) = client.take() {
-                        let _ = c.clear_activity();
-                        let _ = c.close();
+            }
+            match (want, client.as_mut()) {
+                (Some(id), None) => {
+                    let mut c = DiscordIpcClient::new(&id);
+                    if c.connect().is_ok() && c.set_activity(activity()).is_ok() {
+                        client = Some((c, id));
                     }
                 }
                 // Discord quit or the pipe broke: reconnect on the next poll.
-                (true, true) => {
-                    if client.as_mut().is_some_and(|c| c.set_activity(Activity::new().details("Coding with Claude").state("in ccx").timestamps(Timestamps::new().start(started))).is_err()) {
+                (Some(_), Some((c, _))) => {
+                    if c.set_activity(activity()).is_err() {
                         client = None;
                     }
                 }
-                (false, false) => {}
+                (None, _) => {}
             }
             std::thread::sleep(POLL);
         }

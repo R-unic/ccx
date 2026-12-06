@@ -65,7 +65,10 @@ fn settings_modal_and_chip_popovers(cx: &mut TestAppContext) {
             SettingsPage::Notifications => v.notification_settings_rows(cx).len(),
             SettingsPage::Privacy => v.privacy_settings_rows(cx).len(),
             SettingsPage::Plugins => v.plugin_settings_rows(cx).len(),
+            SettingsPage::Permissions => v.permission_settings_rows(cx).len(),
+            SettingsPage::Extensions => v.extension_settings_rows(cx).len(),
             SettingsPage::Code => v.code_settings_rows(cx).len(),
+            SettingsPage::Help => v.help_settings_rows().len(),
             SettingsPage::About => v.about_settings_rows(cx).len(),
             _ => 1,
         });
@@ -745,4 +748,73 @@ fn git_card_status_and_commit(cx: &mut TestAppContext) {
     view.update(cx, |v, cx| v.git_confirm(cx));
     wait(cx, &view, &|v| v.git.pending.is_none() && v.git.status.as_ref().is_some_and(|s| s.entries.len() == 1));
     assert_eq!(view.read_with(cx, |v, _| v.git.status.as_ref().unwrap().entries[0].path.clone()), "b.txt");
+}
+
+/// Ctrl+Tab steps through live sessions in sidebar order and wraps; Ctrl+J jumps to the one waiting for a permission.
+#[gpui::test]
+fn step_and_attention_jump(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("perm_edit", Some("edit it"))));
+    let a = view.read_with(cx, |v, _| v.uid);
+    view.update(cx, |v, cx| v.new_session(folder("b"), cx));
+    view.update(cx, |v, cx| v.submit("hi".into(), cx)); // an empty session is dropped when left; give B a conversation
+    let b = view.read_with(cx, |v, _| v.uid);
+    view.update(cx, |v, cx| v.step_session(1, cx));
+    assert_eq!(view.read_with(cx, |v, _| v.uid), a, "wraps around");
+    view.update(cx, |v, cx| v.step_session(-1, cx));
+    assert_eq!(view.read_with(cx, |v, _| v.uid), b);
+    wait_for(&view, cx, "permission in A", |v| v.parked.iter().any(|p| p.uid == a && !p.transcript.permissions.is_empty()));
+    view.update(cx, |v, cx| v.jump_to_attention(cx));
+    assert_eq!(view.read_with(cx, |v, _| v.uid), a);
+}
+
+/// X3 and X4: the background indexer feeds the search overlay and the token history.
+#[gpui::test]
+fn search_overlay_and_token_history(cx: &mut TestAppContext) {
+    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    cx.executor().allow_parking();
+    let d = tempfile::tempdir().unwrap();
+    let proj = d.path().join("projects").join("p1");
+    std::fs::create_dir_all(&proj).unwrap();
+    let ts = |m: u32| format!("2026-12-05T06:{m:02}:00Z");
+    let lines = [
+        serde_json::json!({"type":"user","uuid":"u1","timestamp":ts(0),"cwd":"C:\\dev\\ccx","message":{"role":"user","content":[{"type":"text","text":"refactor the borrow checker handling"}]}}),
+        serde_json::json!({"type":"assistant","uuid":"a1","timestamp":ts(1),"message":{"id":"m1","model":"claude-haiku-5-5","role":"assistant","content":[{"type":"text","text":"done refactoring"}],"usage":{"input_tokens":3,"output_tokens":9,"cache_read_input_tokens":50,"cache_creation_input_tokens":5}}}),
+    ];
+    std::fs::write(proj.join("s1.jsonl"), lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+    let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    view.update(cx, |v, _| {
+        v.idx.db = d.path().join("index.db");
+        v.idx.projects = Some(d.path().join("projects"));
+    });
+    let wait = |cx: &mut gpui::VisualTestContext, view: &Entity<ChatView>, f: &dyn Fn(&ChatView) -> bool| {
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if view.read_with(cx, |v, _| f(v)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("timed out");
+    };
+    view.update(cx, |v, cx| v.index_update(cx));
+    wait(cx, &view, &|v| v.idx.messages.is_some() && !v.idx.running);
+    assert_eq!(view.read_with(cx, |v, _| v.idx.messages), Some(2));
+    // Search: typing a query fills the hits, and a filter-only query works too.
+    cx.update(|w, app| view.update(app, |v, cx| v.toggle_search(Some("borrow"), w, cx)));
+    wait(cx, &view, &|v| v.gsearch.shown_for == "borrow" && !v.gsearch.hits.is_empty());
+    let h = view.read_with(cx, |v, _| v.gsearch.hits[0].clone());
+    assert_eq!((h.session.as_str(), h.env_name.as_str()), ("s1", "ccx"));
+    assert!(h.snippet.contains('«'));
+    assert!(view.read_with(cx, |v, _| v.find_item(Some("borrow"), "user", "").is_none()), "nothing loaded yet, so no item to jump to");
+    // Token history: totals come from the usage table, once per API message.
+    view.update(cx, |v, cx| {
+        v.usage.range_days = 3650;
+        v.toggle_usage(cx);
+    });
+    wait(cx, &view, &|v| v.usage.data.is_some());
+    let t = view.read_with(cx, |v, _| v.usage.data.as_ref().unwrap().total);
+    assert_eq!((t.messages, t.input, t.output, t.cache_read, t.cache_write), (1, 3, 9, 50, 5));
+    assert!(view.read_with(cx, |v, _| v.usage.data.as_ref().unwrap().days.len() > 100), "one column per day, gaps filled");
 }

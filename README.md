@@ -34,6 +34,15 @@ Measure memory while it runs (private working set, MB):
 (Get-Counter '\Process(ccx)\Working Set - Private').CounterSamples.CookedValue / 1MB
 ```
 
+## Install
+
+```powershell
+cargo build --release -p ccx-app
+powershell -File tools\install.ps1      # %LOCALAPPDATA%\Programs\ccx\ccx.exe + src\ + Start menu shortcut
+```
+
+The installer ships the pre-built `ccx.exe` (runs out of the box) and a copy of the source in `src\` beside it. Ask Claude inside ccx to change ccx ("add X, then hot reload ccx"): it edits `<install>\src`, ccx builds there with cargo and swaps the new exe in. Rebuilding needs Rust (rustup.rs); running does not. `-Zip out.zip` makes a portable bundle, `-Uninstall` removes it.
+
 ## Rebuild and relaunch (Claude edits ccx from inside ccx)
 
 Run `ccx.exe --hot` from a release/debug build of this checkout and ask Claude to change the app. When a turn that edited the source ends, ccx builds in the background, then reopens itself on the same session and window. A failed build keeps the old window and sends the compiler errors back to Claude (up to 3 tries). `Ctrl+Shift+R` rebuilds on demand. Parked background sessions are not carried over; reopen them from the sidebar. Code: `crates/ccx-app/src/hot.rs`.
