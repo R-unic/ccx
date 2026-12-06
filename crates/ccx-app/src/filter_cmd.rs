@@ -30,8 +30,9 @@ pub fn dispatch() -> Option<i32> {
         "hook" => match a.next().as_deref() {
             Some("pre-tool") => Some(run_hook()),
             Some("new-session") => Some(crate::new_session::run_hook()),
+            Some("read-dedup") => Some(crate::read_dedup::run_hook()),
             _ => {
-                eprintln!("ccx hook: expected `pre-tool` or `new-session`");
+                eprintln!("ccx hook: expected `pre-tool`, `read-dedup` or `new-session`");
                 Some(2)
             }
         },

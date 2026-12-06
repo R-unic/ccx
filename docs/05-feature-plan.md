@@ -458,6 +458,25 @@ earlier in this conversation") instead of the file.
   compact (does not), Bash-modified tree (does not). On a recorded long session, tokens saved are reported and the task
   outcome is identical.
 
+**As built (X9.1).** `crates/ccx-app/src/read_dedup.rs`, `ccx hook read-dedup`, installed as a second PreToolUse group
+(matcher `Read`) in the same inline `--settings` as the Bash filter hook (`SessionConfig::read_hook`). Setting
+`read_dedup` (default on, file only); `CCX_NO_READ_DEDUP=1` bypasses it. Differences from the design above:
+
+- Stateless: the hook replays the session transcript named in the payload (`transcript_path`) and compares the lines the
+  model was shown with the file on disk *as text*. That is stronger than a hash and makes the Bash rule unnecessary: a
+  file a `Bash` command (or the user) changed simply differs, so the read goes through. A range is served when every
+  requested line was shown, identically, by one or more earlier successful reads (two half reads cover a whole read).
+- Also lets through: a compact boundary after the read, an Edit/MultiEdit/Write/NotebookEdit of the path after it, a
+  subagent call (`agent_id`), images/PDF/notebooks, files over 2 MB or not UTF-8, requests under 1.5 KB, and any result
+  format it does not recognise. An earlier read more than 240,000 characters of conversation back also counts as not in
+  context (stand-in for the CLI clearing old tool results).
+- The refusal is `permissionDecision: "deny"` whose reason starts with `[ccx read-dedup]` and tells the model to repeat
+  the same call if it really needs the text; a repeated identical request (seen in the transcript) is always let through,
+  so it can never loop. Each refusal appends a `read_dedup` line to the ledger; the Context card shows count, estimated
+  tokens kept out (labelled estimate, 24 h) and the latest file names.
+- Still *(verify)*: that the deny reason reaches the model as intended in a live run, how the CLI's own clearing of old
+  tool results compares with the 240k-character bound, and the recorded-session outcome comparison.
+
 ### X9.2 Cache-bust warnings
 
 Before an action that invalidates the prompt cache, show what it will cost, non-blocking: toggling an MCP server or tool,

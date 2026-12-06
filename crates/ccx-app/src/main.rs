@@ -16,6 +16,7 @@ mod editor;
 mod discord;
 mod efficiency;
 mod filter_cmd;
+mod read_dedup;
 mod hot;
 mod md_view;
 mod menu;

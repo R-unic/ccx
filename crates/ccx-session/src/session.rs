@@ -82,6 +82,8 @@ pub struct SessionConfig {
     /// A PreToolUse hook command for Bash (ccx's output filter, `ccx-app` `filter_cmd.rs`), passed in the inline
     /// `--settings` together with `ultracode`. `None` = no hook of ours.
     pub bash_hook: Option<String>,
+    /// A PreToolUse hook command for Read (ccx's read-dedup, X9.1), in the same inline `--settings`. `None` = none.
+    pub read_hook: Option<String>,
     /// A `UserPromptSubmit` hook command (ccx's "new session from Remote Control" hook, M7). It runs locally before a
     /// prompt reaches the model and can block it; same inline `--settings` object as `bash_hook`. `None` = none.
     pub prompt_hook: Option<String>,
@@ -91,7 +93,7 @@ pub struct SessionConfig {
 
 impl SessionConfig {
     pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
-        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, thinking_display: None, append_system_prompt: None, bash_hook: None, prompt_hook: None, ledger: None }
+        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, ledger: None }
     }
 
     /// The exact argument list. There is no code path that adds `--dangerously-skip-permissions`.
@@ -153,8 +155,15 @@ impl SessionConfig {
             s.insert("ultracode".into(), true.into());
         }
         let mut hooks = serde_json::Map::new();
+        let mut pre = Vec::new();
         if let Some(cmd) = &self.bash_hook {
-            hooks.insert("PreToolUse".into(), serde_json::json!([{ "matcher": "Bash", "hooks": [{ "type": "command", "command": cmd }] }]));
+            pre.push(serde_json::json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": cmd }] }));
+        }
+        if let Some(cmd) = &self.read_hook {
+            pre.push(serde_json::json!({ "matcher": "Read", "hooks": [{ "type": "command", "command": cmd }] }));
+        }
+        if !pre.is_empty() {
+            hooks.insert("PreToolUse".into(), pre.into());
         }
         if let Some(cmd) = &self.prompt_hook {
             // The hook may wait for the new session's Remote Control URL, so it gets more than the default time.

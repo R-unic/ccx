@@ -32,6 +32,7 @@ impl ChatView {
         cfg.thinking_display = self.settings.thinking_summaries.then(|| "summarized".to_owned());
         cfg.append_system_prompt = crate::customize::system_prompt(self.settings.efficiency, self.settings.claude_customize);
         cfg.bash_hook = crate::filter_cmd::hook_command(&self.settings);
+        cfg.read_hook = crate::read_dedup::hook_command(&self.settings);
         cfg.prompt_hook = crate::new_session::hook_command(&self.settings);
         // Real sessions only: mock runs and tests must not add lines to the user's ledger.
         let mock = self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude");

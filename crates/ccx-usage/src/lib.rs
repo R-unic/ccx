@@ -100,12 +100,15 @@ pub fn est_tokens(bytes: u64) -> u64 {
 pub enum Entry {
     Filter(FilterRun),
     Turn { ts: u64, session: String, model: String, usage: TurnUsage },
+    /// A `Read` refused because the model already had those lines (X9.1). `bytes` is an estimate of what was avoided.
+    ReadDedup { ts: u64, session: String, path: String, bytes: u64 },
 }
 
 impl Entry {
     pub fn to_line(&self) -> String {
         let v = match self {
             Entry::Filter(f) => json!({ "kind": "filter", "ts": f.ts, "filter": f.filter, "raw": f.raw_bytes, "filtered": f.filtered_bytes, "exit": f.exit }),
+            Entry::ReadDedup { ts, session, path, bytes } => json!({ "kind": "read_dedup", "ts": ts, "session": session, "path": path, "bytes": bytes }),
             Entry::Turn { ts, session, model, usage } => {
                 let mut v = usage.to_json();
                 v["kind"] = "turn".into();
@@ -131,6 +134,7 @@ impl Entry {
                 exit: v["exit"].as_i64().unwrap_or(0) as i32,
             })),
             "turn" => Some(Entry::Turn { ts, session: v["session"].as_str().unwrap_or("").to_owned(), model: v["model"].as_str().unwrap_or("").to_owned(), usage: TurnUsage::from_json(&v) }),
+            "read_dedup" => Some(Entry::ReadDedup { ts, session: v["session"].as_str().unwrap_or("").to_owned(), path: v["path"].as_str()?.to_owned(), bytes: v["bytes"].as_u64().unwrap_or(0) }),
             _ => None,
         }
     }
@@ -165,6 +169,23 @@ impl FilterSummary {
     pub fn est_tokens_saved(&self) -> u64 {
         est_tokens(self.saved_bytes())
     }
+}
+
+/// Refused reads at or after `since`: (count, estimated bytes avoided), and the latest `n` as (ts, path, bytes), newest first.
+pub fn read_dedup_summary(entries: &[Entry], since: u64, n: usize) -> (u64, u64, Vec<(u64, String, u64)>) {
+    let (mut c, mut b, mut recent) = (0, 0, Vec::new());
+    for e in entries.iter().rev() {
+        if let Entry::ReadDedup { ts, path, bytes, .. } = e {
+            if *ts >= since {
+                c += 1;
+                b += bytes;
+                if recent.len() < n {
+                    recent.push((*ts, path.clone(), *bytes));
+                }
+            }
+        }
+    }
+    (c, b, recent)
 }
 
 /// `%APPDATA%\ccx\ledger.jsonl`.
@@ -241,6 +262,7 @@ mod tests {
         let es = [
             Entry::Filter(FilterRun { ts: 5, filter: "git-log".into(), raw_bytes: 2725, filtered_bytes: 963, exit: 0 }),
             Entry::Filter(FilterRun { ts: 6, filter: "cargo-test".into(), raw_bytes: 10, filtered_bytes: 10, exit: -1 }),
+            Entry::ReadDedup { ts: 8, session: "s".into(), path: "C:/p/a.rs".into(), bytes: 4096 },
             Entry::Turn { ts: 7, session: "s".into(), model: "claude-haiku-5-5".into(), usage: turn(1, 2, 3, 4, 0.5) },
         ];
         for e in es {

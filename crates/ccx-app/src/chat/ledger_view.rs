@@ -24,6 +24,37 @@ fn filter_summary_24h() -> ccx_usage::FilterSummary {
     s
 }
 
+/// Refused reads of the last 24 hours (count, estimated bytes, the latest few), cached like the filter summary.
+fn read_dedup_24h() -> (u64, u64, Vec<(u64, String, u64)>) {
+    static CACHE: std::sync::Mutex<Option<(Instant, (u64, u64, Vec<(u64, String, u64)>))>> = std::sync::Mutex::new(None);
+    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, s)) = g.as_ref() {
+        if at.elapsed() < REFRESH {
+            return s.clone();
+        }
+    }
+    let s = if cfg!(test) {
+        Default::default()
+    } else {
+        ccx_usage::default_path().map(|p| ccx_usage::read_dedup_summary(&ccx_usage::read(&p), ccx_usage::now().saturating_sub(24 * 3600), 3)).unwrap_or_default()
+    };
+    *g = Some((Instant::now(), s.clone()));
+    s
+}
+
+/// The Read-dedup row (X9.1): state, what it kept out of the context (an estimate) and the latest refused paths, so a
+/// surprising answer can be traced.
+pub(super) fn read_dedup_line(on: bool, (n, bytes, recent): &(u64, u64, Vec<(u64, String, u64)>)) -> String {
+    if !on {
+        return "off".to_owned();
+    }
+    if *n == 0 {
+        return "on".to_owned();
+    }
+    let names: Vec<&str> = recent.iter().map(|(_, p, _)| p.rsplit(['/', '\\']).next().unwrap_or(p)).collect();
+    format!("on · {n} read{} skipped, ~{} tokens saved (est., 24 h) · last: {}", if *n == 1 { "" } else { "s" }, human(ccx_usage::est_tokens(*bytes)), names.join(", "))
+}
+
 /// `(label, value)` pairs for the Context card.
 pub(super) fn ledger_lines(ledger: &ccx_usage::SessionLedger, filter_status: &str, saved: &ccx_usage::FilterSummary) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
@@ -47,7 +78,9 @@ pub(super) fn ledger_lines(ledger: &ccx_usage::SessionLedger, filter_status: &st
 impl ChatView {
     pub(super) fn ledger_rows(&self) -> Vec<Div> {
         let row = |k: &str, v: String| div().flex().items_baseline().justify_between().gap_2().child(div().flex_none().text_color(theme::dim()).child(k.to_owned())).child(div().min_w_0().truncate().child(v));
-        ledger_lines(&self.transcript.ledger, crate::filter_cmd::status(&self.settings), &filter_summary_24h()).into_iter().map(|(k, v)| row(k, v)).collect()
+        let mut lines = ledger_lines(&self.transcript.ledger, crate::filter_cmd::status(&self.settings), &filter_summary_24h());
+        lines.push(("Read dedup", read_dedup_line(self.settings.read_dedup, &read_dedup_24h())));
+        lines.into_iter().map(|(k, v)| row(k, v)).collect()
     }
 }
 
@@ -55,6 +88,14 @@ impl ChatView {
 mod ledger_tests {
     use super::*;
     use core::prelude::v1::test; // `gpui::*` also exports a `test` macro
+
+    #[test]
+    fn read_dedup_row_states_and_names_the_latest_files() {
+        assert_eq!(read_dedup_line(false, &Default::default()), "off");
+        assert_eq!(read_dedup_line(true, &Default::default()), "on");
+        let r = (2, 8000, vec![(9, "C:/p/b.rs".to_owned(), 4000), (8, "C:\\p\\a.rs".to_owned(), 4000)]);
+        assert_eq!(read_dedup_line(true, &r), "on · 2 reads skipped, ~2K tokens saved (est., 24 h) · last: b.rs, a.rs");
+    }
 
     #[test]
     fn rows_show_exact_session_figures_and_estimated_savings() {
