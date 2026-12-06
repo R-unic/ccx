@@ -49,6 +49,23 @@ impl ChatView {
         if s.is_busy() || !self.transcript.permissions.is_empty() {
             return;
         }
+        // Killing the process kills its background shells and agents: leave them running on the old account and move
+        // the session over on the user's next message instead (`restart_before_send`).
+        if !self.transcript.background.is_empty() {
+            return;
+        }
+        self.restart_now();
+    }
+
+    /// Called when the user sends: a session still on the previous account moves to the active one first, even with
+    /// background tasks running (sending is the user's say-so). Never interrupts a working turn.
+    pub(in crate::chat) fn restart_before_send(&mut self) {
+        if self.accounts.on_old_account(self.uid) && self.session.as_ref().is_some_and(|s| s.is_alive() && !s.is_busy()) {
+            self.restart_now();
+        }
+    }
+
+    fn restart_now(&mut self) {
         ccx_log::info!("accounts: restarting session uid={} under the new account", self.uid);
         self.accounts.needs_restart.remove(&self.uid);
         self.session = None; // Drop kills the tree; the next message respawns with --resume

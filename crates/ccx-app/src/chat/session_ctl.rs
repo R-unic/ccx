@@ -81,6 +81,7 @@ impl ChatView {
         }
         if !self.ensure_session() {
             cx.notify();
+        self.restart_before_send();
             return;
         }
         self.last_active = Instant::now();
