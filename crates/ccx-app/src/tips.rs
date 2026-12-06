@@ -124,15 +124,33 @@ fn file_name(p: &str) -> &str {
     p.rsplit(['/', '\\']).next().unwrap_or(p)
 }
 
-/// The latest tool calls failed one after another: more of the same rarely works, and each try costs a round trip.
+/// Recent calls the rewind nudge looks at.
+pub const NUDGE_WINDOW: usize = 8;
+/// Failures among them (not necessarily in a row) that count as an abandoned approach when no edit is landing.
+pub const NUDGE_FAILS: usize = 5;
+
+/// A run of failures, or mostly failures with no edit landing: the failed attempts stay in context and are resent on
+/// every later turn. Suggests rewinding to the message before them (X9.6). Info only, never rewinds by itself. It stays
+/// quiet while Claude is converging: a trailing success or an edit that landed in the window ends the case.
 pub fn failed_run(tools: &[ToolUse]) -> Option<Tip> {
-    let run: Vec<&ToolUse> = tools.iter().rev().take_while(|t| t.failed).collect();
-    (run.len() >= FAILED_RUN).then(|| Tip {
-        key: format!("failed-run:{}", run.last().map_or("", |t| t.id)),
+    let trailing = tools.iter().rev().take_while(|t| t.failed).count();
+    let win = &tools[tools.len().saturating_sub(NUDGE_WINDOW)..];
+    let fails: Vec<&ToolUse> = win.iter().filter(|t| t.failed).collect();
+    let edit_landed = win.iter().any(|t| !t.failed && t.result_len > 0 && matches!(t.name, "Edit" | "Write" | "MultiEdit" | "NotebookEdit"));
+    let last_failed = tools.last().is_some_and(|t| t.failed);
+    let scattered = fails.len() >= NUDGE_FAILS && !edit_landed && last_failed;
+    if trailing < FAILED_RUN && !scattered {
+        return None;
+    }
+    let chars: usize = fails.iter().map(|t| t.result_len + t.input.map_or(0, |i| i.to_string().len())).sum();
+    Some(Tip {
+        key: format!("failed-run:{}", fails.first().map_or("", |t| t.id)),
         warn: true,
         text: format!(
-            "The last {} tool calls failed. Stop the turn (Esc) and say what is wrong, or ask Claude to re-plan: repeating a failing approach spends usage without progress.",
-            run.len()
+            "{} of the last {} tool calls failed (~{} tokens, resent every turn). Hover your last message above them and choose Rewind to drop them, adding a line about what failed; or press Esc and say what is wrong.",
+            fails.len(),
+            win.len(),
+            thousands(approx_tokens(chars))
         ),
     })
 }
@@ -339,14 +357,28 @@ mod tests {
 
     #[test]
     fn usage_guidance_rules() {
-        // Failed run: only a trailing run counts.
-        let t = [tool("a", "Bash", None, 10, true), tool("b", "Bash", None, 10, true), tool("c", "Bash", None, 10, true)];
+        // Failed run: three in a row fire, a success after them ends it.
+        let t = [tool("a", "Bash", None, 400, true), tool("b", "Bash", None, 400, true), tool("c", "Bash", None, 400, true)];
         let tip = failed_run(&t).unwrap();
-        assert!(tip.warn && tip.text.starts_with("The last 3 tool calls failed"));
+        assert!(tip.warn && tip.text.starts_with("3 of the last 3 tool calls failed (~300 tokens"), "{}", tip.text);
+        assert!(tip.text.contains("Rewind"));
         assert_eq!(tip.key, "failed-run:a");
         let mut ok_after = t.to_vec();
         ok_after.push(tool("d", "Bash", None, 10, false));
         assert!(failed_run(&ok_after).is_none());
+
+        // Scattered failures with no edit landing fire; an edit that landed (converging) keeps it quiet.
+        let mix = |edit: bool| {
+            let mut v = vec![tool("1", "Bash", None, 100, true), tool("2", "Read", None, 100, false), tool("3", "Bash", None, 100, true), tool("4", "Bash", None, 100, true), tool("5", "Grep", None, 100, false), tool("6", "Bash", None, 100, true)];
+            if edit {
+                v.push(tool("e", "Edit", None, 20, false));
+            }
+            v.push(tool("7", "Bash", None, 100, true));
+            v
+        };
+        assert!(failed_run(&mix(false)).is_some());
+        assert!(failed_run(&mix(true)).is_none(), "an edit landed: converging");
+        assert!(failed_run(&mix(false)[..5]).is_none(), "only 3 failures");
 
         // Repeated full reads; ranged reads do not count.
         let full = serde_json::json!({"file_path": "C:\\x\\chat.rs"});
