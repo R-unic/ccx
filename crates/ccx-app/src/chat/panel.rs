@@ -118,30 +118,31 @@ impl ChatView {
 
     /// The changed files, each searchable across sessions (folded into the Changes card).
     fn changed_file_list(&self, files: &[(PathBuf, usize, usize)], cx: &mut Context<Self>) -> Div {
-        {
+        // Cut by hand: `truncate()` here collapsed both lines to just "…". The panel minus its padding and border.
+        let width = px(self.settings.context_w - 34.0);
+        let rows = files.iter().take(8).enumerate().map(|(i, (p, _, _))| {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let rel = p.strip_prefix(&self.cwd).map(|r| r.display().to_string()).unwrap_or_else(|_| p.display().to_string());
+            let q = format!("kind:tool_use file:{name}");
             div()
+                .id(("out-file", i))
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_col()
-                .gap_1p5()
-                .children(files.iter().take(8).enumerate().map(|(i, (p, _, _))| {
-                    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    let rel = p.strip_prefix(&self.cwd).map(|r| r.display().to_string()).unwrap_or_else(|_| p.display().to_string());
-                    let q = format!("kind:tool_use file:{name}");
-                    div()
-                        .id(("out-file", i))
-                        .w_full()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme::surface()))
-                        .tooltip(ui::tip("Search every session that used this file"))
-                        .on_click(cx.listener(move |t, _, w, cx| t.toggle_search(Some(&q), w, cx)))
-                        .child(div().w_full().truncate().child(name))
-                        .child(div().w_full().truncate().text_color(theme::dim()).child(rel))
-                }))
-                .children((files.len() > 8).then(|| div().text_color(theme::dim()).child(format!("+{} more", files.len() - 8))))
-        }
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::surface()))
+                .tooltip(ui::tip("Search every session that used this file"))
+                .on_click(cx.listener(move |t, _, w, cx| t.toggle_search(Some(&q), w, cx)))
+                .child(div().child(ui::ellipsize(cx, &name, px(12.), width)))
+                .child(div().text_color(theme::dim()).child(ui::ellipsize(cx, &rel, px(12.), width)))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .children(rows.collect::<Vec<_>>())
+            .children((files.len() > 8).then(|| div().text_color(theme::dim()).child(format!("+{} more", files.len() - 8))))
     }
 
     pub(super) fn changes_section(&self, head: &dyn Fn(&str) -> Div, cx: &mut Context<Self>) -> Div {
