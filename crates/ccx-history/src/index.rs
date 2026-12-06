@@ -207,7 +207,20 @@ pub(crate) fn user_text(v: &Value) -> Option<String> {
         Value::Array(a) => a.iter().find_map(|b| (b.get("type")?.as_str()? == "text").then(|| b.get("text")?.as_str().map(str::to_owned)).flatten()),
         _ => None,
     }?;
-    Some(typed_command(&raw).unwrap_or(raw))
+    Some(display_text(&raw))
+}
+
+/// A user turn's text as the person sees it: the CLI's wrappers undone. A typed slash command becomes `/x args`;
+/// a `<local-command-stdout>` turn (a local command's output) becomes just that output. Anything else is unchanged.
+/// Every reader of user text from a session file should go through this so wrapper tags never reach the screen.
+pub fn display_text(raw: &str) -> String {
+    if let Some(cmd) = typed_command(raw) {
+        return cmd;
+    }
+    if let Some(out) = tag_body(raw, "local-command-stdout") {
+        return out.to_owned();
+    }
+    raw.to_owned()
 }
 
 /// The text between `<tag>` and `</tag>`, trimmed.
@@ -579,6 +592,9 @@ mod load_tests {
         assert_eq!(typed_command("<command-name>/x</command-name><command-args></command-args>").as_deref(), Some("/x"));
         assert_eq!(typed_command("<command-message>triage-feedback</command-message>").as_deref(), Some("/triage-feedback"));
         assert_eq!(typed_command("plain text"), None);
+        assert_eq!(display_text("<local-command-stdout>Compacted</local-command-stdout>"), "Compacted");
+        assert_eq!(display_text("<local-command-stdout></local-command-stdout>"), "");
+        assert_eq!(display_text("plain <b>text</b>"), "plain <b>text</b>");
     }
 
     #[test]

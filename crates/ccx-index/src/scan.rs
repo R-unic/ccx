@@ -127,7 +127,12 @@ fn extract(v: &Value, tools: &mut HashMap<String, String>, opt: Options) -> (Vec
     for b in &blocks {
         match b.get("type").and_then(Value::as_str).unwrap_or("") {
             "text" => {
-                let t = b.get("text").and_then(Value::as_str).unwrap_or("").trim();
+                let shown;
+                let mut t = b.get("text").and_then(Value::as_str).unwrap_or("").trim();
+                if role == "user" {
+                    shown = ccx_history::display_text(t);
+                    t = shown.trim();
+                }
                 if !t.is_empty() {
                     rows.push(Row { arg: String::new(), text: cap(t, 16 * 1024), tool: String::new(), files: String::new(), role, kind: role, uuid: uuid.clone() });
                 }

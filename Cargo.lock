@@ -904,6 +904,7 @@ dependencies = [
 name = "ccx-index"
 version = "0.2.0"
 dependencies = [
+ "ccx-history",
  "rusqlite",
  "serde_json",
  "tempfile",
