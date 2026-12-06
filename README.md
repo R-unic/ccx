@@ -97,7 +97,7 @@ Savings are only worth having if the model still sees what it needs.
 | | |
 |---|---|
 | **Tray** | Close to tray, plus a notification when a turn finishes while you are elsewhere |
-| **Discord Rich Presence** | On by default, switchable off; sends only "Coding with Claude" and elapsed time |
+| **Discord Rich Presence** | On by default, switchable off; sends only "Coding with Claude" and elapsed time unless you opt in to session details |
 | **Theming** | Live `theme.json` with contrast floors (text 4.5:1, accent 3:1), saved themes, "make my theme pink" handled by Claude |
 
 ## Performance

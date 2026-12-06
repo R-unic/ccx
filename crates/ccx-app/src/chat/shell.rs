@@ -221,6 +221,7 @@ impl ChatView {
         let rows = self.live_rows();
         let waiting: HashSet<u64> = rows.iter().filter(|r| r.1 == LiveStatus::NeedsPermission).map(|r| r.0).collect();
         let working: HashSet<u64> = rows.iter().filter(|r| r.1 == LiveStatus::Working).map(|r| r.0).collect();
+        crate::discord::publish((self.settings.discord_rpc && self.settings.discord_details).then(|| self.presence(&rows, working.len())));
         if waiting == self.shell.waiting && working == self.shell.working {
             return;
         }
@@ -255,6 +256,28 @@ impl ChatView {
         self.shell.working = working;
     }
 
+    /// The session on screen, for Discord Rich Presence.
+    fn presence(&self, rows: &[(u64, LiveStatus, String, PathBuf)], working: usize) -> crate::discord::Presence {
+        let current = rows.iter().find(|r| r.0 == self.uid);
+        let status = match current.map(|r| r.1) {
+            Some(LiveStatus::NeedsPermission) => "Waiting for approval",
+            Some(LiveStatus::Working) => "Working",
+            Some(LiveStatus::Background) => "Running tasks",
+            _ => "Idle",
+        };
+        let model = self.transcript.init.as_ref().map(|i| i.model.as_str()).filter(|m| !m.is_empty()).or(self.model);
+        crate::discord::Presence {
+            title: current.map_or_else(String::new, |r| r.2.clone()),
+            status,
+            project: self.cwd.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+            model: model.map_or_else(String::new, crate::cli_defaults::model_name),
+            context: self.context_fraction().map(|f| (f * 100.0).round() as u8),
+            prompts: self.turns,
+            sessions: rows.len(),
+            working,
+        }
+    }
+
     fn outbox_paused_of(&self, uid: u64) -> bool {
         if uid == self.uid {
             self.outbox.paused.is_some()
@@ -278,6 +301,7 @@ impl ChatView {
         });
         let min = ui::toggle("set-min", s.minimize_to_tray).on_click(cx.listener(|t, _, _, cx| t.set_window_setting(|s| s.minimize_to_tray = !s.minimize_to_tray, cx)));
         let rpc = ui::toggle("set-rpc", s.discord_rpc).on_click(cx.listener(|t, _, _, cx| t.set_window_setting(|s| s.discord_rpc = !s.discord_rpc, cx)));
+        let details = ui::toggle("set-rpc-details", s.discord_details).on_click(cx.listener(|t, _, _, cx| t.set_window_setting(|s| s.discord_details = !s.discord_details, cx)));
         let typed = self.discord_id_input.read(cx).text().trim().to_owned();
         let rpc_id = crate::discord::app_id(&s.discord_app_id).is_some();
         let (id_note, id_ok) = if typed.is_empty() {
@@ -292,7 +316,8 @@ impl ChatView {
         vec![
             ("Close button", "Hide to tray keeps sessions running; quit from the tray icon or Ctrl+Q.", close.into_any_element()),
             ("Minimise to tray", "Minimising hides the window; click the tray icon to bring it back.", min.into_any_element()),
-            ("Discord Rich Presence", "Shows \"Coding with Claude in ccx\" and the elapsed time on your Discord profile. Nothing else is shared. Needs the Discord desktop app running. Nothing to set up.", div().flex().flex_col().items_end().gap_1().child(rpc).child(div().text_xs().text_color(if rpc_id { theme::dim() } else { theme::warn() }).child(if rpc_id { "Ready" } else { "No application id in this build (see next row)" })).into_any_element()),
+            ("Discord Rich Presence", "Shows \"Coding with Claude in ccx\" and the elapsed time on your Discord profile. Needs the Discord desktop app running. Nothing to set up.", div().flex().flex_col().items_end().gap_1().child(rpc).child(div().text_xs().text_color(if rpc_id { theme::dim() } else { theme::warn() }).child(if rpc_id { "Ready" } else { "No application id in this build (see next row)" })).into_any_element()),
+            ("Show session details in Discord", "Adds the session title, status, folder name, model, context use and session count. Anyone who can see your Discord activity sees them. Message text and full paths are never sent.", details.into_any_element()),
             ("Custom Discord application id (optional)", "Leave empty. Only for builds without a built-in id, or to show your own application name after \"Playing\". Saves as you paste, applies within seconds.", id_box.into_any_element()),
             ("New session from Remote Control (experimental)", "Not yet verified with a real phone session. A Remote Control message that starts with \"ccx new \" (change it with rc_prefix in settings.json) opens a fresh session here, same folder and permission mode, and replies with its link. Costs the original session no tokens. Applies to sessions started after you switch it.", rc.into_any_element()),
         ]

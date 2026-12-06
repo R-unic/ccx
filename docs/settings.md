@@ -53,6 +53,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `close_to_tray` | bool | true | Window | Close button hides to the tray instead of quitting (Ctrl+Q always quits) |
 | `minimize_to_tray` | bool | false | Window | Minimise hides to the tray |
 | `discord_rpc` | bool | true | Window | Discord Rich Presence, see [Discord Rich Presence](#discord-rich-presence) |
+| `discord_details` | bool | false | Window | Show the session on screen in the presence |
 | `discord_app_id` | 15 to 22 digits | empty | Window | Application id for the presence; pasted in the Window page. Invalid values are dropped |
 | `commit_trailer` | one line, up to 200 characters | empty | settings.json only | Trailer line added to commits made from the Git page (for example `Co-Authored-By: Name <mail>`); shown in the confirmation |
 | `rc_new_session` | bool | false | Window | A Remote Control prompt starting with `rc_prefix` opens a new session (M7) |
@@ -122,8 +123,13 @@ The box at the top searches across pages.
 
 ## Discord Rich Presence
 
-Shows "Coding with Claude in ccx", a one-line description, the ccx cover art and icon, "Get ccx" and "Releases" buttons, plus the elapsed time since ccx started, on your Discord profile. Nothing else
-is ever sent: no project names, prompts, paths or account details (`crates/ccx-app/src/discord.rs`).
+Shows "Coding with Claude in ccx", a one-line description, the ccx cover art and icon, "Get ccx" and "Releases" buttons, plus the elapsed time since ccx started, on your Discord profile. By default nothing else
+is sent (`crates/ccx-app/src/discord.rs`).
+
+**Session details (optional, off by default):** **Show session details in Discord** (`discord_details`) replaces the two
+text lines with the title of the session on screen and its status, folder name, model and context use; hovering the cover
+art shows the prompt count and how many sessions are open and working. Titles can come from your first prompt, and anyone
+who can see your activity sees them. Message text, full paths and account details are never sent.
 
 **Setup:** none. It is on by default; switch **Discord Rich Presence** off in Settings > Window. ccx ships its own application id, so the
 profile shows "Playing ccx".
