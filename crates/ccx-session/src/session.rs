@@ -82,13 +82,16 @@ pub struct SessionConfig {
     /// A PreToolUse hook command for Bash (ccx's output filter, `ccx-app` `filter_cmd.rs`), passed in the inline
     /// `--settings` together with `ultracode`. `None` = no hook of ours.
     pub bash_hook: Option<String>,
+    /// A `UserPromptSubmit` hook command (ccx's "new session from Remote Control" hook, M7). It runs locally before a
+    /// prompt reaches the model and can block it; same inline `--settings` object as `bash_hook`. `None` = none.
+    pub prompt_hook: Option<String>,
     /// Append each turn's usage to this token ledger (`ccx-usage`, `%APPDATA%\ccx\ledger.jsonl`). `None` = no file.
     pub ledger: Option<PathBuf>,
 }
 
 impl SessionConfig {
     pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
-        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, thinking_display: None, append_system_prompt: None, bash_hook: None, ledger: None }
+        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, thinking_display: None, append_system_prompt: None, bash_hook: None, prompt_hook: None, ledger: None }
     }
 
     /// The exact argument list. There is no code path that adds `--dangerously-skip-permissions`.
@@ -149,8 +152,16 @@ impl SessionConfig {
         if self.ultracode {
             s.insert("ultracode".into(), true.into());
         }
+        let mut hooks = serde_json::Map::new();
         if let Some(cmd) = &self.bash_hook {
-            s.insert("hooks".into(), serde_json::json!({ "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": cmd }] }] }));
+            hooks.insert("PreToolUse".into(), serde_json::json!([{ "matcher": "Bash", "hooks": [{ "type": "command", "command": cmd }] }]));
+        }
+        if let Some(cmd) = &self.prompt_hook {
+            // The hook may wait for the new session's Remote Control URL, so it gets more than the default time.
+            hooks.insert("UserPromptSubmit".into(), serde_json::json!([{ "hooks": [{ "type": "command", "command": cmd, "timeout": 60 }] }]));
+        }
+        if !hooks.is_empty() {
+            s.insert("hooks".into(), hooks.into());
         }
         (!s.is_empty()).then(|| serde_json::Value::Object(s).to_string())
     }
@@ -466,5 +477,21 @@ mod tests {
         assert_eq!(s[0]["ultracode"], true);
         assert_eq!(s[0]["hooks"]["PreToolUse"][0]["matcher"], "Bash");
         assert_eq!(s[0]["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "'C:/x/ccx.exe' hook pre-tool");
+    }
+
+    #[test]
+    fn prompt_hook_joins_the_one_settings_flag() {
+        let mut c = SessionConfig::new("claude", ".");
+        c.bash_hook = Some("pre".into());
+        c.prompt_hook = Some("'C:/x/ccx.exe' hook new-session".into());
+        let a: Vec<String> = c.args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(a.iter().filter(|x| *x == "--settings").count(), 1);
+        let v: serde_json::Value = serde_json::from_str(&a[a.iter().position(|x| x == "--settings").unwrap() + 1]).unwrap();
+        assert_eq!(v["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "pre");
+        assert_eq!(v["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"], "'C:/x/ccx.exe' hook new-session");
+        assert!(v["hooks"]["UserPromptSubmit"][0].get("matcher").is_none());
+        c.bash_hook = None;
+        c.prompt_hook = None;
+        assert!(!c.args().iter().any(|x| x == "--settings"));
     }
 }

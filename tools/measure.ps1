@@ -52,3 +52,24 @@ if ($inst) {
 $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($p.Id)")
 "Idle with $Rows rows: private working set {0:N1} MB; CPU {1:N2}% of one core over {2}s; child processes: {3}" -f ($pws / 1MB), (($cpu1 - $cpu0) / $IdleSeconds * 100), $IdleSeconds, $children.Count
 Stop-Process -Id $p.Id -Force
+
+# 3. Several live sessions (M4b P4): ccx's own private working set and the child processes with 1, 2 and 4 mock sessions.
+#    Mock `claude` is tiny, so the child figures are a floor; real `claude` processes cost far more each.
+function Get-Pws([int]$id) {
+    # The CIM perf class is instant; Get-Counter with a wildcard instance walks every process and can take minutes.
+    $r = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$id"
+    if ($r) { [double]$r.WorkingSetPrivate } else { 0 }
+}
+foreach ($n in 1, 2, 4) {
+    $env:CCX_BENCH_SESSIONS = "$n"
+    $err = Join-Path $env:TEMP "ccx-measure-sessions.err"
+    $p = Start-Ccx @("--auto-prompt", "hello", "--load", "$Rows") $err
+    Start-Sleep -Seconds 8
+    $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($p.Id)")
+    $app = Get-Pws $p.Id
+    $kidMb = 0; foreach ($k in $kids) { $kidMb += (Get-Pws $k.ProcessId) }
+    "{0} live session(s): ccx private working set {1:N1} MB; {2} child process(es), {3:N1} MB together" -f $n, ($app / 1MB), $kids.Count, ($kidMb / 1MB)
+    Stop-Process -Id $p.Id -Force
+    Start-Sleep -Seconds 1
+}
+Remove-Item Env:\CCX_BENCH_SESSIONS -ErrorAction SilentlyContinue

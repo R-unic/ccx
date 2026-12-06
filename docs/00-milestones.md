@@ -181,7 +181,7 @@ Also done: rename (pencil on a saved session; Enter saves, empty resets, Esc can
   `--resume`. Test it with the mock.
 - Accept: session switch < 100 ms with a 2,000-message history (generate a synthetic history file for the test).
 
-### M4b: Multi-session (several live `claude` processes): **DONE** (P0-P3; P4 measurements and the toast question open)
+### M4b: Multi-session (several live `claude` processes): **DONE** (P4 measured 2026-12-05, see `01-findings.md`)
 Leaving a session parks it instead of killing it: `LiveSession` (the per-session fields, in `chat.rs`) is swapped in and
 out of `ChatView` with `swap_live!`, so existing code is unchanged. Parked sessions are drained every frame through the
 same `pump_session`, so a background turn keeps streaming and a permission request waits for an explicit click. Sidebar
@@ -191,7 +191,7 @@ the most urgent badge. Opening a saved session that is already live switches to 
 Cap: 4 live processes (`CCX_MAX_LIVE`); starting another stops the least recently active idle one and refuses to start
 when every other process is busy or waiting. Tests: `background_session_keeps_its_permission_card`,
 `live_sessions_switch_and_close`, `live_cap_stops_idle_sessions_only`. Not done: memory table for 1/2/4 sessions
-(P4), cap in the Settings modal, toast on turn end (badge only), screenshot review, per-session composer drafts.
+(P4, now measured), screenshot review.
 ### M5: Accounts and auto-switch: **IN PROGRESS** (first slice built, awaiting owner review)
 Built: `ccx-accounts` (parses `cswap list/status --json`, `Cswap` runner with timeout, `AutoRun` for `cswap auto --json`),
 `tools/mock-cswap` (records every argv, keeps fake accounts in a temp file, exits 64 on any command the app should not run),
@@ -219,7 +219,7 @@ Original spec:
   Live checks stay read-only or `--dry-run`. Ask the owner before any real switch, and say exactly what will run.
 - Verify with the owner's permission only: whether a live `claude` picks up swapped credentials.
 
-### M6: Performance pass, comparison report, installer: **TODO**
+### M6: Performance pass, comparison report, installer: **IN PROGRESS** (ccx baseline measured 2026-12-05; `tools/measure.ps1`)
 - Measure the official Claude desktop app on the same scenarios where possible: cold start, 2,000-message session open,
   scroll, streaming, idle memory (private working set per process and total), idle CPU. Present a table next to ccx.
 - Optimise against the data, in the order measured. Don't optimise blind.
@@ -227,6 +227,32 @@ Original spec:
 - Installer: personal use, so something simple (a per-user installer or a portable zip plus Start menu shortcut).
   No auto-update or distribution features.
 - Accept: every target in section 5 is either met or has a documented miss with numbers and a proposal.
+
+### M7: Start new sessions from a Remote Control session: **BUILT, awaiting a phone test** (owner request, 2026-12-05; probe and notes in `01-findings.md`)
+Goal: from a phone/claude.ai RC session, ask for a fresh session (empty context) in the same folder, without spending
+tokens in the parent. **No MCP tool** (its schema and each call would cost tokens every turn); use a local hook instead.
+- **Mechanism:** a `UserPromptSubmit` hook, `ccx.exe hook new-session`, added to the inline `--settings` JSON next to
+  the existing `PreToolUse` Bash hook (`ccx-session` `inline_settings`, new `SessionConfig.prompt_hook`). It runs
+  locally before the prompt reaches the model. Prompts without the reserved prefix (default `ccx new `, configurable)
+  exit at once with no output. On a match the hook sends `{prompt, cwd, session_id, permission_mode}` to the running
+  ccx over a per-user named pipe, waits for the new session's RC URL (`system/bridge_status`), and returns
+  `{"decision":"block","reason":"Started new session: <url>"}`. A blocked prompt never reaches the model and is
+  dropped from context, so the parent spends zero tokens.
+- **Step 0, verify with a throwaway probe (record fixtures):** `UserPromptSubmit` fires for prompts that arrive via RC;
+  the block `reason` reaches the RC client; the chosen prefix is not rejected by the CLI before the hook (a `/` command
+  might be). If the reason is not shown remotely, have ccx push the URL as a notice instead. If the hook does not fire
+  for RC prompts, stop and write the finding and alternatives before building anything else.
+- **Behaviour:** the new session inherits the **parent's permission mode** (never wider), gets RC turned on
+  (`set_remote_control(true)`), and is parked, not focused, so it does not steal the window at the desk. It goes through
+  the process cap and idle-exit; at the cap the block reason says so and no other session is killed. The hook fails
+  open (pipe missing or timeout: the prompt passes through unchanged). Settings toggle, **off by default**.
+- **Not included:** carry-over summary (needs a model call; paste what you need into the prompt).
+- **Build order:** probe and fixtures, `prompt_hook` in `SessionConfig` plus test, `hook new-session` subcommand,
+  pipe server feeding the UI thread through the waker/queue, spawn path (`blank_live` + spawn + RC on), setting, tests.
+- **Tests:** hook JSON and prefix matching, one-`--settings` merge, pipe round trip, permission-mode inheritance,
+  cap path, fail-open; then a manual run against a real phone session.
+- **Accept:** a phone RC session sends the prefixed message, a new RC session appears with the parent's permission mode
+  and the URL comes back, and the parent's token ledger shows no new usage for that message.
 
 ## 7. Working agreements for any session
 

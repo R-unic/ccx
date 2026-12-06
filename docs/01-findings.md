@@ -321,3 +321,38 @@ Open:
 - **Official Claude desktop app comparison not started.** It needs the app launched on this PC (it is installed under
   `%LOCALAPPDATA%\AnthropicClaude`); waiting for the owner's OK to launch it.
 - Installer not started.
+
+### M4b P4: several live sessions (2026-12-05)
+
+`tools/measure.ps1` section 3, release build, `--mock` (so the child `claude` is the tiny mock: ccx's own cost per
+session, not the real CLI's). `CCX_BENCH_SESSIONS=N` with `--auto-prompt` starts N sessions. 2,000 rows loaded.
+
+| Live sessions | ccx private working set | child processes (incl. mock-cswap) |
+|---|---|---|
+| 1 | 37.8 MB | 2 |
+| 2 | 37.5 MB | 3 |
+| 4 | 39.4 MB | 5 |
+
+ccx itself costs about 0.5 MB per extra session, so the app budget (< 150 MB) is not what limits the cap of 4. The real
+limit is the `claude` processes (each is a Node-sized process, hundreds of MB in a busy session), which this mock run
+does not show; the cap of 4 and idle-exit stay the guard. Not measured: session-switch time (the switch is a field swap,
+no I/O, but unmeasured) and total memory with real `claude` children. The idle CPU of this run (5%) was taken while
+another build was running and must not be compared with the 1.46% above; repeat on a quiet machine.
+
+## M7 notes (2026-12-05)
+
+Step 0 probe (real CLI 2.1.336, `-p` stream-json, inline `--settings` hook, no phone yet), fixture
+`fixtures/claude/hook_prompt_block.jsonl`:
+- A `UserPromptSubmit` hook receives `{session_id, cwd, permission_mode, prompt, prompt_id, transcript_path, ...}` on stdin
+  and runs through Git Bash (so `'C:/path/ccx.exe' hook new-session` quoting works; `cmd /c` did not and the prompt went
+  to the model, which cost a few tokens).
+- Answering `{"decision":"block","reason":"..."}` stops the prompt: no model call (`num_turns` 0, zero usage) and the
+  CLI emits `system/informational` with `prompt_submit_outcome {kind: blocked_by_hook, prompt_kept: false, reason}`.
+- `session_id` in the hook input equals the `system/init` session id, which is how ccx finds the parent session.
+- **Still unverified (needs a real phone/claude.ai RC session):** that the hook fires for prompts typed in an RC client and
+  that the `reason` text is shown there. If the reason is not shown remotely, the fallback in the plan stands (push the
+  URL as a notice). Test: turn the setting on, start a session with Remote Control, send `ccx new hello` from the phone.
+- Built: `SessionConfig.prompt_hook`, `ccx hook new-session`, loopback socket server (`new_session.rs`; port and a random
+  token in `%APPDATA%\ccx\newsession.json`), `chat/rc_spawn.rs` (parent's mode, Remote Control on, parked, cap refuses
+  without stopping anything), Settings > Window switch (off by default; prefix via `rc_prefix` in `settings.json`).
+  mock-claude now answers `remote_control` with a fake link.

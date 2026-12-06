@@ -24,6 +24,7 @@ impl ChatView {
         cfg.thinking_display = self.settings.thinking_summaries.then(|| "summarized".to_owned());
         cfg.append_system_prompt = crate::customize::system_prompt(self.settings.efficiency, self.settings.claude_customize);
         cfg.bash_hook = crate::filter_cmd::hook_command(&self.settings);
+        cfg.prompt_hook = crate::new_session::hook_command(&self.settings);
         // Real sessions only: mock runs and tests must not add lines to the user's ledger.
         let mock = self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude");
         cfg.ledger = ccx_usage::default_path().filter(|_| !cfg!(test) && !mock);
@@ -33,6 +34,9 @@ impl ChatView {
         cfg.resume_at = self.resume_at.take().filter(|_| cfg.resume.is_some());
         // settings.json, then this folder's own variables, then `--env` and mock options (later ones override).
         cfg.env = self.spawn_env().into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+        if cfg.prompt_hook.is_some() {
+            cfg.env.push((crate::new_session::PREFIX_ENV.into(), self.settings.rc_prefix.clone().into()));
+        }
         // A fresh queue per process: late events from a replaced process can never reach the new transcript.
         let w = self.waker.clone();
         self.queue = EventQueue::new(move || w.wake());
@@ -234,13 +238,21 @@ impl ChatView {
     pub(super) fn pump(&mut self, cx: &mut Context<Self>) {
         self.pump_accounts();
         if let Some(p) = self.pending_auto.take() {
-            self.submit(p, cx);
+            self.submit(p.clone(), cx);
+            // Measurement aid (tools/measure.ps1): `CCX_BENCH_SESSIONS=N` starts N-1 more live sessions with the same prompt.
+            let more = std::env::var("CCX_BENCH_SESSIONS").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).saturating_sub(1);
+            for _ in 0..more {
+                let cwd = self.cwd.clone();
+                self.new_session(cwd, cx);
+                self.submit(p.clone(), cx);
+            }
         }
         let was_active = self.turn_active;
         self.pump_session();
         let ended = was_active && !self.turn_active;
         self.pump_parked();
         self.drain_outboxes(cx);
+        self.pump_new_sessions(cx);
         self.shell_tick();
         self.limit_tick(cx);
         if std::mem::take(&mut self.saved_new) {

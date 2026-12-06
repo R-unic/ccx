@@ -367,6 +367,8 @@ pub struct ChatView {
     max_live: usize,
     /// Messages queued behind the current turn (per session, see `outbox.rs`).
     outbox: outbox::Outbox,
+    /// "New session from Remote Control" requests and the sessions waiting for their URL (`rc_spawn.rs`).
+    rc_new: crate::new_session::Host,
     /// Unsent drafts and queues of every session, mirrored to `%APPDATA%/ccx/drafts.json`.
     drafts: ccx_history::Drafts,
     drafts_flush_pending: bool,
@@ -464,6 +466,7 @@ mod panel;
 mod settings_view;
 mod render;
 mod outbox;
+mod rc_spawn;
 mod shell;
 mod improve;
 mod env_vars;
@@ -915,6 +918,7 @@ impl ChatView {
             plan_feedback,
             limit: None,
             outbox: Default::default(),
+            rc_new: Default::default(),
             drafts: if cfg!(test) { Default::default() } else { ccx_history::Drafts::default_path().map(|p| ccx_history::Drafts::load(&p)).unwrap_or_default() },
             drafts_flush_pending: false,
             shell: Default::default(),
@@ -930,6 +934,11 @@ impl ChatView {
             this.ultracode = this.settings.ultracode;
         }
         this.refresh_saved(cx);
+        if !cfg!(test) && !this.opts.claude.file_stem().is_some_and(|s| s == "mock-claude") {
+            if let Some(dir) = crate::new_session::default_dir() {
+                this.start_new_session_server(&dir);
+            }
+        }
         this.init_shell(window, cx);
         this.load_draft(cx);
         if let Some(id) = this.opts.resume_session.clone() {

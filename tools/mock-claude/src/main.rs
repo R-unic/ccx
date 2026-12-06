@@ -161,6 +161,12 @@ impl Mock {
                 let r = json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"still_queued":[]}}});
                 self.emit(&r.to_string());
             }
+            Some("remote_control") => {
+                // Remote Control on: answer with a fake link (nothing leaves this machine).
+                let url = format!("https://mock.invalid/code/{}", self.session_id);
+                let r = json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"session_url":url,"connect_url":url,"environment_id":"env_mock","bridge_session_id":"bridge_mock"}}});
+                self.emit(&r.to_string());
+            }
             _ => {
                 let r = json!({"type":"control_response","response":{"subtype":"error","request_id":id,"error":"mock: unsupported"}});
                 self.emit(&r.to_string());

@@ -1,0 +1,3 @@
+# hook stdin (UserPromptSubmit), then the CLI's stream-json line when the hook answered {"decision":"block","reason":...}; result: 0 tokens, num_turns 0 (CLI 2.1.336, -p stream-json)
+{"session_id": "<session>", "transcript_path": "<path>", "cwd": "<cwd>", "prompt_id": "<id>", "permission_mode": "default", "hook_event_name": "UserPromptSubmit", "prompt": "ccx new probe"}
+{"type": "system", "subtype": "informational", "content": "UserPromptSubmit operation blocked by hook:\nStarted a new session: https://example.invalid/x\n\nOriginal prompt: ccx new probe", "level": "warning", "prevent_continuation": true, "prompt_submit_outcome": {"kind": "blocked_by_hook", "prompt_kept": false, "reason": "Started a new session: https://example.invalid/x"}}

@@ -416,6 +416,67 @@ fn live_cap_stops_idle_sessions_only(cx: &mut TestAppContext) {
     });
 }
 
+/// M7: a hook request from a Remote Control session opens a parked session in the same folder with the parent's
+/// permission mode and Remote Control on, answers with its URL, and refuses (stopping nothing) at the cap.
+#[gpui::test]
+fn remote_prompt_starts_a_parked_session_with_the_parents_mode(cx: &mut TestAppContext) {
+    use crate::new_session::{Incoming, Reply, Request};
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", Some("hi"))));
+    view.update(cx, |v, _| {
+        v.settings.rc_new_session = true;
+        v.mode = PermissionMode::AcceptEdits;
+    });
+    wait_for(&view, cx, "parent turn", |v| v.turns == 1 && !v.turn_active && !v.busy());
+    let (parent, sid, dir) = view.read_with(cx, |v, _| (v.uid, v.current_session_id().unwrap(), v.cwd.clone()));
+    let ask = |view: &Entity<ChatView>, cx: &mut VisualTestContext, req: Request| {
+        let (rtx, rrx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Incoming { req, reply: rtx }).unwrap();
+        view.update(cx, |v, _| v.rc_new.rx = Some(rx));
+        wait_for(view, cx, "answer", |_| true);
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Ok(r) = rrx.try_recv() {
+                return r;
+            }
+            assert!(Instant::now() < end, "no answer");
+            std::thread::sleep(Duration::from_millis(20));
+            cx.run_until_parked();
+            view.update(cx, |v, cx| v.pump(cx));
+        }
+    };
+    let req = |sid: &str, prompt: &str| Request { prompt: prompt.into(), cwd: "ignored".into(), session_id: sid.into(), permission_mode: "plan".into() };
+
+    // Not one of ours: passes through, nothing starts.
+    assert_eq!(ask(&view, cx, req("someone-else", "x")), Reply::Passthrough);
+    assert!(view.read_with(cx, |v, _| v.parked.is_empty()));
+
+    let reply = ask(&view, cx, req(&sid, "fresh start"));
+    let Reply::Started { url: Some(url) } = reply else { panic!("{reply:?}") };
+    assert!(url.starts_with("https://mock.invalid/code/"));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.uid, parent, "the window stays on the parent");
+        assert_eq!(v.parked.len(), 1);
+        let n = &v.parked[0];
+        assert_eq!(n.mode, PermissionMode::AcceptEdits, "inherits the parent's mode, not the hook's");
+        assert_eq!(n.cwd, ccx_history::canonical(&dir));
+        assert!(n.transcript.remote.wanted && n.alive());
+        assert_eq!(n.turns, 1, "the text after the prefix was sent as its first message");
+    });
+
+    // Setting off: pass through again. At the cap: refused, and the running sessions are left alone.
+    view.update(cx, |v, _| v.settings.rc_new_session = false);
+    assert_eq!(ask(&view, cx, req(&sid, "x")), Reply::Passthrough);
+    view.update(cx, |v, _| {
+        v.settings.rc_new_session = true;
+        v.max_live = 2;
+    });
+    let Reply::Refused(m) = ask(&view, cx, req(&sid, "x")) else { panic!("expected a refusal") };
+    assert!(m.contains("already running"));
+    view.read_with(cx, |v, _| assert!(v.parked.len() == 1 && v.parked[0].alive() && v.session.is_some()));
+}
+
 #[gpui::test]
 fn pasting_an_image_queues_an_attachment(cx: &mut TestAppContext) {
     cx.update(crate::composer::bind_keys);

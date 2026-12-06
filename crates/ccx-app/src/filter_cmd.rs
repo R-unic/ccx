@@ -29,8 +29,9 @@ pub fn dispatch() -> Option<i32> {
         }
         "hook" => match a.next().as_deref() {
             Some("pre-tool") => Some(run_hook()),
+            Some("new-session") => Some(crate::new_session::run_hook()),
             _ => {
-                eprintln!("ccx hook: expected `pre-tool`");
+                eprintln!("ccx hook: expected `pre-tool` or `new-session`");
                 Some(2)
             }
         },
@@ -88,7 +89,7 @@ fn settings_have_rtk_hook(v: &serde_json::Value) -> bool {
 }
 
 /// `'C:/path/ccx.exe'` for Git Bash (forward slashes, single quotes). `None` if the path has a single quote.
-fn sh_quote(p: &Path) -> Option<String> {
+pub(crate) fn sh_quote(p: &Path) -> Option<String> {
     let s = p.to_string_lossy().replace('\\', "/");
     (!s.contains('\'')).then(|| format!("'{s}'"))
 }

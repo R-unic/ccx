@@ -19,6 +19,7 @@ mod filter_cmd;
 mod hot;
 mod md_view;
 mod menu;
+mod new_session;
 mod select;
 mod settings;
 mod theme;

@@ -209,10 +209,12 @@ impl ChatView {
         });
         let min = ui::toggle("set-min", s.minimize_to_tray).on_click(cx.listener(|t, _, _, cx| t.set_window_setting(|s| s.minimize_to_tray = !s.minimize_to_tray, cx)));
         let rpc = ui::toggle("set-rpc", s.discord_rpc).on_click(cx.listener(|t, _, _, cx| t.set_window_setting(|s| s.discord_rpc = !s.discord_rpc, cx)));
+        let rc = ui::toggle("set-rc-new", s.rc_new_session).on_click(cx.listener(|t, _, _, cx| t.set_window_setting(|s| s.rc_new_session = !s.rc_new_session, cx)));
         vec![
             ("Close button", "Hide to tray keeps sessions running; quit from the tray icon or Ctrl+Q.", close.into_any_element()),
             ("Minimise to tray", "Minimising hides the window; click the tray icon to bring it back.", min.into_any_element()),
             ("Discord Rich Presence", "Shows \"Coding with Claude in ccx\" and the elapsed time on your Discord profile (needs CCX_DISCORD_APP_ID).", rpc.into_any_element()),
+            ("New session from Remote Control", "A Remote Control message that starts with \"ccx new \" (change it with rc_prefix in settings.json) opens a fresh session here, same folder and permission mode, and replies with its link. Costs the original session no tokens. Applies to sessions started after you switch it.", rc.into_any_element()),
         ]
     }
 
