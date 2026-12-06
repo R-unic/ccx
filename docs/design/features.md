@@ -82,8 +82,7 @@ use a smaller model. A folder can have a preferred account, asked once at sessio
   for sub-agents, small or non-text reads, and anything it does not recognise. `CCX_NO_READ_DEDUP=1` bypasses it. Worth
   about 0.6 % of read tokens, so not a headline.
 - **X9.2 Cache-cost warnings:** the model picker says what a switch costs; the `cache_cold` tip.
-- **X9.3 Keep-warm, advice only** (`keep_warm.rs`): a tip shows the break-even before the cache expires. Nothing is
-  pinged.
+- **X9.3 Keep-warm:** removed. The tip fired before the user had done anything wrong, and tips are for user error only.
 - **X9.4 Hand off, experimental** (`handoff.rs`): starts a new session whose message box holds a seed built from the
   first and latest requests, open todos, files touched and the last failure. It is never sent automatically and the
   original stays. Much cheaper than `/compact` to make, but the outcome is not compared.

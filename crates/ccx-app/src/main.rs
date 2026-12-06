@@ -20,7 +20,6 @@ mod effort_hint;
 mod efficiency;
 mod filter_cmd;
 mod handoff;
-mod keep_warm;
 mod read_dedup;
 mod hot;
 mod lazy;

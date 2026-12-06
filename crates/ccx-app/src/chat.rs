@@ -330,8 +330,8 @@ pub struct ChatView {
     /// (session uid, turns, folder, transcript length, computed at): when the cached tips were computed.
     tips_key: Option<(u64, u64, PathBuf, usize, Instant)>,
     tips_static: Vec<crate::tips::Tip>,
-    /// The disk-based tips (bulky instructions, long edited files), computed off the UI thread.
-    tips_disk: crate::lazy::Lazy<(PathBuf, u64, Vec<PathBuf>), Vec<crate::tips::Tip>>,
+    /// The disk-based tips (bulky instructions), computed off the UI thread.
+    tips_disk: crate::lazy::Lazy<(PathBuf, u64), Vec<crate::tips::Tip>>,
     /// Dismissed tip keys (persisted, see `tips::dismissed_path`).
     tips_dismissed: Vec<String>,
     /// The tips list is open (clicked the chip), at this window position.

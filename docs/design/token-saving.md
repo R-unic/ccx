@@ -63,29 +63,24 @@ Context card shows session tokens, cache hits, session cost and the filter's sav
 Rules in `crates/ccx-app/src/tips.rs`, shown from the composer-row chip, each with a Dismiss that sticks per rule and
 subject (`dismissed-tips.json`).
 
+A tip is for user error only. Claude's habits are fixed by ccx (the efficiency guide, read-dedup, the output filter),
+and settings picked on purpose are not mistakes.
+
 | Rule | Fires when | Advice |
 |---|---|---|
-| `failed_run` | 3 or more tool calls in a row failed | Stop and re-plan, or rewind |
-| `repeated_reads` | one file read whole 3 or more times | Grep or read a range |
-| `big_output` | a non-Read result over 40K characters | Filter or narrow the command |
+| `long_message` | the draft is over 12K characters | Attach the file or paste the part that matters |
+| `context` | context is 80 % full or more | `/compact` or Hand off |
 | `cache_cold` | idle 1 h or more with 30K or more context | New session, Hand off or `/compact` |
-| `subagents` | 5 or more sub-agent runs | Work directly for focused tasks |
-| `limit_pace` | 5-hour use at 75 % or more on a heavy model or high effort | Smaller model or lower effort |
-| `large_context` | 150K or more context, under 80 % of the window | New session, Hand off or `/compact` |
 | `thanks_only` | the draft is only a thank-you with 50K or more context | Don't send it |
-| `polling` | 3 or more shell calls waiting with `sleep` | Run in the background |
-| `fast_mode` | fast mode is on | Turn it off when not waiting |
-| `ultracode` | Ultracode is on | Turn it off for routine work |
-| `lower_effort` | the effort picker's hint suggests a lower level | Lower the effort |
-
-Also: long message, context at 80 % or more (with "Compact now"), edited files over 1,500 lines, oversized CLAUDE.md,
-connected MCP servers never used.
+| `bulky_memory` | an instruction file is over 16 KB | Trim it |
+| `unused_mcp` | connected MCP servers never used | Disable them |
+| `failed_run` | 3 or more tool calls in a row failed | Rewind (the exception: only the user can) |
 
 ## 5. Other savings
 
 - **Efficiency guide** (`efficiency.rs`, setting `efficiency`, on): a short system-prompt addition about exit codes,
-  cut output, line ranges, batching independent calls and not retrying identical failures. It is under about 300
-  cached tokens.
+  cut output, line ranges, batching independent calls, not polling with `sleep`, keeping output small and not retrying
+  identical failures. It is under about 450 cached tokens.
 - **Terse replies** (`terse_output`, off): opt-in because its quality gate did not show a saving on analysis turns.
 - **Attachment hygiene** (`attach.rs`): images are downscaled only past what the API would shrink itself (2576 px or
   3.75 MP), transparency stays PNG, and an over-size image is re-encoded as JPEG before being refused. Files and `@`
@@ -93,5 +88,5 @@ connected MCP servers never used.
 - **Idle exit with `--resume`** costs no extra tokens within the 1-hour cache lifetime.
 - **Compiler errors for hot rebuilds** are trimmed to full error diagnostics only (12 errors or 12K characters, with an
   "and N more" line).
-- **Read-dedup, cache-cost warnings, keep-warm advice, handoff and rewind nudges** are X9 in
+- **Read-dedup, cache-cost warnings, handoff and rewind nudges** are X9 in
   [features.md](features.md#x9-cache-and-context-savings).
