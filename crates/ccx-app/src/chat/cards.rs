@@ -174,6 +174,7 @@ impl ChatView {
                             .min_w_0()
                             .children((!self.settings.sidebar_open).then(|| ui::icon_button("hdr-sidebar", "☰", false).tooltip(ui::tip("Show sidebar  ·  Ctrl+B")).on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))))
                             .child(div().pl_1().truncate().font_weight(FontWeight::SEMIBOLD).child(title))
+                            .children(self.branch_chip(cx))
                             .when(!self.settings.sidebar_open, |d| d.child(
                                 div()
                                     .flex_none()

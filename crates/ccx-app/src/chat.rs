@@ -215,6 +215,8 @@ pub struct ChatView {
     theme_stamp: Option<std::time::SystemTime>,
     /// Modification time of `settings.json` as last looked at (hand edits and Claude's edits apply live).
     settings_stamp: Option<std::time::SystemTime>,
+    /// Git awareness (`git_view.rs`).
+    git: git_view::GitUi,
     menu: Option<MenuState>,
     /// Project file index for `@` mentions, filled by a background thread.
     files: Arc<std::sync::Mutex<Vec<String>>>,
@@ -254,6 +256,8 @@ pub struct ChatView {
     searching: bool,
     search_hits: Vec<ccx_history::SearchHit>,
     all_sessions: Option<Arc<Vec<ccx_history::SessionInfo>>>,
+    /// Session id the user was already warned about (another app is writing to it); a second send goes ahead.
+    elsewhere_warned: Option<String>,
     /// Last time the CLI process did or was asked to do something (idle-exit clock).
     last_active: Instant,
     unread: bool,
@@ -459,6 +463,7 @@ mod slash_menu;
 mod live;
 mod history;
 mod hot_reload;
+mod git_view;
 mod sidebar;
 mod chips;
 mod tips_view;
@@ -604,6 +609,14 @@ struct Scrolls {
 /// Pruning (idle exit and the live-session cap) checks this on top of the status, so no task is ever killed with it.
 fn has_running_work(t: &Transcript) -> bool {
     !t.permissions.is_empty() || !t.background.is_empty() || t.items.iter().rev().take(64).any(|i| matches!(i, Item::Tool(c) if matches!(c.status, ToolStatus::Running | ToolStatus::AwaitingPermission)))
+}
+
+/// How recently a saved session's file must have been written for us to assume another app (the Claude Code desktop
+/// app or a terminal) is running it. An idle session in another app writes nothing, so this only catches active ones.
+const ELSEWHERE_WINDOW: Duration = Duration::from_secs(90);
+
+fn written_recently(modified: std::time::SystemTime, now: std::time::SystemTime, window: Duration) -> bool {
+    now.duration_since(modified).map_or(true, |age| age <= window)
 }
 
 /// The idle-exit rule: only a live, quiet process (not mid-turn, no permission waiting, no background task running,
@@ -900,6 +913,7 @@ impl ChatView {
             searching: false,
             search_hits: Vec::new(),
             all_sessions: None,
+            elsewhere_warned: None,
             last_active: Instant::now(),
             unread: false,
             tips_key: None,
@@ -928,6 +942,7 @@ impl ChatView {
             max_live: settings_pages::max_live_env().unwrap_or(crate::settings::Settings::load().max_live as usize),
             theme_stamp: None,
             settings_stamp: None,
+            git: git_view::GitUi::new(),
             hot: HotState { building: false, stamp: std::time::SystemTime::now(), fixes: 0, bounds: None, requested: false, from_claude: false },
             opts,
         };

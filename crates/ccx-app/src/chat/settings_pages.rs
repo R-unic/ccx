@@ -377,7 +377,7 @@ impl ChatView {
             ("ccx", "This app: a native front end for the claude CLI and cswap.", Self::info(vec![format!("Version {}{}", env!("CARGO_PKG_VERSION"), if cfg!(debug_assertions) { " (debug build)" } else { "" })])),
             ("Claude Code", "The CLI version the current session runs.", Self::info(vec![claude])),
             ("Keep claude and cswap updated", "Runs `claude update` and `cswap upgrade` in the background every 12 hours. Running sessions keep their version; new ones use the update.", self.updates_control(cx)),
-            ("Settings file", "Applied when ccx changes it. Hand edits apply at the next start.", path_row("set-about-settings", crate::settings::Settings::path(), cx)),
+            ("Settings file", "Applied when ccx changes it. Hand edits and Claude's edits apply live.", path_row("set-about-settings", crate::settings::Settings::path(), cx)),
             ("Log file", "Raise the detail with --log debug or CCX_LOG=debug.", path_row("set-about-log", log, cx)),
         ]
     }

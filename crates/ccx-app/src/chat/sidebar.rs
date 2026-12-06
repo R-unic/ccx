@@ -346,7 +346,8 @@ impl ChatView {
                                     .child(div().truncate().font_weight(if cur { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(title.clone()))
                                     .child({
                                         let unread = !cur && matches!(*st, LiveStatus::Idle | LiveStatus::Background) && self.parked.iter().any(|p| p.uid == uid && p.unread);
-                                        let label = if unread { "Done, unread" } else { st.label() };
+                                        let elsewhere = *st == LiveStatus::Stopped && sid.as_deref().is_some_and(Self::elsewhere_active);
+                                        let label = if unread { "Done, unread" } else if elsewhere { "Running elsewhere" } else { st.label() };
                                         div().truncate().text_xs().text_color(if shared { theme::warn() } else { theme::dim() }).child(format!("{label}  ·  {folder_name}{}", if shared { "  ·  shared folder" } else { "" }))
                                     }),
                             )

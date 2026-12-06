@@ -161,6 +161,14 @@ impl ChatView {
         rows
     }
 
+    /// True when saved session `id` has no process of ours but its file was written a moment ago, i.e. another app
+    /// (the Claude Code desktop app, a terminal) is running it. Costs one `stat`.
+    pub(super) fn elsewhere_active(id: &str) -> bool {
+        let Some(dir) = ccx_history::LocalBackend::default_dir() else { return false };
+        let Some(path) = ccx_history::session_path(&dir, id) else { return false };
+        std::fs::metadata(path).and_then(|m| m.modified()).is_ok_and(|t| written_recently(t, std::time::SystemTime::now(), ELSEWHERE_WINDOW))
+    }
+
     /// Most urgent status among the live sessions of `folder` that have a process (for the folder picker badge).
     pub(super) fn folder_status(&self, folder: &PathBuf) -> Option<LiveStatus> {
         let cur = (self.cwd == *folder).then(|| LiveStatus::of(&self.transcript, &self.session));

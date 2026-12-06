@@ -1,0 +1,94 @@
+use super::*;
+
+#[test]
+fn parses_branch_header_and_entries() {
+    let t = "# branch.oid 1a2b3c4d5e6f\0# branch.head main\0# branch.upstream origin/main\0# branch.ab +2 -1\0\
+1 .M N... 100644 100644 100644 aaa bbb src/a.rs\0\
+1 M. N... 100644 100644 100644 aaa bbb b.txt\0\
+2 R. N... 100644 100644 100644 aaa bbb R100 new.rs\0old.rs\0\
+u UU N... 100644 100644 100644 100644 a b c conflict.rs\0\
+? new file.txt\0";
+    let s = parse_status(t);
+    assert_eq!((s.branch.as_deref(), s.oid.as_deref(), s.ahead, s.behind), (Some("main"), Some("1a2b3c4"), 2, 1));
+    assert_eq!(s.label(), "main ↑2 ↓1");
+    assert_eq!(s.entries.len(), 5);
+    assert_eq!((s.entries[0].staged, s.entries[0].unstaged), (Change::None, Change::Modified));
+    assert_eq!(s.entries[1].staged, Change::Modified);
+    assert_eq!((s.entries[2].path.as_str(), s.entries[2].orig_path.as_deref(), s.entries[2].staged), ("new.rs", Some("old.rs"), Change::Renamed));
+    assert_eq!(s.entries[3].staged, Change::Conflict);
+    assert!(s.entries[4].is_untracked() && s.entries[4].path == "new file.txt");
+}
+
+#[test]
+fn detached_and_unborn() {
+    let s = parse_status("# branch.oid abcdef0123\0# branch.head (detached)\0");
+    assert!(s.detached() && s.label() == "detached abcdef0" && !s.dirty());
+    let s = parse_status("# branch.oid (initial)\0# branch.head main\0");
+    assert_eq!((s.branch.as_deref(), s.oid), (Some("main"), None));
+}
+
+#[test]
+fn commit_command_quotes_and_summary() {
+    let c = commit_command(&["src/a.rs".into(), "my file.txt".into()], "Fix it\n\nbody");
+    assert!(c.contains("git commit -m \"Fix it\" -- src/a.rs \"my file.txt\"") && c.contains("more lines"), "{c}");
+    assert_eq!(summarize_files(&["a/b.rs".into()]), "Update b.rs");
+    assert_eq!(summarize_files(&["a.rs".into(), "b.rs".into(), "c.rs".into()]), "Update a.rs and 2 other files");
+}
+
+fn git(d: &std::path::Path, a: &[&str]) {
+    let o = run(d, a).unwrap();
+    assert!(o.ok, "git {a:?}: {}", o.stderr);
+}
+
+fn repo() -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    git(d.path(), &["init", "-q", "-b", "main"]);
+    git(d.path(), &["config", "user.email", "t@example.com"]);
+    git(d.path(), &["config", "user.name", "T"]);
+    git(d.path(), &["config", "commit.gpgsign", "false"]);
+    std::fs::write(d.path().join("a.txt"), "one\n").unwrap();
+    git(d.path(), &["add", "."]);
+    git(d.path(), &["commit", "-q", "-m", "init"]);
+    d
+}
+
+#[test]
+fn status_commit_only_selected_files() {
+    let d = repo();
+    assert!(!status(d.path()).unwrap().unwrap().dirty());
+    std::fs::write(d.path().join("a.txt"), "two\n").unwrap();
+    std::fs::write(d.path().join("b.txt"), "new\n").unwrap();
+    std::fs::write(d.path().join("c.txt"), "other\n").unwrap();
+    let s = status(d.path()).unwrap().unwrap();
+    assert_eq!(s.entries.len(), 3);
+    commit(d.path(), &["a.txt".into(), "b.txt".into()], "Update a, add b", Some("Co-Authored-By: X <x@example.com>")).unwrap();
+    let s = status(d.path()).unwrap().unwrap();
+    assert_eq!(s.entries.len(), 1, "c.txt stays out of the commit");
+    assert_eq!(s.entries[0].path, "c.txt");
+    let log = run(d.path(), &["log", "-1", "--format=%B"]).unwrap().stdout;
+    assert!(log.contains("Update a, add b") && log.contains("Co-Authored-By"));
+    assert!(commit(d.path(), &[], "x", None).is_err() && commit(d.path(), &["c.txt".into()], "  ", None).is_err());
+}
+
+#[test]
+fn outside_a_repo_is_none() {
+    let d = tempfile::tempdir().unwrap();
+    assert!(status(d.path()).unwrap().is_none());
+}
+
+#[test]
+fn worktree_delete_refuses_dirty_and_unmerged() {
+    let d = repo();
+    let wt = d.path().join(".claude").join("worktrees").join("w1");
+    git(d.path(), &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "worktree-w1"]);
+    assert_eq!(list_worktrees(d.path()).unwrap().len(), 2);
+    std::fs::write(wt.join("new.txt"), "x").unwrap();
+    let e = remove_worktree(d.path(), &wt, "main", false, false).unwrap_err();
+    assert!(e.contains("uncommitted"), "{e}");
+    git(&wt, &["add", "."]);
+    git(&wt, &["-c", "commit.gpgsign=false", "-c", "user.email=t@e.com", "-c", "user.name=T", "commit", "-q", "-m", "wt"]);
+    let e = remove_worktree(d.path(), &wt, "main", false, false).unwrap_err();
+    assert!(e.contains("not merged"), "{e}");
+    remove_worktree(d.path(), &wt, "main", false, true).unwrap();
+    assert!(!wt.exists());
+}

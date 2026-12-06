@@ -16,6 +16,14 @@ impl ChatView {
             self.transcript.push_notice(Notice::Error(format!("{} sessions are already running and none is idle. Wait for one to finish or close it, then try again.", self.max_live)));
             return false;
         }
+        // Resuming a session another app is writing to would put two processes on one transcript: warn once, then allow.
+        if let Some(id) = self.resume.clone() {
+            if self.elsewhere_warned.as_deref() != Some(id.as_str()) && Self::elsewhere_active(&id) {
+                self.elsewhere_warned = Some(id);
+                self.transcript.push_notice(Notice::Info("This session was just written to by another app (the Claude Code desktop app or a terminal). Sending from here starts a second copy on the same transcript. Close it there first, or send again to continue anyway.".into()));
+                return false;
+            }
+        }
         let resume = self.resume.take().or_else(|| self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()));
         let mut cfg = SessionConfig::new(&self.opts.claude, &self.cwd);
         cfg.model = self.model.map(str::to_owned);
@@ -270,6 +278,7 @@ impl ChatView {
             // A turn spent usage: re-read cswap too (live figures already arrived via `rate_limit_event`).
             self.accounts.refresh_if_older(Duration::from_secs(30));
             self.hot_check(cx);
+            self.git_refresh(cx);
         }
     }
 

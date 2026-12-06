@@ -34,6 +34,7 @@ impl ChatView {
             }
             cx.notify();
         }
+        self.git_tick(cx);
         let sstamp = crate::settings::Settings::path().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
         if sstamp != self.settings_stamp {
             self.settings_stamp = sstamp;

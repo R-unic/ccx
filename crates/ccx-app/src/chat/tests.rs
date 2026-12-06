@@ -232,6 +232,15 @@ fn pruning_never_cuts_off_running_work() {
 }
 
 #[test]
+fn recent_write_means_running_elsewhere() {
+    let now = std::time::SystemTime::now();
+    let w = Duration::from_secs(90);
+    assert!(written_recently(now - Duration::from_secs(5), now, w));
+    assert!(!written_recently(now - Duration::from_secs(600), now, w), "an idle session writes nothing");
+    assert!(written_recently(now + Duration::from_secs(5), now, w), "clock skew counts as recent");
+}
+
+#[test]
 fn idle_exit_rule() {
     let (m, h) = (Duration::from_secs(60), Duration::from_secs(600));
     assert!(idle_exit_due(true, false, false, false, h, h));
@@ -692,4 +701,48 @@ fn settings_file_edits_apply_live(cx: &mut TestAppContext) {
     // A broken file keeps the settings.
     view.update(cx, |v, cx| v.apply_settings_bytes(b"{ nope", cx));
     assert_eq!(view.read_with(cx, |v, _| v.settings.width), crate::settings::Width::Wide);
+}
+
+/// X2: the Git card reads the folder's status, ticking files and confirming a commit commits only those.
+#[gpui::test]
+fn git_card_status_and_commit(cx: &mut TestAppContext) {
+    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    cx.executor().allow_parking();
+    let d = tempfile::tempdir().unwrap();
+    let g = |a: &[&str]| assert!(ccx_git::run(d.path(), a).unwrap().ok, "git {a:?}");
+    g(&["init", "-q", "-b", "main"]);
+    g(&["config", "user.email", "t@example.com"]);
+    g(&["config", "user.name", "T"]);
+    g(&["config", "commit.gpgsign", "false"]);
+    std::fs::write(d.path().join("a.txt"), "1").unwrap();
+    g(&["add", "."]);
+    g(&["commit", "-q", "-m", "init"]);
+    std::fs::write(d.path().join("a.txt"), "2").unwrap();
+    std::fs::write(d.path().join("b.txt"), "3").unwrap();
+    let opts = Arc::new(Options { claude: exe, cwd: d.path().to_path_buf(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    let wait = |cx: &mut gpui::VisualTestContext, view: &Entity<ChatView>, f: &dyn Fn(&ChatView) -> bool| {
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if view.read_with(cx, |v, _| f(v)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("timed out");
+    };
+    view.update(cx, |v, cx| v.git_refresh(cx));
+    wait(cx, &view, &|v| v.git.status.is_some());
+    assert_eq!(view.read_with(cx, |v, _| v.git.status.as_ref().unwrap().entries.len()), 2);
+    // Nothing ticked: asking to commit is refused with a message, not a dialog.
+    view.update(cx, |v, cx| v.git_ask_commit(cx));
+    assert!(view.read_with(cx, |v, _| v.git.pending.is_none() && matches!(v.git.result, Some(Err(_)))));
+    view.update(cx, |v, cx| {
+        v.git.selected.insert("a.txt".into());
+        v.git_ask_commit(cx);
+    });
+    assert!(view.read_with(cx, |v, _| v.git.pending == Some(super::git_view::GitAction::Commit)));
+    view.update(cx, |v, cx| v.git_confirm(cx));
+    wait(cx, &view, &|v| v.git.pending.is_none() && v.git.status.as_ref().is_some_and(|s| s.entries.len() == 1));
+    assert_eq!(view.read_with(cx, |v, _| v.git.status.as_ref().unwrap().entries[0].path.clone()), "b.txt");
 }

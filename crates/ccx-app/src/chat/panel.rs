@@ -63,6 +63,7 @@ impl ChatView {
                     )
                     .child(ctx)
                     .children(self.accounts_card(cx))
+                    .children(self.git_section(&card, cx))
                     .child(self.outputs_section(&card))
                     .child(self.changes_section(&card))
                     .children(self.improvements_section(&card, cx))

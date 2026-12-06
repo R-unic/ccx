@@ -3,22 +3,54 @@
 use super::*;
 
 impl ChatView {
-    /// The task checklist of the newest `TodoWrite`: (status, text shown). In-progress items show their `activeForm`.
+    /// The task checklist: (status, text shown). In-progress items show their `activeForm`. Built from `TodoWrite`
+    /// (each call replaces the list) and from the newer `TaskCreate` / `TaskUpdate` tools (applied in order).
     pub(super) fn todos(&self) -> Vec<(String, String)> {
-        let list = self.transcript.items.iter().rev().find_map(|i| match i {
-            Item::Tool(t) if t.name == "TodoWrite" => t.input.as_ref().and_then(|v| v.get("todos")).and_then(Value::as_array),
+        // (id, status, subject, activeForm)
+        let mut list: Vec<(String, String, String, Option<String>)> = Vec::new();
+        let mut next = 1u32;
+        for t in self.transcript.items.iter().filter_map(|i| match i {
+            Item::Tool(t) => Some(t),
             _ => None,
-        });
-        list.map(|a| {
-            a.iter()
-                .filter_map(|t| {
-                    let status = t.get("status")?.as_str()?.to_owned();
-                    let text = if status == "in_progress" { t.get("activeForm").or_else(|| t.get("content")) } else { t.get("content") }?.as_str()?.to_owned();
-                    Some((status, text))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+        }) {
+            let Some(inp) = t.input.as_ref() else { continue };
+            let s = |k: &str| inp.get(k).and_then(Value::as_str).map(str::to_owned);
+            match t.name.as_str() {
+                "TodoWrite" => {
+                    if let Some(a) = inp.get("todos").and_then(Value::as_array) {
+                        list = a
+                            .iter()
+                            .filter_map(|t| Some((String::new(), t.get("status")?.as_str()?.to_owned(), t.get("content")?.as_str()?.to_owned(), t.get("activeForm").and_then(Value::as_str).map(str::to_owned))))
+                            .collect();
+                    }
+                }
+                "TaskCreate" => {
+                    let Some(subject) = s("subject") else { continue };
+                    // The result reads "Task #3 created successfully: ..."; fall back to counting.
+                    let id = t.result.as_deref().and_then(|r| r.split('#').nth(1)).map(|r| r.chars().take_while(char::is_ascii_digit).collect::<String>()).filter(|d| !d.is_empty()).unwrap_or_else(|| next.to_string());
+                    next = id.parse::<u32>().map_or(next, |n| n + 1);
+                    list.push((id, "pending".into(), subject, s("activeForm")));
+                }
+                "TaskUpdate" => {
+                    let Some(id) = s("taskId") else { continue };
+                    if s("status").as_deref() == Some("deleted") {
+                        list.retain(|e| e.0 != id);
+                    } else if let Some(e) = list.iter_mut().find(|e| e.0 == id) {
+                        if let Some(st) = s("status") {
+                            e.1 = st;
+                        }
+                        if let Some(sub) = s("subject") {
+                            e.2 = sub;
+                        }
+                        if let Some(af) = s("activeForm") {
+                            e.3 = Some(af);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        list.into_iter().map(|(_, st, sub, af)| if st == "in_progress" { (st, af.unwrap_or(sub)) } else { (st, sub) }).collect()
     }
 
     /// Recompute the disk-based tips when the session, turn count or folder changed, or every 30 s.

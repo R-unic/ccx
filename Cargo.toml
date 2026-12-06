@@ -7,6 +7,7 @@ members = [
     "crates/ccx-proto",
     "crates/ccx-accounts",
     "crates/ccx-proc",
+    "crates/ccx-git",
     "crates/ccx-md",
     "crates/ccx-diff",
     "crates/ccx-checkpoint",
@@ -34,6 +35,7 @@ ccx-usage = { path = "crates/ccx-usage" }
 ccx-accounts = { path = "crates/ccx-accounts" }
 ccx-proto = { path = "crates/ccx-proto" }
 ccx-proc = { path = "crates/ccx-proc" }
+ccx-git = { path = "crates/ccx-git" }
 ccx-md = { path = "crates/ccx-md" }
 ccx-diff = { path = "crates/ccx-diff" }
 ccx-checkpoint = { path = "crates/ccx-checkpoint" }
