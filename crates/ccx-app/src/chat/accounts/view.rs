@@ -282,9 +282,11 @@ impl ChatView {
             .flex()
             .items_center()
             .justify_center()
+            // Segoe's line box has more room above a capital than below, so centring the box leaves the letter 1px low.
+            .pb(px(2.))
             .rounded_full()
             .font_weight(FontWeight::SEMIBOLD)
-            .when(acc.active, |d| d.bg(theme::gradient(135.)).text_color(theme::on_accent()))
+            .when(acc.active,|d| d.bg(theme::gradient(135.)).text_color(theme::on_accent()))
             .when(!acc.active, |d| d.bg(theme::dim().opacity(0.16)).text_color(theme::dim()))
             .child(initial);
         let head = div()
