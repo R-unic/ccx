@@ -629,7 +629,14 @@ fn title_from(t: &Transcript) -> String {
 
 /// Fill a transcript from a saved session file: messages and tool calls, in order.
 fn load_history_into(t: &mut Transcript, path: &std::path::Path) {
-    for e in ccx_history::load_history(path, 800) {
+    load_history_into_max(t, path, 800)
+}
+
+/// How many entries "load everything" means (a search jump to a message older than the usual window).
+const FULL_HISTORY: usize = 200_000;
+
+fn load_history_into_max(t: &mut Transcript, path: &std::path::Path, max: usize) {
+    for e in ccx_history::load_history(path, max) {
         match e {
             ccx_history::HistoryEntry::Message(ccx_history::Role::User, text) => t.push_user(&text),
             ccx_history::HistoryEntry::Message(ccx_history::Role::Assistant, text) => t.push_history_text(&text),

@@ -7,7 +7,7 @@
 //! repeats the parent's earlier lines under the same uuids; those copies are recognised and merged into one node.
 //! History files are only read.
 
-use crate::index::{is_injected, is_meta, one_line, user_text};
+use crate::index::{is_injected, is_meta, message_text, one_line, user_text};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -214,6 +214,76 @@ impl Tree {
     }
 }
 
+/// Two paths through the tree: what they share, then what only each has (prompt nodes, in order).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Divergence {
+    pub common: Vec<usize>,
+    pub a_only: Vec<usize>,
+    pub b_only: Vec<usize>,
+}
+
+impl Tree {
+    /// Node indexes from the root down to `ix`.
+    pub fn path_to(&self, ix: usize) -> Vec<usize> {
+        let mut p = Vec::new();
+        let mut cur = Some(ix);
+        while let Some(c) = cur.filter(|c| *c < self.nodes.len() && p.len() <= self.nodes.len()) {
+            p.push(c);
+            cur = self.nodes[c].parent;
+        }
+        p.reverse();
+        p
+    }
+
+    /// The end of the branch that starts at `ix`: follow the current path when there is one, else the first child.
+    pub fn tip(&self, ix: usize) -> usize {
+        let mut cur = ix;
+        for _ in 0..self.nodes.len() {
+            let n = &self.nodes[cur];
+            match n.kids.iter().find(|&&k| self.nodes[k].current).or(n.kids.first()) {
+                Some(&k) => cur = k,
+                None => break,
+            }
+        }
+        cur
+    }
+
+    /// Compare the branches ending at the tips of `a` and `b`.
+    pub fn diverge(&self, a: usize, b: usize) -> Divergence {
+        if a >= self.nodes.len() || b >= self.nodes.len() {
+            return Divergence::default();
+        }
+        let (pa, pb) = (self.path_to(self.tip(a)), self.path_to(self.tip(b)));
+        let n = pa.iter().zip(&pb).take_while(|(x, y)| x == y).count();
+        Divergence { common: pa[..n].to_vec(), a_only: pa[n..].to_vec(), b_only: pb[n..].to_vec() }
+    }
+}
+
+/// The text of the assistant's answer at `uuid` in `path`: its own text, or the nearest earlier text up its parent chain
+/// (an answer line that only holds a tool call has none). Reads the file once; call it off the UI thread.
+pub fn assistant_text(path: &Path, uuid: &str) -> Option<String> {
+    let f = File::open(path).ok()?;
+    let mut by: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
+    for line in BufReader::new(f).lines().map_while(Result::ok) {
+        if !line.contains("\"uuid\"") || !line.contains("\"type\":\"assistant\"") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        let Some(u) = v.get("uuid").and_then(Value::as_str) else { continue };
+        let parent = v.get("parentUuid").and_then(Value::as_str).map(str::to_owned);
+        by.insert(u.to_owned(), (parent, message_text(&v).filter(|t| !t.trim().is_empty())));
+    }
+    let mut cur = Some(uuid.to_owned());
+    for _ in 0..64 {
+        let (parent, text) = by.get(cur.as_deref()?)?.clone();
+        if text.is_some() {
+            return text;
+        }
+        cur = parent;
+    }
+    None
+}
+
 /// The prompt node at or above `uuid` in the parent chain.
 fn nearest(uuid: &str, parent_of: &HashMap<String, Option<String>>, node_of: &HashMap<String, usize>) -> Option<usize> {
     let mut cur = Some(uuid.to_owned());
@@ -303,6 +373,44 @@ mod tests {
         let forks = BTreeMap::from([("A".to_owned(), fork("C", "c1")), ("C".to_owned(), fork("A", "p1"))]);
         let t = Tree::build(&[("A".into(), a()), ("C".into(), vec![l("c1", None, Some("other"))])], &forks, None);
         assert_eq!(t.nodes.len(), 5);
+    }
+
+    #[test]
+    fn compare_finds_the_shared_start_and_what_each_side_adds() {
+        let mut v = vec![l("n0", None, Some("start")), l("n1", Some("n0"), Some("shared step"))];
+        v.push(l("x1", Some("n1"), Some("x one")));
+        v.push(l("x2", Some("x1"), Some("x two")));
+        v.push(l("y1", Some("n1"), Some("y one")));
+        let t = Tree::build(&[("S".into(), v)], &BTreeMap::new(), Some("S"));
+        let ix = |u: &str| t.nodes.iter().position(|n| n.uuid == u).unwrap();
+        let d = t.diverge(ix("x1"), ix("y1"));
+        let lab = |v: &[usize]| v.iter().map(|&i| t.nodes[i].label.clone()).collect::<Vec<_>>();
+        assert_eq!(lab(&d.common), ["start", "shared step"]);
+        assert_eq!(lab(&d.a_only), ["x one", "x two"], "a branch runs to its tip");
+        assert_eq!(lab(&d.b_only), ["y one"]);
+        // The same branch twice shares everything; a bad index is empty rather than a panic.
+        assert!(t.diverge(ix("y1"), ix("y1")).b_only.is_empty());
+        assert_eq!(t.diverge(99, 0), Divergence::default());
+        assert_eq!(t.path_to(ix("x2")).len(), 4);
+    }
+
+    #[test]
+    fn assistant_text_falls_back_up_the_chain_past_tool_only_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("s.jsonl");
+        std::fs::write(
+            &p,
+            concat!(
+                "{\"parentUuid\":\"u1\",\"type\":\"assistant\",\"uuid\":\"a1\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Here is the plan\"}]}}
+",
+                "{\"parentUuid\":\"a1\",\"type\":\"assistant\",\"uuid\":\"a2\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"Read\",\"input\":{}}]}}
+",
+            ),
+        )
+        .unwrap();
+        assert_eq!(assistant_text(&p, "a2").as_deref(), Some("Here is the plan"));
+        assert_eq!(assistant_text(&p, "a1").as_deref(), Some("Here is the plan"));
+        assert_eq!(assistant_text(&p, "zz"), None);
     }
 
     #[test]

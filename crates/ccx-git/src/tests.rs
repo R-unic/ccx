@@ -92,3 +92,45 @@ fn worktree_delete_refuses_dirty_and_unmerged() {
     remove_worktree(d.path(), &wt, "main", false, true).unwrap();
     assert!(!wt.exists());
 }
+
+#[test]
+fn push_publishes_a_new_branch_then_plain_pushes() {
+    let d = repo();
+    let remote = tempfile::tempdir().unwrap();
+    git(remote.path(), &["init", "-q", "--bare", "-b", "main"]);
+    git(d.path(), &["remote", "add", "origin", remote.path().to_str().unwrap()]);
+    assert_eq!(push_command("main", false), "git push -u origin main");
+    assert_eq!(push_command("main", true), "git push");
+    push(d.path(), "main", false).unwrap();
+    let s = status(d.path()).unwrap().unwrap();
+    assert_eq!(s.upstream.as_deref(), Some("origin/main"));
+    std::fs::write(d.path().join("a.txt"), "two
+").unwrap();
+    commit(d.path(), &["a.txt".into()], "more", None).unwrap();
+    assert_eq!(status(d.path()).unwrap().unwrap().ahead, 1);
+    push(d.path(), "main", true).unwrap();
+    assert_eq!(status(d.path()).unwrap().unwrap().ahead, 0);
+    assert!(push(d.path(), "", true).is_err() && push(d.path(), "--force", false).is_err());
+}
+
+#[test]
+fn push_failure_names_the_reason() {
+    let d = repo();
+    let e = push(d.path(), "main", false).unwrap_err();
+    assert!(!e.is_empty() && !e.contains("pushed"), "{e}");
+}
+
+#[test]
+fn draft_input_has_the_diff_names_new_files_and_is_capped() {
+    let d = repo();
+    std::fs::write(d.path().join("a.txt"), "two
+").unwrap();
+    std::fs::write(d.path().join("n.txt"), "x
+").unwrap();
+    let t = diff_for_draft(d.path(), &["a.txt".into(), "n.txt".into()], 10_000);
+    assert!(t.contains("+two") && t.contains("new file: n.txt"), "{t}");
+    std::fs::write(d.path().join("a.txt"), "line
+".repeat(5000)).unwrap();
+    let t = diff_for_draft(d.path(), &["a.txt".into()], 500);
+    assert!(t.len() < 600 && t.contains("[diff cut]"), "{}", t.len());
+}

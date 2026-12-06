@@ -311,7 +311,7 @@ fn find_ascii_ci(hay: &[u8], needle: &[u8]) -> bool {
     false
 }
 
-fn message_text(v: &Value) -> Option<String> {
+pub(crate) fn message_text(v: &Value) -> Option<String> {
     let c = v.get("message")?.get("content")?;
     match c {
         Value::String(s) => Some(s.clone()),

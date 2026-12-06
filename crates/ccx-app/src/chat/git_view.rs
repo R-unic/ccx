@@ -10,6 +10,8 @@ use super::*;
 #[derive(Clone, PartialEq)]
 pub(super) enum GitAction {
     Commit,
+    /// Publish or update the current branch on its remote (never forced).
+    Push { branch: String, has_upstream: bool },
     Merge { main: PathBuf, branch: String },
     Remove { main: PathBuf, base: String, force: bool },
 }
@@ -31,11 +33,13 @@ pub(super) struct GitUi {
     pub root: Option<PathBuf>,
     /// The full Git page is showing (`pages.rs`).
     pub open: bool,
+    /// A "Draft with Claude" run is in flight.
+    pub drafting: bool,
 }
 
 impl GitUi {
     pub fn new() -> Self {
-        GitUi { open: false, status: None, cwd: PathBuf::new(), loading: false, selected: HashSet::new(), pending: None, message: None, result: None, stamp: None, worktree: None, root: None }
+        GitUi { open: false, drafting: false, status: None, cwd: PathBuf::new(), loading: false, selected: HashSet::new(), pending: None, message: None, result: None, stamp: None, worktree: None, root: None }
     }
 }
 
@@ -159,6 +163,53 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Fill the commit message from a one-shot small-model run over the selected files' diff. The user still edits
+    /// and confirms; a failure leaves the free local summary in place.
+    fn git_draft(&mut self, cx: &mut Context<Self>) {
+        if self.git.drafting || self.git.selected.is_empty() {
+            return;
+        }
+        self.git.drafting = true;
+        self.git.result = None;
+        let mut files: Vec<String> = self.git.selected.iter().cloned().collect();
+        files.sort();
+        let (cwd, claude) = (self.cwd.clone(), self.opts.claude.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_executor()
+                .spawn(async move {
+                    let diff = ccx_git::diff_for_draft(&cwd, &files, 12_000);
+                    ccx_git::draft::run(&claude, &std::env::temp_dir().join("ccx-draft"), "haiku", &diff, Duration::from_secs(90))
+                })
+                .await;
+            let _ = this.update(cx, |t, cx| {
+                t.git.drafting = false;
+                match r {
+                    Ok(m) => {
+                        if let (Some(c), Some(GitAction::Commit)) = (t.git.message.clone(), t.git.pending.clone()) {
+                            c.update(cx, |c, cx| c.set_text(&m, cx));
+                        }
+                    }
+                    Err(e) => t.git.result = Some(Err(e)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn git_ask_push(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = &self.git.status else { return };
+        let Some(branch) = s.branch.clone().filter(|_| !s.detached()) else {
+            self.git.result = Some(Err("Detached HEAD: check out a branch before pushing.".into()));
+            return cx.notify();
+        };
+        self.git.pending = Some(GitAction::Push { branch, has_upstream: s.upstream.is_some() });
+        self.git.result = None;
+        cx.notify();
+    }
+
     fn git_cancel(&mut self, cx: &mut Context<Self>) {
         self.git.pending = None;
         cx.notify();
@@ -172,13 +223,15 @@ impl ChatView {
         files.sort();
         let message = self.git.message.as_ref().map(|m| m.read(cx).text().to_owned()).unwrap_or_default();
         let worktree = self.git.worktree.clone();
+        let trailer = Some(self.settings.commit_trailer.clone()).filter(|t| !t.is_empty());
         let run_action = action.clone();
         cx.spawn(async move |this, cx| {
             let r: Result<String, String> = cx
                 .background_executor()
                 .spawn(async move {
                     match run_action {
-                        GitAction::Commit => ccx_git::commit(&cwd, &files, &message, None),
+                        GitAction::Commit => ccx_git::commit(&cwd, &files, &message, trailer.as_deref()),
+                        GitAction::Push { branch, has_upstream } => ccx_git::push(&cwd, &branch, has_upstream),
                         GitAction::Merge { main, branch } => {
                             let o = ccx_git::run(&main, &["merge", "--no-edit", &branch])?;
                             if o.ok { Ok(o.stdout.lines().last().unwrap_or("merged").to_owned()) } else { Err(o.stderr.lines().chain(o.stdout.lines()).find(|l| !l.trim().is_empty()).unwrap_or("merge failed").to_owned()) }
@@ -288,6 +341,10 @@ impl ChatView {
                         .child(ui::button("git-commit", format!("Commit {}…", self.git.selected.len()), ui::Kind::Secondary).text_xs().on_click(cx.listener(|t, _, _, cx| t.git_ask_commit(cx)))),
                 );
         }
+        if s.branch.is_some() && !s.detached() && (s.ahead > 0 || s.upstream.is_none()) {
+            let label = if s.upstream.is_none() { "Publish branch…".to_owned() } else { format!("Push {} commit{}…", s.ahead, if s.ahead == 1 { "" } else { "s" }) };
+            card = card.child(div().flex().gap_1p5().child(ui::button("git-push", label, ui::Kind::Secondary).text_xs().on_click(cx.listener(|t, _, _, cx| t.git_ask_push(cx)))));
+        }
         if let Some((main, base)) = &self.git.worktree {
             let branch = s.branch.clone().unwrap_or_default();
             card = card.child(div().text_color(theme::dim()).child(format!("This is a worktree of {}.", main.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())));
@@ -314,8 +371,14 @@ impl ChatView {
                     let mut f: Vec<String> = self.git.selected.iter().cloned().collect();
                     f.sort();
                     let m = self.git.message.as_ref().map(|m| m.read(cx).text().to_owned()).unwrap_or_default();
-                    ("Commit", ccx_git::commit_command(&f, &m))
+                    let mut c = ccx_git::commit_command(&f, &m);
+                    if !self.settings.commit_trailer.is_empty() {
+                        c.push_str(&format!("
+(adds the trailer: {})", self.settings.commit_trailer));
+                    }
+                    ("Commit", c)
                 }
+                GitAction::Push { branch, has_upstream } => ("Push", format!("git -C \"{}\" {}", self.cwd.display(), &ccx_git::push_command(branch, *has_upstream)["git ".len()..])),
                 GitAction::Merge { main, branch } => ("Merge", format!("git -C \"{}\" merge --no-edit {branch}", main.display())),
                 GitAction::Remove { main, force, .. } => ("Remove worktree", format!("git -C \"{}\" worktree remove{} \"{}\"", main.display(), if *force { " --force" } else { "" }, self.cwd.display())),
             };
@@ -339,6 +402,10 @@ impl ChatView {
                             .gap_1p5()
                             .child(ui::button("git-confirm", "Confirm", ui::Kind::Primary).text_xs().on_click(cx.listener(|t, _, _, cx| t.git_confirm(cx))))
                             .child(ui::button("git-cancel", "Cancel", ui::Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.git_cancel(cx))))
+                            .children((*a == GitAction::Commit).then(|| {
+                                let label = if self.git.drafting { "Drafting…" } else { "Draft with Claude" };
+                                ui::button("git-draft", label, ui::Kind::Ghost).text_xs().tooltip(ui::tip("One small-model run over the selected files' diff (a few thousand tokens at most). Shows the result here for you to edit; nothing is committed.")).on_click(cx.listener(|t, _, _, cx| t.git_draft(cx)))
+                            }))
                             .children((force_remove && matches!(&self.git.result, Some(Err(_)))).then(|| {
                                 ui::button("git-force", "Remove anyway", ui::Kind::Danger).text_xs().on_click(cx.listener(|t, _, _, cx| {
                                     if let Some(GitAction::Remove { main, base, .. }) = t.git.pending.clone() {

@@ -186,6 +186,44 @@ impl Checkpoints {
         self.plan(&cps)
     }
 
+    /// Where each file ended up when this session's last turn finished: the last recorded `after` per path, in
+    /// first-touch order. A path whose last record has no `after` (interrupted turn) is left out.
+    pub fn final_states(&self) -> Vec<(PathBuf, FileState)> {
+        let mut out: Vec<(PathBuf, FileState)> = Vec::new();
+        for f in self.index.checkpoints.iter().flat_map(|c| &c.files) {
+            let slot = out.iter().position(|(p, _)| *p == f.path);
+            match (&f.after, slot) {
+                (Some(a), Some(i)) => out[i].1 = a.clone(),
+                (Some(a), None) => out.push((f.path.clone(), a.clone())),
+                (None, Some(i)) => {
+                    out.remove(i);
+                }
+                (None, None) => {}
+            }
+        }
+        out
+    }
+
+    /// Plan "put the files back the way this session left them" (a branch's last file state). Files already there are
+    /// no-ops; a file changed since by anything other than this session's own recorded states is a conflict.
+    pub fn plan_final(&self) -> Plan {
+        let mut plan = Plan::default();
+        for (p, target) in self.final_states() {
+            let known: Vec<FileState> = self.index.checkpoints.iter().flat_map(|c| &c.files).filter(|f| f.path == p).flat_map(|f| [Some(f.before.clone()), f.after.clone()]).flatten().collect();
+            let current = self.capture(&p).unwrap_or(FileState::Untracked);
+            let noop = current == target && target != FileState::Untracked;
+            let status = if target == FileState::Untracked {
+                Status::CannotRestore
+            } else if noop || known.contains(&current) {
+                Status::Clean
+            } else {
+                Status::ModifiedSince
+            };
+            plan.actions.push(Action { path: p, target, status, noop });
+        }
+        plan
+    }
+
     fn plan(&self, cps: &[Checkpoint]) -> Plan {
         let mut paths: Vec<&Path> = Vec::new();
         for f in cps.iter().flat_map(|c| &c.files) {
@@ -408,6 +446,34 @@ mod tests {
         let out = e.cp.apply(&plan, &HashSet::from([a.clone()]));
         assert_eq!(out.restored, vec![a.clone()]);
         assert_eq!(fs::read_to_string(&a).unwrap(), "one");
+    }
+
+    #[test]
+    fn final_plan_returns_files_to_the_session_s_last_state_and_respects_outside_edits() {
+        let mut e = env();
+        fs::write(e.work.join("a.txt"), "v0").unwrap();
+        e.cp.begin("m1").unwrap();
+        let a = edit(&mut e, "a.txt", Some("v1"));
+        e.cp.begin("m2").unwrap();
+        edit(&mut e, "a.txt", Some("v2"));
+        let c = edit(&mut e, "c.txt", Some("c"));
+        assert_eq!(e.cp.final_states().len(), 2);
+        assert!(e.cp.plan_final().actions.iter().all(|x| x.noop), "as left: nothing to do");
+        // Another branch moved the files on: a.txt is back at its start, c.txt is gone.
+        fs::write(&a, "v0").unwrap();
+        fs::remove_file(&c).unwrap();
+        let plan = e.cp.plan_final();
+        assert_eq!(plan.changing(), 2);
+        assert!(plan.conflicts().is_empty(), "both are states this session recorded");
+        e.cp.apply(&plan, &HashSet::new());
+        assert_eq!((fs::read_to_string(&a).unwrap(), fs::read_to_string(&c).unwrap()), ("v2".to_owned(), "c".to_owned()));
+        // A state this session never had is a conflict and is skipped without an explicit overwrite.
+        fs::write(&a, "mine").unwrap();
+        let plan = e.cp.plan_final();
+        assert_eq!(plan.conflicts().len(), 1);
+        let out = e.cp.apply(&plan, &HashSet::new());
+        assert_eq!(out.skipped_conflict, vec![a.clone()]);
+        assert_eq!(fs::read_to_string(&a).unwrap(), "mine");
     }
 
     #[test]

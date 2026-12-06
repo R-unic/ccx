@@ -19,13 +19,17 @@ pub(super) struct IndexUi {
     pub db_bytes: Option<u64>,
     /// Set by Settings > Usage: leave tool results out of the index (needs a rebuild to take effect).
     pub include_tool_results: bool,
+    /// Set to stop the running build between files; what was finished is kept and a later run continues from there.
+    cancel: Arc<AtomicBool>,
+    /// The user paused the build: turn ends and opening search do not restart it, only Resume does.
+    pub paused: bool,
     started_once: bool,
 }
 
 impl IndexUi {
     pub fn new() -> Self {
         let db = crate::settings::Settings::path().and_then(|p| p.parent().map(|d| d.join("index.db"))).unwrap_or_else(|| std::env::temp_dir().join("ccx-index.db"));
-        IndexUi { db, projects: ccx_history::LocalBackend::default_dir(), running: false, version: 0, last: None, messages: None, db_bytes: None, include_tool_results: true, started_once: false }
+        IndexUi { db, projects: ccx_history::LocalBackend::default_dir(), running: false, version: 0, last: None, messages: None, db_bytes: None, include_tool_results: true, cancel: Arc::new(AtomicBool::new(false)), paused: false, started_once: false }
     }
 }
 
@@ -45,6 +49,22 @@ impl SearchUi {
     pub fn new() -> Self {
         SearchUi { open: false, input: None, hits: vec![], sel: 0, gen: 0, busy: false, error: None, shown_for: String::new() }
     }
+}
+
+/// Keep the best-first order but put hits of one session together: sessions in the order their best hit appeared,
+/// hits inside a session in their original order.
+pub(super) fn group_by_session(hits: Vec<Hit>) -> Vec<Hit> {
+    let mut order: Vec<String> = Vec::new();
+    for h in &hits {
+        if !order.contains(&h.session) {
+            order.push(h.session.clone());
+        }
+    }
+    let mut out = Vec::with_capacity(hits.len());
+    for s in &order {
+        out.extend(hits.iter().filter(|h| &h.session == s).cloned());
+    }
+    out
 }
 
 /// `«match»` markers to `(text, highlighted)` runs.
@@ -67,6 +87,24 @@ pub(super) fn highlight_runs(s: &str) -> Vec<(String, bool)> {
         out.push((cur, on));
     }
     out
+}
+
+#[cfg(test)]
+mod group_tests {
+    use super::*;
+    use core::prelude::v1::test; // `gpui::*` also exports a `test` macro
+
+    fn hit(session: &str, n: &str) -> Hit {
+        Hit { session: session.into(), env: "e".into(), env_name: "e".into(), ts: 0, role: "user".into(), kind: "user".into(), tool: String::new(), uuid: n.into(), snippet: n.into() }
+    }
+
+    #[test]
+    fn groups_keep_the_best_session_first_and_inner_order() {
+        let g = group_by_session(vec![hit("a", "1"), hit("b", "2"), hit("a", "3"), hit("c", "4"), hit("b", "5")]);
+        let ids: Vec<&str> = g.iter().map(|h| h.uuid.as_str()).collect();
+        assert_eq!(ids, ["1", "3", "2", "5", "4"]);
+        assert!(group_by_session(vec![]).is_empty());
+    }
 }
 
 /// A word from the hit to look for in the loaded transcript: the first highlighted one, else the longest.
@@ -94,7 +132,7 @@ impl ChatView {
 
     /// Index whatever is new. Cheap when nothing changed (a stat per history file), so it runs after every turn.
     pub(super) fn index_update(&mut self, cx: &mut Context<Self>) {
-        if self.idx.running || cfg!(test) && self.idx.projects.is_none() {
+        if self.idx.running || self.idx.paused || cfg!(test) && self.idx.projects.is_none() {
             return;
         }
         let Some(dir) = self.idx.projects.clone() else { return };
@@ -102,12 +140,14 @@ impl ChatView {
         self.idx.started_once = true;
         let db = self.idx.db.clone();
         let opts = Options { include_tool_results: self.idx.include_tool_results };
+        let cancel = self.idx.cancel.clone();
+        cancel.store(false, Ordering::Relaxed);
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
                 .spawn(async move {
                     let mut ix = Index::open(&db).map_err(|e| e.to_string())?;
-                    let p = ix.update(&dir, opts, &AtomicBool::new(false)).map_err(|e| e.to_string())?;
+                    let p = ix.update(&dir, opts, &cancel).map_err(|e| e.to_string())?;
                     let n = ix.message_count().map_err(|e| e.to_string())?;
                     Ok::<_, String>((p, n, std::fs::metadata(&db).map(|m| m.len()).ok()))
                 })
@@ -135,11 +175,24 @@ impl ChatView {
         .detach();
     }
 
+    /// Stop the running build after the current file. Nothing is lost; Resume continues where it stopped.
+    pub(super) fn index_pause(&mut self, cx: &mut Context<Self>) {
+        self.idx.paused = true;
+        self.idx.cancel.store(true, Ordering::Relaxed);
+        cx.notify();
+    }
+
+    pub(super) fn index_resume(&mut self, cx: &mut Context<Self>) {
+        self.idx.paused = false;
+        self.index_update(cx);
+    }
+
     /// Throw the index away and build it again (it is derived data).
     pub(super) fn index_rebuild(&mut self, cx: &mut Context<Self>) {
         if self.idx.running {
             return;
         }
+        self.idx.paused = false;
         let _ = std::fs::remove_file(&self.idx.db);
         for ext in ["-wal", "-shm"] {
             let mut p = self.idx.db.clone().into_os_string();
@@ -233,7 +286,7 @@ impl ChatView {
                 t.gsearch.busy = false;
                 match r {
                     Ok(h) => {
-                        t.gsearch.hits = h;
+                        t.gsearch.hits = group_by_session(h);
                         t.gsearch.error = None;
                     }
                     Err(e) => t.gsearch.error = Some(e),
@@ -283,14 +336,38 @@ impl ChatView {
         }
         self.open_saved(info, cx);
         let (needle, kind, tool) = (needle_for(hit), hit.kind.clone(), hit.tool.clone());
+        let session_path = ccx_history::session_path(&root, &hit.session);
         // The list measures its rows on the next frames; scroll once they exist.
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(200)).await;
             let _ = this.update(cx, |t, cx| {
-                if let Some(ix) = t.find_item(needle.as_deref(), &kind, &tool) {
-                    if let Some(row) = t.starts.get(ix).copied() {
-                        t.list.scroll_to_reveal_item(row);
+                let mut found = t.find_item(needle.as_deref(), &kind, &tool);
+                // Opening a session loads only its last entries; a hit further back needs the whole file.
+                if found.is_none() {
+                    if let Some(path) = session_path.filter(|_| t.session.is_none() && t.turns == 0) {
+                        let w = t.waker.clone();
+                        t.transcript = Transcript::new(Some(Highlighter::spawn(move || w.wake())));
+                        load_history_into_max(&mut t.transcript, &path, FULL_HISTORY);
+                        t.live_from = t.transcript.items.len();
+                        t.snap.clear();
+                        t.starts = vec![0];
+                        t.list.reset(0);
+                        found = t.find_item(needle.as_deref(), &kind, &tool);
+                        t.transcript.push_notice(Notice::Info("Loaded the whole session to reach that message.".into()));
                     }
+                }
+                if let Some(ix) = found {
+                    // Rows were rebuilt if the whole file was loaded; give the list a frame, then scroll.
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_millis(150)).await;
+                        let _ = this.update(cx, |t, cx| {
+                            if let Some(row) = t.starts.get(ix).copied() {
+                                t.list.scroll_to_reveal_item(row);
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
                 }
                 cx.notify();
             });
@@ -330,6 +407,12 @@ impl ChatView {
             let hit = h.clone();
             let when = if h.ts > 0 { ccx_index::day_string(h.ts) } else { String::new() };
             let what = if h.tool.is_empty() { h.kind.replace('_', " ") } else { format!("{} {}", h.tool, h.kind.replace('_', " ")) };
+            let first_of_session = i == 0 || self.gsearch.hits[i - 1].session != h.session;
+            let in_session = self.gsearch.hits.iter().filter(|x| x.session == h.session).count();
+            let when_s = if h.ts > 0 { ccx_index::day_string(h.ts) } else { String::new() };
+            div().w_full().flex().flex_col().children(first_of_session.then(|| {
+                div().px_3().pt_2().pb_0p5().flex().gap_2().text_xs().text_color(theme::dim()).child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(h.env_name.clone())).child(format!("{in_session} match{}", if in_session == 1 { "" } else { "es" })).child(when_s)
+            })).child(
             div()
                 .id(("hit", i))
                 .w_full()
@@ -343,12 +426,12 @@ impl ChatView {
                 .when(on, |d| d.bg(theme::surface()))
                 .hover(|s| s.bg(theme::surface()))
                 .on_click(cx.listener(move |t, _, _, cx| t.open_hit(&hit, cx)))
-                .child(div().flex().gap_2().text_xs().text_color(theme::dim()).child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(h.env_name.clone())).child(what).child(when))
+                .child(div().flex().gap_2().text_xs().text_color(theme::dim()).child(what).child(when))
                 .child(
                     div().w_full().flex().flex_wrap().gap_x_1().overflow_hidden().max_h(px(40.)).children(highlight_runs(&h.snippet).into_iter().flat_map(|(t, hl)| {
                         t.split_whitespace().map(|w| w.to_owned()).collect::<Vec<_>>().into_iter().map(move |w| if hl { div().font_weight(FontWeight::BOLD).text_color(theme::accent()).child(w) } else { div().child(w) })
                     })),
-                )
+                ))
         });
         Some(
             div()

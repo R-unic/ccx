@@ -1,12 +1,13 @@
 //! Git awareness for ccx (X2): parse `git status --porcelain=v2 -z --branch`, run a few git commands through the
 //! `git` CLI (hidden window, the user's own config and credentials), and manage worktrees.
 //!
-//! Rules: ccx never passes `--no-verify`, `--force` or `-f`; there is no push here at all; a worktree is only removed
+//! Rules: ccx never passes `--no-verify`, `--force` or `-f`; [`push`] is a plain push the caller confirms first; a worktree is only removed
 //! when it is clean and fully merged, or the caller says exactly which of those it is overriding.
 
 use ccx_proc::SpawnSpec;
 use std::path::{Path, PathBuf};
 
+pub mod draft;
 mod parse;
 mod worktree;
 
@@ -85,6 +86,49 @@ pub fn commit(dir: &Path, files: &[String], message: &str, trailer: Option<&str>
         return Err(first_line(text, "git commit failed"));
     }
     Ok(first_line(&o.stdout, "committed"))
+}
+
+/// The exact command a push will run, shown in its own confirmation. A branch with no upstream is published with
+/// `-u origin <branch>`; otherwise it is a plain `git push`. Never forced.
+pub fn push_command(branch: &str, has_upstream: bool) -> String {
+    if has_upstream { "git push".to_owned() } else { format!("git push -u origin {branch}") }
+}
+
+/// Push the current branch (see [`push_command`]). Hooks run; there is no force. Returns git's last line.
+pub fn push(dir: &Path, branch: &str, has_upstream: bool) -> Result<String, String> {
+    if branch.trim().is_empty() || branch.starts_with('-') {
+        return Err("no branch to push (detached HEAD?)".into());
+    }
+    let o = if has_upstream { run(dir, &["push"])? } else { run(dir, &["push", "-u", "origin", branch])? };
+    if !o.ok {
+        let text = if o.stderr.trim().is_empty() { &o.stdout } else { &o.stderr };
+        return Err(text.lines().map(str::trim).filter(|l| !l.is_empty()).rev().find(|l| l.starts_with("fatal") || l.starts_with("error") || l.starts_with("remote:")).map(str::to_owned).unwrap_or_else(|| first_line(text, "git push failed")));
+    }
+    let text = if o.stderr.trim().is_empty() { &o.stdout } else { &o.stderr };
+    Ok(text.lines().map(str::trim).rev().find(|l| !l.is_empty()).unwrap_or("pushed").to_owned())
+}
+
+/// What a drafted commit message is based on: `git diff HEAD` for `files` (new files are listed by name), cut to
+/// `max` bytes at a line boundary so a huge diff cannot become a huge prompt.
+pub fn diff_for_draft(dir: &Path, files: &[String], max: usize) -> String {
+    let mut args: Vec<&str> = vec!["diff", "HEAD", "--stat", "-p", "--"];
+    args.extend(files.iter().map(String::as_str));
+    let mut text = run(dir, &args).map(|o| o.stdout).unwrap_or_default();
+    // Untracked files have no diff against HEAD: name them.
+    let untracked: Vec<&String> = files.iter().filter(|f| !text.contains(f.as_str())).collect();
+    for f in untracked {
+        text.push_str(&format!("\nnew file: {f}\n"));
+    }
+    if text.len() > max {
+        let mut cut = max;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let cut = text[..cut].rfind('\n').unwrap_or(cut);
+        text.truncate(cut);
+        text.push_str("\n[diff cut]\n");
+    }
+    text
 }
 
 /// A free local summary line for a commit of these files (the "no tokens" fallback to drafting with Claude).

@@ -291,6 +291,8 @@ impl Render for ChatView {
             .children(self.git_page(cx))
             .children(self.workflows_page(cx))
             .children(self.accounts_page(cx))
+            .children(self.branches_page(cx))
+            .children(self.confirm_modal(cx))
             .children(self.search_overlay(cx))
     }
 }

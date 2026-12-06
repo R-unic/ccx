@@ -15,7 +15,7 @@ mod state;
 
 pub use index::{load_history, load_messages, pending_tasks, HistoryEntry, PendingTask, recent_dirs, scan_dir, search, session_name, session_path, Role, SearchHit, SessionInfo};
 pub use drafts::{new_session_key, Draft, Drafts, QueuedDraft};
-pub use branches::{read_lines, Fork, Line, Node, Row, Tree};
+pub use branches::{assistant_text, read_lines, Divergence, Fork, Line, Node, Row, Tree};
 pub use state::{AccountTag, State, StateError};
 
 use std::path::{Path, PathBuf};
