@@ -1,0 +1,12 @@
+[package]
+name = "ccx-index"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
