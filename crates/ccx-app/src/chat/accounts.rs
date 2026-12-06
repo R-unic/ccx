@@ -9,6 +9,7 @@
 
 use super::*;
 use ccx_accounts::{Account, AccountList, AutoKind, AutoMsg, AutoOptions, AutoRun, Cswap, Series, Strategy, Target};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 enum Msg {
@@ -93,12 +94,15 @@ pub struct AccountsState {
     switching: Option<u32>,
     /// A `cswap login` (adding another account) is running.
     logging_in: bool,
+    /// Set to abandon the running `cswap login`.
+    login_cancel: Arc<AtomicBool>,
     last_switch: Option<String>,
     auto: Option<AutoRun>,
     auto_dry_run: bool,
     auto_last: Option<String>,
     /// Live sessions (by uid) that still run under the previous account and are restarted when they are quiet.
-    needs_restart: HashSet<u64>,
+    /// Maps each to the account number its process actually runs under (kept across further switches).
+    needs_restart: HashMap<u64, u32>,
     /// Set by `drain` when the active account changed; `pump_accounts` turns it into restarts.
     active_changed: bool,
     /// Messages for the transcript (window resets, threshold crossings), taken by `pump_accounts`.
@@ -148,11 +152,12 @@ impl AccountsState {
             confirm: None,
             switching: None,
             logging_in: false,
+            login_cancel: Arc::new(AtomicBool::new(false)),
             last_switch: None,
             auto: None,
             auto_dry_run: false,
             auto_last: None,
-            needs_restart: HashSet::new(),
+            needs_restart: HashMap::new(),
             active_changed: false,
             notes: Vec::new(),
             previous: None,
@@ -214,14 +219,20 @@ impl AccountsState {
         }
         self.logging_in = true;
         self.error = None;
-        let (tx, w) = (self.tx.clone(), self.waker.clone());
+        self.login_cancel = Arc::new(AtomicBool::new(false));
+        let (tx, w, cancel) = (self.tx.clone(), self.waker.clone(), self.login_cancel.clone());
         std::thread::Builder::new()
             .name("ccx-cswap-login".into())
             .spawn(move || {
-                let _ = tx.send(Msg::LoggedIn(c.login()));
+                let _ = tx.send(Msg::LoggedIn(c.login(&cancel)));
                 w.wake();
             })
             .ok();
+    }
+
+    /// Stop waiting for the sign-in; the login process is killed on its worker thread.
+    fn cancel_login(&mut self) {
+        self.login_cancel.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     fn start_auto(&mut self, dry_run: bool, base: &AutoOptions) {
@@ -289,6 +300,7 @@ impl AccountsState {
                             self.last_switch = Some(format!("Added an account at {}", clock()));
                             self.refresh_force();
                         }
+                        Err(e) if e == "cancelled" => self.last_switch = Some(format!("Sign-in cancelled at {}", clock())),
                         Err(e) => self.error = Some(e),
                     }
                 }
@@ -389,7 +401,7 @@ impl AccountsState {
 
     /// This session's process still runs under the account that was active before a switch.
     pub(super) fn on_old_account(&self, uid: u64) -> bool {
-        self.needs_restart.contains(&uid)
+        self.needs_restart.contains_key(&uid)
     }
 
     /// Accounts cswap manages (0 until the first list arrives).
@@ -404,8 +416,8 @@ impl AccountsState {
     /// The account a session runs under: the previous one while it waits to restart after a switch, else the active one.
     pub(super) fn session_account(&self, uid: u64) -> Option<&Account> {
         let l = self.list.as_ref()?;
-        match self.previous.filter(|_| self.on_old_account(uid)) {
-            Some(p) => l.accounts.iter().find(|a| a.number == p),
+        match self.needs_restart.get(&uid) {
+            Some(p) => l.accounts.iter().find(|a| a.number == *p),
             None => l.active_account(),
         }
     }

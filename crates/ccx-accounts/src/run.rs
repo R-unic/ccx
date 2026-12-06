@@ -3,7 +3,9 @@
 use crate::model::{parse_list, parse_status, Account, AccountList};
 use ccx_proc::{spawn_hidden, SpawnSpec};
 use std::ffi::OsString;
-use std::io::{self, Read};
+use std::io::{self, BufRead, BufReader, Read};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -97,15 +99,59 @@ impl Cswap {
     }
 
     /// `cswap login`: signs in to another account (browser flow) and adds it; the active account stays. Waits up to
-    /// ten minutes for the user to finish signing in.
-    pub fn login(&self) -> Result<(), String> {
+    /// ten minutes for the user to finish signing in. Setting `cancel` kills the login (and its tree) and returns
+    /// `Err("cancelled")`. The first `https://` URL it prints is opened in the default browser, because the child has
+    /// no window of its own to do that from.
+    pub fn login(&self, cancel: &AtomicBool) -> Result<(), String> {
         ccx_log::info!("cswap login");
-        let slow = Self { timeout: Duration::from_secs(600), ..self.clone() };
-        let o = slow.run(&["login"]).map_err(|e| format!("cswap login: {e}"))?;
-        if o.code == Some(0) {
+        let mut child = spawn_hidden(&self.spec(&["login"])).map_err(|e| format!("cswap login: {e}"))?;
+        drop(child.stdin.take());
+        let opened = Arc::new(AtomicBool::new(false));
+        let tail = Arc::new(Mutex::new(String::new()));
+        let mut readers = Vec::new();
+        for pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>), child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>)].into_iter().flatten() {
+            let (opened, tail) = (opened.clone(), tail.clone());
+            readers.push(std::thread::spawn(move || {
+                for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+                    ccx_log::debug!("cswap login: {}", ccx_log::clip(&line, 200));
+                    if let Some(url) = find_url(&line) {
+                        if !opened.swap(true, Ordering::SeqCst) {
+                            ccx_log::info!("cswap login: opening sign-in page in the browser");
+                            open_in_browser(&url);
+                        }
+                    }
+                    let mut t = tail.lock().unwrap();
+                    t.push_str(&line);
+                    t.push('\n');
+                }
+            }));
+        }
+        let started = Instant::now();
+        let code = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break st.code(),
+                Ok(None) => {}
+                Err(e) => return Err(format!("cswap login: {e}")),
+            }
+            if cancel.load(Ordering::SeqCst) {
+                ccx_log::info!("cswap login cancelled");
+                child.kill_tree();
+                return Err("cancelled".into());
+            }
+            if started.elapsed() > Duration::from_secs(600) {
+                child.kill_tree();
+                return Err("cswap login timed out".into());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        for r in readers {
+            let _ = r.join();
+        }
+        if code == Some(0) {
             Ok(())
         } else {
-            Err(format!("cswap login exited {:?}: {}", o.code, ccx_log::clip(o.stderr.trim(), 300)))
+            let t = tail.lock().unwrap();
+            Err(format!("cswap login exited {code:?}: {}", ccx_log::clip(t.trim(), 300)))
         }
     }
 
@@ -122,5 +168,37 @@ impl Cswap {
             ccx_log::warn!("cswap switch -> account {n} failed code={:?}", o.code);
             Err(format!("cswap switch exited {:?}: {}", o.code, ccx_log::clip(o.stderr.trim(), 300)))
         }
+    }
+}
+
+/// The first `http(s)://` URL in a line, trimmed of trailing punctuation.
+fn find_url(line: &str) -> Option<String> {
+    let i = line.find("https://").or_else(|| line.find("http://"))?;
+    let url: String = line[i..].chars().take_while(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' |'<' | '>')).collect();
+    let url = url.trim_end_matches(['.', ',', ')', ']']);
+    (url.len() > 10).then(|| url.to_string())
+}
+
+/// Open a URL in the default browser. Never a shell: `rundll32` takes the URL as one argument.
+fn open_in_browser(url: &str) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).creation_flags(0x0800_0000).spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(url).spawn();
+    }
+}
+
+#[cfg(test)]
+mod login_tests {
+    use super::find_url;
+
+    #[test]
+    fn finds_url() {
+        assert_eq!(find_url("Open https://claude.ai/oauth/authorize?x=1&y=2."), Some("https://claude.ai/oauth/authorize?x=1&y=2".into()));
+        assert_eq!(find_url("no link here"), None);
     }
 }

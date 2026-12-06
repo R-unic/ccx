@@ -23,13 +23,23 @@ impl ChatView {
             uids.push(self.uid);
         }
         ccx_log::info!("accounts: {} live session(s) will restart under the new account when quiet", uids.len());
-        self.accounts.needs_restart.extend(uids);
+        // A session already waiting keeps the account its process really runs under; others run under the one that
+        // was active before this change.
+        if let Some(prev) = self.accounts.previous {
+            for u in uids {
+                self.accounts.needs_restart.entry(u).or_insert(prev);
+            }
+        }
+        // Switching back to the account a process still runs under needs no restart.
+        if let Some(now) = self.accounts.active_number() {
+            self.accounts.needs_restart.retain(|_, n| *n != now);
+        }
     }
 
     /// Per-session half (runs for the visible session and, swapped in, for each parked one). A busy session finishes
     /// its turn first; a permission card is never auto-resolved.
     pub(in crate::chat) fn restart_if_due(&mut self) {
-        if !self.accounts.needs_restart.contains(&self.uid) {
+        if !self.accounts.needs_restart.contains_key(&self.uid) {
             return;
         }
         let Some(s) = self.session.as_ref().filter(|s| s.is_alive()) else {
@@ -156,10 +166,14 @@ impl ChatView {
             card = card.child(div().text_color(theme::accent()).child(format!("Switching to #{n}…")));
         }
         card = card.child(div().flex().child(
-            ui::button("acc-login", if a.logging_in { "Waiting for sign-in…" } else { "+ Log in another account" }, Kind::Secondary)
-                .tooltip(ui::tip("Runs `cswap login`: sign in to another account and add it. The active account stays."))
+            ui::button("acc-login", if a.logging_in { "Cancel sign-in (waiting…)" } else { "+ Log in another account" }, Kind::Secondary)
+                .tooltip(ui::tip("Runs `cswap login` and opens the sign-in page in your browser: sign in to another account and add it. The active account stays. Click again while waiting to cancel."))
                 .on_click(cx.listener(|this, _, _, cx| {
+                    if this.accounts.logging_in {
+                    this.accounts.cancel_login();
+                } else {
                     this.accounts.start_login();
+                }
                     cx.notify();
                 })),
         ));
@@ -235,7 +249,7 @@ impl ChatView {
             .flex_col()
             .gap_1()
             .p_2()
-            .rounded_lg()
+            .rounded(ui::radius(8.))
             .border_1()
             .border_color(if acc.active { theme::accent().opacity(0.6) } else { theme::border() })
             .child(
@@ -300,7 +314,7 @@ impl ChatView {
                         .flex_col()
                         .gap_3()
                         .p_4()
-                        .rounded_2xl()
+                        .rounded(ui::radius(16.))
                         .bg(theme::bg())
                         .border_1()
                         .border_color(theme::border())
@@ -445,7 +459,7 @@ impl ChatView {
             .gap_2()
             .px_2()
             .py_1()
-            .rounded_lg()
+            .rounded(ui::radius(8.))
             .bg(theme::panel())
             .border_1()
             .border_color(theme::border())
@@ -457,7 +471,7 @@ impl ChatView {
             .child(format!("{}{}", shown.label(), if current.is_none() { " (default)" } else { "" }))
             .child(div().text_color(theme::dim()).child(if open { "▴" } else { "▾" }));
         let list = open.then(|| {
-            div().flex().flex_col().mt_1().rounded_lg().border_1().border_color(theme::border()).bg(theme::panel()).overflow_hidden().children(Strategy::ALL.into_iter().enumerate().map(|(i, s)| {
+            div().flex().flex_col().mt_1().rounded(ui::radius(8.)).border_1().border_color(theme::border()).bg(theme::panel()).overflow_hidden().children(Strategy::ALL.into_iter().enumerate().map(|(i, s)| {
                 let on = s == shown;
                 div()
                     .id(("set-acc-strat-opt", i))

@@ -89,7 +89,7 @@ impl ChatView {
                 .gap_2()
                 .px_2()
                 .py(px(6.))
-                .rounded_lg()
+                .rounded(ui::radius(8.))
                 .when(acc.active, |d| d.bg(theme::accent_bg()))
                 .when(pending, |d| d.border_1().border_color(theme::warn().opacity(0.6)))
                 .when(!acc.active && a.switching.is_none(), |d| {
@@ -106,14 +106,14 @@ impl ChatView {
                         .overflow_hidden()
                         .flex()
                         .flex_col()
-                        .child(div().min_w_0().truncate().text_color(if acc.active { theme::accent() } else { theme::text() }).child(account_name(acc)))
+                        .child(div().min_w_0().text_color(if acc.active { theme::accent() } else { theme::text() }).child(account_name(acc)))
                         .children((!sub.is_empty() || !tag.is_empty()).then(|| {
                             div()
                                 .min_w_0()
-                                .flex()
+                                .flex().flex_wrap()
                                 .gap_2()
                                 .text_xs()
-                                .child(div().flex_1().min_w_0().truncate().text_color(tint).child(sub))
+                                .child(div().flex_1().min_w_0().text_color(tint).child(sub))
                                 .child(div().flex_none().text_color(if acc.active { theme::ok() } else { theme::warn() }).child(tag))
                         })),
                 )
@@ -124,12 +124,15 @@ impl ChatView {
                     }))
                 }))
         }).collect::<Vec<_>>();
-        let switch_box = a.confirm.filter(|c| matches!(c, Confirm::Switch(_))).map(|c| self.confirm_box(c, cx));
         let status = a.switching.map(|n| format!("Switching to #{n}…")).or_else(|| a.on_old_account(self.uid).then(|| "This session moves to the active account on its next message (a working turn finishes first).".to_owned())).or_else(|| a.last_switch.clone());
-        let login = ui::button("acc-pop-login", if a.logging_in { "Waiting for sign-in…" } else { "+ Log in another account" }, Kind::Secondary)
-            .tooltip(ui::tip("Runs `cswap login`: sign in to another account and add it. The active account stays."))
+        let login = ui::button("acc-pop-login", if a.logging_in { "Cancel sign-in (waiting…)" } else { "+ Log in another account" }, Kind::Secondary)
+            .tooltip(ui::tip("Runs `cswap login` and opens the sign-in page in your browser: sign in to another account and add it. The active account stays. Click again while waiting to cancel."))
             .on_click(cx.listener(|this, _, _, cx| {
-                this.accounts.start_login();
+                if this.accounts.logging_in {
+                    this.accounts.cancel_login();
+                } else {
+                    this.accounts.start_login();
+                }
                 cx.notify();
             }));
         let manage = div()
@@ -138,7 +141,7 @@ impl ChatView {
             .mt_1()
             .px_2()
             .py(px(6.))
-            .rounded_lg()
+            .rounded(ui::radius(8.))
             .border_t_1()
             .border_color(theme::border())
             .text_xs()
@@ -159,12 +162,12 @@ impl ChatView {
                     div()
                         .id("acc-pop-card")
                         .occlude()
-                        .w(px(340.))
+                        .w(px(460.))
                         .flex()
                         .flex_col()
                         .gap(px(2.))
                         .p_1p5()
-                        .rounded_xl()
+                        .rounded(ui::radius(12.))
                         .bg(theme::surface())
                         .border_1()
                         .border_color(theme::border())
@@ -173,7 +176,6 @@ impl ChatView {
                         .children(a.error.as_ref().map(|e| div().px_2().pb_1().text_xs().text_color(theme::danger()).child(ccx_log::clip(e, 160))))
                         .children(rows)
                         .children(status.map(|s| div().px_2().pt_1().text_xs().text_color(if a.on_old_account(self.uid) { theme::warn() } else { theme::dim() }).child(s)))
-                        .children(switch_box.map(|b| div().pt_1().text_xs().child(b)))
                         .child(div().px_2().pt_1().child(login))
                         .child(manage)
                         .with_animation("pop-account", Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()), |el, d| el.opacity(d).relative().top(px((1.0 - d) * 6.0))),
