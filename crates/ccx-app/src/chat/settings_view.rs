@@ -103,8 +103,8 @@ fn section_cards(page: SettingsPage, rows: Vec<(&'static str, &'static str, AnyE
             div()
                 .flex()
                 .flex_col()
-                .gap_1p5()
-                .pt_4()
+                .gap_2()
+                .pt_7()
                 .child(heading(title))
                 .child(div().flex().flex_col().rounded(ui::radius(12.)).bg(theme::card_bg()).border_1().border_color(theme::card_border()).children(list))
                 .into_any_element()
@@ -418,7 +418,7 @@ impl ChatView {
         let mut pages = SETTINGS_PAGES.into_iter();
         let nav_groups: Vec<Div> = NAV_GROUPS
             .iter()
-            .map(|&(title, n)| div().flex().flex_col().gap_0p5().pt_3().child(heading(title).pb_0p5()).children(pages.by_ref().take(n).map(|p| nav(p, cx))))
+            .map(|&(title, n)| div().flex().flex_col().gap_0p5().pt_5().child(heading(title).pb_1()).children(pages.by_ref().take(n).map(|p| nav(p, cx))))
             .collect();
         let scrim = if theme::mode() == theme::Mode::Dark { hsla(0., 0., 0., 0.5) } else { hsla(0., 0., 0., 0.22) };
         Some(
