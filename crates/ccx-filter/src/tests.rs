@@ -138,3 +138,20 @@ fn golden_fixtures() {
     assert!(cases >= 6, "expected the recorded fixtures, found {cases}");
     eprintln!("{}", report.join("\n"));
 }
+
+#[test]
+fn cargo_summary_is_exact_and_silent_when_green() {
+    // Errors: counted from the raw text, first location named.
+    let raw = "   Compiling a v0.1.0\nwarning: unused variable: `x`\n --> src/lib.rs:3:9\nerror[E0308]: mismatched types\n --> src/main.rs:42:9\n  |\nerror[E0425]: cannot find value `y`\n --> src/main.rs:50:1\nwarning: `a` (bin \"a\") generated 1 warning\nerror: could not compile `a` (bin \"a\") due to 2 previous errors; 1 warning emitted\n";
+    let f = filter(FilterId::CargoBuild, raw, 101);
+    assert!(f.text.starts_with("ccx: 2 errors, 1 warning; first error at src/main.rs:42:9\n"), "{}", f.text);
+    // A clean build or a few warnings in short output get no headline.
+    assert!(!filter(FilterId::CargoBuild, "   Compiling a v0.1.0\n    Finished dev\n", 0).text.contains("ccx:"));
+    assert!(!filter(FilterId::CargoBuild, "warning: unused\n --> a.rs:1:1\n    Finished dev\n", 0).text.contains("ccx:"));
+    // Tests: totals over every binary and the failed names; nothing when all passed.
+    let raw = "running 2 tests\ntest a::ok ... ok\ntest a::bad ... FAILED\n\nfailures:\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nrunning 3 tests\ntest b::x ... ok\ntest b::y ... ok\ntest b::z ... ok\n\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
+    let f = filter(FilterId::CargoTest, raw, 101);
+    assert!(f.text.starts_with("ccx: 4 passed, 1 failed (a::bad)\n"), "{}", f.text);
+    let ok = "running 1 test\ntest a::ok ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
+    assert!(!filter(FilterId::CargoTest, ok, 0).text.contains("ccx:"));
+}

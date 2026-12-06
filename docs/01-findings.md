@@ -358,3 +358,49 @@ Step 0 probe (real CLI 2.1.336, `-p` stream-json, inline `--settings` hook, no p
   token in `%APPDATA%\ccx\newsession.json`), `chat/rc_spawn.rs` (parent's mode, Remote Control on, parked, cap refuses
   without stopping anything), Settings > Window switch (off by default; prefix via `rc_prefix` in `settings.json`).
   mock-claude now answers `remote_control` with a fake link.
+
+## Output quality measurement and verdicts (2026-12-06, CLI 2.1.337)
+
+Scanner: `ccx quality-report [dir]` (`ccx-history/src/quality.rs`, defaults to `~/.claude/projects`; about 1 minute on a
+debug build). Over **1,679 recorded sessions, 98,201 tool calls**:
+
+| Event | Count | Per 1,000 calls | Est. tokens | Note |
+|---|---|---|---|---|
+| `wasted_read` (identical output, in context, unedited) | 128 | 1.30 | 111K | Agrees with the read-dedup replay (102 refusable, ~115K tokens) |
+| `edit_miss` ("String to replace not found") | 204 | 2.08 | 54K | 138 of 204 recovered; median 1 call to a successful Edit of the file; 19 needed a Read first |
+| `edit_stale`, `edit_unread` | 43, 53 | 0.44, 0.54 | 33K, 31K | The CLI already blocks these itself |
+| `repeat_fail` | 11 | 0.11 | 5.6K | Too rare to justify a hook |
+| `unverified_claim` (approximate) | 164 | 1.67 | n/a | Words, not tool results |
+| `user_correction` (approximate), `post_compact_violation` | 19, 0 | 0.19, 0 | n/a | Too few to justify pins |
+
+Everything the plan listed is small: the largest avoidable cost is about 0.1 % of the sessions' tokens. Quality events are
+rare, so none of them is a headline; the measure is useful mostly as a regression guard and for judging claims.
+
+**Measurement pitfall (fixed):** transcripts contain `api-request-blob` / `api-request-shape` / `attachment` lines that
+replay earlier tool calls and results. A scanner that reads every line double-counts: the first run reported 5,513
+"wasted reads" and 119K calls. Only `user` / `assistant` / `system` lines are conversation.
+
+**S1 result (verdict on Q1.2 and Q4.1 as hooks): impossible on this CLI.** With real haiku runs and probe hooks on
+`PreToolUse`, `PostToolUse` and `PostToolUseFailure` (no matcher), an `Edit` whose `old_string` is not in the file fires
+**none** of them: the tool validates its input first and returns "String to replace not found" before any hook runs
+(a `Read` in the same setup fired `PreToolUse`). The same holds for the ambiguous-match and stale-file errors. So a
+hook cannot add the closest region of the file, and the edit-guard that was built and unit-tested was removed. Its offline
+replay, for the record: of 222 recorded misses 37 could be rebuilt from a whole-file Read, the guard would have spoken on 34
+and its excerpt held the text of the later successful edit for 12 (35 %). With a recorded median recovery of one call
+there was little to gain anyway.
+Left to the model's own message, a prompt hint (Q5.2) does not pay either: about 25 tokens per turn against 0.55 tokens
+per call of measured miss cost.
+
+**Built:** the scanner and `quality-report` (Q0.1, Q0.2) with a hook audit section: for each blocking hook found by its
+marker (`[ccx read-dedup]`) it counts fires, whether the model changed course, retried unchanged, dropped the read, and
+whether the follow-up succeeded. First live reading: 5 blocks, 0 changed course, 2 retried unchanged, 3 moved on without
+re-reading, 2 follow-ups succeeded. Far too few for a verdict ("not enough data" per the plan's 200-event rule).
+`cargo build|check|clippy|test` output now starts with an exact `ccx: ...` summary line (Q2.1): counts of errors and
+warnings with the first error's location, and `N passed, M failed (names)`. It appears only when there is an error, a
+failed test, or warnings in output over 40 lines; a green run gets no extra line. Checked against independent counts
+from the raw fixtures (1 error, 1 warning, first at `src\lib.rs:1:43`; 2 passed, 1 failed).
+
+**Not built, with reasons:** Q1.1/Q1.2/Q1.3 (no hook point, above), Q1.4 post-edit syntax check (`PostToolUse` does fire
+for successful edits, but no measured event it would remove: fix-up edits after a bad edit were not counted, so it stays
+unbuilt until that is measured), Q4.1 (0.11 per 1,000 calls), Q3 pins (0 post-compaction corrections in 33 compactions),
+Q2.4 (wasted reads are 1.3 per 1,000 calls), Q5.x (see above).

@@ -180,6 +180,12 @@ pub fn split_words(s: &str) -> Option<Vec<String>> {
 pub fn filter(id: FilterId, raw: &str, exit: i32) -> Filtered {
     let lines = generic::clean(raw);
     let failed = exit != 0;
+    // Counted on the raw lines, before anything is dropped, so the numbers are exact.
+    let summary = match id {
+        FilterId::CargoBuild => cargo::build_summary(&lines),
+        FilterId::CargoTest => cargo::test_summary(&lines),
+        _ => None,
+    };
     let (lines, mut lossy) = match id {
         FilterId::GitStatus => (git::status(lines), false),
         FilterId::GitLog => git::log(lines),
@@ -194,6 +200,9 @@ pub fn filter(id: FilterId, raw: &str, exit: i32) -> Filtered {
     let (lines, capped) = generic::cap(lines, head, tail);
     lossy |= capped;
     let mut text = lines.join("\n");
+    if let Some(sum) = summary {
+        text = format!("{sum}\n{text}");
+    }
     if !text.is_empty() {
         text.push('\n');
     }

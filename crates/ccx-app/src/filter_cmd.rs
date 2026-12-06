@@ -27,6 +27,15 @@ pub fn dispatch() -> Option<i32> {
             }
             Some(run_filter(rest))
         }
+        "quality-report" => {
+            let dir = a.next().map(PathBuf::from).or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".claude").join("projects")));
+            let Some(dir) = dir else { return Some(2) };
+            let t = std::time::Instant::now();
+            let ev = ccx_history::quality::scan_dir(&dir);
+            print!("{}", ccx_history::quality::report(&ev));
+            println!("\nscanned {} in {:.1}s", dir.display(), t.elapsed().as_secs_f32());
+            Some(0)
+        }
         "hook" => match a.next().as_deref() {
             Some("pre-tool") => Some(run_hook()),
             Some("new-session") => Some(crate::new_session::run_hook()),

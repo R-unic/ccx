@@ -1,3 +1,4 @@
+ccx: 2 passed, 1 failed (tests::three)
 warning: unused variable: `x`
  --> src\lib.rs:2:27
   |

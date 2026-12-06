@@ -11,6 +11,7 @@
 mod branches;
 mod index;
 mod drafts;
+pub mod quality;
 mod state;
 
 pub use index::{load_history, load_messages, pending_tasks, HistoryEntry, PendingTask, recent_dirs, scan_dir, search, session_name, session_path, Role, SearchHit, SessionInfo};
