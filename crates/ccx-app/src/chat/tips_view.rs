@@ -8,7 +8,10 @@ enum TipAct {
     Send(&'static str),
     Prefill(&'static str),
     Model,
+    Effort,
     Extensions,
+    FastOff,
+    UltracodeOff,
 }
 
 impl ChatView {
@@ -106,6 +109,10 @@ impl ChatView {
         out.extend(crate::tips::repeated_reads(&tools));
         out.extend(crate::tips::big_output(&tools));
         out.extend(crate::tips::subagents(&tools));
+        out.extend(crate::tips::polling(&tools));
+        if let Some(e) = self.effective_effort().0 {
+            out.extend(crate::tips::lower_effort(&e, crate::effort_hint::suggest(&self.transcript.items, &e)));
+        }
         if let Some(init) = self.transcript.init.as_ref() {
             let servers: Vec<(&str, &str)> = init.mcp_servers.iter().map(|m| (m.name.as_str(), m.status.as_str())).collect();
             let used: Vec<&str> = tools.iter().map(|t| t.name).collect();
@@ -120,6 +127,10 @@ impl ChatView {
         let mut v: Vec<crate::tips::Tip> = Vec::new();
         v.extend(crate::tips::long_message(self.composer.read(cx).text()));
         v.extend(crate::tips::context(self.context_fraction()));
+        v.extend(crate::tips::large_context(self.transcript.context_tokens, self.context_fraction()));
+        v.extend(crate::tips::thanks_only(self.composer.read(cx).text(), self.transcript.context_tokens, self.turns));
+        v.extend(crate::tips::fast_mode(self.fast_on()));
+        v.extend(crate::tips::ultracode(self.ultracode));
         let idle = if self.busy() { None } else { self.transcript.last_result_at.map(|t| t.elapsed()) };
         v.extend(crate::tips::cache_cold(idle, self.transcript.context_tokens, self.turns));
         v.extend(idle.and_then(|i| crate::tips::keep_warm(self.transcript.context_tokens, i, self.turns)));
@@ -194,11 +205,22 @@ impl ChatView {
     /// (a failed run has its own Rewind button).
     fn tip_action(&self, key: &str) -> Option<(&'static str, &'static str, TipAct)> {
         let starts = |p: &str| key.starts_with(p);
-        Some(if starts("context:") || starts("cache-cold:") {
+        Some(if starts("context:") || starts("large-context:") || starts("cache-cold:") {
             if self.busy() {
                 return None;
             }
             ("Compact now", "Sends /compact to shrink the context", TipAct::Send("/compact"))
+        } else if key == "fast-mode" {
+            ("Turn off fast", "Applies from the next request", TipAct::FastOff)
+        } else if key == "ultracode" {
+            if self.busy() {
+                return None;
+            }
+            ("Turn off Ultracode", "Applies from your next message", TipAct::UltracodeOff)
+        } else if starts("effort:") {
+            ("Change effort", "Opens the effort picker", TipAct::Effort)
+        } else if starts("polling:") {
+            ("Ask to use background", "Puts a request in the message box (not sent yet)", TipAct::Prefill("Don't poll with sleep: run long commands in the background and wait to be notified."))
         } else if starts("pace:") {
             ("Change model", "Opens the model picker", TipAct::Model)
         } else if starts("mcp-unused:") {
@@ -226,6 +248,17 @@ impl ChatView {
                 w.focus(&self.composer.focus_handle(cx));
             }
             TipAct::Model => self.pop = Some(Pop::Model),
+            TipAct::Effort => self.pop = Some(Pop::Effort),
+            TipAct::FastOff => {
+                if self.fast_on() {
+                    self.toggle_fast(cx);
+                }
+            }
+            TipAct::UltracodeOff => {
+                if self.ultracode {
+                    self.toggle_ultracode(cx);
+                }
+            }
             TipAct::Extensions => {
                 self.settings_page = SettingsPage::Extensions;
                 if !self.settings_open {
@@ -274,7 +307,7 @@ impl ChatView {
                 .bg(theme::panel())
                 .child(div().flex().gap_1p5().child(div().flex_none().child(ui::glyph(if t.warn { "⚠" } else { "💡" }, 14., if t.warn { theme::warn() } else { theme::dim() }))).child(div().flex_1().min_w_0().child(t.text.clone())))
                 .child(
-                    div().flex().justify_end().gap_1().children((!self.busy() && (t.key.starts_with("context:") || t.key.starts_with("cache-cold:"))).then(|| {
+                    div().flex().justify_end().gap_1().children((!self.busy() && ["context:", "large-context:", "cache-cold:"].iter().any(|p| t.key.starts_with(p))).then(|| {
                         ui::button(("tip-handoff", i), "Hand off (experimental)", Kind::Ghost)
                             .text_xs()
                             .tooltip(ui::tip("Starts a new session with a summary built from this one's records (task, files, todos, last failure) in the message box to edit. This session stays as it is in the sidebar."))

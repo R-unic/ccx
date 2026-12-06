@@ -71,6 +71,12 @@ subject (`dismissed-tips.json`).
 | `cache_cold` | idle 1 h or more with 30K or more context | New session, Hand off or `/compact` |
 | `subagents` | 5 or more sub-agent runs | Work directly for focused tasks |
 | `limit_pace` | 5-hour use at 75 % or more on a heavy model or high effort | Smaller model or lower effort |
+| `large_context` | 150K or more context, under 80 % of the window | New session, Hand off or `/compact` |
+| `thanks_only` | the draft is only a thank-you with 50K or more context | Don't send it |
+| `polling` | 3 or more shell calls waiting with `sleep` | Run in the background |
+| `fast_mode` | fast mode is on | Turn it off when not waiting |
+| `ultracode` | Ultracode is on | Turn it off for routine work |
+| `lower_effort` | the effort picker's hint suggests a lower level | Lower the effort |
 
 Also: long message, context at 80 % or more (with "Compact now"), edited files over 1,500 lines, oversized CLAUDE.md,
 connected MCP servers never used.

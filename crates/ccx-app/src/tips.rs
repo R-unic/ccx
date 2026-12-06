@@ -340,6 +340,73 @@ pub fn limit_pace(five_hour_pct: Option<f64>, secs_to_reset: Option<u64>, reset_
     })
 }
 
+/// Context size that is expensive to resend even when the window (a 1M one) is far from full.
+pub const LARGE_CONTEXT_TOKENS: u64 = 150_000;
+
+/// A big context that the percentage-based `context` tip does not catch.
+pub fn large_context(context_tokens: u64, fraction: Option<f32>) -> Option<Tip> {
+    (context_tokens >= LARGE_CONTEXT_TOKENS && fraction.is_none_or(|f| f < CONTEXT_WARN)).then(|| Tip {
+        key: format!("large-context:{}", context_tokens / 100_000),
+        warn: false,
+        text: format!("~{} tokens of context are sent with every request. If the next task is unrelated, start a new session; otherwise /compact.", thousands(context_tokens as usize)),
+    })
+}
+
+/// Below this a closing "thanks" costs too little to mention.
+pub const THANKS_MIN_TOKENS: u64 = 50_000;
+
+/// A message that only says thanks still re-sends the whole context. "ok" and "yes" are left alone: they often answer
+/// a question.
+pub fn thanks_only(text: &str, context_tokens: u64, turn: u64) -> Option<Tip> {
+    if context_tokens < THANKS_MIN_TOKENS {
+        return None;
+    }
+    let said = text.trim().trim_end_matches(['!', '.', ' ']).to_ascii_lowercase();
+    matches!(said.as_str(), "thanks" | "thank you" | "thx" | "ty" | "thanks a lot" | "great, thanks" | "perfect, thanks" | "awesome, thanks").then(|| Tip {
+        key: format!("thanks:{turn}"),
+        warn: false,
+        text: format!("A thank-you still sends ~{} tokens of context and gets a reply. You can simply leave the session here.", thousands(context_tokens as usize)),
+    })
+}
+
+/// Waiting commands before suggesting a background run.
+pub const SLEEP_POLLS: usize = 3;
+
+/// Shell calls that wait with `sleep`: every check is one more request carrying the whole context.
+pub fn polling(tools: &[ToolUse]) -> Option<Tip> {
+    let sleeps = |c: &str| c.split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(')).any(|w| w.eq_ignore_ascii_case("sleep") || w.eq_ignore_ascii_case("start-sleep"));
+    let n = tools.iter().filter(|t| matches!(t.name, "Bash" | "PowerShell") && t.input.and_then(|i| i.get("command")?.as_str()).is_some_and(sleeps)).count();
+    (n >= SLEEP_POLLS).then(|| Tip {
+        key: format!("polling:{}", n / SLEEP_POLLS),
+        warn: false,
+        text: format!("{n} commands waited with sleep. Each check is another request that re-sends the context; have Claude run long commands in the background and wait to be told they finished."),
+    })
+}
+
+/// Fast mode costs more per token for the same model.
+pub fn fast_mode(on: bool) -> Option<Tip> {
+    on.then(|| Tip {
+        key: "fast-mode".into(),
+        warn: false,
+        text: "Fast mode is on: the same model, at a higher price per token. Turn it off when you are not waiting on the reply.".into(),
+    })
+}
+
+/// Ultracode fans work out to many agents.
+pub fn ultracode(on: bool) -> Option<Tip> {
+    on.then(|| Tip {
+        key: "ultracode".into(),
+        warn: false,
+        text: "Ultracode is on: tasks can fan out to many agents, each with its own context. Turn it off for routine work.".into(),
+    })
+}
+
+/// The effort picker's suggestion (`effort_hint`), surfaced here when it points to a lower level.
+pub fn lower_effort(effort: &str, suggestion: Option<String>) -> Option<Tip> {
+    let text = suggestion.filter(|_| matches!(effort, "high" | "xhigh" | "max"))?;
+    Some(Tip { key: format!("effort:{effort}"), warn: false, text: format!("{text} Lower effort also uses less of your limit.") })
+}
+
 /// Dismissed tip keys, kept in `%APPDATA%\\ccx\\dismissed-tips.json` so a dismissed tip stays gone after a restart.
 /// Newest last; capped so the file cannot grow without bound.
 pub const DISMISSED_CAP: usize = 500;
@@ -468,6 +535,33 @@ mod tests {
         assert!(limit_pace(Some(80.0), Some(1800), Some(99), Some("Opus")).is_none(), "reset is close: nothing to stretch");
         assert!(limit_pace(Some(80.0), Some(9000), Some(99), None).is_none(), "already on a light setting");
         assert!(limit_pace(Some(50.0), Some(9000), Some(99), Some("Opus")).is_none());
+    }
+
+    #[test]
+    fn session_setting_and_habit_rules() {
+        assert!(large_context(LARGE_CONTEXT_TOKENS - 1, Some(0.2)).is_none());
+        assert!(large_context(300_000, Some(0.85)).is_none(), "the context tip already says it");
+        assert_eq!(large_context(220_000, Some(0.22)).unwrap().key, "large-context:2");
+
+        assert!(thanks_only(" Thanks! ", 90_000, 2).unwrap().text.contains("~90.0K tokens"));
+        assert!(thanks_only("thanks", 10_000, 2).is_none(), "small context");
+        assert!(thanks_only("ok", 90_000, 2).is_none() && thanks_only("thanks, now add tests", 90_000, 2).is_none());
+
+        let wait = serde_json::json!({"command": "cd x && sleep 30; gh run view"});
+        let ps = serde_json::json!({"command": "Start-Sleep -Seconds 5"});
+        let other = serde_json::json!({"command": "grep -n sleepy src"});
+        let t = [tool("1", "Bash", Some(&wait), 1, false), tool("2", "PowerShell", Some(&ps), 1, false), tool("3", "Bash", Some(&other), 1, false)];
+        assert!(polling(&t).is_none());
+        let mut more = t.to_vec();
+        more.push(tool("4", "Bash", Some(&wait), 1, false));
+        assert!(polling(&more).unwrap().text.starts_with("3 commands waited"));
+
+        assert!(fast_mode(false).is_none() && fast_mode(true).is_some());
+        assert!(ultracode(false).is_none() && ultracode(true).is_some());
+        let hint = || Some("Medium would likely be as good and faster.".to_owned());
+        assert_eq!(lower_effort("high", hint()).unwrap().key, "effort:high");
+        assert!(lower_effort("low", hint()).is_none(), "a suggestion to raise is not a saving");
+        assert!(lower_effort("high", None).is_none());
     }
 
     #[test]
