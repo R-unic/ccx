@@ -23,6 +23,8 @@ pub(super) struct Improve {
     pub(super) confirm: Option<u64>,
     /// The proposal being edited and its editor (Enter saves, Cancel drops the change).
     editing: Option<(u64, Entity<Composer>)>,
+    /// The proposal being rejected and its one-line reason box (Enter or Reject confirms; an empty reason is fine).
+    rejecting: Option<(u64, Entity<Composer>)>,
     /// "Friction since the change" per accepted proposal, recomputed at most once a minute (it reads session files).
     after: std::cell::RefCell<HashMap<u64, (Instant, Option<(f32, usize)>)>>,
 }
@@ -185,12 +187,28 @@ impl ChatView {
         cx.notify();
     }
 
-    fn reject_proposal(&mut self, id: u64, cx: &mut Context<Self>) {
+    /// First click opens a reason box (the reason is fed to later retros so the idea is not proposed again).
+    fn start_reject_proposal(&mut self, id: u64, w: &mut Window, cx: &mut Context<Self>) {
+        self.improve.confirm = None;
+        let editor = cx.new(|cx| Composer::new(cx, "Why? (optional, helps later retros)"));
+        cx.subscribe(&editor, move |this, _, ev: &ComposerEvent, cx| {
+            if let ComposerEvent::Submit(t) = ev {
+                this.reject_proposal(id, t.clone(), cx);
+            }
+        })
+        .detach();
+        w.focus(&editor.focus_handle(cx));
+        self.improve.rejecting = Some((id, editor));
+        cx.notify();
+    }
+
+    fn reject_proposal(&mut self, id: u64, reason: String, cx: &mut Context<Self>) {
         self.improve.confirm = None;
         if self.improve.editing.as_ref().is_some_and(|(e, _)| *e == id) {
             self.improve.editing = None;
         }
-        if let Err(e) = self.improve.inbox.reject(id, "") {
+        self.improve.rejecting = None;
+        if let Err(e) = self.improve.inbox.reject(id, &reason) {
             ccx_log::warn!("reject {id}: {e}");
         }
         self.save_inbox();
@@ -225,6 +243,7 @@ impl ChatView {
         let confirm = self.improve.confirm == Some(id);
         let editor = self.improve.editing.as_ref().filter(|(e, _)| *e == id).map(|(_, ed)| ed.clone());
         let editing = editor.is_some();
+        let rejecting = self.improve.rejecting.as_ref().filter(|(e, _)| *e == id).map(|(_, ed)| ed.clone());
         let text: AnyElement = match editor {
             Some(ed) => div()
                 .flex()
@@ -256,6 +275,7 @@ impl ChatView {
             .child(text)
             .child(div().child(p.why.clone()))
             .children(evidence)
+            .children(rejecting.clone().map(|ed| div().p_1().rounded_md().bg(theme::surface()).border_1().border_color(theme::accent()).child(ed)))
             .child(
                 div()
                     .flex()
@@ -281,7 +301,13 @@ impl ChatView {
                             d.child(ui::button(("imp-edit", id as usize), "Edit", Kind::Ghost).tooltip(ui::tip("Change the text before accepting it")).on_click(cx.listener(move |this, _, w, cx| this.start_edit_proposal(id, w, cx))))
                         }
                     })
-                    .child(ui::button(("imp-reject", id as usize), "Reject", Kind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.reject_proposal(id, cx)))),
+                    .child(ui::button(("imp-reject", id as usize), "Reject", Kind::Ghost).on_click(cx.listener(move |this, _, w, cx| match this.improve.rejecting.clone().filter(|(e, _)| *e == id) {
+                        Some((_, ed)) => {
+                            let t = ed.read(cx).text().to_owned();
+                            this.reject_proposal(id, t, cx);
+                        }
+                        None => this.start_reject_proposal(id, w, cx),
+                    }))),
             )
     }
 
@@ -380,6 +406,28 @@ mod tests {
             // The next turn makes a new key, so the tip can come back after another idle spell.
             v.turns += 1;
             assert!(v.current_tips(cx).iter().any(|t| t.key.starts_with("cache-cold")));
+        });
+    }
+
+    /// Reject opens a reason box; Enter stores the reason, which later retros are told about.
+    #[gpui::test]
+    fn reject_a_proposal_with_a_reason(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts()));
+        let id = view.update(cx, |v, _| {
+            v.improve_ui.open = true;
+            let folder = v.cwd.clone();
+            let d = Draft { kind: ProposalKind::ClaudeMd, text: "Use rtk.".into(), why: "w".into(), evidence: vec![] };
+            v.improve.inbox.add_from_retro(&folder, &SessionSignals::default(), &[], vec![d]);
+            v.improve.inbox.items[0].id
+        });
+        view.update_in(cx, |v, w, cx| v.start_reject_proposal(id, w, cx));
+        let ed = view.read_with(cx, |v, _| v.improve.rejecting.clone().unwrap().1);
+        ed.update(cx, |c, cx| c.set_text("too slow", cx));
+        cx.dispatch_action(crate::composer::Send);
+        view.read_with(cx, |v, _| {
+            assert!(v.improve.rejecting.is_none());
+            assert_eq!(v.improve.inbox.get(id).unwrap().status, PStatus::Rejected { reason: "too slow".into() });
         });
     }
 

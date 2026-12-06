@@ -122,8 +122,7 @@ interrupt, switch paths, render).
   died), usage limit, pending permission, user stop, spawn failure. "Send now" interrupts, then sends despite the
   interrupted result (never despite a limit). Restored queues start paused.
 - **Drafts**: the store is the single source: a switch writes the outgoing session's draft, the incoming one is read
-  back. Written ~1 s after the last keystroke, on switch, on hide and on quit. Not built: Up-arrow prompt history and
-  the sidebar pencil marker.
+  back. Written ~1 s after the last keystroke, on switch, on hide and on quit. Up-arrow history and the sidebar pencil marker were added afterwards (see below).
 - **Tray**: one icon (no status variants); the tooltip carries the status ("ccx · 1 needs permission, 2 working") and
   the menu lists waiting sessions. Close hides to the tray by default (Settings > Window: close button, minimise to
   tray, notify when Claude finishes). Ctrl+Q and tray Quit quit immediately, without a busy-session confirmation.
@@ -293,7 +292,9 @@ The loop runs end to end for one session at a time: **signals → retro → inbo
 
 Also built (2026-12-06): the accepted rows show "friction a → b/session (n since)": the mean over the folder's sessions written after the accept, shown once ≥ 3 exist (`improve::friction_since`, cached a minute).
 
-Not built yet: automatic retros on session end (per-folder opt-in), reject reasons in the UI, skill
+Reject now opens a one-line reason box (Enter or Reject confirms; empty is fine) and the reason goes into later retro prompts.
+
+Not built yet: automatic retros on session end (per-folder opt-in), skill
 edits/evals (W6.P2), and a screenshot pass of the card. Global `~/.claude/CLAUDE.md` is never a target (open question 4).
 
 ### As built: better self-improving workflows (2026-12-06)

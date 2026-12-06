@@ -8,6 +8,9 @@ impl ChatView {
     /// process once it is quiet.
     pub(in crate::chat) fn pump_accounts(&mut self) {
         self.accounts.drain();
+        for n in std::mem::take(&mut self.accounts.notes) {
+            self.transcript.push_notice(Notice::Info(n));
+        }
         self.pump_branches();
         if std::mem::take(&mut self.accounts.active_changed) {
             self.mark_all_for_restart();
@@ -56,7 +59,7 @@ impl ChatView {
                 Some(l) if l.has_reset(now) => (Some(0.0), "reset".to_string()),
                 Some(l) => (Some(l.pct), l.resets_at.map_or(String::new(), |r| {
                     let n = epoch(now);
-                    format!("resets {} · in {}", when(r, n), countdown(r.saturating_sub(n)))
+                    format!("resets in {}\n{}", countdown(r.saturating_sub(n)), when(r, n))
                 })),
             };
             let c = match pct {
@@ -79,7 +82,7 @@ impl ChatView {
                         .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(c).child(pct.map_or("–".into(), |p| format!("{p:.0}%")))),
                 )
                 .child(ui::bar(pct.map_or(0.0, |p| (p / 100.0) as f32), 6.))
-                .child(div().min_w_0().truncate().text_color(theme::dim()).child(sub))
+                .child(sub.split('\n').fold(div().min_w_0().flex().flex_col().text_color(theme::dim()), |d, line| d.child(div().min_w_0().child(line.to_string()))))
         };
         // Age of the older of the two figures shown; "live" when both came from a session in the last minute or so.
         let oldest = [five, week].into_iter().flatten().map(|l| now.duration_since(l.seen).map_or(0.0, |d| d.as_secs_f64())).fold(0.0, f64::max);
@@ -165,9 +168,6 @@ impl ChatView {
         }
         if !a.needs_restart.is_empty() {
             card = card.child(div().text_color(theme::warn()).child("Running sessions restart on their next message (a working one finishes first)."));
-        }
-        if let Some(c) = a.confirm {
-            card = card.child(self.confirm_box(c, cx));
         }
         card = card.child(self.auto_row(cx));
         // After a failed turn the user decides: nothing is ever resent automatically.
@@ -256,7 +256,7 @@ impl ChatView {
                     .child(if acc.active {
                         div().flex_none().text_color(theme::ok()).child("Active").into_any_element()
                     } else {
-                        ui::button(("acc-switch", n as usize), "Switch", Kind::Ghost)
+                        ui::button(("acc-switch", n as usize), "Switch", Kind::Secondary)
                             .py(px(1.))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.accounts.confirm = Some(Confirm::Switch(n));
@@ -271,7 +271,52 @@ impl ChatView {
             .children(forecast.map(|f| div().text_color(theme::dim()).child(f)))
     }
 
-    pub(super) fn confirm_box(&self, c: Confirm, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The "are you sure?" modal for a pending switch / auto-switch: a centred card over a scrim, above every page.
+    pub(in crate::chat) fn confirm_modal(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let c = self.accounts.confirm?;
+        let title = if matches!(c, Confirm::Auto) { "Turn on auto-switch?" } else { "Switch account?" };
+        let scrim = if theme::mode() == theme::Mode::Dark { hsla(0., 0., 0., 0.5) } else { hsla(0., 0., 0., 0.22) };
+        Some(
+            div()
+                .id("confirm-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_4()
+                .bg(scrim)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.accounts.confirm = None;
+                    cx.notify();
+                }))
+                .child(ui::enter(
+                    div()
+                        .id("confirm-card")
+                        .w(px(440.))
+                        .max_w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .p_4()
+                        .rounded_2xl()
+                        .bg(theme::bg())
+                        .border_1()
+                        .border_color(theme::border())
+                        .shadow(theme::elevation(3))
+                        // Clicks inside the card must not reach the scrim.
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(title))
+                        .child(self.confirm_box(c, cx)),
+                    "confirm-in",
+                    200,
+                    10.,
+                )),
+        )
+    }
+
+    fn confirm_box(&self, c: Confirm, cx: &mut Context<Self>) -> impl IntoElement {
         let (text, yes): (String, Box<dyn Fn(&mut ChatView)>) = match c {
             Confirm::Switch(n) => (
                 format!(
@@ -307,7 +352,7 @@ impl ChatView {
             this.accounts.confirm = None;
             cx.notify();
         })));
-        div().flex().flex_col().gap_2().p_2().rounded_lg().bg(theme::panel()).border_1().border_color(theme::warn().opacity(0.6)).child(div().child(text)).children(opts).child(row)
+        div().flex().flex_col().gap_3().child(div().child(text)).children(opts).child(row)
     }
 
     fn auto_row(&self, cx: &mut Context<Self>) -> impl IntoElement {

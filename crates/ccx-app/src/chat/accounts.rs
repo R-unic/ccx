@@ -101,6 +101,8 @@ pub struct AccountsState {
     needs_restart: HashSet<u64>,
     /// Set by `drain` when the active account changed; `pump_accounts` turns it into restarts.
     active_changed: bool,
+    /// Messages for the transcript (window resets, threshold crossings), taken by `pump_accounts`.
+    notes: Vec<String>,
     /// The account that was active before the last switch: what sessions in `needs_restart` still run under.
     previous: Option<u32>,
     need_refresh: bool,
@@ -152,6 +154,7 @@ impl AccountsState {
             auto_last: None,
             needs_restart: HashSet::new(),
             active_changed: false,
+            notes: Vec::new(),
             previous: None,
             need_refresh: false,
             series: Self::load_series(),
@@ -266,6 +269,10 @@ impl AccountsState {
                             self.previous = Some(b);
                             self.live.clear();
                         }
+                    }
+                    if let Some(p) = self.list.as_ref() {
+                        let n = ccx_accounts::changes(p, &l, ccx_accounts::DEFAULT_PREFLIGHT_PCT, epoch(SystemTime::now()));
+                        self.notes.extend(n);
                     }
                     self.list = Some(l);
                     self.record_series();

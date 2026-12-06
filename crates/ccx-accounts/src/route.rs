@@ -83,6 +83,33 @@ pub struct Best {
     pub is_active: bool,
 }
 
+/// Notable moves between two lists, as one-line messages keyed by account number: a window that was well used has
+/// reset, or the active account's tighter window crossed `threshold`. Stale or missing figures never produce one.
+pub fn changes(prev: &AccountList, cur: &AccountList, threshold: f64, now: u64) -> Vec<String> {
+    let mut out = Vec::new();
+    for c in &cur.accounts {
+        let Some(p) = prev.accounts.iter().find(|p| p.number == c.number) else { continue };
+        if c.stale() || p.stale() {
+            continue;
+        }
+        for w in [Window::FiveHour, Window::SevenDay] {
+            let (Some(a), Some(b)) = (w.of(p), w.of(c)) else { continue };
+            let (before, after) = (effective_pct(a, now), effective_pct(b, now));
+            if before >= 50.0 && after <= 10.0 {
+                out.push(format!("Account #{}: the {} window reset ({before:.0}% -> {after:.0}% used).", c.number, w.label()));
+            }
+        }
+        if c.active {
+            if let (Some(a), Some(b)) = (standing(p, now), standing(c, now)) {
+                if a.used < threshold && b.used >= threshold {
+                    out.push(format!("Account #{} is now {:.0}% through its {} window.", c.number, b.used, b.window.label()));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The account with the most headroom in its tighter window, among accounts whose data is fresh. A tie goes to the
 /// active account (no pointless switch), then the lower number. `None` when no account has trustworthy figures.
 pub fn best_account(list: &AccountList, now: u64) -> Option<Best> {
@@ -490,6 +517,18 @@ mod tests {
         let mut s1 = acct(1, 1.0, 1.0, true);
         s1["usageStatus"] = "unavailable".into();
         assert!(best_account(&list(vec![s1]), NOW).is_none());
+    }
+
+    #[test]
+    fn changes_report_resets_and_threshold_crossings_but_never_stale_data() {
+        let now = rfc("2026-12-05T01:00:00Z");
+        let prev = list(vec![acct(1, 60.0, 20.0, true), acct(2, 80.0, 30.0, false)]);
+        let cur = list(vec![acct(1, 75.0, 20.0, true), acct(2, 4.0, 30.0, false)]);
+        let c = changes(&prev, &cur, 70.0, now);
+        assert_eq!(c.len(), 2, "{c:?}");
+        assert!(c.iter().any(|m| m.contains("#1") && m.contains("70%") || m.contains("#1") && m.contains("75%")));
+        assert!(c.iter().any(|m| m.contains("#2") && m.contains("reset")));
+        assert!(changes(&cur, &cur, 70.0, now).is_empty());
     }
 
     #[test]
