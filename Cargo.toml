@@ -8,6 +8,8 @@ members = [
     "crates/ccx-accounts",
     "crates/ccx-proc",
     "crates/ccx-git",
+    "crates/ccx-index",
+    "crates/ccx-dictate",
     "crates/ccx-config",
     "crates/ccx-md",
     "crates/ccx-diff",
@@ -37,6 +39,8 @@ ccx-accounts = { path = "crates/ccx-accounts" }
 ccx-proto = { path = "crates/ccx-proto" }
 ccx-proc = { path = "crates/ccx-proc" }
 ccx-git = { path = "crates/ccx-git" }
+ccx-index = { path = "crates/ccx-index" }
+ccx-dictate = { path = "crates/ccx-dictate" }
 ccx-config = { path = "crates/ccx-config" }
 ccx-md = { path = "crates/ccx-md" }
 ccx-diff = { path = "crates/ccx-diff" }

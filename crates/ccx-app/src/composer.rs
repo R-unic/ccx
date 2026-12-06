@@ -294,6 +294,15 @@ impl Composer {
         cx.notify();
     }
 
+    /// Insert dictated text at the cursor, spaced from what precedes it.
+    pub fn insert_dictated(&mut self, phrase: &str, cx: &mut Context<Self>) {
+        let before = &self.content[..self.sel.start];
+        let text = ccx_dictate::join(before, phrase);
+        if !text.is_empty() {
+            self.insert(&text, cx);
+        }
+    }
+
     fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
         let r = self.sel.clone();
         self.replace(r, &ed::normalize_newlines(text), cx);

@@ -184,6 +184,7 @@ impl Render for ChatView {
             .on_action(cx.listener(|this, _: &ToggleSettings, w, cx| {
                 this.toggle_settings(cx);
                 let h = if this.settings_open { this.settings_search.focus_handle(cx) } else { this.composer.focus_handle(cx) };
+            .on_action(cx.listener(|this, _: &ToggleDictation, _, cx| this.toggle_dictation(cx)))
                 w.focus(&h);
             }))
             .on_action(cx.listener(|this, _: &ToggleTheme, _, cx| {
@@ -246,12 +247,19 @@ impl Render for ChatView {
                         .child(
                             div()
                                 .flex()
+                        .children(self.dictation_line())
                                 .items_center()
                                 .gap_1()
                                 .child(ui::icon_button("attach", "+", false).text_base().tooltip(ui::tip("Attach files  ·  or drop / paste")).on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))))
                                 .child(self.status_chips(cx))
                                 .children(tips_chip)
                                 .children(ctx_meter)
+                                .child(
+                                    ui::icon_button("dictate", "🎤", self.dictation.active())
+                                        .text_sm()
+                                        .tooltip(ui::tip(if self.dictation.active() { "Stop dictation  ·  Ctrl+Shift+D" } else { "Dictate  ·  Ctrl+Shift+D" }))
+                                        .on_click(cx.listener(|this, _, _, cx| this.toggle_dictation(cx))),
+                                )
                                 .child(action_button),
                         ),
                 ),

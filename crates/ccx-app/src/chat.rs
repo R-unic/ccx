@@ -33,7 +33,7 @@ mod bg_output;
 mod images;
 use accounts::AccountsState;
 
-actions!(ccx, [ToggleSearch, ToggleUsage, Interrupt, Quit, ToggleSidebar, ToggleTheme, CycleMode, FocusComposer, ToggleSettings, ToggleContext, NewSession, NextSession, PrevSession, NextAttention, Rebuild, ZoomIn, ZoomOut, ZoomReset]);
+actions!(ccx, [ToggleSearch, ToggleUsage, Interrupt, Quit, ToggleSidebar, ToggleTheme, CycleMode, FocusComposer, ToggleSettings, ToggleContext, NewSession, NextSession, PrevSession, NextAttention, Rebuild, ZoomIn, ZoomOut, ZoomReset, ToggleDictation]);
 
 pub struct Options {
     pub claude: PathBuf,
@@ -291,6 +291,8 @@ pub struct ChatView {
     pasted: usize,
     /// Edit/Write diffs, computed once per tool call when first shown.
     previews: HashMap<String, Option<Rc<EditPreview>>>,
+    /// Voice dictation into the composer (`dictation.rs`).
+    dictation: dictation::DictationUi,
     session: Option<Session>,
     queue: Arc<EventQueue>,
     waker: Arc<Waker>,
@@ -472,6 +474,7 @@ mod remote;
 mod attachments;
 mod rewind;
 mod rows;
+mod dictation;
 mod slash_menu;
 mod live;
 mod history;
@@ -879,6 +882,7 @@ impl ChatView {
             queue,
             accounts: AccountsState::new(waker.clone()),
             worktree: false,
+            dictation: Default::default(),
             waker,
             model: MODELS.iter().find(|(_, m)| *m == opts.model.as_deref()).and_then(|(_, m)| *m),
             effort: None,
