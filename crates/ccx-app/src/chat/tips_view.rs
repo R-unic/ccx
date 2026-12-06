@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// What a tip's action button does.
+#[derive(Clone, Copy)]
+enum TipAct {
+    Send(&'static str),
+    Prefill(&'static str),
+    Model,
+    Extensions,
+}
+
 impl ChatView {
     /// The task checklist: (status, text shown). In-progress items show their `activeForm`. Built from `TodoWrite`
     /// (each call replaces the list) and from the newer `TaskCreate` / `TaskUpdate` tools (applied in order).
@@ -180,6 +189,52 @@ impl ChatView {
 {note}", text.trim_end()) }))
     }
 
+    /// The one-click action for a tip, by its key: (button label, tooltip, what it does). None for tips that only inform
+    /// (a failed run has its own Rewind button).
+    fn tip_action(&self, key: &str) -> Option<(&'static str, &'static str, TipAct)> {
+        let starts = |p: &str| key.starts_with(p);
+        Some(if starts("context:") || starts("cache-cold:") {
+            if self.busy() {
+                return None;
+            }
+            ("Compact now", "Sends /compact to shrink the context", TipAct::Send("/compact"))
+        } else if starts("pace:") {
+            ("Change model", "Opens the model picker", TipAct::Model)
+        } else if starts("mcp-unused:") {
+            ("Open Extensions", "Opens Settings > Extensions to disable unused servers", TipAct::Extensions)
+        } else if starts("long-files:") {
+            ("Ask to split", "Puts a request in the message box (not sent yet)", TipAct::Prefill("Split the long files you edited into smaller modules, one concern per file, without changing behavior."))
+        } else if starts("bulky:") {
+            ("Ask to trim", "Puts a request in the message box (not sent yet)", TipAct::Prefill("Trim my CLAUDE.md / AGENTS.md: keep what every session needs and move rarely needed parts into separate docs."))
+        } else if starts("reads:") {
+            ("Ask for ranged reads", "Puts a request in the message box (not sent yet)", TipAct::Prefill("Stop re-reading whole files: use Grep, or read only the line ranges you need."))
+        } else if starts("output:") {
+            ("Ask for short output", "Puts a request in the message box (not sent yet)", TipAct::Prefill("From now on keep tool output small: filter, limit lines, or use quiet flags."))
+        } else if starts("subagents:") {
+            ("Ask to work directly", "Puts a request in the message box (not sent yet)", TipAct::Prefill("Work on this directly instead of launching sub-agents."))
+        } else {
+            return None;
+        })
+    }
+
+    fn run_tip_action(&mut self, act: TipAct, w: &mut Window, cx: &mut Context<Self>) {
+        match act {
+            TipAct::Send(text) => self.submit(text.to_owned(), cx),
+            TipAct::Prefill(text) => {
+                self.composer.update(cx, |c, cx| c.set_text(text, cx));
+                w.focus(&self.composer.focus_handle(cx));
+            }
+            TipAct::Model => self.pop = Some(Pop::Model),
+            TipAct::Extensions => {
+                self.settings_page = SettingsPage::Extensions;
+                if !self.settings_open {
+                    self.toggle_settings(cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
     /// The list opened from the tips chip: every tip in full, each with Dismiss.
     pub(super) fn tips_popover(&self, pos: Point<Pixels>, tips: &[crate::tips::Tip], cx: &mut Context<Self>) -> impl IntoElement {
         let rows = tips.iter().enumerate().map(|(i, t)| {
@@ -194,7 +249,13 @@ impl ChatView {
                 .bg(theme::panel())
                 .child(div().flex().gap_1p5().child(div().flex_none().text_color(if t.warn { theme::warn() } else { theme::dim() }).child(if t.warn { "⚠" } else { "💡" })).child(div().flex_1().min_w_0().child(t.text.clone())))
                 .child(
-                    div().flex().justify_end().gap_1().children(rewind.map(|(anchor, text)| {
+                    div().flex().justify_end().gap_1().children(self.tip_action(&t.key).map(|(label, tip, act)| {
+                        ui::button(("tip-act", i), label, Kind::Primary).text_xs().tooltip(ui::tip(tip)).on_click(cx.listener(move |this, _, w, cx| {
+                            cx.stop_propagation();
+                            this.tips_open = None;
+                            this.run_tip_action(act, w, cx);
+                        }))
+                    })).children(rewind.map(|(anchor, text)| {
                         ui::button(("tip-rewind", i), "Rewind and add note", Kind::Primary)
                             .text_xs()
                             .tooltip(ui::tip("Opens the message that started this turn with a note on what failed. Edit it, then Save and resend: the failed calls leave the context."))

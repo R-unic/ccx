@@ -96,6 +96,19 @@ impl Cswap {
         parse_status(&o.stdout)
     }
 
+    /// `cswap login`: signs in to another account (browser flow) and adds it; the active account stays. Waits up to
+    /// ten minutes for the user to finish signing in.
+    pub fn login(&self) -> Result<(), String> {
+        ccx_log::info!("cswap login");
+        let slow = Self { timeout: Duration::from_secs(600), ..self.clone() };
+        let o = slow.run(&["login"]).map_err(|e| format!("cswap login: {e}"))?;
+        if o.code == Some(0) {
+            Ok(())
+        } else {
+            Err(format!("cswap login exited {:?}: {}", o.code, ccx_log::clip(o.stderr.trim(), 300)))
+        }
+    }
+
     /// `cswap switch <n>`: **changes the real active account.** Success is the exit code; the caller re-lists to see
     /// the result (the output of `switch` is not a verified format, so it is only logged).
     pub fn switch(&self, target: Target) -> Result<(), String> {

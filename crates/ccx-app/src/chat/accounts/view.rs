@@ -152,6 +152,14 @@ impl ChatView {
         if let Some(n) = a.switching {
             card = card.child(div().text_color(theme::accent()).child(format!("Switching to #{n}…")));
         }
+        card = card.child(div().flex().child(
+            ui::button("acc-login", if a.logging_in { "Waiting for sign-in…" } else { "+ Log in another account" }, Kind::Secondary)
+                .tooltip(ui::tip("Runs `cswap login`: sign in to another account and add it. The active account stays."))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.accounts.start_login();
+                    cx.notify();
+                })),
+        ));
         if let Some(s) = &a.last_switch {
             card = card.child(div().text_color(theme::dim()).child(s.clone()));
         }

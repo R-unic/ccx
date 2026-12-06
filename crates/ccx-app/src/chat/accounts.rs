@@ -14,6 +14,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 enum Msg {
     List(Result<AccountList, String>),
     Switched(u32, Result<(), String>),
+    LoggedIn(Result<(), String>),
 }
 
 /// What the confirmation box under the account list is asking.
@@ -90,6 +91,8 @@ pub struct AccountsState {
     confirm: Option<Confirm>,
     /// A `cswap switch` is running for this account.
     switching: Option<u32>,
+    /// A `cswap login` (adding another account) is running.
+    logging_in: bool,
     last_switch: Option<String>,
     auto: Option<AutoRun>,
     auto_dry_run: bool,
@@ -142,6 +145,7 @@ impl AccountsState {
             live: HashMap::new(),
             confirm: None,
             switching: None,
+            logging_in: false,
             last_switch: None,
             auto: None,
             auto_dry_run: false,
@@ -194,6 +198,24 @@ impl AccountsState {
             .name("ccx-cswap-switch".into())
             .spawn(move || {
                 let _ = tx.send(Msg::Switched(n, c.switch(Target::Number(n))));
+                w.wake();
+            })
+            .ok();
+    }
+
+    /// Sign in to another account (`cswap login`); the active account is unchanged.
+    fn start_login(&mut self) {
+        let Some(c) = self.cswap.clone() else { return };
+        if self.logging_in {
+            return;
+        }
+        self.logging_in = true;
+        self.error = None;
+        let (tx, w) = (self.tx.clone(), self.waker.clone());
+        std::thread::Builder::new()
+            .name("ccx-cswap-login".into())
+            .spawn(move || {
+                let _ = tx.send(Msg::LoggedIn(c.login()));
                 w.wake();
             })
             .ok();
@@ -252,6 +274,16 @@ impl AccountsState {
                     self.loading = false;
                     ccx_log::warn!("accounts: list failed: {e}");
                     self.error = Some(e);
+                }
+                Msg::LoggedIn(r) => {
+                    self.logging_in = false;
+                    match r {
+                        Ok(()) => {
+                            self.last_switch = Some(format!("Added an account at {}", clock()));
+                            self.refresh_force();
+                        }
+                        Err(e) => self.error = Some(e),
+                    }
                 }
                 Msg::Switched(n, r) => {
                     self.switching = None;

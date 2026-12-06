@@ -107,12 +107,31 @@ impl ChatView {
                         .flex()
                         .flex_col()
                         .child(div().min_w_0().truncate().text_color(if acc.active { theme::accent() } else { theme::text() }).child(account_name(acc)))
-                        .children((!sub.is_empty()).then(|| div().min_w_0().truncate().text_xs().text_color(tint).child(sub))),
+                        .children((!sub.is_empty() || !tag.is_empty()).then(|| {
+                            div()
+                                .min_w_0()
+                                .flex()
+                                .gap_2()
+                                .text_xs()
+                                .child(div().flex_1().min_w_0().truncate().text_color(tint).child(sub))
+                                .child(div().flex_none().text_color(if acc.active { theme::ok() } else { theme::warn() }).child(tag))
+                        })),
                 )
-                .child(div().flex_none().text_xs().text_color(if acc.active { theme::ok() } else { theme::warn() }).child(tag))
+                .children((!acc.active && a.switching.is_none()).then(|| {
+                    ui::button(("acc-pop-switch", n as usize), "Switch", Kind::Ghost).text_xs().tooltip(ui::tip("Switch the active account to this one (asks first)")).on_click(cx.listener(move |this, _, _, cx| {
+                        this.accounts.confirm = Some(Confirm::Switch(n));
+                        cx.notify();
+                    }))
+                }))
         }).collect::<Vec<_>>();
         let switch_box = a.confirm.filter(|c| matches!(c, Confirm::Switch(_))).map(|c| self.confirm_box(c, cx));
         let status = a.switching.map(|n| format!("Switching to #{n}…")).or_else(|| a.on_old_account(self.uid).then(|| "This session moves to the active account on its next message (a working turn finishes first).".to_owned())).or_else(|| a.last_switch.clone());
+        let login = ui::button("acc-pop-login", if a.logging_in { "Waiting for sign-in…" } else { "+ Log in another account" }, Kind::Secondary)
+            .tooltip(ui::tip("Runs `cswap login`: sign in to another account and add it. The active account stays."))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.accounts.start_login();
+                cx.notify();
+            }));
         let manage = div()
             .id("acc-pop-manage")
             .flex_none()
@@ -155,6 +174,7 @@ impl ChatView {
                         .children(rows)
                         .children(status.map(|s| div().px_2().pt_1().text_xs().text_color(if a.on_old_account(self.uid) { theme::warn() } else { theme::dim() }).child(s)))
                         .children(switch_box.map(|b| div().pt_1().text_xs().child(b)))
+                        .child(div().px_2().pt_1().child(login))
                         .child(manage)
                         .with_animation("pop-account", Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()), |el, d| el.opacity(d).relative().top(px((1.0 - d) * 6.0))),
                 ),
