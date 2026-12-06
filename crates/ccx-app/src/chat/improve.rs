@@ -360,6 +360,8 @@ mod tests {
         cx.executor().allow_parking();
         let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts()));
         let (md, rule) = view.update(cx, |v, _| {
+            // The Improvements card lives in the context panel; the saved settings (the user's real file) may have it closed.
+            v.settings.context_open = true;
             let folder = v.cwd.clone();
             let d = |kind, text: &str| Draft { kind, text: text.into(), why: "w".into(), evidence: vec![] };
             v.improve.inbox.add_from_retro(&folder, &SessionSignals::default(), &[], vec![d(ProposalKind::ClaudeMd, "Use rtk."), d(ProposalKind::PermissionRule, "Bash(cargo test:*)")]);
