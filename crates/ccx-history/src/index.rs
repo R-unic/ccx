@@ -202,11 +202,33 @@ pub(crate) fn is_injected(v: &Value) -> bool {
 
 pub(crate) fn user_text(v: &Value) -> Option<String> {
     let c = v.get("message")?.get("content")?;
-    match c {
+    let raw = match c {
         Value::String(s) => Some(s.clone()),
         Value::Array(a) => a.iter().find_map(|b| (b.get("type")?.as_str()? == "text").then(|| b.get("text")?.as_str().map(str::to_owned)).flatten()),
         _ => None,
+    }?;
+    Some(typed_command(&raw).unwrap_or(raw))
+}
+
+/// The text between `<tag>` and `</tag>`, trimmed.
+fn tag_body<'a>(s: &'a str, tag: &str) -> Option<&'a str> {
+    let open = format!("<{tag}>");
+    let from = s.find(&open)? + open.len();
+    let len = s[from..].find(&format!("</{tag}>"))?;
+    Some(s[from..from + len].trim())
+}
+
+/// The CLI stores a typed slash command as `<command-message>..</command-message><command-name>/x</command-name>
+/// <command-args>..</command-args>`; this returns what the person typed (`/x args`), or `None` for any other text.
+fn typed_command(s: &str) -> Option<String> {
+    let name = tag_body(s, "command-name")?;
+    if name.is_empty() {
+        return None;
     }
+    Some(match tag_body(s, "command-args").filter(|a| !a.is_empty()) {
+        Some(args) => format!("{name} {args}"),
+        None => name.to_owned(),
+    })
 }
 
 pub(crate) fn one_line(s: &str, max: usize) -> String {
@@ -547,6 +569,14 @@ mod load_tests {
         assert_eq!(all, vec![(Role::User, "hello".into()), (Role::Assistant, "hi there".into()), (Role::User, "again".into())]);
         assert_eq!(load_messages(&p, 2).len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn typed_slash_command_shows_as_typed() {
+        let wrapped = "<command-message>triage-feedback</command-message>\n<command-name>/triage-feedback</command-name>\n<command-args>check the thread</command-args>";
+        assert_eq!(typed_command(wrapped).as_deref(), Some("/triage-feedback check the thread"));
+        assert_eq!(typed_command("<command-name>/x</command-name><command-args></command-args>").as_deref(), Some("/x"));
+        assert_eq!(typed_command("plain text"), None);
     }
 
     #[test]
