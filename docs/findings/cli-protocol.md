@@ -200,9 +200,8 @@ Verified (read-only or help output only; nothing that switches, adds, removes or
 - Other commands worth knowing: `disable/enable <n>` (hold an account out of auto-rotation), `threshold`, `priority`,
   `alias`, `map <n> [path]` + `run` (see below). None are wired yet.
 - **`cswap run [NUM|EMAIL]` is EXPERIMENTAL**: "launch Claude Code as a stored account in this terminal only (the default
-  login and other terminals are unaffected)". It would give per-session accounts without a global switch, but it launches an
-  interactive Claude Code and its help shows no way to pass `claude` arguments, so it is not usable for our stream-json child.
-  See the `CLAUDE_CONFIG_DIR` spike below.
+  login and other terminals are unaffected)". `claude` arguments go after `--` (cswap 1.4.0 help and source; not yet run
+  with stream-json). An earlier note here said they could not be passed. Plan: [../roadmap/accounts.md](../roadmap/accounts.md).
 - Unverified: the event name `cswap auto --json` emits for a real switch (only `poll` and `no-switch` are recorded). The
   app therefore detects a switch from the account list (active number changed) and from `poll` events, and treats any other
   event as "noteworthy, re-list". `mock-cswap` emits `switched` as its own guess; no code depends on that name.

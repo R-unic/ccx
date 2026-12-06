@@ -7,6 +7,7 @@
 | [speed.md](speed.md) | V-series: finish tasks sooner |
 | [features.md](features.md) | Gaps in existing features |
 | [terminal.md](terminal.md) | M8: side terminal, planned |
+| [accounts.md](accounts.md) | X8: sessions on different accounts at once, planned |
 | [quality.md](quality.md) | Q-series: parked after measurement |
 
 ## Suggested order

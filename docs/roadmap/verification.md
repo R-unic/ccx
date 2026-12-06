@@ -9,7 +9,7 @@
 | Fast mode speedup (V2.3) | Enable extra usage, then `python tools/spike_claude.py fast 3` with `SPIKE_MODEL=claude-opus-5-5` |
 | Handoff outcome against `/compact` (X9.4) | Paired runs of the same task; spends tokens |
 | Whether a keep-alive refreshes the cache without adding a turn (X9.3) | Small haiku trial |
-| Second account through `CLAUDE_CONFIG_DIR`, and `--resume` with a junctioned `projects/` | Interactive login to a second folder |
+| A session on a second account through `cswap run`, including `--resume` | Step 0 of [accounts.md](accounts.md); spends a few tokens |
 
 ## Needs a recording or a real run
 
