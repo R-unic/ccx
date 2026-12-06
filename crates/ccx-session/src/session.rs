@@ -89,11 +89,14 @@ pub struct SessionConfig {
     pub prompt_hook: Option<String>,
     /// Append each turn's usage to this token ledger (`ccx-usage`, `%APPDATA%\ccx\ledger.jsonl`). `None` = no file.
     pub ledger: Option<PathBuf>,
+    /// `--allowedTools`: tools (and patterns such as `Bash(cargo test:*)`) pre-approved for this process. Workflows
+    /// (W5) pass theirs here; nothing else is pre-approved and no skip-permissions flag exists.
+    pub allowed_tools: Vec<String>,
 }
 
 impl SessionConfig {
     pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
-        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, ledger: None }
+        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, ledger: None, allowed_tools: Vec::new() }
     }
 
     /// The exact argument list. There is no code path that adds `--dangerously-skip-permissions`.
@@ -117,6 +120,10 @@ impl SessionConfig {
         if let Some(m) = &self.model {
             a.push("--model".into());
             a.push(m.into());
+        }
+        if !self.allowed_tools.is_empty() {
+            a.push("--allowedTools".into());
+            a.push(self.allowed_tools.join(",").into());
         }
         if let Some(e) = &self.effort {
             a.push("--effort".into());
@@ -502,5 +509,15 @@ mod tests {
         c.bash_hook = None;
         c.prompt_hook = None;
         assert!(!c.args().iter().any(|x| x == "--settings"));
+    }
+
+    #[test]
+    fn allowed_tools_are_one_flag_and_absent_by_default() {
+        let mut c = SessionConfig::new("claude", ".");
+        assert!(!c.args().iter().any(|x| x == "--allowedTools"));
+        c.allowed_tools = vec!["Read".into(), "Bash(cargo test:*)".into()];
+        let a: Vec<String> = c.args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(a[a.iter().position(|x| x == "--allowedTools").unwrap() + 1], "Read,Bash(cargo test:*)");
+        assert!(!a.iter().any(|x| x.contains("dangerously")));
     }
 }

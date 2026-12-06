@@ -403,6 +403,10 @@ pub struct ChatView {
     images: images::ImageCache,
     /// Image shown full size over the window.
     lightbox: Option<images::Lightbox>,
+    /// Workflow definitions and runs (`workflows.rs`).
+    workflows: workflows::Workflows,
+    /// Index into this session's sent prompts while walking back with Up (`recall_prompt`).
+    recall: Option<usize>,
     /// The background-task output overlay.
     bg_view: Option<bg_output::BgView>,
     /// Answers being picked in the `AskUserQuestion` modal (for the first pending permission).
@@ -500,6 +504,7 @@ mod env_vars;
 mod settings_pages;
 mod config_ui;
 
+mod workflows;
 // After `swap_live!`, which it uses.
 mod limit;
 mod session_menu;
@@ -715,6 +720,7 @@ impl ChatView {
                 this.pasted += 1;
                 let n = this.pasted;
                 this.attachments.push(Attachment::Pasted { mime, bytes: bytes.clone(), n });
+            ComposerEvent::History(d) => this.recall_prompt(*d, cx),
                 cx.notify();
             }
         })
@@ -993,6 +999,8 @@ impl ChatView {
             gsearch: search_view::SearchUi::new(),
             idx: { let mut i = search_view::IndexUi::new(); i.include_tool_results = crate::settings::Settings::load().index_tool_results; i },
             usage: usage_view::UsageUi::new(),
+            workflows: Default::default(),
+            recall: None,
             hot: HotState { building: false, stamp: std::time::SystemTime::now(), fixes: 0, bounds: None, requested: false, from_claude: false },
             opts,
         };

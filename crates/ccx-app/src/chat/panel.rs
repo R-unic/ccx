@@ -66,6 +66,7 @@ impl ChatView {
                     .children(self.git_section(&card, cx))
                     .child(self.outputs_section(&card, cx))
                     .child(self.changes_section(&card))
+                    .children(self.workflows_section(&card, cx))
                     .children(self.improvements_section(&card, cx))
                     .children(self.processes_section(&card)),
                 "ctx-in",

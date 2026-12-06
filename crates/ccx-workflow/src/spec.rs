@@ -227,6 +227,7 @@ impl Workflow {
             if s.split_whitespace().count() != 5 {
                 return Err(format!("trigger.schedule `{s}` must be a five-field cron expression (min hour day month weekday)"));
             }
+            crate::cron::Cron::parse(s).map_err(|e| format!("trigger.schedule `{s}`: {e}"))?;
         }
         if let Some(p) = self.budget.stop_if_5h_usage_over {
             if p == 0 || p > 100 {

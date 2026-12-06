@@ -52,6 +52,9 @@ pub fn run_check(command: &str, cwd: &Path, timeout: Duration) -> CheckResult {
         Ok(j) => j,
         Err(e) => return failed(format!("could not create a job object: {e}")),
     };
+    // cmd.exe cannot start in a verbatim (`\\?\`) folder and silently falls back to the Windows directory.
+    let plain = cwd.to_string_lossy();
+    let cwd: &Path = plain.strip_prefix(r"\\?\").map(Path::new).unwrap_or(cwd);
     let mut cmd = Command::new("cmd.exe");
     // `/s` + one quoted argument: cmd strips the outer quotes and runs the rest verbatim.
     cmd.raw_arg("/d /s /c")

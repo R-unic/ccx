@@ -1,6 +1,6 @@
 # Plan: self-improving workflows, queue and drafts, tray, Task Manager grouping
 
-Status: **W1–W4 built** (see "As built" below); **W5.P0 core built** (crate only, not wired into the app); **W6 loop built** (manual retro → inbox → apply/revert, see "As built: W6"). Read `00-milestones.md` (hard rules) first. This plan absorbs the queue half of
+Status: **W1–W4 built** (see "As built" below); **W5 built** (runner wired into the app, triggers, budget guard, built-in templates; see "As built: W5.P1"); **W6 loop built** (manual retro → inbox → apply/revert, see "As built: W6"). Read `00-milestones.md` (hard rules) first. This plan absorbs the queue half of
 X1 (`05-feature-plan.md`) and the "per-session composer drafts" and "toast on turn end" items left open in M4b.
 Items marked *(verify)* need a recorded fixture or a real check before we rely on them (hard rule 3).
 
@@ -222,6 +222,42 @@ Not yet: wiring into `ccx-app` (a job session, the Workflows sidebar, feeding `r
 `hot.rs` to `rebuild-and-fix` (its build step renames the running exe aside, so it needs a "built-in check" hook
 rather than a shell command), and the built-in templates. The mock test ("failing check loops twice then passes") is
 covered at the runner level; an end-to-end mock-claude test comes with the app wiring.
+
+### As built: W5.P1, app wiring (2026-12-06)
+
+Code: `crates/ccx-app/src/chat/workflows.rs`, `ccx_workflow::{cron, builtin}`, `SessionConfig::allowed_tools`.
+
+- **A run is a normal live session**, created parked (the session on screen stays where it is) and driven by a
+  `Runner`: steps are sent with `submit`, `result` events become `TurnEnd`s from the outbox drain, the `check` runs on a
+  worker thread (`run_check`, hidden, in a Job Object) and wakes the UI when done. Cost is summed per turn into the
+  record, which is written after every action to `%APPDATA%\ccx\runs\`. Closing the session stops the run.
+- **Spawn flags**: `allowed_tools` → `--allowedTools a,b` (the only pre-approval; no skip-permissions path exists),
+  `model`, `permission_mode` (never bypass), `worktree = true` → `--worktree`. Permissions stay interactive: a pending one
+  raises the usual tray balloon; pauses and finishes raise one too.
+- **Pause rules** as the queue: error, usage limit, interrupt (Stop on the session) or a dead process pause the run;
+  Resume resends the paused prompt, nothing resends on its own. Budget guard (`max_turns`, `max_minutes`, 5h usage from the
+  accounts card) runs before every send.
+- **Triggers**: manual (card), `schedule` (five-field cron, local time, `ccx_workflow::cron`; one timer armed to the next
+  slot, re-armed on every change and at most hourly, a late wake-up fires a slot once), `catch_up = true` (one run on
+  launch if a slot was missed since the last run record), `session_end` and `turn_end` (workflows whose folder is the
+  folder of the session that ended / finished a turn; runs started by workflows never trigger more). `git_commit` is not
+  wired (needs X2). Only global workflows and the folder on screen's `.ccx\workflows` are loaded, so a project
+  schedule runs while ccx has that folder open.
+- **Isolation**: without `worktree = true` a run refuses to start while another session in its folder is working or
+  waiting for a permission (not "has another live session", which would block every manual run).
+- **UI**: the **Workflows card** in the context panel: definitions (Run, Copy to my workflows for built-ins), file errors,
+  and the last 6 runs with status, step/try, turns, cost, Open / Resume / Stop.
+- **Built-in templates**: `rebuild-and-fix` (a plain `cargo build` check, not a port of `hot.rs`, whose build step needs
+  a built-in check hook), `test-until-green`, `review-diff`. `session-retro` is the W6 manual retro, not a workflow.
+- Tests: 6 in `cron`, 1 in `builtin`, 3 + 2 end to end in `chat::workflows` (mock-claude: a check that fails twice loops
+  twice then passes; an error result pauses until Resume), 1 in `ccx-session` for the flag. Fixed on the way: `check`
+  ran in the Windows directory when the folder was a `\\?\` path (cmd.exe cannot start there).
+
+### W1–W3 follow-ups built with it
+Sidebar pencil (✎) on saved sessions that have an unsent draft; **Up** on an empty message box walks back through the
+session's sent prompts (Down walks forward, ends empty; from the transcript, nothing stored). The quit confirmation for
+busy sessions already existed (`request_quit`); the "As built" note above is out of date on that. Not built: tray icon
+status variants (the tooltip carries the status).
 
 ### As built: W6 loop, manual retro (2026-12-05)
 

@@ -9,7 +9,7 @@ Personal native-Rust (GPUI) front end for the `claude` CLI and `cswap`. Status (
 - `docs/04-ui-pass.md`: M2.5 UI pass design (built)
 - `docs/05-feature-plan.md`: post-M3 feature plan X0 to X10, with a built/not-built table at the top
 - `docs/06-multi-session.md`: M4b design (built)
-- `docs/07-automation-and-shell.md`: message queue, drafts, tray, Task Manager (W1–W4 built), workflow runner (W5, crate only) and the self-improvement loop (W6: manual retro → Improvements inbox built)
+- `docs/07-automation-and-shell.md`: message queue, drafts, tray, Task Manager (W1–W4 built), workflow runner (W5 built: runs are sessions, triggers, budget guard) and the self-improvement loop (W6: manual retro → Improvements inbox built)
 - `fixtures/`: recorded real output (`claude/`, `cswap/`), emails scrubbed
 - `crates/`, `tools/` (`mock-claude`, `mock-cswap`, `install.ps1`, `measure.ps1`): the workspace and its scripts
 - `proto/`: M1 GPUI feasibility prototype (not part of the workspace)

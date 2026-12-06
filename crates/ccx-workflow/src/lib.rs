@@ -10,13 +10,16 @@
 //! * [`spec`]: the `<name>.toml` format, loading and validation (never `bypassPermissions`, hard rule 5).
 //! * [`runner`]: steps, goal loops, budget guard, pause rules.
 //! * [`check`]: runs a check command hidden, with a timeout, and keeps the tail of its output.
+//! * [`cron`]: five-field schedules → the next run time (one timer, no polling); [`builtin`]: shipped templates.
 //! * [`record`]: run records under `%APPDATA%\ccx\runs\<workflow>\`.
 //!
 //! Self-improvement (W6): [`signals`] (friction from saved history, no tokens) → [`retro`] (one tool-less `claude -p`
 //! run that proposes small changes) → [`inbox`] (Accept with backup / Reject with reason / Revert), tied together by
 //! [`improve::retro_session`].
 
+pub mod builtin;
 pub mod check;
+pub mod cron;
 pub mod improve;
 pub mod inbox;
 pub mod record;

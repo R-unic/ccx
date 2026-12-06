@@ -40,6 +40,12 @@ impl ChatView {
         cfg.permission_mode = self.mode;
         cfg.resume = resume;
         cfg.worktree = self.worktree && cfg.resume.is_none() && in_git_repo(&self.cwd);
+        // A workflow run: its model, its pre-approved tools, and an isolated worktree if it asked for one.
+        if let Some(j) = self.workflows.cfgs.get(&self.uid) {
+            cfg.model = j.model.clone().or(cfg.model);
+            cfg.allowed_tools = j.allowed_tools.clone();
+            cfg.worktree = j.worktree && cfg.resume.is_none() && in_git_repo(&self.cwd);
+        }
         cfg.resume_at = self.resume_at.take().filter(|_| cfg.resume.is_some());
         // settings.json, then this folder's own variables, then `--env` and mock options (later ones override).
         cfg.env = self.spawn_env().into_iter().map(|(k, v)| (k.into(), v.into())).collect();
@@ -262,6 +268,7 @@ impl ChatView {
         self.pump_parked();
         self.drain_outboxes(cx);
         self.pump_new_sessions(cx);
+        self.workflows_tick(cx);
         self.shell_tick();
         self.limit_tick(cx);
         if std::mem::take(&mut self.saved_new) {

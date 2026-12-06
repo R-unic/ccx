@@ -90,6 +90,7 @@ impl ChatView {
 
     /// The user stopped the turn: the queue waits for them.
     pub(super) fn outbox_on_interrupt(&mut self) {
+        self.job_note_interrupt();
         if !self.outbox.items.is_empty() && !self.outbox.force {
             self.outbox.paused = Some("You stopped the last turn");
         }
@@ -117,6 +118,13 @@ impl ChatView {
         }
         let ok = self.outbox.result_ok.take();
         let force = std::mem::take(&mut self.outbox.force);
+        // A workflow run is driven by its runner, not by a queue; any other session's turn can trigger workflows.
+        if self.is_job() {
+            return self.job_turn_ended(ok, cx);
+        }
+        if ok.is_some() {
+            self.workflows.fire_event(ccx_workflow::spec::Event::TurnEnd, &self.cwd.clone());
+        }
         if self.outbox.items.is_empty() || self.outbox.paused.is_some() || self.busy() {
             return;
         }
@@ -253,6 +261,33 @@ impl ChatView {
         ))
     }
 
+    /// Up on an empty message box walks back through this session's sent prompts (from the transcript, nothing is
+    /// stored); Down walks forward and ends on an empty box.
+    pub(super) fn recall_prompt(&mut self, dir: i8, cx: &mut Context<Self>) {
+        let prompts: Vec<String> = self
+            .transcript
+            .items
+            .iter()
+            .filter_map(|i| if let Item::User { text } = i { Some(text.split("\n📎 ").next().unwrap_or(text).to_owned()) } else { None })
+            .filter(|t| !t.trim().is_empty())
+            .collect();
+        let empty = self.composer.read(cx).text().is_empty();
+        let next = match (self.recall, dir < 0) {
+            _ if prompts.is_empty() => None,
+            (Some(i), true) if !empty => Some(i.saturating_sub(1)),
+            (_, true) => Some(prompts.len() - 1),
+            (Some(i), false) if i + 1 < prompts.len() => Some(i + 1),
+            _ => None,
+        };
+        self.recall = next;
+        let text = next.map(|i| prompts[i].clone()).unwrap_or_default();
+        self.composer.update(cx, |c, cx| {
+            c.set_text(&text, cx);
+            c.recalling = next.is_some();
+        });
+        cx.notify();
+    }
+
     // ---- drafts --------------------------------------------------------------------------------------------------
 
     /// Drafts key of the session on screen.
@@ -303,6 +338,9 @@ impl ChatView {
 
     /// The first message of a new session was sent: its `new:<folder>` draft is used up.
     pub(super) fn drafts_on_send(&mut self) {
+        if self.is_job() {
+            return; // a workflow run is not the user's new-session draft
+        }
         if self.turns == 0 && self.current_session_id().is_none() {
             let key = ccx_history::new_session_key(&self.cwd);
             self.drafts.take(&key);
@@ -475,5 +513,27 @@ mod tests {
         assert!(pause_reason(Some(true), false, true, false).is_some(), "pending permission pauses");
         assert_eq!(pause_reason(Some(false), false, false, true), None, "send now overrides the interrupt's error");
         assert!(pause_reason(Some(false), true, false, true).is_some(), "but never a usage limit");
+    }
+
+    /// Up on an empty box walks back through the session's sent prompts; Down walks forward and ends empty.
+    #[gpui::test]
+    fn up_arrow_walks_back_through_sent_prompts(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts("simple")));
+        view.update(cx, |v, cx| v.submit("first".into(), cx));
+        wait(&view, cx, "first done", |v| v.turns == 1 && !v.busy() && !v.turn_active);
+        view.update(cx, |v, cx| v.submit("second".into(), cx));
+        wait(&view, cx, "second done", |v| v.turns == 2 && !v.busy() && !v.turn_active);
+        let text = |view: &Entity<ChatView>, cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.composer.read(cx).text().to_owned());
+        view.update(cx, |v, cx| v.recall_prompt(-1, cx));
+        assert_eq!(text(&view, cx), "second");
+        view.update(cx, |v, cx| v.recall_prompt(-1, cx));
+        assert_eq!(text(&view, cx), "first");
+        view.update(cx, |v, cx| v.recall_prompt(-1, cx));
+        assert_eq!(text(&view, cx), "first", "stops at the oldest");
+        view.update(cx, |v, cx| v.recall_prompt(1, cx));
+        assert_eq!(text(&view, cx), "second");
+        view.update(cx, |v, cx| v.recall_prompt(1, cx));
+        assert_eq!(text(&view, cx), "", "past the newest is an empty box again");
     }
 }

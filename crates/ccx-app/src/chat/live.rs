@@ -89,6 +89,9 @@ impl ChatView {
         self.confirm_close = None;
         self.load_draft(cx);
         self.refresh_saved(cx);
+        if self.workflows.loaded_for().is_none_or(|f| *f != self.cwd) {
+            self.workflows_reload(cx);
+        }
     }
 
     /// Show the live session `uid`; the one on screen is parked.
@@ -136,6 +139,7 @@ impl ChatView {
             return;
         }
         self.confirm_close = None;
+        let ended_in = if uid == self.uid { Some((self.cwd.clone(), self.is_job())) } else { self.parked.iter().find(|p| p.uid == uid).map(|p| (p.cwd.clone(), self.workflows.cfgs.contains_key(&p.uid))) };
         if uid == self.uid {
             self.stash_draft(cx);
             let mut next = match self.parked.pop() {
@@ -149,6 +153,9 @@ impl ChatView {
             self.after_switch(cx);
         } else {
             self.parked.retain(|p| p.uid != uid);
+        }
+        if let Some((folder, false)) = ended_in {
+            self.workflows.fire_event(ccx_workflow::spec::Event::SessionEnd, &folder);
         }
         cx.notify();
     }

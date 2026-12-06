@@ -428,7 +428,8 @@ impl ChatView {
                         let (mid, mtitle) = (s.id.clone(), title.clone());
                         let dot = self.live_by_session_id(&s.id).and_then(|(st, unread)| Self::session_dot(st, unread));
                         // Row width = sidebar - padding (24) - rename button (34) - title padding (16) [- status dot (16)].
-                        let title_w = ui::px((self.settings.sidebar_w - 74.0 - if dot.is_some() { 16.0 } else { 0.0 }).max(40.0));
+                        let has_draft = self.drafts.get(&s.id).is_some();
+                        let title_w = ui::px((self.settings.sidebar_w - 74.0 - if dot.is_some() { 16.0 } else { 0.0 } - if has_draft { 16.0 } else { 0.0 }).max(40.0));
                         let title = ui::ellipsize(cx, &title, ui::px(14.), title_w);
                         div()
                             .id(("saved", i))
@@ -448,7 +449,7 @@ impl ChatView {
                                     .py_1()
                                     .cursor_pointer()
                                     .active(|d| d.opacity(0.7))
-                                    .child(div().flex().items_center().gap_1p5().min_w_0().children(dot.map(|(c, pulse, tip)| div().id(("saved-dot", i)).flex_none().tooltip(ui::tip(tip)).child(ui::dot(("saved-dot-in", i), c, pulse)))).child(div().flex_1().min_w_0().truncate().text_sm().child(title)))
+                                    .child(div().flex().items_center().gap_1p5().min_w_0().children(dot.map(|(c, pulse, tip)| div().id(("saved-dot", i)).flex_none().tooltip(ui::tip(tip)).child(ui::dot(("saved-dot-in", i), c, pulse)))).child(div().flex_1().min_w_0().truncate().text_sm().child(title)).children(has_draft.then(|| div().id(("saved-draft", i)).flex_none().text_xs().text_color(theme::sidebar_dim()).tooltip(ui::tip("Has an unsent draft")).child("✎"))))
                                     .children(extra.map(|e| div().truncate().text_xs().text_color(theme::sidebar_dim()).child(e)))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.search.update(cx, |c, cx| c.clear(cx));

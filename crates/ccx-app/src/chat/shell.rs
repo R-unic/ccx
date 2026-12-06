@@ -36,6 +36,7 @@ pub(super) struct Shell {
 impl ChatView {
     /// Find the window handle, start the tray, and route the close button. Skipped in tests.
     pub(super) fn init_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.workflows_init(cx);
         if cfg!(test) {
             return;
         }

@@ -96,6 +96,8 @@ pub enum ComposerEvent {
     Changed,
     /// A key pressed while `menu_open` that the menu wants instead of the editor.
     Menu(MenuKey),
+    /// Up on an empty box (or while walking back): `-1` = older prompt, `1` = newer.
+    History(i8),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +124,8 @@ pub struct Composer {
     placeholder: SharedString,
     history: ed::History,
     pub enabled: bool,
+    /// The text came from walking back through sent prompts (Up on an empty box): Up and Down keep walking.
+    pub recalling: bool,
     /// While a menu is showing, Up/Down/Enter/Tab go to it (as `ComposerEvent::Menu`).
     pub menu_open: bool,
     blink_since: Instant,
@@ -158,6 +162,7 @@ impl Composer {
             placeholder: placeholder.to_owned().into(),
             history: ed::History::default(),
             enabled: true,
+            recalling: false,
             menu_open: false,
             blink_since: Instant::now(),
             blink_key: (0, 0, 0..0),
@@ -206,6 +211,7 @@ impl Composer {
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.recalling = false;
         self.content.clear();
         self.sel = 0..0;
         self.marked = None;
@@ -282,6 +288,7 @@ impl Composer {
     }
 
     fn replace(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
+        self.recalling = false;
         let before = self.snap();
         self.history.record(before, ed::is_typing(range.is_empty(), text));
         self.content.replace_range(range.clone(), text);
@@ -427,11 +434,19 @@ impl Composer {
             cx.emit(ComposerEvent::Menu(MenuKey::Up));
             return;
         }
+        if (self.content.is_empty() || self.recalling) && !self.content[..self.sel.start.min(self.content.len())].contains('\n') {
+            cx.emit(ComposerEvent::History(-1));
+            return;
+        }
         self.vertical(-1, false, cx);
     }
     fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
         if self.menu_open {
             cx.emit(ComposerEvent::Menu(MenuKey::Down));
+            return;
+        }
+        if self.recalling && !self.content[self.sel.end.min(self.content.len())..].contains('\n') {
+            cx.emit(ComposerEvent::History(1));
             return;
         }
         self.vertical(1, false, cx);
