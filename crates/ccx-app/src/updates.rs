@@ -1,9 +1,10 @@
-//! Keeps the `claude` CLI and `cswap` up to date in the background.
+//! Keeps the `claude` CLI, `cswap` and (when installed) ccx itself up to date in the background.
 //!
 //! Both update themselves: `claude update` (the native installer; package-manager installs go through the package
 //! manager) and `cswap upgrade` (a uv / pipx tool; it upgrades through whichever installed it). ccx only runs them on
 //! a schedule, hidden, and compares `--version` before and after to say what changed. A running `claude` process keeps
-//! the version it started with; sessions started after an update use the new one.
+//! the version it started with; sessions started after an update use the new one. ccx updates itself from its GitHub
+//! releases through [`crate::selfupdate`] on the same schedule; the new version runs after a restart.
 //!
 //! One updater per ccx process ([`start`] from `main`, never with `--mock` and never in tests), at most one check
 //! every [`INTERVAL`] across restarts (the last check is kept in `%APPDATA%\ccx\updates.json`). Settings > About turns
@@ -30,6 +31,8 @@ const TIMEOUT: Duration = Duration::from_secs(10 * 60);
 pub enum Tool {
     Claude,
     Cswap,
+    /// ccx itself, from its GitHub releases (`selfupdate.rs`).
+    Ccx,
 }
 
 impl Tool {
@@ -37,12 +40,14 @@ impl Tool {
         match self {
             Tool::Claude => "claude",
             Tool::Cswap => "cswap",
+            Tool::Ccx => "ccx",
         }
     }
     fn update_args(self) -> &'static [&'static str] {
         match self {
             Tool::Claude => &["update"],
             Tool::Cswap => &["upgrade"],
+            Tool::Ccx => &[],
         }
     }
 }
@@ -66,6 +71,7 @@ impl Report {
         let n = self.tool.name();
         match &self.outcome {
             Outcome::UpToDate(v) => format!("{n} {v} is up to date"),
+            Outcome::Updated { from, to } if self.tool == Tool::Ccx => format!("{n} updated {from} → {to}, restart to use it"),
             Outcome::Updated { from, to } => format!("{n} updated {from} → {to}"),
             Outcome::Failed(e) => format!("{n}: update failed ({e})"),
         }
@@ -105,6 +111,8 @@ pub fn start(claude: PathBuf, cswap: Option<PathBuf>, enabled: impl Fn() -> bool
     if UPDATER.get().is_some() {
         return;
     }
+    // ccx updates itself only when installed (an exe with its source beside it), never a checkout or dev build.
+    let self_update = crate::selfupdate::install_dir().is_some();
     let tools: Vec<(Tool, PathBuf)> = [(Tool::Claude, Some(claude)), (Tool::Cswap, cswap)]
         .into_iter()
         .filter_map(|(t, p)| p.filter(|p| is_real(p, t)).map(|p| (t, p)))
@@ -115,8 +123,8 @@ pub fn start(claude: PathBuf, cswap: Option<PathBuf>, enabled: impl Fn() -> bool
     if UPDATER.set(u.clone()).is_err() {
         return;
     }
-    if tools.is_empty() {
-        ccx_log::info!("updates: no claude / cswap to keep updated");
+    if tools.is_empty() && !self_update {
+        ccx_log::info!("updates: nothing to keep updated (no claude / cswap, not an installed ccx)");
         return;
     }
     let spawned = std::thread::Builder::new().name("ccx-updates".into()).spawn(move || {
@@ -134,7 +142,12 @@ pub fn start(claude: PathBuf, cswap: Option<PathBuf>, enabled: impl Fn() -> bool
             }
             u.status.lock().unwrap().running = true;
             u.wake();
-            let reports: Vec<Report> = tools.iter().map(|(t, p)| update_one(*t, p)).collect();
+            let mut reports: Vec<Report> = tools.iter().map(|(t, p)| update_one(*t, p)).collect();
+            if self_update {
+                let outcome = crate::selfupdate::check();
+                ccx_log::info!("updates: {}", Report { tool: Tool::Ccx, outcome: outcome.clone() }.line());
+                reports.push(Report { tool: Tool::Ccx, outcome });
+            }
             let now = SystemTime::now();
             save_state(now, &reports);
             u.fresh.lock().unwrap().extend(reports.iter().filter(|r| matches!(r.outcome, Outcome::Updated { .. })).cloned());
@@ -221,7 +234,7 @@ fn parse_version(s: &str) -> Option<String> {
 }
 
 /// Run hidden with stdin closed; stdout and stderr together. Killed with its tree after `timeout`.
-fn run(program: &Path, args: &[&str], timeout: Duration) -> Result<(Option<i32>, String), String> {
+pub(crate) fn run(program: &Path, args: &[&str], timeout: Duration) -> Result<(Option<i32>, String), String> {
     let mut child = spawn_hidden(&SpawnSpec::new(program).args(args.iter().copied())).map_err(|e| e.to_string())?;
     drop(child.stdin.take());
     let readers: Vec<_> = [child.stdout.take().map(|r| Box::new(r) as Box<dyn Read + Send>), child.stderr.take().map(|r| Box::new(r) as Box<dyn Read + Send>)]
@@ -289,6 +302,7 @@ fn report_from_json(v: &Value) -> Option<Report> {
     let tool = match v["tool"].as_str()? {
         "claude" => Tool::Claude,
         "cswap" => Tool::Cswap,
+        "ccx" => Tool::Ccx,
         _ => return None,
     };
     let s = |k: &str| v[k].as_str().unwrap_or_default().to_owned();
@@ -351,6 +365,7 @@ mod tests {
             Report { tool: Tool::Claude, outcome: Outcome::Updated { from: "1".into(), to: "2".into() } },
             Report { tool: Tool::Cswap, outcome: Outcome::UpToDate("1.4.0".into()) },
             Report { tool: Tool::Cswap, outcome: Outcome::Failed("x".into()) },
+            Report { tool: Tool::Ccx, outcome: Outcome::Updated { from: "0.2.0".into(), to: "0.3.0".into() } },
         ];
         for r in &rs {
             assert_eq!(report_from_json(&report_json(r)).as_ref(), Some(r));

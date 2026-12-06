@@ -21,6 +21,7 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `tee\` | Raw output saved when the filter trims a command (pruned) | `ccx filter` |
 | `improvements.json`, `backups\`, `runs\` | Retro inbox, backups of files it edits, workflow run records (`07`) | the app |
 | `dismissed-tips.json`, `updates.json` | Dismissed tips, last update check | the app |
+| `<install dir>\installed.json` | Installed ccx version and install time (decides whether self-update may replace `src\`) | `install.ps1`, the updater |
 | `logs\ccx.log` | Log (rotated) | the app |
 
 ## settings.json
@@ -45,7 +46,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `rc_new_session` | bool | false | Window | A Remote Control prompt starting with `rc_prefix` opens a new session (M7) |
 | `rc_prefix` | non-blank string | `ccx new ` | settings.json only | The prefix above. `CCX_NEW_PREFIX` also exists |
 | `notify_done` | bool | false | Notifications | Notify when a turn ends while you are elsewhere. Permission requests always notify |
-| `auto_update` | bool | true | About | `claude update` and `cswap upgrade` in the background every 12 h |
+| `auto_update` | bool | true | About | `claude update` and `cswap upgrade` in the background every 12 h, plus new ccx releases from GitHub for installed copies (`09-releases.md`) |
 | `model`, `effort`, `ultracode`, `mode` | strings, bool, `default` / `acceptEdits` / `plan` / `auto` | CLI default | the composer chips | Defaults for every new session. `--model` / `--mode` override. No skip-permissions mode is ever accepted |
 | `max_live` | 1 to 8 | 4 | Code | Most `claude` processes alive at once; the least recently used idle one is stopped. `CCX_MAX_LIVE` overrides |
 | `context_limit` | 100000, 200000, 400000, 600000, or null | null (model's own) | Code | Caps the context window and the meter; applies to new sessions |

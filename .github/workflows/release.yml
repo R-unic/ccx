@@ -1,0 +1,100 @@
+# Cuts a release when enough user-visible changes have landed (default: 3 commits, or any change older than 14 days).
+# tools/release.ps1 decides and prepares (version, CHANGELOG.md, notes); this workflow builds, and only if the build
+# succeeds commits the bump, tags it and publishes a GitHub release with the zip that installed copies of ccx
+# download. Installed copies find it through the GitHub API (crates/ccx-app/src/selfupdate.rs). See docs/09-releases.md.
+name: release
+
+on:
+  push:
+    branches: [main, master]
+  schedule:
+    - cron: "0 9 * * 1" # Mondays: releases a small backlog that has waited longer than the age limit
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump (auto = from the commit messages)"
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
+      force:
+        description: "Release even if fewer changes than the threshold are pending"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Only show what would be released"
+        type: boolean
+        default: false
+
+# One release at a time; a push during a release waits instead of racing the version bump.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: never
+  # .cargo/config.toml points the target dir at D:/ (the maintainer's disk); CI uses the workspace.
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+jobs:
+  release:
+    runs-on: windows-latest
+    # The release commit pushed below is marked [skip ci]; this guards against loops anyway.
+    if: ${{ !contains(github.event.head_commit.message, 'chore(release)') }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the changelog is built from the history since the last tag
+          fetch-tags: true
+
+      - name: Decide and prepare
+        id: prep
+        shell: pwsh
+        run: |
+          $a = @()
+          if ($env:EVENT -eq 'workflow_dispatch') {
+            $a += '-Bump', $env:BUMP
+            if ($env:FORCE -eq 'true') { $a += '-Force' }
+            if ($env:DRY -eq 'true') { $a += '-DryRun' }
+          }
+          ./tools/release.ps1 @a
+        env:
+          EVENT: ${{ github.event_name }}
+          BUMP: ${{ inputs.bump }}
+          FORCE: ${{ inputs.force }}
+          DRY: ${{ inputs.dry_run }}
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.prep.outputs.released == 'true'
+
+      - name: Build
+        if: steps.prep.outputs.released == 'true'
+        run: cargo build --release --locked -p ccx-app
+
+      - name: Package
+        if: steps.prep.outputs.released == 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          ./tools/install.ps1 -Exe "$env:CARGO_TARGET_DIR/release/ccx.exe" -Zip dist/ccx-windows-x64.zip
+          $h = (Get-FileHash dist/ccx-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+          "$h  ccx-windows-x64.zip" | Set-Content dist/ccx-windows-x64.zip.sha256 -Encoding ascii
+
+      - name: Commit, tag and publish
+        if: steps.prep.outputs.released == 'true'
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.prep.outputs.tag }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.toml Cargo.lock CHANGELOG.md
+          git commit -m "chore(release): $tag [skip ci]"
+          git tag -a $tag -m "ccx $tag"
+          # Atomic: if the branch moved while this built, nothing is pushed and the next run starts clean.
+          git push --atomic origin "HEAD:refs/heads/${{ github.ref_name }}" "refs/tags/$tag"
+          gh release create $tag dist/ccx-windows-x64.zip dist/ccx-windows-x64.zip.sha256 --title "ccx $tag" --notes-file release-notes.md --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}

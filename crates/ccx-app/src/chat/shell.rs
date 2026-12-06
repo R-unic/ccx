@@ -215,7 +215,7 @@ impl ChatView {
         for r in crate::updates::take_updated() {
             ccx_log::info!("notify: {}", r.line());
             if let Some(tray) = &self.shell.tray {
-                tray.notify(&r.line(), if r.tool == crate::updates::Tool::Claude { "New sessions use the new version." } else { "" });
+                tray.notify(&r.line(), match r.tool { crate::updates::Tool::Claude => "New sessions use the new version.", crate::updates::Tool::Ccx => "Restart ccx to run it.", _ => "" });
             }
         }
         let rows = self.live_rows();

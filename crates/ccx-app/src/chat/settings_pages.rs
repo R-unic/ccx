@@ -203,7 +203,7 @@ impl ChatView {
         vec![
             ("Notify when Claude finishes", "A notification when a turn ends while you are elsewhere (window hidden or in the background).", self.notify_done_control(cx)),
             ("Permission requests", "Always notify when a session waits for your OK, so a background turn never stalls unseen.", Self::info(vec!["Always on".into()])),
-            ("Updates", "A notification when claude or cswap was updated in the background (Settings > About).", Self::info(vec![if self.settings.auto_update { "On with auto-update" } else { "Auto-update is off" }.into()])),
+            ("Updates", "A notification when claude, cswap or ccx was updated in the background (Settings > About).", Self::info(vec![if self.settings.auto_update { "On with auto-update" } else { "Auto-update is off" }.into()])),
             ("Test", "Shows a notification from the tray icon. Windows Focus Assist can hide them.", test.into_any_element()),
         ]
     }
@@ -403,7 +403,7 @@ impl ChatView {
         vec![
             ("ccx", "This app: a native front end for the claude CLI and cswap.", Self::info(vec![format!("Version {}{}", env!("CARGO_PKG_VERSION"), if cfg!(debug_assertions) { " (debug build)" } else { "" })])),
             ("Claude Code", "The CLI version the current session runs.", Self::info(vec![claude])),
-            ("Keep claude and cswap updated", "Runs `claude update` and `cswap upgrade` in the background every 12 hours. Running sessions keep their version; new ones use the update.", self.updates_control(cx)),
+            ("Keep claude, cswap and ccx updated", "Runs `claude update` and `cswap upgrade`, and installs new ccx releases from GitHub (installed copies whose source is unedited), in the background every 12 hours. Running sessions keep their version; new ones use the update; ccx needs a restart.", self.updates_control(cx)),
             ("Settings file", "Applied when ccx changes it. Hand edits and Claude's edits apply live.", path_row("set-about-settings", crate::settings::Settings::path(), cx)),
             ("Log file", "Raise the detail with --log debug or CCX_LOG=debug.", path_row("set-about-log", log, cx)),
         ]

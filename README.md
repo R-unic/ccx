@@ -94,7 +94,7 @@ cargo build --release -p ccx-app
 powershell -File tools\install.ps1      # %LOCALAPPDATA%\Programs\ccx\ccx.exe + src\ + Start menu shortcut
 ```
 
-The installer ships the built `ccx.exe` and a copy of the source beside it. Rebuilding needs Rust (rustup.rs); running does not. `-Zip out.zip` makes a portable bundle and `-Uninstall` removes it.
+The installer ships the built `ccx.exe` and a copy of the source beside it. Rebuilding needs Rust (rustup.rs); running does not. `-Zip out.zip` makes a portable bundle and `-Uninstall` removes it. Installed copies update themselves from GitHub releases while their source is unedited, and `CHANGELOG.md` lists what each release changed (`docs/09-releases.md`).
 
 ### Hot reload
 
@@ -118,6 +118,7 @@ M2 to M4b are done. Accounts (M5), the performance pass (M6) and new sessions fr
 - `docs/05-feature-plan.md`: feature plan X0 to X10 with a built/not-built table
 - `docs/06-multi-session.md`: multi-session design
 - `docs/07-automation-and-shell.md`: queue, drafts, tray, workflows, improvement loop
+- `docs/09-releases.md`: versioning, automatic GitHub releases with changelogs (`.github/workflows`, `tools/release.ps1`) and ccx's own auto-update
 - `docs/08-settings-and-features.md`: every setting, shortcut, flag and environment variable
 - `fixtures/`: recorded real output, emails scrubbed
 - `crates/`, `tools/`: the workspace, `mock-claude`, `mock-cswap`, install and measure scripts

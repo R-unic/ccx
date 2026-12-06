@@ -2,7 +2,8 @@
 # Installs the pre-built exe AND the source, so ccx runs out of the box and Claude can edit and rebuild it from inside ccx.
 #   powershell -File tools\install.ps1                 -> %LOCALAPPDATA%\Programs\ccx\{ccx.exe, src\} + Start menu shortcut
 #   powershell -File tools\install.ps1 -Uninstall      remove both (settings in %APPDATA%\ccx are kept; -Purge removes them too)
-#   powershell -File tools\install.ps1 -Zip out.zip    portable zip (ccx.exe + src\) instead of installing
+#   powershell -File tools\install.ps1 -Zip out.zip    portable zip (ccx.exe + src\) instead of installing (also the release asset)
+# Installed copies update themselves from GitHub releases (docs\09-releases.md) while their source is unedited.
 # Rebuilding from inside ccx needs the Rust toolchain (https://rustup.rs); running ccx does not.
 param(
     [string]$Exe = "",
@@ -71,6 +72,9 @@ Get-Process ccx -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $dest
 Get-ChildItem $Dir -Filter "*.exe.old-*" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 Copy-Item $Exe $dest -Force
 Copy-Source (Join-Path $Dir "src")
+# The stamp lets ccx's self-update tell an untouched install from one Claude has edited (then it leaves the source alone).
+$ver = (Select-String -Path (Join-Path $repo "Cargo.toml") -Pattern '^\s*version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+@{ version = $ver; installed_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() } | ConvertTo-Json | Set-Content (Join-Path $Dir "installed.json") -Encoding ascii
 $sh = New-Object -ComObject WScript.Shell
 $s = $sh.CreateShortcut($lnk)
 $s.TargetPath = $dest

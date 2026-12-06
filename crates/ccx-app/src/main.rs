@@ -24,6 +24,7 @@ mod md_view;
 mod menu;
 mod new_session;
 mod select;
+mod selfupdate;
 mod settings;
 mod theme;
 mod theme_file;
