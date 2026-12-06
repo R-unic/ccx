@@ -193,6 +193,13 @@ pub fn cache_cold(idle: Option<std::time::Duration>, context_tokens: u64, turn: 
     })
 }
 
+/// Switching model mid-session: the prompt cache is kept per model, so the next message re-reads the whole context at
+/// full price. Returns the one-line warning for the picker row, or None when the context is too small to matter or the
+/// size is unknown. Advice only; the switch itself is never blocked or delayed.
+pub fn model_switch_cost(context_tokens: u64) -> Option<String> {
+    (context_tokens >= CACHE_COLD_MIN_TOKENS).then(|| format!("Switching re-reads ~{} tokens at full price (the cache is per model). Cheaper at the start of a new session.", thousands(context_tokens as usize)))
+}
+
 /// Many sub-agent runs: each starts a fresh context and reads files again.
 pub fn subagents(tools: &[ToolUse]) -> Option<Tip> {
     let n = tools.iter().filter(|t| matches!(t.name, "Task" | "Agent")).count();
@@ -200,6 +207,62 @@ pub fn subagents(tools: &[ToolUse]) -> Option<Tip> {
         key: format!("subagents:{}", n / MANY_SUBAGENTS),
         warn: false,
         text: format!("{n} sub-agent runs this session. Each builds its own context from scratch; for a focused task, asking Claude to work directly is usually cheaper."),
+    })
+}
+
+/// Turns before "unused" means something: early on, the user simply has not got to those tools yet.
+pub const MCP_UNUSED_MIN_TURNS: u64 = 3;
+/// Tools across unused MCP servers before it is worth a tip.
+pub const MCP_UNUSED_MIN_TOOLS: usize = 8;
+/// Rough schema size per MCP tool (name, description, JSON schema). An estimate, always shown with "~".
+pub const MCP_TOKENS_PER_TOOL: usize = 250;
+
+/// The tool-name prefix Claude Code gives a server: everything outside `[A-Za-z0-9_-]` becomes `_`.
+fn mcp_prefix(server: &str) -> String {
+    let n: String = server.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+    format!("mcp__{n}__")
+}
+
+/// Connected MCP servers whose tools were never called while a lot of them are loaded: their tool lists ride along with
+/// every turn. `servers`: (name, status); `offered`: tool names from `system/init`; `used`: tool names called so far.
+/// ccx's own server is left out (it is how ccx changes its settings). Disabling is the user's call; this only says so.
+pub fn unused_mcp(servers: &[(&str, &str)], offered: &[String], used: &[&str], turns: u64) -> Option<Tip> {
+    if turns < MCP_UNUSED_MIN_TURNS {
+        return None;
+    }
+    let mut idle: Vec<(&str, usize)> = servers
+        .iter()
+        .filter(|(n, st)| *st == "connected" && *n != "ccx")
+        .filter_map(|(n, _)| {
+            let p = mcp_prefix(n);
+            if used.iter().any(|u| u.starts_with(&p)) {
+                return None;
+            }
+            let count = offered.iter().filter(|t| t.starts_with(&p)).count();
+            (count > 0).then_some((*n, count))
+        })
+        .collect();
+    let total: usize = idle.iter().map(|(_, c)| c).sum();
+    if total < MCP_UNUSED_MIN_TOOLS {
+        return None;
+    }
+    idle.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let mut names: Vec<String> = idle.iter().take(3).map(|(n, c)| format!("{n} ({c} tools)")).collect();
+    if idle.len() > 3 {
+        names.push(format!("{} more", idle.len() - 3));
+    }
+    let mut keys: Vec<&str> = idle.iter().map(|(n, _)| *n).collect();
+    keys.sort_unstable();
+    Some(Tip {
+        key: format!("mcp-unused:{}", keys.join(",")),
+        warn: false,
+        text: format!(
+            "{} MCP server{} not used in {turns} turns: {}. Their {total} tools cost up to ~{} tokens a turn. Disable what you do not need (Settings > Extensions) and start a new session, or ask Claude to use them if you do.",
+            idle.len(),
+            if idle.len() == 1 { "" } else { "s" },
+            names.join(", "),
+            thousands(total * MCP_TOKENS_PER_TOOL),
+        ),
     })
 }
 
@@ -309,9 +372,23 @@ mod tests {
         let tip = cache_cold(Some(h * 2), 150_000, 3).unwrap();
         assert!(tip.warn && tip.text.contains("Idle 120 min") && tip.text.contains("~150.0K tokens"));
 
+        assert!(model_switch_cost(CACHE_COLD_MIN_TOKENS - 1).is_none() && model_switch_cost(0).is_none());
+        assert!(model_switch_cost(120_000).unwrap().starts_with("Switching re-reads ~120.0K tokens"));
+
         let agents: Vec<ToolUse> = (0..5).map(|_| tool("x", "Agent", None, 1, false)).collect();
         assert!(subagents(&agents).unwrap().text.starts_with("5 sub-agent runs"));
         assert!(subagents(&agents[..4]).is_none());
+
+        // Unused MCP servers: connected, never called, enough tools, enough turns; ccx's own server is exempt.
+        let offered: Vec<String> = (0..6).map(|i| format!("mcp__claude_ai_Gmail__t{i}")).chain((0..4).map(|i| format!("mcp__ccx__t{i}"))).chain((0..3).map(|i| format!("mcp__db__q{i}"))).collect();
+        let servers = [("claude.ai Gmail", "connected"), ("ccx", "connected"), ("db", "connected")];
+        let tip = unused_mcp(&servers, &offered, &[], 4).unwrap();
+        assert!(tip.text.starts_with("2 MCP servers not used in 4 turns: claude.ai Gmail (6 tools), db (3 tools). Their 9 tools cost up to ~"), "{}", tip.text);
+        assert_eq!(tip.key, "mcp-unused:claude.ai Gmail,db");
+        assert!(unused_mcp(&servers, &offered, &[], 2).is_none(), "too early to call them unused");
+        let used = ["mcp__claude_ai_Gmail__t1"];
+        assert!(unused_mcp(&servers, &offered, &used, 4).is_none(), "db alone is only 3 tools");
+        assert!(unused_mcp(&[("db", "failed")], &offered, &[], 4).is_none(), "not connected: nothing loaded");
 
         // Pace: high use, reset far, heavy setting.
         assert!(limit_pace(Some(80.0), Some(2 * 3600 + 600), Some(99), Some("Opus")).unwrap().text.contains("80% with 2h 10m to go, on Opus"));

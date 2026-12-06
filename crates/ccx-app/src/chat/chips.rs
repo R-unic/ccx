@@ -117,6 +117,7 @@ impl ChatView {
         let rows: Vec<(&'static str, Hsla, String, Option<String>, bool, Act)> = match which {
             Pop::Model => {
                 // What "Default" resolves to: the running CLI's report, else env / settings.
+                let switch_cost = crate::tips::model_switch_cost(self.transcript.context_tokens);
                 let default_now = self.transcript.init.as_ref().map(|i| i.model.clone()).filter(|m| !m.is_empty() && self.model.is_none()).or_else(|| self.with_cli_defaults(|d| d.model.clone()));
                 MODELS
                     .iter()
@@ -127,6 +128,8 @@ impl ChatView {
                             Some(id) if !id.starts_with("claude-") => Some("Always the newest version".to_owned()),
                             _ => None,
                         };
+                        // A different model starts from a cold cache: say what that costs, on the rows that would switch.
+                        let sub = if self.model == m { sub } else { switch_cost.clone().or(sub) };
                         ("◈", theme::dim(), l.to_string(), sub, self.model == m, Box::new(move |t: &mut Self, cx: &mut Context<Self>| t.set_model(m, cx)) as Act)
                     })
                     .collect()
