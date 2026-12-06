@@ -474,8 +474,14 @@ earlier in this conversation") instead of the file.
   the same call if it really needs the text; a repeated identical request (seen in the transcript) is always let through,
   so it can never loop. Each refusal appends a `read_dedup` line to the ledger; the Context card shows count, estimated
   tokens kept out (labelled estimate, 24 h) and the latest file names.
-- Still *(verify)*: that the deny reason reaches the model as intended in a live run, how the CLI's own clearing of old
-  tool results compares with the 240k-character bound, and the recorded-session outcome comparison.
+- Verified live (2026-12-06, `claude -p --model haiku`, hook via inline `--settings`, tiny two-read scripts):
+  the hook fires and the deny reason reaches the model, shown by the CLI as `PreToolUse:Read hook error: [ccx read-dedup] ...`
+  with `is_error` true (which is how a repeated request is recognised in the transcript); two Reads issued in parallel
+  are correctly not refused; a read under 1.5 KB is not refused; the transcript lines are `N<tab>text`. The first wording
+  invited an immediate identical retry (net loss); the shipped wording ("answer from it; only if you can no longer see
+  that output, repeat this same Read once") made the model answer from context without re-reading.
+- Still open: the CLI's own clearing of old tool results (no cleared-result marker appears in any local transcript, so
+  the 240k-character bound stays a guess) and the recorded-session outcome comparison on a long real session.
 
 ### X9.2 Cache-bust warnings
 

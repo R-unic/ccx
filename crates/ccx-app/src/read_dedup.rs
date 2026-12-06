@@ -232,7 +232,7 @@ pub fn decide(payload: &Value, transcript: &str, disk: Option<&str>) -> Option<F
     }
     let shown = if offset == 1 && end == disk_lines.len() { "The whole file".to_owned() } else { format!("Lines {offset}-{end}") };
     let msg = format!(
-        "{MARKER} {shown} of {path} is unchanged since you read it (turn {}) and that output is still earlier in this conversation. Use it instead of reading again. If you do need it again, make the same Read call once more and it will go through.",
+        "{MARKER} {shown} of {path} is unchanged since you read it (turn {}) and that exact output is still earlier in this conversation, so a second read adds nothing: answer from it. Only if you can no longer see that output, repeat this same Read call once and it will go through.",
         oldest_turn.max(1)
     );
     Some(Fire {
