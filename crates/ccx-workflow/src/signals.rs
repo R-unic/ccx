@@ -14,6 +14,8 @@ use std::path::Path;
 use ccx_history::{HistoryEntry, Role};
 use serde::{Deserialize, Serialize};
 
+use crate::recovery::{self, Recoveries};
+
 /// Longest excerpt kept per piece of evidence.
 const EXCERPT_CHARS: usize = 300;
 /// Evidence items kept per kind (counts are exact; excerpts are capped).
@@ -38,6 +40,8 @@ pub enum Kind {
     RepeatedRead,
     /// Claude reported another session getting in the way: its uncommitted edits, its build, its commit.
     OtherSession,
+    /// A filter held output back and a later call had to fetch it (see `recovery`).
+    FilterRecovery,
 }
 
 /// A tool result longer than this (characters) counts as a [`Kind::BigOutput`].
@@ -76,10 +80,10 @@ impl SessionSignals {
         self.count(Kind::Correction) + self.count(Kind::Interrupt) + self.count(Kind::Denial) + self.count(Kind::RepeatedFailure)
     }
 
-    /// Wasted context per session: oversized outputs plus repeated reads. Not part of [`SessionSignals::friction`] (it
+    /// Wasted context per session: oversized outputs, repeated reads and filtered output fetched again. Not part of [`SessionSignals::friction`] (it
     /// does not interrupt the user), but a retro can act on it and the Improve view shows it.
     pub fn waste(&self) -> u32 {
-        self.count(Kind::BigOutput) + self.count(Kind::RepeatedRead)
+        self.count(Kind::BigOutput) + self.count(Kind::RepeatedRead) + self.count(Kind::FilterRecovery)
     }
 
     /// Worth a retro: at least 2 corrections/interrupts, 3 denials, 2 repeated failures or 5 failed tool calls.
@@ -91,6 +95,7 @@ impl SessionSignals {
             || self.count(Kind::BigOutput) >= 3
             || self.count(Kind::RepeatedRead) >= 3
             || self.count(Kind::OtherSession) >= 3
+            || self.count(Kind::FilterRecovery) >= 2
     }
 
     /// Only what happened after the counts in `earlier` (those at the last retro); evidence is dropped.
@@ -101,7 +106,7 @@ impl SessionSignals {
 
     /// The signals present, in words, for the "retro suggested" hint ("2 corrections, 3 denied tool calls").
     pub fn summary(&self) -> String {
-        const WORDS: [(Kind, &str, &str); 8] = [
+        const WORDS: [(Kind, &str, &str); 9] = [
             (Kind::Correction, "correction", "corrections"),
             (Kind::Interrupt, "interrupt", "interrupts"),
             (Kind::Denial, "denied tool call", "denied tool calls"),
@@ -110,6 +115,7 @@ impl SessionSignals {
             (Kind::BigOutput, "huge output", "huge outputs"),
             (Kind::RepeatedRead, "repeated read", "repeated reads"),
             (Kind::OtherSession, "clash with another session", "clashes with other sessions"),
+            (Kind::FilterRecovery, "filtered output fetched again", "filtered outputs fetched again"),
         ];
         WORDS
             .iter()
@@ -140,6 +146,7 @@ pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignal
     let mut s = SessionSignals { session_id: session_id.into(), ..Default::default() };
     let mut last_assistant = String::new();
     let mut last_call = String::new();
+    let mut recoveries = Recoveries::default();
     let mut failed: HashSet<(String, String)> = HashSet::new();
     // Read-only calls that succeeded since the last thing that could have changed a file.
     let mut read_seen: HashSet<(String, String)> = HashSet::new();
@@ -167,6 +174,14 @@ pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignal
                 let r = result.as_deref().unwrap_or("");
                 let call = format!("{name} {}", one_line_input(input));
                 last_call.clone_from(&call);
+                let recovered = recoveries.observe(name, input, r, &call);
+                if let Some(filtered) = &recovered {
+                    s.add(Kind::FilterRecovery, &call, filtered);
+                }
+                // A refused re-read is the filter working (or counted above when worked around), not a failed call.
+                if *is_error && recovery::is_refusal(r) {
+                    continue;
+                }
                 if !is_error {
                     let len = r.chars().count();
                     if len > BIG_OUTPUT_CHARS {
@@ -174,7 +189,7 @@ pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignal
                         s.add(Kind::BigOutput, &format!("{len} characters of output"), &call);
                     }
                     if matches!(name.as_str(), "Read" | "Grep" | "Glob") {
-                        if !read_seen.insert((name.clone(), input.to_string())) {
+                        if !read_seen.insert((name.clone(), input.to_string())) && recovered.is_none() {
                             s.add(Kind::RepeatedRead, "read again with nothing changed since", &call);
                         }
                     } else if matches!(name.as_str(), "Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "Bash" | "PowerShell") {
@@ -410,6 +425,28 @@ mod tests {
         ] {
             assert_eq!(other_session_report(talk), None, "{talk}");
         }
+    }
+
+    #[test]
+    fn filtered_output_fetched_again_is_waste() {
+        let note = "PreToolUse:Read hook error: [ccx read-dedup] already shown";
+        let read = |result: &str, err: bool| HistoryEntry::Tool { id: "r".into(), name: "Read".into(), input: json!({ "file_path": "a.rs" }), result: Some(result.into()), is_error: err };
+        let h = vec![
+            tool("Bash", "git diff", "[+9 lines omitted]", false),
+            tool("Bash", "rtk proxy git diff", "all of it", false),
+            read("fn a() {}", false),
+            read(note, true),
+            read("fn a() {}", false),
+            tool("Bash", "cargo test", "ccx: 1 failed\n[full output: C:/x/ccx/tee/1-2.txt]", true),
+            tool("Bash", "cat C:/x/ccx/tee/1-2.txt", "the panic", false),
+        ];
+        let s = from_history("f", &h);
+        assert_eq!(s.count(Kind::FilterRecovery), 3, "{s:#?}");
+        assert_eq!((s.count(Kind::ToolError), s.count(Kind::RepeatedRead)), (1, 0), "only the failed test is an error");
+        let first = &s.evidence[0];
+        assert_eq!((first.excerpt.as_str(), first.context.as_str()), ("Bash rtk proxy git diff", "Bash git diff"));
+        assert!(s.worth_a_retro());
+        assert_eq!(s.waste(), 3);
     }
 
     #[test]

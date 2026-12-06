@@ -23,6 +23,7 @@ pub mod cron;
 pub mod improve;
 pub mod inbox;
 pub mod record;
+mod recovery;
 pub mod retro;
 pub mod runner;
 pub mod signals;

@@ -36,6 +36,7 @@ pub(super) struct Point {
     pub big_outputs: u32,
     pub rereads: u32,
     pub clashes: u32,
+    pub recoveries: u32,
 }
 
 #[derive(Clone, Default)]
@@ -142,6 +143,7 @@ impl ChatView {
                                 big_outputs: g.count(signals::Kind::BigOutput),
                                 rereads: g.count(signals::Kind::RepeatedRead),
                                 clashes: g.count(signals::Kind::OtherSession),
+                                recoveries: g.count(signals::Kind::FilterRecovery),
                             }
                         })
                         .collect();
@@ -184,8 +186,8 @@ impl ChatView {
         let n = d.sessions.len();
         let bars = d.sessions.iter().enumerate().map(|(i, p)| {
             let tip = format!(
-                "friction {}  ·  waste {}\ncorrections/interrupts {}, denials {}, tool errors {}\nhuge outputs {}, repeated reads {}\nclashes with other sessions {}",
-                p.friction, p.waste, p.corrections, p.denials, p.tool_errors, p.big_outputs, p.rereads, p.clashes
+                "friction {}  ·  waste {}\ncorrections/interrupts {}, denials {}, tool errors {}\nhuge outputs {}, repeated reads {}, filtered output fetched again {}\nclashes with other sessions {}",
+                p.friction, p.waste, p.corrections, p.denials, p.tool_errors, p.big_outputs, p.rereads, p.recoveries, p.clashes
             );
             div()
                 .id(("imp-bar", i))
@@ -207,7 +209,7 @@ impl ChatView {
             }
         });
         panel("Friction and wasted context per session")
-            .child(div().flex().gap_3().text_xs().children([("Friction (corrections, denials, repeated failures)", theme::danger()), ("Waste (huge outputs, repeated reads)", theme::warn()), ("▲ change accepted", theme::ok())].map(|(t, c)| div().flex().items_center().gap_1().child(div().size(px(8.)).rounded(ui::radius(4.)).bg(c)).child(t))))
+            .child(div().flex().gap_3().text_xs().children([("Friction (corrections, denials, repeated failures)", theme::danger()), ("Waste (huge outputs, repeated reads, re-fetches)", theme::warn()), ("▲ change accepted", theme::ok())].map(|(t, c)| div().flex().items_center().gap_1().child(div().size(px(8.)).rounded(ui::radius(4.)).bg(c)).child(t))))
             .child(div().w_full().h(px(h)).flex().items_end().gap(px(if n > 30 { 1. } else { 3. })).border_b_1().border_color(theme::border()).children(bars))
             .child(div().w_full().flex().gap(px(if n > 30 { 1. } else { 3. })).children(markers))
             .child(div().flex().justify_between().text_xs().text_color(theme::dim()).child("older").child("newer"))
@@ -259,7 +261,7 @@ impl ChatView {
         let fmt = |v: Option<f32>| v.map_or("n/a".to_owned(), |v| format!("{v:.1}"));
         let tiles = div().flex().flex_wrap().gap_3().children([
             tile("Friction / session", fmt(f), Some(format!("last {} sessions", data.sessions.len().min(AVERAGED))), f.filter(|v| *v >= 2.0).map(|_| theme::danger())),
-            tile("Wasted context / session", fmt(w), Some("huge outputs, repeated reads".into()), w.filter(|v| *v >= 2.0).map(|_| theme::warn())),
+            tile("Wasted context / session", fmt(w), Some("huge outputs, repeated reads, re-fetches".into()), w.filter(|v| *v >= 2.0).map(|_| theme::warn())),
             tile("To review", pending.len().to_string(), (elsewhere > 0).then(|| format!("{elsewhere} in other folders")), (!pending.is_empty()).then(theme::warn)),
             tile("In use", accepted.len().to_string(), Some("accepted changes".into()), None),
         ]);
@@ -277,7 +279,7 @@ impl ChatView {
 
         let mut review = panel("Waiting for review");
         if self.improve.running.is_empty() && pending.is_empty() {
-            review = review.child(empty("Nothing waiting. Run a retro from a session's menu (⋯ → Run retro); sessions with corrections, denials, repeated failures, huge outputs, repeated reads or clashes with other sessions are worth one."));
+            review = review.child(empty("Nothing waiting. Run a retro from a session's menu (⋯ → Run retro); sessions with corrections, denials, repeated failures, huge outputs, repeated reads, filtered output fetched again or clashes with other sessions are worth one."));
         }
         if !self.improve.running.is_empty() {
             review = review.child(empty("A retro is running…"));
@@ -435,7 +437,7 @@ check = \"cargo clippy\"
 
 
     fn p(ms: u64, friction: u32, waste: u32) -> Point {
-        Point { modified_ms: ms, friction, waste, corrections: 0, denials: 0, tool_errors: 0, big_outputs: 0, rereads: 0, clashes: 0 }
+        Point { modified_ms: ms, friction, waste, corrections: 0, denials: 0, tool_errors: 0, big_outputs: 0, rereads: 0, clashes: 0, recoveries: 0 }
     }
 
     #[test]
