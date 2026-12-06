@@ -228,12 +228,13 @@ impl ChatView {
                             .child("＋  Open another folder…")
                             .on_click(cx.listener(|this, _, _, cx| this.pick_environment(cx))),
                     )
-                    .child(div().relative().w_full().flex_none().child(
+                    .child(div().relative().mr(rems(-0.75)).flex_none().child(
                         div()
                             .id("env-scroll").track_scroll(&self.scrolls.env)
                             .w_full()
                             .flex_none()
                             .max_h(px(300.))
+                            .pr(rems(0.75))
                             .overflow_y_scroll()
                             .flex()
                             .flex_col()
@@ -376,13 +377,14 @@ impl ChatView {
                             }))
                     })),
             )
-            .child(div().relative().w_full().flex_1().min_h_0().flex().flex_col().child(
+            .child(div().relative().mr(rems(-0.75)).flex_1().min_h_0().flex().flex_col().child(
                 div()
                     .id("saved-scroll").track_scroll(&self.scrolls.saved)
                     .w_full()
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .pr(rems(0.75))
                     .flex()
                     .flex_col()
                     .gap_1()
