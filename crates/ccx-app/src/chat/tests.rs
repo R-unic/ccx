@@ -6,7 +6,7 @@ use std::time::Duration;
 /// Typing a non-trigger closes it again, and Enter then goes back to sending.
 #[gpui::test]
 fn slash_menu_opens_navigates_and_accepts(cx: &mut TestAppContext) {
-    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    let exe = crate::test_mock::exe("mock-claude");
     cx.executor().allow_parking();
     let opts = Arc::new(Options {
         claude: exe,
@@ -43,7 +43,7 @@ fn slash_menu_opens_navigates_and_accepts(cx: &mut TestAppContext) {
 /// The settings modal opens and closes, its search box takes text, and the model popover applies a choice.
 #[gpui::test]
 fn settings_modal_and_chip_popovers(cx: &mut TestAppContext) {
-    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    let exe = crate::test_mock::exe("mock-claude");
     cx.executor().allow_parking();
     let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
     let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
@@ -114,7 +114,7 @@ fn human_sizes() {
 /// The run caption appears once, on the first tool of a run of two or more, and counts by kind.
 #[gpui::test]
 fn tool_runs_get_one_caption(cx: &mut TestAppContext) {
-    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    let exe = crate::test_mock::exe("mock-claude");
     cx.executor().allow_parking();
     let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
     let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
@@ -146,8 +146,7 @@ fn tool_runs_get_one_caption(cx: &mut TestAppContext) {
 /// The failed-run tip rewinds to the message that started the turn and carries a note on what failed.
 #[gpui::test]
 fn failed_run_rewind_targets_turn_start_with_note(cx: &mut TestAppContext) {
-    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
-    assert!(exe.exists(), "build mock-claude first: cargo build -p mock-claude ({exe:?})");
+    let exe = crate::test_mock::exe("mock-claude");
     cx.executor().allow_parking();
     let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
     let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
@@ -181,8 +180,7 @@ Note: an earlier attempt failed"), "{text}");
 /// the card only appears, and approval needs a click.
 #[gpui::test]
 fn permission_arriving_while_typing_keeps_text_and_focus(cx: &mut TestAppContext) {
-    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
-    assert!(exe.exists(), "build mock-claude first: cargo build -p mock-claude ({exe:?})");
+    let exe = crate::test_mock::exe("mock-claude");
     cx.executor().allow_parking();
     let opts = Arc::new(Options {
         claude: exe,
@@ -316,8 +314,7 @@ fn idle_exit_rule() {
 /// With the mock: after a finished turn and a long idle the process is stopped, and the next message respawns it.
 #[gpui::test]
 fn idle_process_is_stopped_and_respawned(cx: &mut TestAppContext) {
-    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
-    assert!(exe.exists(), "build mock-claude first: cargo build -p mock-claude ({exe:?})");
+    let exe = crate::test_mock::exe("mock-claude");
     cx.executor().allow_parking();
     let opts = Arc::new(Options {
         claude: exe,
@@ -361,8 +358,7 @@ fn idle_process_is_stopped_and_respawned(cx: &mut TestAppContext) {
 }
 
 fn multi_opts(scenario: &str, auto: Option<&str>) -> Arc<Options> {
-    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
-    assert!(exe.exists(), "build mock-claude first: cargo build -p mock-claude ({exe:?})");
+    let exe = crate::test_mock::exe("mock-claude");
     Arc::new(Options {
         claude: exe,
         cwd: std::env::temp_dir(),
@@ -798,7 +794,7 @@ fn opening_a_saved_session_lists_its_unfinished_tasks(cx: &mut TestAppContext) {
 /// X0: an edited `settings.json` applies live, an echo of our own save does nothing, and a broken file is refused.
 #[gpui::test]
 fn settings_file_edits_apply_live(cx: &mut TestAppContext) {
-    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    let exe = crate::test_mock::exe("mock-claude");
     cx.executor().allow_parking();
     let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
     let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
@@ -818,7 +814,7 @@ fn settings_file_edits_apply_live(cx: &mut TestAppContext) {
 /// X2: the Git card reads the folder's status, ticking files and confirming a commit commits only those.
 #[gpui::test]
 fn git_card_status_and_commit(cx: &mut TestAppContext) {
-    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    let exe = crate::test_mock::exe("mock-claude");
     cx.executor().allow_parking();
     let d = tempfile::tempdir().unwrap();
     let g = |a: &[&str]| assert!(ccx_git::run(d.path(), a).unwrap().ok, "git {a:?}");
@@ -880,7 +876,7 @@ fn step_and_attention_jump(cx: &mut TestAppContext) {
 /// X3 and X4: the background indexer feeds the search overlay and the token history.
 #[gpui::test]
 fn search_overlay_and_token_history(cx: &mut TestAppContext) {
-    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    let exe = crate::test_mock::exe("mock-claude");
     cx.executor().allow_parking();
     let d = tempfile::tempdir().unwrap();
     let proj = d.path().join("projects").join("p1");

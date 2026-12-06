@@ -41,7 +41,7 @@ use core::prelude::v1::test; // `gpui::*` also exports a `test` macro; the harne
 use std::time::Duration;
 
 fn mock_cswap(dir: &std::path::Path) -> Cswap {
-    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-cswap.exe");
+    let exe = crate::test_mock::exe("mock-cswap");
     assert!(exe.exists(), "build mock-cswap first: cargo build -p mock-cswap ({exe:?})");
     let mut c = Cswap::new(exe);
     c.env.push(("MOCK_CSWAP_STATE".into(), dir.join("state.json").into()));
@@ -139,7 +139,7 @@ fn steppers_stay_in_range_and_describe() {
 
 #[gpui::test]
 fn sessions_restart_when_quiet_after_a_switch(cx: &mut gpui::TestAppContext) {
-    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    let exe = crate::test_mock::exe("mock-claude");
     cx.executor().allow_parking();
     let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![("MOCK_CLAUDE_SCENARIO".into(), "stream:200".into()), ("MOCK_CLAUDE_DELAY_MS".into(), "5".into())], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
     let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
@@ -201,7 +201,7 @@ fn two_accounts(active_five: f64, other_five: f64) -> AccountList {
 }
 
 fn mock_view(cx: &mut gpui::TestAppContext) -> (Entity<ChatView>, &mut gpui::VisualTestContext) {
-    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    let exe = crate::test_mock::exe("mock-claude");
     cx.executor().allow_parking();
     let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![("MOCK_CLAUDE_SCENARIO".into(), "simple".into())], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
     cx.add_window_view(|window, cx| ChatView::new(window, cx, opts))

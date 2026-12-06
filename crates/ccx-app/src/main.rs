@@ -31,6 +31,8 @@ mod select;
 mod selfupdate;
 mod settings;
 mod task_list;
+#[cfg(test)]
+mod test_mock;
 mod theme;
 mod theme_file;
 mod theme_store;

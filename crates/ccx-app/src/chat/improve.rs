@@ -504,8 +504,7 @@ mod tests {
     use gpui::TestAppContext;
 
     fn opts() -> Arc<Options> {
-        let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
-        assert!(exe.exists(), "build mock-claude first: cargo build -p mock-claude ({exe:?})");
+        let exe = crate::test_mock::exe("mock-claude");
         Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None })
     }
     use ccx_workflow::retro::Draft;

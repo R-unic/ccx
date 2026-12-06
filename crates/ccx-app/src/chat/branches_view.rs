@@ -630,7 +630,7 @@ mod tests {
 
     #[gpui::test]
     fn continuing_from_a_branch_resumes_at_that_message_and_records_the_fork(cx: &mut gpui::TestAppContext) {
-        let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+        let exe = crate::test_mock::exe("mock-claude");
         cx.executor().allow_parking();
         let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![("MOCK_CLAUDE_SCENARIO".into(), "simple".into())], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
         let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));

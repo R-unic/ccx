@@ -7,15 +7,16 @@ use std::time::{Duration, Instant};
 
 fn mock_exe() -> PathBuf {
     static BUILD: Once = Once::new();
-    let exe = std::env::current_exe().unwrap(); // <target>/debug/deps/x.exe
-    let p = exe.parent().unwrap().parent().unwrap().join("mock-claude.exe");
     BUILD.call_once(|| {
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let st = std::process::Command::new(cargo).args(["build", "-p", "mock-claude"]).status().expect("cargo build mock-claude");
         assert!(st.success());
     });
-    assert!(p.exists(), "{p:?}");
-    p
+    // Newer cargo puts test binaries under `build/<pkg>/<hash>/out`, older under `deps`, so search every ancestor.
+    let name = format!("mock-claude{}", std::env::consts::EXE_SUFFIX);
+    let start = std::env::current_exe().unwrap();
+    let found = start.ancestors().skip(1).map(|d| d.join(&name)).find(|c| c.exists());
+    found.unwrap_or_else(|| panic!("mock-claude not found above {}", start.display()))
 }
 
 struct Harness {
