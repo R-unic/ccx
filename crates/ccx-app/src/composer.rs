@@ -138,6 +138,9 @@ pub struct Composer {
 }
 
 const BLINK_MS: u128 = 530;
+/// The caret blinks for this long after the last key or move, then stays solid (Windows' own 5 s caret timeout). Each blink
+/// phase redraws the whole window, so an idle focused composer would otherwise cost CPU forever.
+const BLINK_TIMEOUT_MS: u128 = BLINK_MS * 10;
 
 impl EventEmitter<ComposerEvent> for Composer {}
 
@@ -174,7 +177,7 @@ impl Composer {
 
     /// While focused, wake once per blink phase so the caret toggles. Costs nothing when unfocused (the task ends itself).
     fn ensure_blink(&mut self, cx: &mut Context<Self>) {
-        if self.blink_task.is_some() {
+        if self.blink_task.is_some() || self.blink_since.elapsed().as_millis() >= BLINK_TIMEOUT_MS {
             return;
         }
         self.blink_task = Some(cx.spawn(async move |this, cx| loop {
@@ -191,8 +194,14 @@ impl Composer {
                     }
                     // Minimised or unfocused window: nobody sees the caret, so skip the full-window redraw it costs.
                     // The caret is repainted as visible by the activation observer when the window comes back.
+                    let settled = c.blink_since.elapsed().as_millis() >= BLINK_TIMEOUT_MS;
                     if crate::ui::window_active() {
                         cx.notify();
+                    }
+                    if settled {
+                        // One last paint draws the solid caret; the next key or move restarts the blink.
+                        c.blink_task = None;
+                        return false;
                     }
                     true
                 })

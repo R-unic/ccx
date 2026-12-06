@@ -174,7 +174,8 @@ impl Element for ComposerElement {
                 c.blink_key = key;
                 c.blink_since = Instant::now();
             }
-            (c.blink_since.elapsed().as_millis() / BLINK_MS) % 2 == 0
+            let t = c.blink_since.elapsed().as_millis();
+            t >= BLINK_TIMEOUT_MS || (t / BLINK_MS) % 2 == 0
         });
 
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
