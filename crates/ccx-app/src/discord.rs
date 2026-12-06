@@ -4,7 +4,7 @@
 //! setting, connects to the local Discord client over its IPC pipe when switched on, and drops the connection when
 //! switched off. Discord not running is normal: it just retries on the next poll. By default only a static line and the
 //! elapsed time are shown. With `discord_details` switched on, the chat view also [`publish`]es the session on screen
-//! (title, status, folder name, model, context use); message text and full paths are never sent.
+//! (title, status, folder name, model); message text and full paths are never sent.
 //!
 //! The application id is ccx's built-in [`APP_ID`]. Power users can override it in Settings > Window (`discord_app_id`)
 //! or with `CCX_DISCORD_APP_ID` at launch.
@@ -20,6 +20,11 @@ const APP_ID: &str = match option_env!("CCX_DISCORD_APP_ID") { Some(id) => id, N
 const COVER: &str = "https://raw.githubusercontent.com/R-unic/ccx/master/assets/brand/discord-rpc-cover.png";
 const REPO: &str = "https://github.com/R-unic/ccx";
 const RELEASES: &str = "https://github.com/R-unic/ccx/releases";
+/// First line when there is no session title to show.
+const HEADLINE: &str = "Coding with Claude in ccx";
+/// Hover text of the cover art, with or without session details.
+const HOVER: &str = "ccx, a native desktop client for Claude Code";
+pub const NEEDS_APPROVAL: &str = "Needs approval";
 const POLL: Duration = Duration::from_secs(5);
 
 /// The session on screen, as shown when `discord_details` is on.
@@ -30,9 +35,6 @@ pub struct Presence {
     /// Folder name only, never the path.
     pub project: String,
     pub model: String,
-    /// Share of the context window in use, percent.
-    pub context: Option<u8>,
-    pub prompts: u64,
     pub sessions: usize,
     pub working: usize,
 }
@@ -46,27 +48,38 @@ pub fn publish(p: Option<Presence>) {
     }
 }
 
-/// Discord rejects fields over 128 characters.
-fn clip(s: String) -> String {
-    if s.chars().count() > 128 { format!("{}…", s.chars().take(127).collect::<String>()) } else { s }
+/// Roughly what one line of the profile card shows before Discord cuts it off.
+const LINE: usize = 40;
+
+/// `s` on one line of at most `max` characters, cut at a word boundary where there is one.
+fn clip(s: &str, max: usize) -> String {
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.chars().count() <= max {
+        return s;
+    }
+    let cut: String = s.chars().take(max - 1).collect();
+    // Keep the word if cutting at the last space would lose more than half the line.
+    let cut = cut.rfind(' ').filter(|&i| i > cut.len() / 2).map_or(cut.as_str(), |i| &cut[..i]);
+    format!("{}…", cut.trim_end())
 }
 
-/// The activity's (first line, second line, cover art hover text).
-fn lines(p: Option<&Presence>) -> (String, String, String) {
+/// The activity's two text lines. The cover art's hover text is always [`HOVER`].
+fn lines(p: Option<&Presence>) -> (String, String) {
     let Some(p) = p else {
-        return ("Coding with Claude in ccx".into(), "Fast desktop client for Claude Code".into(), "ccx, a native desktop client for Claude Code".into());
+        return (HEADLINE.into(), "Fast desktop client for Claude Code".into());
     };
-    let join = |parts: &[String]| parts.iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
-    let plural = |n: u64, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
-    let context = p.context.map_or(String::new(), |c| format!("{c}% context"));
-    let state = join(&[p.status.to_owned(), p.project.clone(), p.model.clone(), context]);
-    let prompts = if p.prompts > 0 { plural(p.prompts, "prompt") } else { String::new() };
-    let sessions = if p.sessions > 1 { format!("{}, {} working", plural(p.sessions as u64, "session"), p.working) } else { String::new() };
-    let hover = join(&[prompts, sessions]);
-    let hover = if hover.is_empty() { "ccx, a native desktop client for Claude Code".into() } else { hover };
-    // Discord also rejects a one-character first line.
-    let title = if p.title.chars().count() < 2 { "Coding with Claude in ccx".into() } else { p.title.clone() };
-    (clip(title), clip(state), clip(hover))
+    // An unnamed session says nothing, and Discord rejects a one-character line.
+    let title = if p.title.trim().chars().count() < 2 || p.title == "New session" { HEADLINE.into() } else { clip(&p.title, LINE) };
+    let status = if p.working > 1 && p.status != NEEDS_APPROVAL { format!("{} sessions working", p.working) } else { p.status.to_owned() };
+    // "Opus · latest" and "(1M)" are picker detail; the family and version are enough here.
+    let model = p.model.split(" · ").next().unwrap_or_default().split(" (").next().unwrap_or_default();
+    let join = |parts: &[&str]| parts.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ");
+    let mut state = join(&[&status, &p.project, model]);
+    // Too long: the model goes first, then the folder name is shortened.
+    if state.chars().count() > LINE {
+        state = clip(&join(&[&status, &p.project]), LINE);
+    }
+    (title, state)
 }
 
 /// The id to use: the override pasted in Settings, else `CCX_DISCORD_APP_ID`, else the built-in one.
@@ -90,11 +103,11 @@ pub fn start(config: impl Fn() -> (bool, String) + Send + 'static) {
                     let _ = c.close();
                 }
             }
-            let (details, state, hover) = lines(SHOWN.lock().ok().and_then(|p| p.clone()).as_ref());
+            let (details, state) = lines(SHOWN.lock().ok().and_then(|p| p.clone()).as_ref());
             let activity = || Activity::new()
                 .details(details.as_str())
                 .state(state.as_str())
-                .assets(Assets::new().large_image(COVER).large_text(hover.as_str()))
+                .assets(Assets::new().large_image(COVER).large_text(HOVER))
                 .buttons(vec![Button::new("Releases", RELEASES), Button::new("GitHub", REPO)])
                 .timestamps(Timestamps::new().start(started));
             // Read Discord's reply each time, so replies do not pile up unread in the pipe.
@@ -128,11 +141,21 @@ mod tests {
 
     #[test]
     fn presence_lines() {
-        assert_eq!(lines(None).0, "Coding with Claude in ccx");
-        let p = Presence { title: "Fix the parser".into(), status: "Working", project: "ccx".into(), model: "Sonnet 5.5".into(), context: Some(42), prompts: 1, sessions: 3, working: 2 };
-        assert_eq!(lines(Some(&p)), ("Fix the parser".into(), "Working · ccx · Sonnet 5.5 · 42% context".into(), "1 prompt · 3 sessions, 2 working".into()));
-        let bare = Presence { title: "x".repeat(200), status: "Idle", sessions: 1, ..Default::default() };
-        let (title, state, hover) = lines(Some(&bare));
-        assert_eq!((title.chars().count(), state.as_str(), hover.as_str()), (128, "Idle", "ccx, a native desktop client for Claude Code"));
+        assert_eq!(lines(None).0, HEADLINE);
+        let p = Presence { title: "Fix the parser".into(), status: "Working", project: "ccx".into(), model: "Sonnet 5.5 (1M)".into(), sessions: 3, working: 1 };
+        assert_eq!(lines(Some(&p)), ("Fix the parser".into(), "Working · ccx · Sonnet 5.5".into()));
+        let busy = Presence { working: 3, model: "Opus · latest".into(), ..p.clone() };
+        assert_eq!(lines(Some(&busy)).1, "3 sessions working · ccx · Opus");
+        let blocked = Presence { status: NEEDS_APPROVAL, ..busy };
+        assert_eq!(lines(Some(&blocked)).1, "Needs approval · ccx · Opus");
+    }
+
+    #[test]
+    fn presence_lines_fit() {
+        let long = Presence { title: "refine the rpc details to make sure hovering the icon still works".into(), status: "Working", project: "a-rather-long-folder-name".into(), model: "Sonnet 5.5".into(), ..Default::default() };
+        assert_eq!(lines(Some(&long)), ("refine the rpc details to make sure…".into(), "Working · a-rather-long-folder-name".into()));
+        let unnamed = Presence { title: "New session".into(), status: "Idle", project: "x".repeat(200), ..Default::default() };
+        let (title, state) = lines(Some(&unnamed));
+        assert_eq!((title.as_str(), state.chars().count()), (HEADLINE, LINE));
     }
 }
