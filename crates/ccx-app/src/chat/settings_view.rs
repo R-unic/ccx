@@ -151,6 +151,27 @@ impl ChatView {
                 }
             })))
             .child(ui::button("set-theme-reset", "Reset", ui::Kind::Ghost).text_xs().when(current.is_none(), |b| b.opacity(0.5)).on_click(cx.listener(|t, _, _, cx| t.reset_theme(cx))));
+        let saved = crate::theme_store::list();
+        let can_undo = crate::theme_store::can_undo();
+        let saved_ctl = div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap_1()
+            .children(saved.iter().enumerate().map(|(i, n)| {
+                let (a, d) = (n.clone(), n.clone());
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(ui::button(("set-theme-apply", i), n.clone(), ui::Kind::Secondary).text_xs().on_click(cx.listener(move |t, _, _, cx| t.apply_saved_theme(&a, cx))))
+                    .child(ui::icon_button(("set-theme-del", i), "×", false).tooltip(ui::tip("Delete this saved theme")).on_click(cx.listener(move |_, _, _, cx| {
+                        crate::theme_store::delete(&d);
+                        cx.notify();
+                    })))
+            }))
+            .child(ui::button("set-theme-save", "Save current theme", ui::Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.save_theme_copy(cx))));
+        let undo_ctl = ui::button("set-theme-undo", "Undo", ui::Kind::Secondary).text_xs().when(!can_undo, |b| b.opacity(0.5)).on_click(cx.listener(|t, _, _, cx| t.undo_theme(cx)));
         let customize_ctl = ui::toggle("set-customize", self.settings.claude_customize).on_click(cx.listener(|t, _, _, cx| {
             t.settings.claude_customize = !t.settings.claude_customize;
             t.settings.save();
@@ -162,6 +183,8 @@ impl ChatView {
                 ("Theme", "Dark is the default. Ctrl+Shift+L switches.", theme_ctl.into_any_element()),
                 ("Accent colour", "Buttons, links and highlights. Orange is the default.", swatches.into_any_element()),
                 ("Theme file", "theme.json in the data folder sets any colour and applies live. Claude can write it: ask \"make my theme pink\".", file_ctl.into_any_element()),
+                ("Undo theme change", "Every change to theme.json, by Claude or by you, keeps the previous file (last 50).", undo_ctl.into_any_element()),
+                ("Saved themes", "Copies of theme.json in the data folder's themes folder.", saved_ctl.into_any_element()),
                 ("Claude can restyle ccx", "Tells Claude where theme.json is and how to ask ccx to rebuild itself (\"hot reload ccx\"). Costs about 250 cached tokens per request. New sessions.", customize_ctl.into_any_element()),
                 ("Zoom", "Scales the whole interface. Ctrl+= / Ctrl+- / Ctrl+0.", zoom_ctl.into_any_element()),
                 ("Transcript width", "How wide the conversation column is.", width_ctl.into_any_element()),

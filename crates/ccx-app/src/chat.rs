@@ -213,6 +213,8 @@ pub struct ChatView {
     hot: HotState,
     /// Modification time of `theme.json` as last applied.
     theme_stamp: Option<std::time::SystemTime>,
+    /// Modification time of `settings.json` as last looked at (hand edits and Claude's edits apply live).
+    settings_stamp: Option<std::time::SystemTime>,
     menu: Option<MenuState>,
     /// Project file index for `@` mentions, filled by a background thread.
     files: Arc<std::sync::Mutex<Vec<String>>>,
@@ -925,6 +927,7 @@ impl ChatView {
             improve: improve::Improve::load(),
             max_live: settings_pages::max_live_env().unwrap_or(crate::settings::Settings::load().max_live as usize),
             theme_stamp: None,
+            settings_stamp: None,
             hot: HotState { building: false, stamp: std::time::SystemTime::now(), fixes: 0, bounds: None, requested: false, from_claude: false },
             opts,
         };

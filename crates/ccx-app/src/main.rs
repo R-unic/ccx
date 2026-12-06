@@ -24,6 +24,7 @@ mod select;
 mod settings;
 mod theme;
 mod theme_file;
+mod theme_store;
 mod tips;
 mod tool_card;
 mod ui;
@@ -201,6 +202,7 @@ fn main() {
     if let Err(e) = theme_file::reload() {
         ccx_log::warn!("{e}");
     }
+    theme_store::note_change();
     ui::set_zoom(s.zoom as f32 / 100.0);
     ui::set_fps(s.fps);
     Application::new().run(move |cx: &mut App| {

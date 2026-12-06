@@ -20,7 +20,37 @@ impl ChatView {
         self.apply_theme_file(crate::theme_file::reset(), cx);
     }
 
+    /// Appearance > Undo: put back the theme file as it was before the last change.
+    pub(super) fn undo_theme(&mut self, cx: &mut Context<Self>) {
+        let r = crate::theme_store::undo().and_then(|()| crate::theme_file::reload().map(|_| ()));
+        if let Err(e) = r {
+            self.transcript.push_notice(Notice::Error(e));
+        }
+        self.theme_stamp = crate::theme_file::path().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
+        cx.notify();
+    }
+
+    /// Appearance > Saved themes: save the current theme under the next free "Theme N".
+    pub(super) fn save_theme_copy(&mut self, cx: &mut Context<Self>) {
+        let taken = crate::theme_store::list();
+        let name = (1..).map(|n| format!("Theme {n}")).find(|n| !taken.contains(n)).unwrap_or_default();
+        if let Err(e) = crate::theme_store::save_current(&name) {
+            self.transcript.push_notice(Notice::Error(e));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn apply_saved_theme(&mut self, name: &str, cx: &mut Context<Self>) {
+        let r = crate::theme_store::apply(name).and_then(|()| crate::theme_file::reload().map(|_| ()));
+        if let Err(e) = r {
+            self.transcript.push_notice(Notice::Error(e));
+        }
+        self.theme_stamp = crate::theme_file::path().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
+        cx.notify();
+    }
+
     fn apply_theme_file(&mut self, written: Result<(), String>, cx: &mut Context<Self>) {
+        crate::theme_store::note_change();
         let r = written.and_then(|()| crate::theme_file::reload());
         if let Err(e) = r {
             self.transcript.push_notice(Notice::Error(e));

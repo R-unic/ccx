@@ -673,3 +673,23 @@ fn opening_a_saved_session_lists_its_unfinished_tasks(cx: &mut TestAppContext) {
     view.update(cx, |v, cx| v.open_saved(ccx_history::SessionInfo { id: "s".into(), path, env: ccx_history::Environment::from_path(&std::env::temp_dir()), title: "t".into(), renamed: false, last_prompt: None, modified: std::time::SystemTime::now(), bytes: 0 }, cx));
     view.read_with(cx, |v, _| assert_eq!(v.transcript.background.len(), 1));
 }
+
+/// X0: an edited `settings.json` applies live, an echo of our own save does nothing, and a broken file is refused.
+#[gpui::test]
+fn settings_file_edits_apply_live(cx: &mut TestAppContext) {
+    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    cx.executor().allow_parking();
+    let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    let before = view.read_with(cx, |v, _| (v.settings.width, v.transcript.items.len()));
+    // Echo: the bytes we would save ourselves change nothing.
+    let own = view.read_with(cx, |v, _| v.settings.to_bytes());
+    view.update(cx, |v, cx| v.apply_settings_bytes(&own, cx));
+    assert_eq!(view.read_with(cx, |v, _| v.transcript.items.len()), before.1);
+    // A real edit: width wide.
+    view.update(cx, |v, cx| v.apply_settings_bytes(br#"{"width":"wide"}"#, cx));
+    assert_eq!(view.read_with(cx, |v, _| v.settings.width), crate::settings::Width::Wide);
+    // A broken file keeps the settings.
+    view.update(cx, |v, cx| v.apply_settings_bytes(b"{ nope", cx));
+    assert_eq!(view.read_with(cx, |v, _| v.settings.width), crate::settings::Width::Wide);
+}

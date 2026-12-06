@@ -21,15 +21,25 @@ impl ChatView {
         let stamp = crate::theme_file::path().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
         if stamp != self.theme_stamp {
             self.theme_stamp = stamp;
+            let changed = crate::theme_store::note_change();
             match crate::theme_file::reload() {
                 Ok(notes) => {
-                    if !notes.is_empty() {
+                    if changed {
+                        self.transcript.push_notice(Notice::Info(format!("Theme changed. Undo it in Settings > Appearance. {}", notes.join(" "))));
+                    } else if !notes.is_empty() {
                         self.transcript.push_notice(Notice::Info(format!("Theme applied. {}", notes.join(" "))));
                     }
                 }
                 Err(e) => self.transcript.push_notice(Notice::Error(format!("{e}. Keeping the current theme."))),
             }
             cx.notify();
+        }
+        let sstamp = crate::settings::Settings::path().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
+        if sstamp != self.settings_stamp {
+            self.settings_stamp = sstamp;
+            if let Some(bytes) = crate::settings::Settings::path().and_then(|p| std::fs::read(p).ok()) {
+                self.apply_settings_bytes(&bytes, cx);
+            }
         }
         if let Some(p) = hot::reload_request_path().filter(|p| p.is_file()) {
             let _ = std::fs::remove_file(p);
@@ -45,6 +55,26 @@ impl ChatView {
             self.hot.requested = false;
             self.rebuild(cx);
         }
+    }
+
+    /// `settings.json` changed on disk. Our own saves come back here too and are recognised (the parsed file equals
+    /// the settings in memory, so nothing happens). A file that does not parse is refused and the current settings stay.
+    pub(super) fn apply_settings_bytes(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
+        if let Err(e) = serde_json::from_slice::<serde_json::Value>(bytes) {
+            self.transcript.push_notice(Notice::Error(format!("settings.json does not parse ({e}). Keeping the current settings.")));
+            return cx.notify();
+        }
+        let mut new = crate::settings::Settings::from_bytes(bytes);
+        if new == self.settings {
+            return;
+        }
+        let zoom = std::mem::replace(&mut new.zoom, self.settings.zoom);
+        self.settings = new;
+        theme::set_mode(self.settings.theme);
+        ui::set_fps(self.settings.fps);
+        self.set_zoom(zoom, cx);
+        self.transcript.push_notice(Notice::Info("settings.json changed on disk and was applied.".into()));
+        cx.notify();
     }
 
     /// Build in the background; on success start the new exe resuming this session and quit, on failure keep running.
