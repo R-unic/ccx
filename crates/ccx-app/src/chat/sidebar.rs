@@ -127,6 +127,7 @@ impl ChatView {
     /// environment, and the appearance switch. Saved-session history is added by M4 through the same list shape.
     pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.live_rows();
+        let elsewhere_ids = self.elsewhere_among(rows.iter().filter(|r| r.1 == LiveStatus::Stopped).filter_map(|r| self.live_session_id(r.0)).collect());
         let waiting = rows.iter().filter(|r| r.1 == LiveStatus::NeedsPermission).count();
         let env = self.cwd.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.cwd.display().to_string());
         let searching = !self.search.read(cx).text().trim().is_empty();
@@ -288,12 +289,7 @@ impl ChatView {
                     }))
                     ).child(ui::scrollbar("env", self.scrolls.env.clone())))
                     .children(self.envs_loading.then(|| {
-                        div()
-                            .px_2()
-                            .text_xs()
-                            .text_color(theme::sidebar_dim())
-                            .child("Loading recent folders…")
-                            .with_animation("env-loading", Animation::new(Duration::from_millis(1100)).repeat().with_easing(pulsating_between(0.4, 1.0)), |el, d| el.opacity(d))
+                        ui::breathing(div().px_2().text_xs().text_color(theme::sidebar_dim()).child("Loading recent folders…"), "env-loading")
                     }))
                     .with_animation("env-open", Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()), |el, d| el.opacity(d))
             }))
@@ -351,7 +347,7 @@ impl ChatView {
                                     .child(div().truncate().font_weight(if cur { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(title.clone()))
                                     .child({
                                         let unread = !cur && matches!(*st, LiveStatus::Idle | LiveStatus::Background) && self.parked.iter().any(|p| p.uid == uid && p.unread);
-                                        let elsewhere = *st == LiveStatus::Stopped && sid.as_deref().is_some_and(Self::elsewhere_active);
+                                        let elsewhere = *st == LiveStatus::Stopped && sid.as_deref().is_some_and(|s| elsewhere_ids.iter().any(|e| e == s));
                                         let label = if unread { "Done, unread" } else if elsewhere { "Running elsewhere" } else { st.label() };
                                         div().truncate().text_xs().text_color(if shared { theme::warn() } else { theme::sidebar_dim() }).child(format!("{label}  ·  {folder_name}{}", if shared { "  ·  shared folder" } else { "" }))
                                     }),
@@ -429,7 +425,11 @@ impl ChatView {
                         let dot = self.live_by_session_id(&s.id).and_then(|(st, unread)| Self::session_dot(st, unread));
                         // Row width = sidebar - padding (24) - rename button (34) - title padding (16) [- status dot (16)].
                         let has_draft = self.drafts.get(&s.id).is_some();
-                        let title_w = ui::px((self.settings.sidebar_w - 74.0 - if dot.is_some() { 16.0 } else { 0.0 } - if has_draft { 16.0 } else { 0.0 }).max(40.0));
+                        // X8.1: which account this session ran under (numbers only), once there is more than one to tell apart.
+                        let acct = (self.accounts.account_count() > 1).then(|| self.state.session_accounts(&s.id)).filter(|l| !l.is_empty());
+                        let acct_label = acct.as_ref().map(|l| l.iter().map(|n| format!("#{n}")).collect::<Vec<_>>().join("→"));
+                        let acct_w = acct_label.as_ref().map_or(0.0, |l| 10.0 + 7.0 * l.chars().count() as f32);
+                        let title_w = ui::px((self.settings.sidebar_w - 74.0 - acct_w - if dot.is_some() { 16.0 } else { 0.0 } - if has_draft { 16.0 } else { 0.0 }).max(40.0));
                         let title = ui::ellipsize(cx, &title, ui::px(14.), title_w);
                         div()
                             .id(("saved", i))
@@ -449,7 +449,7 @@ impl ChatView {
                                     .py_1()
                                     .cursor_pointer()
                                     .active(|d| d.opacity(0.7))
-                                    .child(div().flex().items_center().gap_1p5().min_w_0().children(dot.map(|(c, pulse, tip)| div().id(("saved-dot", i)).flex_none().tooltip(ui::tip(tip)).child(ui::dot(("saved-dot-in", i), c, pulse)))).child(div().flex_1().min_w_0().truncate().text_sm().child(title)).children(has_draft.then(|| div().id(("saved-draft", i)).flex_none().text_xs().text_color(theme::sidebar_dim()).tooltip(ui::tip("Has an unsent draft")).child("✎"))))
+                                    .child(div().flex().items_center().gap_1p5().min_w_0().children(dot.map(|(c, pulse, tip)| div().id(("saved-dot", i)).flex_none().tooltip(ui::tip(tip)).child(ui::dot(("saved-dot-in", i), c, pulse)))).child(div().flex_1().min_w_0().truncate().text_sm().child(title)).children(acct_label.map(|l| div().id(("saved-acct", i)).flex_none().text_xs().text_color(theme::sidebar_dim()).tooltip(ui::tip("Account this session ran under")).child(l))).children(has_draft.then(|| div().id(("saved-draft", i)).flex_none().text_xs().text_color(theme::sidebar_dim()).tooltip(ui::tip("Has an unsent draft")).child("✎"))))
                                     .children(extra.map(|e| div().truncate().text_xs().text_color(theme::sidebar_dim()).child(e)))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.search.update(cx, |c, cx| c.clear(cx));

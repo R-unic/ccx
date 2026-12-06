@@ -44,12 +44,14 @@ impl ChatView {
             tracked: HashSet::new(),
             scan_from: 0,
             turn_active: false,
+            preparing: false,
             edited: HashMap::new(),
             user_anchors: HashMap::new(),
             user_images: HashMap::new(),
             rewind: None,
             turn_end: HashMap::new(),
             resume_at: None,
+            pending_fork: None,
             editing: None,
             thinking_open: HashSet::new(),
             runs_open: HashSet::new(),
@@ -69,12 +71,24 @@ impl ChatView {
     /// Keep a session the user just left, or drop it (killing its process) when it has nothing of its own.
     pub(super) fn park(&mut self, old: LiveSession) {
         if old.worth_keeping() {
+            old.set_background(true);
             self.parked.push(old);
+        }
+    }
+
+    fn set_background_of_active(&self) {
+        if let Some(s) = self.session.as_ref().filter(|s| s.is_alive()) {
+            let pid = s.pid();
+            std::thread::spawn(move || {
+                ccx_proc::tree::set_background(pid, false);
+            });
         }
     }
 
     /// Window-level follow-up after the visible session changed.
     pub(super) fn after_switch(&mut self, cx: &mut Context<Self>) {
+        // The session on screen gets full priority back; parked ones run in the background class (see `park`).
+        self.set_background_of_active();
         self.unread = false;
         select::clear();
         self.state.last_env = Some(self.cwd.clone());
@@ -195,6 +209,16 @@ impl ChatView {
         let Some(dir) = ccx_history::LocalBackend::default_dir() else { return false };
         let Some(path) = ccx_history::session_path(&dir, id) else { return false };
         std::fs::metadata(path).and_then(|m| m.modified()).is_ok_and(|t| written_recently(t, std::time::SystemTime::now(), ELSEWHERE_WINDOW))
+    }
+
+    /// Which of `ids` are running elsewhere, from the last worker pass (refreshed every few seconds; empty until the first).
+    pub(super) fn elsewhere_among(&self, ids: Vec<String>) -> Vec<String> {
+        if ids.is_empty() {
+            return ids;
+        }
+        let w = self.waker.clone();
+        let key = ids.clone();
+        self.elsewhere.get(&key, Duration::from_secs(3), move || w.wake(), move || ids.into_iter().filter(|id| Self::elsewhere_active(id)).collect()).unwrap_or_default()
     }
 
     /// Most urgent status among the live sessions of `folder` that have a process (for the folder picker badge).

@@ -808,6 +808,7 @@ version = "0.2.0"
 dependencies = [
  "ccx-log",
  "ccx-proc",
+ "serde",
  "serde_json",
  "tempfile",
 ]

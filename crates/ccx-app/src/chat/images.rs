@@ -65,6 +65,16 @@ pub(super) fn thumb_size(w: u32, h: u32) -> (f32, f32) {
     ((w as f32 * s).max(1.0), (h as f32 * s).max(1.0))
 }
 
+/// Smaller box for images the user sent, which sit under their message.
+const USER_THUMB_H: f32 = 90.;
+const USER_THUMB_W: f32 = 160.;
+
+/// Thumbnail size for an image the user sent: never upscaled, fits [`USER_THUMB_W`]×[`USER_THUMB_H`], aspect kept.
+pub(super) fn user_thumb_size(w: u32, h: u32) -> (f32, f32) {
+    let s = (USER_THUMB_H / h as f32).min(USER_THUMB_W / w as f32).min(1.0);
+    ((w as f32 * s).max(1.0), (h as f32 * s).max(1.0))
+}
+
 impl ChatView {
     /// Thumbnails for the images of `tools`, in order; `None` when there are none. `key` keeps element ids unique.
     pub(super) fn image_strip<'a>(&self, key: usize, tools: impl IntoIterator<Item = &'a ToolItem>, indent: f32, cx: &mut Context<Self>) -> Option<AnyElement> {

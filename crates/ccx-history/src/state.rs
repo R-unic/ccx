@@ -1,3 +1,4 @@
+use crate::branches::Fork;
 use crate::{canonical, Environment};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,6 +32,21 @@ pub struct State {
     /// Environment folder (canonical) -> extra variables for every `claude` process started there. They go on top of
     /// the global `env` in settings.json.
     pub env_vars: BTreeMap<PathBuf, BTreeMap<String, String>>,
+    /// X7: forks ccx made, `child session -> (parent session, message uuid, time)`. The CLI's files do not say where a
+    /// forked session came from, so this is the only record of cross-file branches.
+    pub forks: BTreeMap<String, Fork>,
+    /// X8.1: which cswap account a session ran under, by account **number** (never the email), oldest first. A session
+    /// can change account mid-way, so it is a list. Sessions that predate ccx have no entry ("unknown").
+    pub accounts: BTreeMap<String, Vec<AccountTag>>,
+    /// X8.3: folder (canonical) -> the account number it prefers.
+    pub preferred_account: BTreeMap<PathBuf, u32>,
+}
+
+/// A session started (or carried on) under account `account` at `from_ts` (Unix seconds).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountTag {
+    pub account: u32,
+    pub from_ts: u64,
 }
 
 impl State {
@@ -100,6 +116,58 @@ impl State {
     pub fn forget(&mut self, session_id: &str) {
         self.names.remove(session_id);
         self.archived.remove(session_id);
+        self.accounts.remove(session_id);
+        self.forks.remove(session_id);
+    }
+
+    /// Record that `session_id` runs under `account` from `ts`. Returns true when something was written (a repeat of the
+    /// current account is not).
+    pub fn tag_account(&mut self, session_id: &str, account: u32, ts: u64) -> bool {
+        let list = self.accounts.entry(session_id.to_owned()).or_default();
+        if list.last().is_some_and(|t| t.account == account) {
+            return false;
+        }
+        list.push(AccountTag { account, from_ts: ts });
+        true
+    }
+
+    /// The account a session last ran under, or `None` (shown as "unknown").
+    pub fn session_account(&self, session_id: &str) -> Option<u32> {
+        self.accounts.get(session_id).and_then(|l| l.last()).map(|t| t.account)
+    }
+
+    /// Every account number a session used, oldest first, without repeats.
+    pub fn session_accounts(&self, session_id: &str) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        for t in self.accounts.get(session_id).into_iter().flatten() {
+            if !out.contains(&t.account) {
+                out.push(t.account);
+            }
+        }
+        out
+    }
+
+    pub fn preferred_account(&self, env: &Environment) -> Option<u32> {
+        self.preferred_account.get(&env.id).copied()
+    }
+
+    /// `None` clears the preference.
+    pub fn set_preferred_account(&mut self, env: &Environment, account: Option<u32>) {
+        match account {
+            Some(n) => {
+                self.preferred_account.insert(canonical(&env.id), n);
+            }
+            None => {
+                self.preferred_account.remove(&env.id);
+            }
+        }
+    }
+
+    /// Record a fork made by ccx. Re-recording the same child replaces the old record.
+    pub fn record_fork(&mut self, child: &str, parent: &str, at: &str, ts: u64) {
+        if child != parent {
+            self.forks.insert(child.to_owned(), Fork { parent: parent.to_owned(), at: at.to_owned(), ts });
+        }
     }
 
     /// The folder's own variables, sorted by name (empty when it has none).
@@ -120,5 +188,51 @@ impl State {
     /// Our name wins over the CLI's.
     pub fn display_title<'a>(&'a self, session_id: &str, cli_title: &'a str) -> &'a str {
         self.names.get(session_id).map(String::as_str).unwrap_or(cli_title)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn account_tags_are_a_list_without_repeats_and_hold_no_email() {
+        let mut s = State::default();
+        assert_eq!(s.session_account("a"), None);
+        assert!(s.tag_account("a", 2, 10));
+        assert!(!s.tag_account("a", 2, 20));
+        assert!(s.tag_account("a", 3, 30));
+        assert!(s.tag_account("a", 2, 40));
+        assert_eq!(s.session_account("a"), Some(2));
+        assert_eq!(s.session_accounts("a"), [2, 3]);
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(!json.contains('@'));
+        let back: State = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, s);
+        s.forget("a");
+        assert_eq!(s.session_account("a"), None);
+    }
+
+    #[test]
+    fn old_state_files_still_load_and_forks_round_trip() {
+        let s: State = serde_json::from_str(r#"{"version":1,"names":{"x":"y"}}"#).unwrap();
+        assert!(s.forks.is_empty() && s.accounts.is_empty() && s.preferred_account.is_empty());
+        let mut s = s;
+        s.record_fork("child", "parent", "uuid-1", 5);
+        s.record_fork("same", "same", "u", 5);
+        assert_eq!(s.forks.len(), 1);
+        let back: State = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.forks["child"].at, "uuid-1");
+    }
+
+    #[test]
+    fn preferred_account_per_folder() {
+        let mut s = State::default();
+        let env = Environment { id: PathBuf::from("Z:/nowhere/proj") };
+        assert_eq!(s.preferred_account(&env), None);
+        s.set_preferred_account(&env, Some(2));
+        assert_eq!(s.preferred_account(&env), Some(2));
+        s.set_preferred_account(&env, None);
+        assert_eq!(s.preferred_account(&env), None);
     }
 }

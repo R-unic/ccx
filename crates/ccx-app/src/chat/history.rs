@@ -63,6 +63,45 @@ impl ChatView {
         .detach();
     }
 
+    /// A saved session opened here but still running (or last written) somewhere else, e.g. plain Claude Code in a
+    /// terminal: when its file has grown and nothing of ours is live in it, show the new messages.
+    pub(super) fn refresh_open_history(&mut self, cx: &mut Context<Self>) {
+        if cfg!(test) || self.session.is_some() || self.turns > 0 || self.transcript.items.len() != self.live_from {
+            return;
+        }
+        let Some(id) = self.resume.clone() else { return };
+        let Some(path) = self.saved.iter().find(|s| s.id == id).map(|s| s.path.clone()) else { return };
+        let seen = self.history_seen.get(&id).copied();
+        cx.spawn(async move |this, cx| {
+            let p = path.clone();
+            let len = cx.background_executor().spawn(async move { std::fs::metadata(&p).map(|m| m.len()).ok() }).await;
+            let Some(len) = len else { return };
+            let _ = this.update(cx, |this, cx| {
+                // Still the same idle session, and nothing was started meanwhile.
+                if this.resume.as_deref() != Some(id.as_str()) || this.session.is_some() || this.turns > 0 {
+                    return;
+                }
+                let Some(old) = seen else {
+                    this.history_seen.insert(id, len);
+                    return;
+                };
+                if len == old {
+                    return;
+                }
+                this.history_seen.insert(id, len);
+                let w = this.waker.clone();
+                this.transcript = Transcript::new(Some(Highlighter::spawn(move || w.wake())));
+                load_history_into(&mut this.transcript, &path);
+                this.live_from = this.transcript.items.len();
+                this.snap.clear();
+                this.starts = vec![0];
+                this.list.reset(0);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Id of the session shown now (a resumed one, or the one the CLI reported).
     pub(super) fn current_session_id(&self) -> Option<String> {
         self.resume.clone().or_else(|| self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()))
@@ -205,6 +244,7 @@ impl ChatView {
         self.saved = keep;
         load_history_into(&mut self.transcript, &info.path);
         self.live_from = self.transcript.items.len();
+        self.history_seen.insert(info.id.clone(), std::fs::metadata(&info.path).map(|m| m.len()).unwrap_or(0));
         self.resume = Some(info.id);
         self.outbox = Default::default();
         self.load_draft(cx);
@@ -227,7 +267,10 @@ impl ChatView {
         self.env_menu = !self.env_menu;
         if self.env_menu {
             // Scanning every saved session is slow; show the current folder at once and fill the rest in off-thread.
-            self.envs = vec![self.cwd.clone()];
+            // A list from an earlier opening stays on screen while the refresh runs.
+            if self.envs.len() < 2 || !self.envs.contains(&self.cwd) {
+                self.envs = vec![self.cwd.clone()];
+            }
             self.envs_loading = true;
             let cwd = self.cwd.clone();
             let pinned = self.state.pinned.clone();

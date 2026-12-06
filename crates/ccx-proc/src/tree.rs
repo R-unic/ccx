@@ -67,6 +67,43 @@ pub fn private_bytes(pid: u32) -> Option<u64> {
     }
 }
 
+/// Put `root` and everything under it in background mode (`true`: below-normal priority plus EcoQoS, so Windows
+/// runs it on efficient cores at low clocks and the foreground keeps the machine) or back to normal (`false`).
+/// Best effort: processes that vanished or refuse access are skipped. Walks a process snapshot, so call it off the
+/// UI thread. Returns how many processes were changed.
+pub fn set_background(root: u32, background: bool) -> usize {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, ProcessPowerThrottling, SetPriorityClass, SetProcessInformation, BELOW_NORMAL_PRIORITY_CLASS,
+        NORMAL_PRIORITY_CLASS, PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        PROCESS_POWER_THROTTLING_STATE, PROCESS_SET_INFORMATION,
+    };
+    let mut pids = descendants(root);
+    pids.push(root);
+    let mut changed = 0;
+    for pid in pids {
+        unsafe {
+            let h = OpenProcess(PROCESS_SET_INFORMATION, 0, pid);
+            if h.is_null() {
+                continue;
+            }
+            let class = if background { BELOW_NORMAL_PRIORITY_CLASS } else { NORMAL_PRIORITY_CLASS };
+            let a = SetPriorityClass(h, class);
+            let state = PROCESS_POWER_THROTTLING_STATE {
+                Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+                StateMask: if background { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 },
+            };
+            let b = SetProcessInformation(h, ProcessPowerThrottling, &state as *const _ as *const _, std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32);
+            CloseHandle(h);
+            if a != 0 || b != 0 {
+                changed += 1;
+            }
+        }
+    }
+    changed
+}
+
 /// A process and all its descendants: (number of processes, summed private bytes).
 pub fn tree_usage(root: u32) -> (usize, u64) {
     let mut pids = descendants(root);

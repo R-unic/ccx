@@ -44,15 +44,14 @@ fn read_dedup_24h() -> (u64, u64, Vec<(u64, String, u64)>) {
 
 /// The Read-dedup row (X9.1): state, what it kept out of the context (an estimate) and the latest refused paths, so a
 /// surprising answer can be traced.
-pub(super) fn read_dedup_line(on: bool, (n, bytes, recent): &(u64, u64, Vec<(u64, String, u64)>)) -> String {
+pub(super) fn read_dedup_line(on: bool, (n, bytes, _recent): &(u64, u64, Vec<(u64, String, u64)>)) -> String {
     if !on {
         return "off".to_owned();
     }
     if *n == 0 {
         return "on".to_owned();
     }
-    let names: Vec<&str> = recent.iter().map(|(_, p, _)| p.rsplit(['/', '\\']).next().unwrap_or(p)).collect();
-    format!("on · {n} read{} skipped, ~{} tokens saved (est., 24 h) · last: {}", if *n == 1 { "" } else { "s" }, human(ccx_usage::est_tokens(*bytes)), names.join(", "))
+    format!("on · {n} skipped · ~{} saved", human(ccx_usage::est_tokens(*bytes)))
 }
 
 /// `(label, value)` pairs for the Context card.
@@ -60,27 +59,38 @@ pub(super) fn ledger_lines(ledger: &ccx_usage::SessionLedger, filter_status: &st
     let mut out = Vec::new();
     if !ledger.turns.is_empty() {
         let t = ledger.totals();
-        out.push(("Session tokens", format!("{} in · {} cached · {} out", human(t.input + t.cache_write), human(t.cache_read), human(t.output))));
+        out.push(("Tokens", format!("{} in · {} out", human(t.input + t.cache_write), human(t.output))));
         if let Some(r) = ledger.cache_hit_rate() {
-            out.push(("Cache hits", format!("{:.0}%", r * 100.0)));
+            out.push(("Cache", format!("{:.0}% hit · {}", r * 100.0, human(t.cache_read))));
         }
-        out.push(("Session cost", format!("${:.3} · {} turn{}", t.cost_usd, ledger.turns.len(), if ledger.turns.len() == 1 { "" } else { "s" })));
+        out.push(("Cost", format!("${:.3} · {} turn{}", t.cost_usd, ledger.turns.len(), if ledger.turns.len() == 1 { "" } else { "s" })));
     }
     let filter = if saved.runs == 0 {
         filter_status.to_owned()
     } else {
-        format!("{filter_status} · ~{} tokens saved (est., 24 h, {} runs)", human(saved.est_tokens_saved()), saved.runs)
+        format!("{filter_status} · ~{} saved", human(saved.est_tokens_saved()))
     };
     out.push(("Output filter", filter));
     out
 }
 
 impl ChatView {
-    pub(super) fn ledger_rows(&self) -> Vec<Div> {
+    pub(super) fn ledger_rows(&self) -> Vec<AnyElement> {
         let row = |k: &str, v: String| div().flex().items_baseline().justify_between().gap_2().child(div().flex_none().text_color(theme::dim()).child(k.to_owned())).child(div().min_w_0().truncate().child(v));
-        let mut lines = ledger_lines(&self.transcript.ledger, crate::filter_cmd::status(&self.settings), &filter_summary_24h());
-        lines.push(("Read dedup", read_dedup_line(self.settings.read_dedup, &read_dedup_24h())));
-        lines.into_iter().map(|(k, v)| row(k, v)).collect()
+        let lines = ledger_lines(&self.transcript.ledger, crate::filter_cmd::status(&self.settings), &filter_summary_24h());
+        let dedup = read_dedup_24h();
+        let mut rows: Vec<AnyElement> = lines.into_iter().map(|(k, v)| row(k, v).into_any_element()).collect();
+        let mut r = row("Read dedup", read_dedup_line(self.settings.read_dedup, &dedup)).id("ctx-read-dedup");
+        if self.settings.read_dedup && dedup.0 > 0 {
+            let mut tip = format!("Reads refused in the last 24 h (estimated savings). Latest:");
+            for (_, p, _) in &dedup.2 {
+                tip.push_str(&format!("
+{p}"));
+            }
+            r = r.tooltip(ui::tip_owned(tip));
+        }
+        rows.push(r.into_any_element());
+        rows
     }
 }
 
@@ -90,11 +100,11 @@ mod ledger_tests {
     use core::prelude::v1::test; // `gpui::*` also exports a `test` macro
 
     #[test]
-    fn read_dedup_row_states_and_names_the_latest_files() {
+    fn read_dedup_row_states_and_counts() {
         assert_eq!(read_dedup_line(false, &Default::default()), "off");
         assert_eq!(read_dedup_line(true, &Default::default()), "on");
         let r = (2, 8000, vec![(9, "C:/p/b.rs".to_owned(), 4000), (8, "C:\\p\\a.rs".to_owned(), 4000)]);
-        assert_eq!(read_dedup_line(true, &r), "on · 2 reads skipped, ~2K tokens saved (est., 24 h) · last: b.rs, a.rs");
+        assert_eq!(read_dedup_line(true, &r), "on · 2 skipped · ~2K saved");
     }
 
     #[test]
@@ -107,8 +117,8 @@ mod ledger_tests {
         saved.add(&ccx_usage::FilterRun { ts: 0, filter: "git-log".into(), raw_bytes: 40_000, filtered_bytes: 8_000, exit: 0 });
         let rows = ledger_lines(&l, "on", &saved);
         let get = |k: &str| rows.iter().find(|r| r.0 == k).map(|r| r.1.clone()).unwrap();
-        assert_eq!(get("Cache hits"), "72%");
-        assert_eq!(get("Session cost"), "$0.004 · 1 turn");
-        assert!(get("Output filter").contains("tokens saved (est."), "{}", get("Output filter"));
+        assert_eq!(get("Cache"), "72% hit · 45.1K");
+        assert_eq!(get("Cost"), "$0.004 · 1 turn");
+        assert!(get("Output filter").contains("saved"), "{}", get("Output filter"));
     }
 }

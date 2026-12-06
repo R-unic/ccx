@@ -1,3 +1,4 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
 //! ccx: a personal GUI for Claude Code. M2: single-session streaming chat.
 //!
 //! Usage: ccx [--cwd DIR] [--claude PATH] [--env KEY=VALUE]... [--model haiku|sonnet|opus] [--mode default|acceptEdits|plan|auto]
@@ -101,6 +102,9 @@ fn parse_args(started: Instant) -> Options {
             "--hot" => o.hot = true,
             "--new-instance" | "--single-instance" => {} // read in `main` (single-instance hand-off)
             "--resume-session" => o.resume_session = Some(val("--resume-session")),
+            "--park-session" => {
+                val("--park-session"); // read by `hot::parked_from_args`
+            }
             "--bounds" => o.bounds = Some(hot::parse_bounds(&val("--bounds")).unwrap_or_else(|| usage_exit("--bounds needs X,Y,W,H"))),
             "--stats" => o.stats = true,
             "--exit-after" => o.exit_after = Some(Duration::from_secs_f64(val("--exit-after").parse().unwrap_or_else(|_| usage_exit("--exit-after needs seconds")))),
@@ -161,7 +165,22 @@ fn install_panic_hook() {
     }));
 }
 
+/// The GUI-subsystem build has no console of its own; when started from a terminal, borrow the parent's so the
+/// CLI modes (`ccx filter`, `ccx hook`, `--stats`) still print. Harmless when there is none (double-click).
+#[cfg(windows)]
+fn attach_parent_console() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn AttachConsole(pid: u32) -> i32;
+    }
+    unsafe {
+        AttachConsole(u32::MAX); // ATTACH_PARENT_PROCESS
+    }
+}
+
 fn main() {
+    #[cfg(windows)]
+    attach_parent_console();
     // `ccx filter -- <cmd>` and `ccx hook pre-tool` (the output filter) run headless and exit before anything else.
     if let Some(code) = filter_cmd::dispatch() {
         std::process::exit(code);

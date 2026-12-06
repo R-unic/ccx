@@ -8,6 +8,7 @@
 //!   written to disk.
 
 use super::*;
+use super::accounts::{countdown, epoch};
 use ccx_history::{Draft, QueuedDraft};
 
 /// One message waiting for the current turn to end.
@@ -31,6 +32,9 @@ pub(super) struct Outbox {
     pub force: bool,
     /// The saved queue has been loaded into this session once (it is not loaded again on later switches).
     pub restored: bool,
+    /// X8.2 "Queue until reset": the queue is held until this Unix time (the usage window's reset plus a short grace).
+    /// The user chose it for one message; it is not an automatic resend.
+    pub hold_until: Option<u64>,
 }
 
 /// Seconds between the last change and writing `drafts.json`.
@@ -98,6 +102,17 @@ impl ChatView {
 
     /// After every pump: send the next queued message of every session whose turn just ended cleanly.
     pub(super) fn drain_outboxes(&mut self, cx: &mut Context<Self>) {
+        self.hold_tick(cx);
+        if self.parked.iter().any(|p| p.outbox.hold_until.is_some()) {
+            let mut parked = std::mem::take(&mut self.parked);
+            for p in parked.iter_mut().filter(|p| p.outbox.hold_until.is_some()) {
+                swap_live!(self, p);
+                self.hold_tick(cx);
+                swap_live!(self, p);
+            }
+            parked.append(&mut self.parked);
+            self.parked = parked;
+        }
         self.drain_outbox(cx);
         if self.parked.iter().any(|p| p.outbox.ended) {
             let mut parked = std::mem::take(&mut self.parked);
@@ -110,6 +125,37 @@ impl ChatView {
             parked.append(&mut self.parked);
             self.parked = parked;
         }
+    }
+
+    /// X8.2: when a held queue's time has come, release it and send its first message.
+    fn hold_tick(&mut self, cx: &mut Context<Self>) {
+        let Some(t) = self.outbox.hold_until else { return };
+        if self.outbox.items.is_empty() {
+            self.outbox.hold_until = None;
+        } else if self.busy() {
+            // The turn in flight finishes first; the hold stays.
+        } else if epoch(SystemTime::now()) >= t {
+            ccx_log::info!("queue hold released uid={}", self.uid);
+            self.outbox.hold_until = None;
+            self.outbox.paused = None;
+            self.send_next_queued(cx);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn hold_tick_for_test(&mut self, cx: &mut Context<Self>) {
+        self.hold_tick(cx)
+    }
+
+    /// X8.2: queue the draft and hold it until `reset` (Unix seconds).
+    pub(super) fn queue_until_reset(&mut self, text: String, reset: u64, cx: &mut Context<Self>) {
+        if text.trim().is_empty() {
+            return;
+        }
+        self.enqueue(text, cx);
+        self.outbox.hold_until = Some(reset + 30);
+        self.outbox.paused = Some("Waiting for the usage window to reset");
+        cx.notify();
     }
 
     fn drain_outbox(&mut self, cx: &mut Context<Self>) {
@@ -161,6 +207,7 @@ impl ChatView {
 
     fn resume_queue(&mut self, cx: &mut Context<Self>) {
         self.outbox.paused = None;
+        self.outbox.hold_until = None;
         if !self.busy() {
             self.send_next_queued(cx);
         }
@@ -233,7 +280,10 @@ impl ChatView {
             .gap_2()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(if n == 1 { "1 queued message".to_owned() } else { format!("{n} queued messages") }))
             .child(div().flex_1().text_xs().text_color(if paused.is_some() { theme::warn() } else { theme::dim() }).child(match paused {
-                Some(r) => format!("Paused: {r}."),
+                Some(r) => match self.outbox.hold_until {
+                    Some(t) => format!("Paused: {r}, sends in {}.", countdown(t.saturating_sub(epoch(SystemTime::now())))),
+                    None => format!("Paused: {r}."),
+                },
                 None if self.busy() => "Sends when this turn ends.".to_owned(),
                 None => "Sending…".to_owned(),
             }))

@@ -2,7 +2,16 @@
 
 use super::*;
 
+const FOLDABLE: [&str; 9] = ["Environment", "Context", "Accounts", "Git", "Branches", "Changes", "Improvements", "Workflows", "Processes"];
+
 impl ChatView {
+    fn toggle_card(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        if !self.collapsed_cards.remove(key) {
+            self.collapsed_cards.insert(key);
+        }
+        cx.notify();
+    }
+
     pub(super) fn toggle_context(&mut self, cx: &mut Context<Self>) {
         self.settings.context_open = !self.settings.context_open;
         self.settings.save();
@@ -11,7 +20,24 @@ impl ChatView {
 
     /// Right panel: Environment (project, path) and Context (model, plan usage, last turn), Outputs and Changes.
     pub(super) fn context_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let card = |t: &str| div().flex().flex_col().gap_2().pb_4().border_b_1().border_color(theme::border()).child(ui::label(t));
+        // Every card folds to its header on click; a folded card is clipped to that one line.
+        let me = cx.entity();
+        let card = |t: &str| {
+            let key: &'static str = FOLDABLE.iter().copied().find(|k| t.starts_with(k)).unwrap_or("");
+            let folded = self.collapsed_cards.contains(key);
+            let me = me.clone();
+            let head = div()
+                .id(SharedString::from(format!("fold-{t}")))
+                .flex()
+                .items_center()
+                .gap_1()
+                .cursor_pointer()
+                .child(div().w(px(10.)).text_color(theme::dim()).child(if folded { "▸" } else { "▾" }))
+                .child(ui::label(t))
+                .on_click(move |_, _, cx| me.update(cx, |this, cx| this.toggle_card(key, cx)));
+            let c = div().flex().flex_col().gap_2().pb_4().border_b_1().border_color(theme::border()).child(head);
+            if folded { c.max_h(px(22.)).pb_0().overflow_hidden() } else { c }
+        };
         let row = |k: &str, v: String| div().flex().items_baseline().justify_between().gap_2().child(div().flex_none().text_color(theme::dim()).child(k.to_owned())).child(div().min_w_0().truncate().child(v));
         let bar = |label: &str, frac: f32| {
             let f = frac.clamp(0.0, 1.0);
@@ -30,9 +56,7 @@ impl ChatView {
             }))
             // The active account's 5-hour and weekly limits, side by side, updated live from any running session.
             .child(self.plan_usage())
-            .child(row("Model", self.transcript.init.as_ref().map_or("not started".into(), |i| crate::cli_defaults::model_name(&i.model))))
-            .child(row("Effort", self.effective_effort().0.map_or("model default".into(), |e| effort_name(&e))))
-            .child(row("Mode", self.mode.label().to_owned()))
+            .child(row("Model", format!("{} · {}", self.transcript.init.as_ref().map_or("not started".into(), |i| crate::cli_defaults::model_name(&i.model)), self.effective_effort().0.map_or("default".into(), |e| effort_name(&e)))))
             .children(self.transcript.last_result.as_ref().map(|r| row("Last turn", format!("${:.3} · {:.1}s", r.total_cost_usd, r.duration_ms as f64 / 1000.0))))
             // Token ledger: session tokens, cache hits, cost, output-filter savings (`ledger_view.rs`).
             .children(self.ledger_rows());
@@ -64,10 +88,10 @@ impl ChatView {
                     .child(ctx)
                     .children(self.accounts_card(cx))
                     .children(self.git_section(&card, cx))
-                    .child(self.outputs_section(&card, cx))
-                    .child(self.changes_section(&card))
-                    .children(self.workflows_section(&card, cx))
+                    .children(self.branches_section(&card, cx))
+                    .child(self.changes_section(&card, cx))
                     .children(self.improvements_section(&card, cx))
+                    .children(self.workflows_section(&card, cx))
                     .children(self.processes_section(&card)),
                 "ctx-in",
                 300,
@@ -95,11 +119,9 @@ impl ChatView {
         out
     }
 
-    pub(super) fn outputs_section(&self, head: &dyn Fn(&str) -> Div, cx: &mut Context<Self>) -> Div {
-        let files = self.changed_files();
-        let body = if files.is_empty() {
-            div().text_color(theme::dim()).child("Files this session writes appear here.")
-        } else {
+    /// The changed files, each searchable across sessions (folded into the Changes card).
+    fn changed_file_list(&self, files: &[(PathBuf, usize, usize)], cx: &mut Context<Self>) -> Div {
+        {
             div()
                 .flex()
                 .flex_col()
@@ -122,11 +144,10 @@ impl ChatView {
                         .child(div().w_full().truncate().text_color(theme::dim()).child(rel))
                 }))
                 .children((files.len() > 8).then(|| div().text_color(theme::dim()).child(format!("+{} more", files.len() - 8))))
-        };
-        head("Outputs").child(body)
+        }
     }
 
-    pub(super) fn changes_section(&self, head: &dyn Fn(&str) -> Div) -> Div {
+    pub(super) fn changes_section(&self, head: &dyn Fn(&str) -> Div, cx: &mut Context<Self>) -> Div {
         let files = self.changed_files();
         let (a, r) = files.iter().fold((0, 0), |(a, r), (_, x, y)| (a + x, r + y));
         let body = if files.is_empty() {
@@ -147,6 +168,7 @@ impl ChatView {
                         .child(div().text_color(theme::dim()).child(format!("in {} {}", files.len(), if files.len() == 1 { "file" } else { "files" }))),
                 )
                 .child(div().w_full().h(px(6.)).flex().rounded_full().overflow_hidden().bg(theme::danger().opacity(0.85)).child(div().h_full().w(relative(f)).bg(theme::ok())))
+                .child(self.changed_file_list(&files, cx))
         };
         head("Changes").child(body)
     }

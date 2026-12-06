@@ -27,11 +27,13 @@ pub(super) struct GitUi {
     pub stamp: Option<(Option<SystemTime>, Option<SystemTime>)>,
     /// Main checkout and base branch when this session's folder is a linked worktree.
     pub worktree: Option<(PathBuf, String)>,
+    /// Top level of the repository, found during refresh so rendering never shells out.
+    pub root: Option<PathBuf>,
 }
 
 impl GitUi {
     pub fn new() -> Self {
-        GitUi { status: None, cwd: PathBuf::new(), loading: false, selected: HashSet::new(), pending: None, message: None, result: None, stamp: None, worktree: None }
+        GitUi { status: None, cwd: PathBuf::new(), loading: false, selected: HashSet::new(), pending: None, message: None, result: None, stamp: None, worktree: None, root: None }
     }
 }
 
@@ -79,7 +81,7 @@ impl ChatView {
         let cwd = self.cwd.clone();
         cx.spawn(async move |this, cx| {
             let c = cwd.clone();
-            let (status, wt) = cx
+            let (status, wt, root) = cx
                 .background_executor()
                 .spawn(async move {
                     let st = ccx_git::status(&c).ok().flatten();
@@ -89,7 +91,8 @@ impl ChatView {
                         let main = l.first()?.clone();
                         (linked && l.len() > 1).then(|| (main.path, main.branch.unwrap_or_else(|| "HEAD".into())))
                     });
-                    (st, wt)
+                    let root = ccx_git::run(&c, &["rev-parse", "--show-toplevel"]).ok().map(|o| PathBuf::from(o.stdout.trim()));
+                    (st, wt, root)
                 })
                 .await;
             let _ = this.update(cx, |t, cx| {
@@ -103,6 +106,7 @@ impl ChatView {
                     }
                     t.git.status = status;
                     t.git.worktree = wt;
+                    t.git.root = root;
                     cx.notify();
                 }
             });
@@ -120,7 +124,7 @@ impl ChatView {
     fn git_select_edited(&mut self, cx: &mut Context<Self>) {
         let edited: Vec<PathBuf> = self.changed_files().into_iter().map(|(p, _, _)| p).collect();
         if let Some(s) = &self.git.status {
-            let root = ccx_git::run(&self.cwd, &["rev-parse", "--show-toplevel"]).ok().map(|o| PathBuf::from(o.stdout.trim()));
+            let root = self.git.root.clone();
             for e in &s.entries {
                 if self.is_edited(&e.path, root.as_deref(), &edited) {
                     self.git.selected.insert(e.path.clone());
@@ -258,7 +262,19 @@ impl ChatView {
                     .gap_1p5()
                     .cursor_pointer()
                     .on_click(cx.listener(move |t, _, _, cx| t.git_toggle(&path, cx)))
-                    .child(div().flex_none().text_color(if on { theme::accent() } else { theme::dim() }).child(if on { "☑" } else { "☐" }))
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(14.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(3.))
+                            .border_1()
+                            .text_size(px(10.))
+                            .when(on, |d| d.bg(theme::accent()).border_color(theme::accent()).text_color(theme::bg()).child("✓"))
+                            .when(!on, |d| d.border_color(theme::dim().opacity(0.6))),
+                    )
                     .child(div().flex_none().w(px(22.)).font_family(ui::MONO).text_color(theme::dim()).child(code))
                     .child(div().flex_1().min_w_0().truncate().child(e.path.clone()))
                     .children(mine.then(|| div().flex_none().text_color(theme::accent()).child("●")))

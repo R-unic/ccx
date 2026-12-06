@@ -100,7 +100,7 @@ impl ChatView {
             })
             .unzip();
         if !files.is_empty() {
-            self.edited.insert(anchor.clone(), EditedCard { files, diffs, open: Default::default(), state: CardState::Ready });
+            self.edited.insert(anchor.clone(), EditedCard { files, diffs, open: Default::default(), expanded: false, state: CardState::Ready });
             self.transcript.push_edited(&anchor);
         }
     }
@@ -142,6 +142,15 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Collapse or expand the whole Edited-files card.
+    pub(super) fn toggle_edit_card(&mut self, anchor: &str, item_ix: usize, cx: &mut Context<Self>) {
+        if let Some(c) = self.edited.get_mut(anchor) {
+            c.expanded = !c.expanded;
+        }
+        self.transcript.touch_item(item_ix);
+        cx.notify();
+    }
+
     pub(super) fn edited_card(&self, item_ix: usize, anchor: &str, cx: &mut Context<Self>) -> AnyElement {
         let Some(card) = self.edited.get(anchor) else { return div().into_any_element() };
         let n = card.files.len();
@@ -169,8 +178,11 @@ impl ChatView {
             let f = if a + r == 0 { 0.5 } else { a as f32 / (a + r) as f32 };
             div().flex_none().w(px(w)).h(px(4.)).flex().rounded_full().overflow_hidden().bg(theme::danger().opacity(0.8)).child(div().h_full().w(relative(f)).bg(theme::ok()))
         };
+        let expanded = card.expanded;
+        let a3 = anchor.to_owned();
         div()
             .w_full()
+            .mt_4()
             .flex()
             .flex_col()
             .gap_1p5()
@@ -183,10 +195,14 @@ impl ChatView {
             .text_sm()
             .child(
                 div()
+                    .id(("edit-card", item_ix))
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().w(px(22.)).flex_none().flex().justify_center().text_color(theme::dim()).child("✎"))
+                    .cursor_pointer()
+                    .tooltip(ui::tip(if expanded { "Collapse" } else { "Show edited files" }))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_edit_card(&a3, item_ix, cx)))
+                    .child(div().w(px(22.)).flex_none().flex().justify_center().text_color(theme::dim()).child(if expanded { "▾" } else { "▸" }))
                     .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(format!("Edited {n} file{}", if n == 1 { "" } else { "s" })))
                     .child(
                         div()
@@ -205,7 +221,7 @@ impl ChatView {
                     )
                     .children(action),
             )
-            .children(card.files.iter().enumerate().map(|(i, (p, a, r))| {
+            .children(card.files.iter().enumerate().filter(|_| expanded).map(|(i, (p, a, r))| {
                 let open = card.open.contains(&i);
                 let anchor = anchor.to_owned();
                 div()
@@ -362,6 +378,8 @@ impl ChatView {
         self.deny_open = false;
         match at {
             Some(u) => {
+                // X7: the new session's id is not known yet; once it is, the fork is recorded for the Branches card.
+                self.pending_fork = sid.clone().map(|s| (s, u.clone()));
                 self.resume = sid;
                 self.resume_at = Some(u);
             }
@@ -369,6 +387,7 @@ impl ChatView {
                 // Rewinding to before the first message: a brand-new session.
                 self.resume = None;
                 self.resume_at = None;
+                self.pending_fork = None;
                 self.transcript.init = None;
             }
         }

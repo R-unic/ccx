@@ -76,6 +76,9 @@ impl ChatView {
     }
 
     pub(super) fn set_width(&mut self, w: crate::settings::Width, cx: &mut Context<Self>) {
+        if self.settings.width == w {
+            return;
+        }
         self.settings.width = w;
         self.settings.save();
         cx.notify();
@@ -92,14 +95,35 @@ impl ChatView {
             let m = if i == 0 { theme::Mode::Dark } else { theme::Mode::Light };
             Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_theme(m, cx)))
         });
-        let width_ctl = ui::segmented(
-            crate::settings::Width::ALL.iter().enumerate().map(|(i, w)| (["set-w-narrow", "set-w-medium", "set-w-wide"][i], ["Narrow", "Medium", "Wide"][i], self.settings.width == *w)).collect(),
-            false,
-            |i| {
-                let w = crate::settings::Width::ALL[i];
-                Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_width(w, cx)))
-            },
-        );
+        // A slider made of one hit cell per step: press or drag across cells to pick one.
+        use crate::settings::Width;
+        let cur = self.settings.width;
+        let cells = (Width::MAX - Width::MIN) / Width::STEP + 1;
+        let width_ctl = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div().flex().w(px(220.)).h(px(22.)).items_center().children((0..cells).map(|i| {
+                    let w = Width(Width::MIN + i * Width::STEP);
+                    let (filled, thumb) = (w.0 <= cur.0, w == cur);
+                    div()
+                        .id(("set-width-step", i as usize))
+                        .flex_1()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .child(div().w_full().h(px(if thumb { 14. } else { 4. })).rounded_full().bg(if filled { theme::accent() } else { theme::border() }))
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |t, _: &MouseDownEvent, _, cx| t.set_width(w, cx)))
+                        .on_mouse_move(cx.listener(move |t, ev: &MouseMoveEvent, _, cx| {
+                            if ev.pressed_button == Some(MouseButton::Left) {
+                                t.set_width(w, cx);
+                            }
+                        }))
+                })),
+            )
+            .child(div().w(px(64.)).font_family(ui::MONO).child(format!("{} px", cur.0)));
         let zoom = self.settings.zoom;
         let zoom_ctl = div()
             .flex()
@@ -196,7 +220,7 @@ impl ChatView {
                 ("Saved themes", "Copies of theme.json in the data folder's themes folder.", saved_ctl.into_any_element()),
                 ("Claude can restyle ccx", "Tells Claude where theme.json is and how to ask ccx to rebuild itself (\"hot reload ccx\"). Costs about 250 cached tokens per request. New sessions.", customize_ctl.into_any_element()),
                 ("Zoom", "Scales the whole interface. Ctrl+= / Ctrl+- / Ctrl+0.", zoom_ctl.into_any_element()),
-                ("Transcript width", "How wide the conversation column is.", width_ctl.into_any_element()),
+                ("Transcript width", "How wide the conversation column is. Drag the slider.", width_ctl.into_any_element()),
                 ("Animation frame rate", "Frames per second for spinners and the activity glow while Claude works.", fps_ctl.into_any_element()),
                 ("Context panel", "Environment and usage on the right. Ctrl+Shift+B toggles.", panel_ctl.into_any_element()),
             ],
@@ -219,12 +243,15 @@ impl ChatView {
                 div()
                     .flex()
                     .items_center()
+                    .flex_wrap()
                     .justify_between()
-                    .gap_4()
+                    .gap_x_4()
+                    .gap_y_2()
                     .py_3()
                     .border_b_1()
                     .border_color(theme::border())
-                    .child(div().flex_1().min_w_0().flex().flex_col().gap_0p5().child(div().font_weight(FontWeight::SEMIBOLD).child(l)).child(div().text_xs().text_color(theme::dim()).child(d)))
+                    // The text keeps a readable minimum width; a wide control wraps below it instead of squeezing it.
+                    .child(div().flex_1().min_w(px(260.)).flex().flex_col().gap_0p5().child(div().font_weight(FontWeight::SEMIBOLD).child(l)).child(div().text_xs().text_color(theme::dim()).child(d)))
                     .child(div().flex_none().child(ctl))
                     .into_any_element()
             })
@@ -266,7 +293,7 @@ impl ChatView {
                 .child(ui::enter(
                     div()
                         .id("settings-card")
-                        .w(px(780.))
+                        .w(px(900.))
                         .max_w_full()
                         .h(px(500.))
                         .max_h_full()

@@ -137,8 +137,25 @@ pub fn kbd(label: &'static str) -> Div {
 /// is skipped when the text is first measured before its parent has a width (it caches that size), so rows whose
 /// width is known up front ellipsize themselves.
 pub fn ellipsize(cx: &App, text: &str, size: Pixels, width: Pixels) -> SharedString {
+    // Callers run per list row per frame (the sidebar has one per saved session), and measuring text is the costly
+    // part, so remember results; the answer only changes with the text, size or width.
+    thread_local! {
+        static CACHE: std::cell::RefCell<std::collections::HashMap<(String, u32, u32), SharedString>> = Default::default();
+    }
+    let key = (text.to_owned(), f32::from(size).to_bits(), f32::from(width).to_bits());
+    if let Some(hit) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
+        return hit;
+    }
     let font = Font { family: SANS.into(), features: FontFeatures::default(), fallbacks: None, weight: FontWeight::NORMAL, style: FontStyle::Normal };
-    cx.text_system().line_wrapper(font, size).truncate_line(text.to_owned().into(), width, "…", &mut Vec::new())
+    let out = cx.text_system().line_wrapper(font, size).truncate_line(text.to_owned().into(), width, "…", &mut Vec::new());
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() >= 4096 {
+            c.clear();
+        }
+        c.insert(key, out.clone());
+    });
+    out
 }
 
 /// Upper-case section label.

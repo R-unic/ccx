@@ -8,6 +8,7 @@ impl ChatView {
     /// process once it is quiet.
     pub(in crate::chat) fn pump_accounts(&mut self) {
         self.accounts.drain();
+        self.pump_branches();
         if std::mem::take(&mut self.accounts.active_changed) {
             self.mark_all_for_restart();
         }
@@ -138,6 +139,14 @@ impl ChatView {
                 for acc in &l.accounts {
                     card = card.child(self.account_row(acc, cx));
                 }
+                // X10.1: advice only. Accounts with stale or missing figures are never candidates (and never shown as 0%).
+                if l.accounts.len() > 1 {
+                    card = card.child(div().text_color(theme::dim()).child(match a.best() {
+                        Some(b) if b.is_active => format!("Best for the next task: #{} (already active), {}", b.number, b.reason),
+                        Some(b) => format!("Best for the next task: #{}, {}", b.number, b.reason),
+                        None => "Best for the next task: unknown (usage figures are stale or missing)".to_owned(),
+                    }));
+                }
             }
         }
         if let Some(n) = a.switching {
@@ -194,7 +203,18 @@ impl ChatView {
             })
         };
         let mut meta = acc.plan.clone();
+        // cswap reports the subscription's status but no renewal or end date, so only a non-active state is worth a word.
+        let lapsed = acc.plan_expired || (!acc.subscription.is_empty() && acc.subscription != "active");
+        if lapsed {
+            let what = if acc.plan_expired { "expired".to_string() } else { acc.subscription.replace('_', " ") };
+            meta = format!("{meta}{}subscription {what}", if meta.is_empty() { "" } else { " · " });
+        }
         let stale = acc.stale() && !(acc.active && !self.accounts.live.is_empty()); // live session figures replace a stale cache
+        let best = self.accounts.best().is_some_and(|b| b.number == n && self.accounts.account_count() > 1);
+        if best {
+            meta = format!("{meta}{}best for the next task", if meta.is_empty() { "" } else { " · " });
+        }
+        let forecast = (!acc.stale()).then(|| self.accounts.forecast_line(acc)).flatten();
         if stale {
             meta = format!("{meta}{}stale{}", if meta.is_empty() { "" } else { " · " }, acc.usage_age_secs.map(|s| format!(" ({})", age_label(s))).unwrap_or_default());
             if let Some(e) = &acc.usage_error {
@@ -239,13 +259,20 @@ impl ChatView {
             )
             .children(bar("5h", pick(FIVE_HOUR, acc.five_hour.as_ref())))
             .children(bar("7d", pick(SEVEN_DAY, acc.seven_day.as_ref())))
-            .child(div().text_color(if stale { theme::warn() } else { theme::dim() }).child(meta))
+            .child(div().text_color(if stale || lapsed { theme::warn() } else if best { theme::ok() } else { theme::dim() }).child(meta))
+            .children(forecast.map(|f| div().text_color(theme::dim()).child(f)))
     }
 
     pub(super) fn confirm_box(&self, c: Confirm, cx: &mut Context<Self>) -> impl IntoElement {
         let (text, yes): (String, Box<dyn Fn(&mut ChatView)>) = match c {
             Confirm::Switch(n) => (
-                format!("Switch the active account to #{n}? This runs `cswap switch {n}` and changes the login for every terminal and every ccx session, not just this window."),
+                format!(
+                    "Switch the active account to #{n}? This runs `cswap switch {n}` and changes the login for every terminal and every ccx session, not just this window. {} running ccx session{} will restart on {} next message and keep {} history.",
+                    self.live_session_count(),
+                    if self.live_session_count() == 1 { "" } else { "s" },
+                    if self.live_session_count() == 1 { "its" } else { "their" },
+                    if self.live_session_count() == 1 { "its" } else { "their" }
+                ),
                 Box::new(move |this: &mut ChatView| this.accounts.start_switch(n)),
             ),
             Confirm::Auto => (
@@ -402,6 +429,33 @@ impl ChatView {
         div().w(px(320.)).flex().flex_col().child(head).children(list).into_any_element()
     }
 
+    /// Cycles the folder's preferred account: none, then each account number.
+    fn folder_pref_control(&self, cx: &mut Context<Self>) -> AnyElement {
+        let env = ccx_history::Environment::from_path(&self.cwd);
+        let cur = self.state.preferred_account(&env);
+        let nums: Vec<u32> = self.accounts.list.as_ref().map(|l| l.accounts.iter().map(|a| a.number).collect()).unwrap_or_default();
+        let label = cur.map_or("none".to_owned(), |n| format!("#{n}"));
+        if nums.len() < 2 {
+            return div().text_color(theme::dim()).child("needs two or more accounts").into_any_element();
+        }
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().min_w(px(48.)).child(label))
+            .child(ui::button("set-acc-pref", "Change", Kind::Secondary).py(px(1.)).on_click(cx.listener(move |this, _, _, cx| {
+                let env = ccx_history::Environment::from_path(&this.cwd);
+                let next = match this.state.preferred_account(&env).and_then(|c| nums.iter().position(|n| *n == c)) {
+                    None => nums.first().copied(),
+                    Some(i) => nums.get(i + 1).copied(),
+                };
+                this.state.set_preferred_account(&env, next);
+                this.save_state();
+                cx.notify();
+            })))
+            .into_any_element()
+    }
+
     /// Rows of the Settings > Accounts page: label, description, control.
     pub(in crate::chat) fn accounts_settings_rows(&self, cx: &mut Context<Self>) -> Vec<(&'static str, &'static str, AnyElement)> {
         let o = self.settings.auto.clone();
@@ -431,6 +485,7 @@ impl ChatView {
                 "Which account auto-switch moves to (and, for the use-up strategies, when). Pick one from the list.",
                 self.strategy_dropdown(o.strategy, cx),
             ),
+            ("This folder prefers", "When a session starts here on another account, ccx asks once whether to switch. It never switches by itself.", self.folder_pref_control(cx)),
             (
                 "Reset to cswap defaults",
                 "Auto-switch itself is always off at start. These only apply when you turn it on.",

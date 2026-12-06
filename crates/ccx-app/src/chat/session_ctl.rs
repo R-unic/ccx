@@ -76,7 +76,7 @@ impl ChatView {
     }
 
     pub(super) fn submit(&mut self, text: String, cx: &mut Context<Self>) {
-        if self.busy() {
+        if self.busy() || self.preparing {
             return;
         }
         if !self.ensure_session() {
@@ -84,6 +84,7 @@ impl ChatView {
             return;
         }
         self.last_active = Instant::now();
+        self.accounts.route_dismissed.remove(&self.uid);
         self.drafts_on_send();
         self.outbox.result_ok = None;
         ccx_log::info!("submit uid={} chars={} attachments={} turn={}", self.uid, text.chars().count(), self.attachments.len(), self.turns + 1);
@@ -97,10 +98,39 @@ impl ChatView {
             }
         }
         let paths = std::mem::take(&mut self.attachments);
-        let prepared = crate::attach::prepare(&text, &paths);
-        let shown = if paths.is_empty() { text.clone() } else { format!("{text}
-📎 {}", paths.iter().map(Attachment::name).collect::<Vec<_>>().join(", ")) };
-        self.user_anchors.insert(self.transcript.items.len(), anchor);
+        if paths.is_empty() {
+            let prepared = crate::attach::prepare(&text, &paths);
+            self.finish_submit(text, paths, prepared, cx);
+            return;
+        }
+        // Reading, decoding and downscaling images can take long: do it on a worker so the window keeps drawing.
+        let (turn, uid) = (self.turns, self.uid);
+        self.preparing = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let t = text.clone();
+            let p = paths.clone();
+            let prepared = cx.background_executor().spawn(async move { crate::attach::prepare(&t, &p) }).await;
+            let _ = this.update(cx, |this, cx| {
+                // Interrupted or replaced while preparing: do not send a stale message.
+                if this.uid != uid || this.turns != turn || !this.preparing {
+                    ccx_log::warn!("dropped a message that was still being prepared (session switched or interrupted)");
+                    return;
+                }
+                this.preparing = false;
+                if this.turn_active {
+                    this.finish_submit(text, paths, prepared, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn finish_submit(&mut self, text: String, paths: Vec<Attachment>, prepared: crate::attach::Prepared, cx: &mut Context<Self>) {
+        // Pasted images are drawn as thumbnails above the message, so they are not also listed as text.
+        let listed: Vec<String> = paths.iter().filter(|a| !matches!(a, Attachment::Pasted { .. })).map(Attachment::name).collect();
+        let shown = if listed.is_empty() { text.clone() } else { format!("{text}\n📎 {}", listed.join(", ")) };
+        self.user_anchors.insert(self.transcript.items.len(), format!("u{}", self.turns));
         let thumbs: Vec<_> = prepared.previews.iter().filter_map(|(m, b)| super::images::attached(m, b.clone())).collect();
         if !thumbs.is_empty() {
             self.user_images.insert(self.transcript.items.len(), Rc::new(thumbs));
@@ -122,6 +152,9 @@ impl ChatView {
     pub(super) fn interrupt(&mut self, cx: &mut Context<Self>) {
         ccx_log::info!("interrupt requested (busy={}, pending permissions={})", self.busy(), self.transcript.permissions.len());
         self.outbox_on_interrupt();
+        if std::mem::take(&mut self.preparing) {
+            self.turn_active = false; // the message was never sent
+        }
         let pending = self.transcript.take_all_permissions();
         self.deny_open = false;
         if let Some(s) = self.session.as_ref().filter(|s| s.is_busy()) {
@@ -267,8 +300,8 @@ impl ChatView {
         let ended = was_active && !self.turn_active;
         self.pump_parked();
         self.drain_outboxes(cx);
-        self.pump_new_sessions(cx);
         self.workflows_tick(cx);
+        self.pump_new_sessions(cx);
         self.shell_tick();
         self.limit_tick(cx);
         if std::mem::take(&mut self.saved_new) {
@@ -335,12 +368,14 @@ impl ChatView {
             self.saved_new = true;
         }
         self.sync_checkpoints();
-        if self.turn_active && !self.busy() {
+        if self.turn_active && !self.preparing && !self.busy() {
             self.finalize_turn();
             self.outbox.ended = true;
         }
         self.limit_observe();
         self.restart_if_due();
+        self.tag_session_account();
+        self.record_pending_fork();
         if let Some(s) = self.transcript.end_frame() {
             let mut d = s.old.start;
             // A new tool row can add the run caption to the tool row before it: re-measure that one too.

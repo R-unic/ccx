@@ -1,0 +1,191 @@
+//! X8 and X10 in the window: tagging sessions with their account, the banner above the composer (routing question and
+//! pre-flight warning), and the dashboard extras (best-account marker, burn forecast).
+//!
+//! Advice only: nothing here switches an account, resends a message, or changes the model. The banner's "Switch" opens
+//! the same confirmation box as every other switch. No email is written anywhere: tags hold account numbers.
+
+use super::*;
+use ccx_accounts::{Ctx, Decision, Forecast, Series, Window, DEFAULT_PREFLIGHT_PCT};
+
+/// A prompt this long, this many attachments, or this long a queue counts as heavy for the pre-flight check.
+pub(super) const HEAVY_CHARS: usize = 4000;
+const HEAVY_FILES: usize = 3;
+const HEAVY_QUEUE: usize = 3;
+
+pub(super) fn series_path() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None; // tests must never touch the real %APPDATA%
+    }
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("ccx").join("usage-series.json"))
+}
+
+impl AccountsState {
+    pub(super) fn load_series() -> Series {
+        series_path().map(|p| Series::load(&p)).unwrap_or_default()
+    }
+
+    /// Record the figures of a fresh list and write the series now and then (at most every two minutes).
+    pub(super) fn record_series(&mut self) {
+        let (Some(l), Some(at)) = (self.list.as_ref(), self.fetched_at) else { return };
+        let changed = self.series.observe(l, epoch(at));
+        if changed && self.series_saved.is_none_or(|t| t.elapsed() >= Duration::from_secs(120)) {
+            self.series_saved = Some(Instant::now());
+            if let Some(p) = series_path() {
+                if let Err(e) = self.series.save(&p) {
+                    ccx_log::warn!("accounts: could not save the usage series: {e}");
+                }
+            }
+        }
+    }
+
+    /// X10.1: the account with the most room, with the reason. `None` without trustworthy figures.
+    pub(super) fn best(&self) -> Option<ccx_accounts::Best> {
+        ccx_accounts::best_account(self.list.as_ref()?, epoch(SystemTime::now()))
+    }
+
+    /// X10.3: "about 40 to 70 minutes left at the current pace, ..." for the account's nearest limit, or `None` while
+    /// there are not enough samples.
+    pub(super) fn forecast_line(&self, acc: &Account) -> Option<String> {
+        let now = epoch(SystemTime::now());
+        let both = [Window::FiveHour, Window::SevenDay].map(|w| (w, self.series.forecast(acc, w, now)));
+        let soonest = both.iter().filter_map(|(w, f)| if let Forecast::Range { lo_min, .. } = f { Some((*w, *f, *lo_min)) } else { None }).min_by(|a, b| a.2.total_cmp(&b.2));
+        match soonest {
+            Some((w, f, _)) => ccx_accounts::describe_forecast(&f).map(|t| format!("{}: {t}", w.label())),
+            // No range: say why only when it is informative (everything else stays hidden).
+            None => both.iter().find_map(|(w, f)| matches!(f, Forecast::FitsUntilReset).then(|| format!("{}: lasts until reset at the current pace", w.label()))),
+        }
+    }
+}
+
+impl ChatView {
+    /// Live `claude` processes a switch will restart (each on its next quiet moment).
+    pub(in crate::chat) fn live_session_count(&self) -> usize {
+        self.parked.iter().filter(|p| p.alive()).count() + usize::from(self.session.as_ref().is_some_and(|s| s.is_alive()))
+    }
+
+    /// X8.1: record the account this session runs under (numbers only, and only for a live process, so a history view
+    /// is never tagged with an account it did not use).
+    pub(in crate::chat) fn tag_session_account(&mut self) {
+        if !self.session.as_ref().is_some_and(|s| s.is_alive()) {
+            return;
+        }
+        let Some(id) = self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()) else { return };
+        let Some(n) = self.accounts.session_account(self.uid).map(|a| a.number) else { return };
+        if self.state.tag_account(&id, n, epoch(SystemTime::now())) {
+            self.save_state();
+        }
+    }
+
+    /// X7: once the CLI reports the id of a session that was forked, remember where it came from.
+    pub(in crate::chat) fn record_pending_fork(&mut self) {
+        let Some(id) = self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()) else { return };
+        if self.pending_fork.as_ref().is_some_and(|(parent, _)| *parent != id) {
+            if let Some((parent, at)) = self.pending_fork.take() {
+                self.state.record_fork(&id, &parent, &at, epoch(SystemTime::now()));
+                self.save_state();
+            }
+        }
+    }
+
+    /// One step down from the current model (opus/fable -> Sonnet, Sonnet -> Haiku); `None` when there is none.
+    pub(super) fn smaller_model(&self) -> Option<(&'static str, &'static str)> {
+        let m = self.effective_model()?.to_lowercase();
+        if m.contains("opus") || m.contains("fable") {
+            Some(("Sonnet 5.5", "claude-sonnet-5-5"))
+        } else if m.contains("sonnet") {
+            Some(("Haiku 5.5", "claude-haiku-5-5"))
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn is_heavy(&self, draft_chars: usize) -> bool {
+        draft_chars >= HEAVY_CHARS || self.attachments.len() >= HEAVY_FILES || self.outbox.items.len() >= HEAVY_QUEUE
+    }
+
+    /// What the banner says, if anything: (message, switch target, tint). Pure over the current data.
+    pub(in crate::chat) fn route_advice(&self, draft_chars: usize) -> Option<(String, Option<u32>, Hsla, Option<u64>)> {
+        let a = &self.accounts;
+        let list = a.list.as_ref()?;
+        let active = list.active_account()?;
+        if list.accounts.len() < 2 {
+            return None; // nowhere to go: a warning with no option is just noise
+        }
+        let now = epoch(SystemTime::now());
+        let heavy = self.is_heavy(draft_chars);
+        let model = self.effective_model().unwrap_or_default();
+        let effort = self.effective_effort().0.unwrap_or_default();
+        let tags: Vec<String> = if heavy { vec!["heavy".to_owned()] } else { vec![] };
+        let pref = self.state.preferred_account(&ccx_history::Environment::from_path(&self.cwd));
+        // Routing rules run when a session starts and before heavy prompts; they only ask.
+        if self.turns == 0 || heavy {
+            let ctx = Ctx { folder: &self.cwd.to_string_lossy(), model: &model, effort: &effort, tags: &tags, folder_preference: pref };
+            if let Decision::Ask { account, rule } = ccx_accounts::evaluate(&self.settings.route_rules, &ctx, list, now) {
+                let why = match rule {
+                    Some(i) => format!("your routing rule {}", i + 1),
+                    None => "this folder's preferred account".to_owned(),
+                };
+                let live = self.live_session_count();
+                let mut m = format!("By {why}, account #{account} is the one to use here (you are on #{}). Switching restarts {live} running session{}.", active.number, if live == 1 { "" } else { "s" });
+                if let Some(c) = ccx_accounts::cold_cache_note((self.turns > 0).then_some(self.transcript.context_tokens as u64)) {
+                    m = format!("{m} {c}");
+                }
+                return Some((m, Some(account), theme::accent(), None));
+            }
+        }
+        let forecasts: Vec<(Window, Forecast)> = [Window::FiveHour, Window::SevenDay].into_iter().map(|w| (w, a.series.forecast(active, w, now))).collect();
+        let w = ccx_accounts::preflight(active, heavy, DEFAULT_PREFLIGHT_PCT, &forecasts, now)?;
+        let mut m = format!("Heavy prompt: this account's {} window is {:.0}% used", w.window.label(), w.used);
+        if let Some(r) = w.resets_at {
+            m = format!("{m}, resets {} (in {})", when(r, now), countdown(r.saturating_sub(now)));
+        }
+        if let Some((_, f)) = forecasts.iter().find(|(win, _)| *win == w.window) {
+            if let Some(t) = ccx_accounts::describe_forecast(f) {
+                m = format!("{m}. {t}");
+            }
+        }
+        let best = a.best().filter(|b| !b.is_active);
+        if let Some(b) = &best {
+            m = format!("{m}. Account #{} has {}.", b.number, b.reason.replace("most room left: ", "room: "));
+        }
+        Some((m, best.map(|b| b.number), theme::warn(), w.resets_at))
+    }
+
+    /// The non-blocking banner above the composer. "Switch" opens the usual confirmation; "Continue" just hides it until
+    /// the next message. Never blocks sending.
+    pub(in crate::chat) fn route_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.accounts.cswap.is_none() || self.accounts.route_dismissed.contains(&self.uid) || self.busy() || self.accounts.confirm.is_some() || self.pop == Some(Pop::Account) {
+            return None;
+        }
+        let chars = self.composer.read(cx).text().chars().count();
+        let (msg, target, color, reset) = self.route_advice(chars)?;
+        let mut row = div().flex().flex_wrap().items_center().gap_2();
+        if let Some(n) = target {
+            row = row.child(ui::button("route-switch", format!("Switch to #{n}…"), Kind::Secondary).on_click(cx.listener(move |this, _, _, cx| {
+                // Opens the account popover with the confirmation box already asking; nothing switches until it is confirmed.
+                this.pop = Some(Pop::Account);
+                this.accounts.confirm = Some(Confirm::Switch(n));
+                cx.notify();
+            })));
+        }
+        // Hold this message until the window resets: only for a typed message, and only when the reset time is known.
+        if let (Some(r), true) = (reset, chars > 0) {
+            row = row.child(ui::button("route-hold", format!("Queue until reset ({})", countdown(r.saturating_sub(epoch(SystemTime::now())))), Kind::Secondary).on_click(cx.listener(move |this, _, _, cx| {
+                let t = this.composer.read(cx).text().trim().to_owned();
+                this.composer.update(cx, |c, cx| c.clear(cx));
+                this.queue_until_reset(t, r, cx);
+            })));
+        }
+        // A cheaper model is offered, never applied: the person picks it, and the model chip shows the change.
+        if reset.is_some() {
+            if let Some((label, id)) = self.smaller_model() {
+                row = row.child(ui::button("route-smaller", format!("Use {label}"), Kind::Ghost).tooltip(ui::tip("Changes this session's model; switch back in the model menu")).on_click(cx.listener(move |this, _, _, cx| this.set_model(Some(id), cx))));
+            }
+        }
+        row = row.child(ui::button("route-dismiss", "Continue", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| {
+            this.accounts.route_dismissed.insert(this.uid);
+            cx.notify();
+        })));
+        Some(bottom_card(self.settings.width.px(), "route-in", color, div().flex().flex_col().gap_2().child(div().text_sm().child(msg)).child(row)))
+    }
+}

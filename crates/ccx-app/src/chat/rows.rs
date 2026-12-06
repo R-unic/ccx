@@ -49,7 +49,7 @@ impl ChatView {
                 let thumbs = self.user_images.get(&item_ix).cloned().map(|set| {
                     let mut strip = div().flex().flex_wrap().justify_end().gap_2().max_w(relative(0.85));
                     for (n, s) in set.iter().enumerate() {
-                        let (tw, th) = super::images::thumb_size(s.w, s.h);
+                        let (tw, th) = super::images::user_thumb_size(s.w, s.h);
                         let (image, w, h) = (s.image.clone(), s.w, s.h);
                         strip = strip.child(
                             div()
@@ -107,16 +107,18 @@ impl ChatView {
                     .items_end()
                     .gap_1()
                     .children(thumbs)
-                    .child(
-                        div()
-                            .max_w(relative(0.85))
-                            .px_4()
-                            .py_2p5()
-                            .rounded_2xl()
-                            .bg(theme::user_bg())
-                            .text_color(theme::user_text())
-                            .child(select::text((ix, 0), StyledText::new(text.clone()), text.clone().into())),
-                    )
+                    .when(!text.trim().is_empty(), |d| {
+                        d.child(
+                            div()
+                                .max_w(relative(0.85))
+                                .px_4()
+                                .py_2p5()
+                                .rounded_2xl()
+                                .bg(theme::user_bg())
+                                .text_color(theme::user_text())
+                                .child(select::text((ix, 0), StyledText::new(text.clone()), text.clone().into())),
+                        )
+                    })
                     .child(actions)
                     .into_any_element()
             }

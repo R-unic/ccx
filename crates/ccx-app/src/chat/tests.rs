@@ -550,12 +550,16 @@ fn sent_attachments_show_in_the_user_message(cx: &mut TestAppContext) {
         v.attachments.push(Attachment::Path(PathBuf::from("notes.md")));
         v.attachments.push(Attachment::Pasted { mime: "image/png", bytes: png, n: 1 });
         v.submit("look".into(), cx);
+        assert!(v.attachments.is_empty());
+    });
+    // Images are prepared on a worker, so the message appears a moment later.
+    wait_for(&view, cx, "the user message", |v| v.transcript.items.iter().any(|i| matches!(i, Item::User { .. })));
+    view.update(cx, |v, _| {
         let ix = v.transcript.items.iter().position(|i| matches!(i, Item::User { .. })).unwrap();
         let Item::User { text } = &v.transcript.items[ix] else { unreachable!() };
         assert!(text.starts_with("look
-") && text.contains("notes.md") && text.contains("pasted-image-1.png"));
+") && text.contains("notes.md") && !text.contains("pasted-image-1.png"), "files are listed; a pasted image is drawn instead");
         assert_eq!(v.user_images.get(&ix).map(|s| s.len()), Some(1), "the pasted image is drawn in the message");
-        assert!(v.attachments.is_empty());
     });
 }
 

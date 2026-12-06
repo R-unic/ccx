@@ -74,6 +74,10 @@ pub struct Account {
     /// `http-429` etc.
     pub usage_error: Option<String>,
     pub login_expires_at: Option<String>,
+    /// `plan.subscriptionStatus` (`active`, `canceled`, ...). cswap reports no renewal or end date.
+    pub subscription: String,
+    /// `plan.expired`.
+    pub plan_expired: bool,
 }
 
 impl Account {
@@ -131,6 +135,8 @@ fn account(v: &Value, active_hint: Option<u32>) -> Option<Account> {
         last_known: last_known && usage.is_some(),
         usage_error: s("usageError"),
         login_expires_at: s("loginExpiresAt"),
+        subscription: v.pointer("/plan/subscriptionStatus").and_then(Value::as_str).unwrap_or("").to_string(),
+        plan_expired: v.pointer("/plan/expired").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 

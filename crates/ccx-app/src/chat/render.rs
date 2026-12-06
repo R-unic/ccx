@@ -5,6 +5,13 @@ use super::*;
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.set_rem_size(ui::rem_size());
+        // A looping animation drew last frame: schedule the next one on the display's vsync. A timer can't do this
+        // evenly (Windows timers tick every ~15.6 ms, so a 16.6 ms timer lands on every second tick: ~30 fps).
+        // Unfocused or minimized windows stop looping animations (spinners, glow, pulses): they sit frozen on the last
+        // frame at zero frame cost, and the activation observer in `new` redraws when focus returns.
+        if ui::take_live() && window.is_window_active() {
+            window.request_animation_frame();
+        }
         let b = window.bounds();
         self.hot.bounds = Some([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]);
         self.renders += 1;
@@ -219,6 +226,7 @@ impl Render for ChatView {
             .children(self.background_card(cx))
             .children(self.activity_card(cx))
             .children(self.limit_banner(cx))
+            .children(self.route_banner(cx))
             .children(self.ask_modal(cx))
             .children(self.plan_card(cx))
             .children(self.permission_bar(cx))
@@ -254,16 +262,16 @@ impl Render for ChatView {
                                 .items_center()
                                 .gap_1()
                                 .child(ui::icon_button("attach", "+", false).text_base().tooltip(ui::tip("Attach files  ·  or drop / paste")).on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))))
+                                .child(self.status_chips(cx))
+                                .children(tips_chip)
+                                .children(ctx_meter)
+                                .child(action_button)
                                 .child(
                                     ui::icon_button("dictate", "🎤", self.dictation.active())
                                         .text_sm()
                                         .tooltip(ui::tip(if self.dictation.active() { "Stop dictation  ·  Ctrl+Shift+D" } else { "Dictate  ·  Ctrl+Shift+D" }))
                                         .on_click(cx.listener(|this, _, _, cx| this.toggle_dictation(cx))),
-                                )
-                                .child(self.status_chips(cx))
-                                .children(tips_chip)
-                                .children(ctx_meter)
-                                .child(action_button),
+                                ),
                         ),
                 ),
             )

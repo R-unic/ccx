@@ -57,21 +57,14 @@ pub fn scan_dir(root: &Path) -> Vec<SessionInfo> {
 /// and only until `limit` existing folders are found.
 pub fn recent_dirs(root: &Path, limit: usize) -> Vec<PathBuf> {
     let Ok(projects) = std::fs::read_dir(root) else { return Vec::new() };
-    // (mtime, newest file) per project directory.
-    let mut newest: Vec<(SystemTime, Vec<PathBuf>)> = Vec::new();
-    for p in projects.flatten() {
-        let Ok(files) = std::fs::read_dir(p.path()) else { continue };
-        let mut js: Vec<(SystemTime, PathBuf)> = files
-            .flatten()
-            .filter(|f| f.path().extension().and_then(|e| e.to_str()) == Some("jsonl"))
-            .filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path())))
-            .collect();
-        if js.is_empty() {
-            continue;
-        }
-        js.sort_by(|a, b| b.0.cmp(&a.0));
-        newest.push((js[0].0, js.into_iter().take(3).map(|(_, p)| p).collect()));
-    }
+    let projects: Vec<PathBuf> = projects.flatten().map(|p| p.path()).collect();
+    // (mtime, newest files) per project directory. Each directory listing is independent disk I/O, so scan in parallel.
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
+    let chunk = projects.len().div_ceil(threads).max(1);
+    let mut newest: Vec<(SystemTime, Vec<PathBuf>)> = std::thread::scope(|sc| {
+        let handles: Vec<_> = projects.chunks(chunk).map(|part| sc.spawn(move || part.iter().filter_map(|p| newest_in(p)).collect::<Vec<_>>())).collect();
+        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    });
     newest.sort_by(|a, b| b.0.cmp(&a.0));
     let mut out: Vec<PathBuf> = Vec::new();
     for (_, files) in newest {
@@ -85,6 +78,21 @@ pub fn recent_dirs(root: &Path, limit: usize) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+/// A project directory's newest session file time, with its three newest files.
+fn newest_in(dir: &Path) -> Option<(SystemTime, Vec<PathBuf>)> {
+    let mut js: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|f| f.path().extension().and_then(|e| e.to_str()) == Some("jsonl"))
+        .filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path())))
+        .collect();
+    if js.is_empty() {
+        return None;
+    }
+    js.sort_by(|a, b| b.0.cmp(&a.0));
+    Some((js[0].0, js.into_iter().take(3).map(|(_, p)| p).collect()))
 }
 
 /// The `cwd` recorded near the top of a session file.
@@ -180,19 +188,19 @@ pub fn session_name(root: &Path, id: &str) -> Option<String> {
 }
 
 /// Lines the CLI injects as "user" turns that are not something the person typed.
-fn is_meta(v: &Value) -> bool {
+pub(crate) fn is_meta(v: &Value) -> bool {
     v.get("isMeta").and_then(Value::as_bool) == Some(true) || v.get("isSidechain").and_then(Value::as_bool) == Some(true)
 }
 
 /// A "user" turn the CLI sent on its own: a background task's `<task-notification>`, a message from another session
 /// and the like (`origin.kind` other than `human`, or `promptSource: system`). Claude's reply to it is still real;
 /// only the turn's own text is not something the person said.
-fn is_injected(v: &Value) -> bool {
+pub(crate) fn is_injected(v: &Value) -> bool {
     let origin = v.get("origin").and_then(|o| o.get("kind")).and_then(Value::as_str);
     origin.is_some_and(|k| k != "human") || v.get("promptSource").and_then(Value::as_str) == Some("system")
 }
 
-fn user_text(v: &Value) -> Option<String> {
+pub(crate) fn user_text(v: &Value) -> Option<String> {
     let c = v.get("message")?.get("content")?;
     match c {
         Value::String(s) => Some(s.clone()),
@@ -201,7 +209,7 @@ fn user_text(v: &Value) -> Option<String> {
     }
 }
 
-fn one_line(s: &str, max: usize) -> String {
+pub(crate) fn one_line(s: &str, max: usize) -> String {
     let flat: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() <= max {
         flat

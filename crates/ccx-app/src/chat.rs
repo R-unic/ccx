@@ -116,6 +116,8 @@ struct EditedCard {
     diffs: Vec<ccx_diff::EditPreview>,
     /// Indexes into `files` whose diff is shown.
     open: std::collections::HashSet<usize>,
+    /// The file list is shown; the card starts collapsed to its header.
+    expanded: bool,
     state: CardState,
 }
 
@@ -163,7 +165,7 @@ enum Decision {
 
 const DENY_DEFAULT: &str = "The user denied this tool use.";
 /// Space under the last transcript row, so the conversation never ends flush against the composer.
-const TAIL_PAD: f32 = 28.;
+const TAIL_PAD: f32 = 56.;
 /// Left and right padding of transcript rows; the left one holds the message times.
 const STAMP_GUTTER: f32 = 52.;
 
@@ -250,6 +252,8 @@ pub struct ChatView {
     rename_composer: Entity<Composer>,
     /// Folder whose variables are open in the panel editor (`env_vars.rs`), the editor, and its last parse error.
     env_editing: Option<PathBuf>,
+    /// Context-panel cards the user (or the default) has folded down to their header.
+    collapsed_cards: std::collections::HashSet<&'static str>,
     env_composer: Entity<Composer>,
     env_error: Option<String>,
     /// Open right-click menu on a sidebar session.
@@ -299,6 +303,8 @@ pub struct ChatView {
     queue: Arc<EventQueue>,
     waker: Arc<Waker>,
     accounts: AccountsState,
+    /// X7: the Branches card's tree (loaded in the background when the context panel is open).
+    branches: branches_view::BranchesState,
     /// "Worktree" toggle: the next session that starts in this window runs in its own git worktree (`claude --worktree`).
     /// Off for every new session; only offered in a git repository and only before the session has started.
     worktree: bool,
@@ -319,6 +325,8 @@ pub struct ChatView {
     /// The CLI's own name for each live session (its rename, else its generated title), by session id; polled from the
     /// history files so the top bar, window title and session list show the name rather than the first prompt.
     cli_names: HashMap<String, String>,
+    /// Saved session id -> size of its history file when last shown, to notice writes made elsewhere.
+    history_seen: HashMap<String, u64>,
     /// Session id to `--resume` on the next spawn (after a model/mode change or a crash).
     resume: Option<String>,
     pending_auto: Option<String>,
@@ -341,6 +349,8 @@ pub struct ChatView {
     scan_from: usize,
     /// A user turn is in flight; when it ends the Edited-files card is built.
     turn_active: bool,
+    /// Attachments are being read and downscaled on a worker; the message is not sent yet, so the turn is not over.
+    preparing: bool,
     edited: HashMap<String, EditedCard>,
     /// Item index of each user message sent from here -> its checkpoint anchor.
     user_anchors: HashMap<usize, String>,
@@ -351,6 +361,9 @@ pub struct ChatView {
     turn_end: HashMap<u64, String>,
     /// Set by a conversation rewind; the next spawn resumes the session forked at this assistant uuid.
     resume_at: Option<String>,
+    /// X7: set with `resume_at`: the session and message the next process forks from. Once the CLI reports the new
+    /// session's id, the pair is written to `State::forks`.
+    pending_fork: Option<(String, String)>,
     editing: Option<EditState>,
     edit_composer: Entity<Composer>,
     /// Open status-row popover (model or permission mode).
@@ -367,6 +380,8 @@ pub struct ChatView {
     discord_id_input: Entity<Composer>,
     /// Settings > Privacy: what ccx keeps on disk, (read at, rows); re-read at most every few seconds while shown.
     privacy_files: crate::lazy::Lazy<(), (Vec<settings_pages::StoredItem>, Vec<PathBuf>)>,
+    /// Saved sessions another app wrote to a moment ago, looked up on a worker (the sidebar must not touch disk per frame).
+    elsewhere: crate::lazy::Lazy<Vec<String>, Vec<String>>,
     /// Permission rule editor and extension inventory state (`config_ui.rs`).
     cfg: config_ui::ConfigUi,
     /// Thinking rows (by item index) the user expanded.
@@ -399,14 +414,14 @@ pub struct ChatView {
     shell: shell::Shell,
     /// Self-improvement inbox and running retros (`improve.rs`).
     improve: improve::Improve,
-    /// Tool-result images as gpui images, per tool call.
-    images: images::ImageCache,
-    /// Image shown full size over the window.
-    lightbox: Option<images::Lightbox>,
     /// Workflow definitions and runs (`workflows.rs`).
     workflows: workflows::Workflows,
     /// Index into this session's sent prompts while walking back with Up (`recall_prompt`).
     recall: Option<usize>,
+    /// Tool-result images as gpui images, per tool call.
+    images: images::ImageCache,
+    /// Image shown full size over the window.
+    lightbox: Option<images::Lightbox>,
     /// The background-task output overlay.
     bg_view: Option<bg_output::BgView>,
     /// Answers being picked in the `AskUserQuestion` modal (for the first pending permission).
@@ -443,12 +458,15 @@ struct LiveSession {
     tracked: HashSet<String>,
     scan_from: usize,
     turn_active: bool,
+    /// Attachments are being read and downscaled on a worker; the message is not sent yet, so the turn is not over.
+    preparing: bool,
     edited: HashMap<String, EditedCard>,
     user_anchors: HashMap<usize, String>,
     user_images: HashMap<usize, Rc<Vec<images::Shown>>>,
     rewind: Option<RewindMenu>,
     turn_end: HashMap<u64, String>,
     resume_at: Option<String>,
+    pending_fork: Option<(String, String)>,
     editing: Option<EditState>,
     thinking_open: HashSet<usize>,
     /// Tool runs (by item index of their first tool) the user expanded; runs start collapsed to their summary header.
@@ -469,7 +487,7 @@ struct LiveSession {
 /// Exchange every per-session field of `$a` and `$b` (same names on both).
 macro_rules! swap_live {
     ($a:expr, $b:expr) => {
-        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, mode, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, edited, user_anchors, user_images, rewind, turn_end, resume_at, editing, thinking_open, runs_open, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox)
+        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, mode, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox)
     };
     (@ $a:expr, $b:expr; $($f:ident),*) => { $( std::mem::swap(&mut $a.$f, &mut $b.$f); )* };
 }
@@ -486,6 +504,7 @@ mod live;
 mod history;
 mod hot_reload;
 mod git_view;
+mod branches_view;
 mod search_view;
 mod usage_view;
 mod sidebar;
@@ -500,11 +519,11 @@ mod outbox;
 mod rc_spawn;
 mod shell;
 mod improve;
+mod workflows;
 mod env_vars;
 mod settings_pages;
 mod config_ui;
 
-mod workflows;
 // After `swap_live!`, which it uses.
 mod limit;
 mod session_menu;
@@ -558,6 +577,16 @@ impl LiveSession {
     }
     fn alive(&self) -> bool {
         self.session.as_ref().is_some_and(|s| s.is_alive())
+    }
+    /// Run this session's process tree at background priority (below normal + EcoQoS) or normal. Off the UI thread
+    /// because it walks a process snapshot. A parked session keeps working, it just stops competing with the foreground.
+    fn set_background(&self, background: bool) {
+        if let Some(s) = self.session.as_ref().filter(|s| s.is_alive()) {
+            let pid = s.pid();
+            std::thread::spawn(move || {
+                ccx_proc::tree::set_background(pid, background);
+            });
+        }
     }
     /// Worth keeping when the user leaves it: a process is running, or the user has sent something from here.
     fn worth_keeping(&self) -> bool {
@@ -681,10 +710,10 @@ impl ChatView {
         })
         .detach();
 
-        // Looping animations (spinners, pulses) draw from a clock; redraw at the chosen fps (Settings > Appearance)
-        // only while one was drawn last frame.
+        // Looping animations (spinners, pulses) draw from a clock. `render` chains vsync frames while one is live; this
+        // slow ticker only restarts the chain when the flag is still set (a live element first drawn by a child view).
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(ui::frame_interval()).await;
+            cx.background_executor().timer(ui::frame_interval().max(Duration::from_millis(33))).await;
             if ui::take_live() && this.update(cx, |_, cx| cx.notify()).is_err() {
                 break;
             }
@@ -716,11 +745,11 @@ impl ChatView {
                 this.schedule_flush(cx);
             }
             ComposerEvent::Menu(k) => this.menu_key(*k, cx),
+            ComposerEvent::History(d) => this.recall_prompt(*d, cx),
             ComposerEvent::PasteImage(mime, bytes) => {
                 this.pasted += 1;
                 let n = this.pasted;
                 this.attachments.push(Attachment::Pasted { mime, bytes: bytes.clone(), n });
-            ComposerEvent::History(d) => this.recall_prompt(*d, cx),
                 cx.notify();
             }
         })
@@ -801,6 +830,8 @@ impl ChatView {
             }
         })
         .detach();
+        // Animations stop while the window is inactive (see `render`); resume them the moment it is active again.
+        cx.observe_window_activation(window, |_, _, cx| cx.notify()).detach();
         if let Some(limit) = opts.idle_exit {
             let every = (limit / 4).clamp(Duration::from_secs(1), Duration::from_secs(30));
             cx.spawn(async move |this, cx| loop {
@@ -822,7 +853,10 @@ impl ChatView {
         })
         .detach();
         cx.spawn(async move |this, cx| loop {
-            if this.update(cx, |this, cx| this.refresh_cli_names(cx)).is_err() {
+            if this.update(cx, |this, cx| {
+                this.refresh_cli_names(cx);
+                this.refresh_open_history(cx);
+            }).is_err() {
                 break;
             }
             cx.background_executor().timer(Duration::from_secs(3)).await;
@@ -893,6 +927,7 @@ impl ChatView {
             session: None,
             queue,
             accounts: AccountsState::new(waker.clone()),
+            branches: Default::default(),
             worktree: false,
             waker,
             model: MODELS.iter().find(|(_, m)| *m == opts.model.as_deref()).and_then(|(_, m)| *m),
@@ -905,6 +940,7 @@ impl ChatView {
             todos_collapsed: false,
             window_title: String::new(),
             cli_names: HashMap::new(),
+            history_seen: HashMap::new(),
             resume: None,
             pending_auto: opts.auto_prompt.clone(),
             renders: 0,
@@ -920,12 +956,14 @@ impl ChatView {
             tracked: HashSet::new(),
             scan_from: 0,
             turn_active: false,
+            preparing: false,
             edited: HashMap::new(),
             user_anchors: HashMap::new(),
             user_images: HashMap::new(),
             rewind: None,
             turn_end: HashMap::new(),
             resume_at: None,
+            pending_fork: None,
             editing: None,
             edit_composer,
             pop: None,
@@ -940,6 +978,7 @@ impl ChatView {
             settings_search,
             discord_id_input,
             privacy_files: Default::default(),
+            elsewhere: Default::default(),
             cfg,
             cwd: opts.cwd.clone(),
             env_menu: false,
@@ -953,6 +992,7 @@ impl ChatView {
             renaming: None,
             rename_live: false,
             env_editing: None,
+            collapsed_cards: ["Workflows", "Processes", "Branches"].into_iter().collect(),
             env_composer,
             env_error: None,
             rename_composer,
@@ -991,6 +1031,8 @@ impl ChatView {
             drafts_flush_pending: false,
             shell: Default::default(),
             improve: improve::Improve::load(),
+            workflows: Default::default(),
+            recall: None,
             max_live: settings_pages::max_live_env().unwrap_or(crate::settings::Settings::load().max_live as usize),
             // main() already loaded theme.json; start from its stamp so the first watcher tick is not a "change".
             theme_stamp: crate::theme_file::path().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok()),
@@ -999,8 +1041,6 @@ impl ChatView {
             gsearch: search_view::SearchUi::new(),
             idx: { let mut i = search_view::IndexUi::new(); i.include_tool_results = crate::settings::Settings::load().index_tool_results; i },
             usage: usage_view::UsageUi::new(),
-            workflows: Default::default(),
-            recall: None,
             hot: HotState { building: false, stamp: std::time::SystemTime::now(), fixes: 0, bounds: None, requested: false, from_claude: false },
             opts,
         };
@@ -1019,6 +1059,11 @@ impl ChatView {
         this.load_draft(cx);
         if let Some(id) = this.opts.resume_session.clone() {
             this.restore_session(id, cx);
+            if !cfg!(test) {
+                for (id, cwd) in hot::parked_from_args() {
+                    this.restore_parked(id, cwd, cx);
+                }
+            }
         }
         this
     }

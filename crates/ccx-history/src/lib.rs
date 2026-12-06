@@ -8,13 +8,15 @@
 //! `cwd`, `sessionId`, `timestamp` and `message.content` (string or block array); `custom-title` lines
 //! (`customTitle`) are appended when a session is renamed, the last one wins, and beats the CLI's generated `ai-title` (`aiTitle`); `last-prompt` carries `lastPrompt`.
 
+mod branches;
 mod index;
 mod drafts;
 mod state;
 
 pub use index::{load_history, load_messages, pending_tasks, HistoryEntry, PendingTask, recent_dirs, scan_dir, search, session_name, session_path, Role, SearchHit, SessionInfo};
 pub use drafts::{new_session_key, Draft, Drafts, QueuedDraft};
-pub use state::{State, StateError};
+pub use branches::{read_lines, Fork, Line, Node, Row, Tree};
+pub use state::{AccountTag, State, StateError};
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;

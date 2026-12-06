@@ -72,10 +72,12 @@ impl ChatView {
             if acc.stale() {
                 sub = format!("{sub}{}stale", if sub.is_empty() { "" } else { " · " });
             }
+            let is_best = a.best().is_some_and(|b| b.number == n) && list.accounts.len() > 1;
             let tag = match (acc.active, mine == Some(n)) {
                 (true, true) => "Active",
                 (true, false) => "Active · next message",
                 (false, true) => "This session",
+                (false, false) if is_best => "Best next",
                 (false, false) => "",
             };
             let pending = a.confirm == Some(Confirm::Switch(n)) || a.switching == Some(n);
@@ -104,8 +106,8 @@ impl ChatView {
                         .overflow_hidden()
                         .flex()
                         .flex_col()
-                        .child(div().w_full().min_w_0().truncate().text_color(if acc.active { theme::accent() } else { theme::text() }).child(account_name(acc)))
-                        .children((!sub.is_empty()).then(|| div().w_full().min_w_0().truncate().text_xs().text_color(tint).child(sub))),
+                        .child(div().min_w_0().truncate().text_color(if acc.active { theme::accent() } else { theme::text() }).child(account_name(acc)))
+                        .children((!sub.is_empty()).then(|| div().min_w_0().truncate().text_xs().text_color(tint).child(sub))),
                 )
                 .child(div().flex_none().text_xs().text_color(if acc.active { theme::ok() } else { theme::warn() }).child(tag))
         }).collect::<Vec<_>>();

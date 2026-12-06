@@ -20,6 +20,8 @@ pub struct Settings {
     pub env: Vec<(String, String)>,
     /// Options for `cswap auto` (Settings > Accounts). The auto-switch toggle itself is never stored.
     pub auto: AutoOptions,
+    /// X10.2 routing rules (first match wins; they only ever ask "switch to account N?"). Edited in settings.json.
+    pub route_rules: Vec<ccx_accounts::Rule>,
     /// UI zoom in percent (100 = normal), see [`ZOOM`].
     pub zoom: u32,
     /// Redraw rate of looping animations, one of [`FPS`].
@@ -84,32 +86,38 @@ pub fn clamp_zoom(z: f64) -> u32 {
     ((z / ZOOM.2 as f64).round() * ZOOM.2 as f64).clamp(ZOOM.0 as f64, ZOOM.1 as f64) as u32
 }
 
-/// Transcript column width.
+/// Transcript column width in logical pixels, set with the slider in Settings > Appearance
+/// (`MIN..=MAX` in steps of `STEP`). Older files stored "narrow" / "medium" / "wide"; those still load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Width {
-    Narrow,
-    Medium,
-    Wide,
-}
+pub struct Width(pub u32);
 
+#[allow(non_upper_case_globals)]
 impl Width {
-    pub const ALL: [Width; 3] = [Width::Narrow, Width::Medium, Width::Wide];
+    pub const MIN: u32 = 560;
+    pub const MAX: u32 = 1400;
+    pub const STEP: u32 = 40;
+    pub const Narrow: Width = Width(680);
+    pub const Medium: Width = Width(840);
+    pub const Wide: Width = Width(1040);
+
+    /// Snap to the step grid and clamp into range.
+    pub fn clamped(px: f64) -> Width {
+        let s = Self::STEP as f64;
+        Width(((px / s).round() * s).clamp(Self::MIN as f64, Self::MAX as f64) as u32)
+    }
     pub fn px(self) -> f32 {
-        match self {
-            Width::Narrow => 680.0,
-            Width::Medium => 840.0,
-            Width::Wide => 1040.0,
-        }
+        self.0 as f32
     }
-    pub fn name(self) -> &'static str {
-        match self {
-            Width::Narrow => "narrow",
-            Width::Medium => "medium",
-            Width::Wide => "wide",
+    pub fn from_json(v: &Value) -> Option<Width> {
+        match v {
+            Value::String(s) => match s.as_str() {
+                "narrow" => Some(Width::Narrow),
+                "medium" => Some(Width::Medium),
+                "wide" => Some(Width::Wide),
+                _ => None,
+            },
+            _ => v.as_f64().filter(|n| n.is_finite()).map(Width::clamped),
         }
-    }
-    pub fn parse(s: &str) -> Option<Width> {
-        Self::ALL.into_iter().find(|w| w.name() == s)
     }
 }
 
@@ -119,7 +127,7 @@ pub const CONTEXT_W: (f32, f32, f32) = (220.0, 280.0, 520.0);
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), zoom: 100, fps: 60, efficiency: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, notify_done: false, auto_update: true, output_filter: true, read_dedup: true, filter_over_rtk: false, discord_rpc: false, discord_app_id: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true }
+        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, fps: 60, efficiency: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, notify_done: false, auto_update: true, output_filter: true, read_dedup: true, filter_over_rtk: false, discord_rpc: false, discord_app_id: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true }
     }
 }
 
@@ -140,10 +148,12 @@ impl Settings {
             theme: v.get("theme").and_then(Value::as_str).and_then(Mode::parse).unwrap_or(d.theme),
             sidebar_open: v.get("sidebar_open").and_then(Value::as_bool).unwrap_or(d.sidebar_open),
             context_open: v.get("context_open").and_then(Value::as_bool).unwrap_or(d.context_open),
-            width: v.get("width").and_then(Value::as_str).and_then(Width::parse).unwrap_or(d.width),
+            width: v.get("width").and_then(Width::from_json).unwrap_or(d.width),
             sidebar_w: v.get("sidebar_w").and_then(Value::as_f64).map_or(d.sidebar_w, |w| (w as f32).clamp(SIDEBAR_W.0, SIDEBAR_W.2)),
             context_w: v.get("context_w").and_then(Value::as_f64).map_or(d.context_w, |w| (w as f32).clamp(CONTEXT_W.0, CONTEXT_W.2)),
             auto: v.get("auto").map(parse_auto).unwrap_or(d.auto),
+            // One bad rule is dropped, not the list.
+            route_rules: v.get("route_rules").and_then(Value::as_array).map(|a| a.iter().filter_map(|r| serde_json::from_value::<ccx_accounts::Rule>(r.clone()).ok()).filter(|r| r.pick.is_some()).collect()).unwrap_or_default(),
             zoom: v.get("zoom").and_then(Value::as_f64).filter(|z| z.is_finite()).map_or(d.zoom, clamp_zoom),
             efficiency: v.get("efficiency").and_then(Value::as_bool).unwrap_or(d.efficiency),
             thinking_summaries: v.get("thinking_summaries").and_then(Value::as_bool).unwrap_or(d.thinking_summaries),
@@ -174,7 +184,7 @@ impl Settings {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        serde_json::to_vec_pretty(&json!({ "version": 1, "theme": self.theme.name(), "sidebar_open": self.sidebar_open, "context_open": self.context_open, "width": self.width.name(), "sidebar_w": self.sidebar_w, "context_w": self.context_w, "auto": auto_json(&self.auto), "zoom": self.zoom, "fps": self.fps, "efficiency": self.efficiency, "thinking_summaries": self.thinking_summaries, "close_to_tray": self.close_to_tray, "minimize_to_tray": self.minimize_to_tray, "notify_done": self.notify_done, "auto_update": self.auto_update, "output_filter": self.output_filter, "read_dedup": self.read_dedup, "filter_over_rtk": self.filter_over_rtk, "discord_rpc": self.discord_rpc, "discord_app_id": self.discord_app_id, "claude_customize": self.claude_customize, "model": self.model, "effort": self.effort, "ultracode": self.ultracode, "mode": self.mode.as_str(), "max_live": self.max_live, "context_limit": self.context_limit, "rc_new_session": self.rc_new_session, "rc_prefix": self.rc_prefix, "index_tool_results": self.index_tool_results, "env": self.env.iter().map(|(k, v)| (k.clone(), Value::from(v.as_str()))).collect::<serde_json::Map<String, Value>>() })).unwrap_or_default()
+        serde_json::to_vec_pretty(&json!({ "version": 1, "theme": self.theme.name(), "sidebar_open": self.sidebar_open, "context_open": self.context_open, "width": self.width.0, "sidebar_w": self.sidebar_w, "context_w": self.context_w, "auto": auto_json(&self.auto), "route_rules": serde_json::to_value(&self.route_rules).unwrap_or(Value::Null), "zoom": self.zoom, "fps": self.fps, "efficiency": self.efficiency, "thinking_summaries": self.thinking_summaries, "close_to_tray": self.close_to_tray, "minimize_to_tray": self.minimize_to_tray, "notify_done": self.notify_done, "auto_update": self.auto_update, "output_filter": self.output_filter, "read_dedup": self.read_dedup, "filter_over_rtk": self.filter_over_rtk, "discord_rpc": self.discord_rpc, "discord_app_id": self.discord_app_id, "claude_customize": self.claude_customize, "model": self.model, "effort": self.effort, "ultracode": self.ultracode, "mode": self.mode.as_str(), "max_live": self.max_live, "context_limit": self.context_limit, "rc_new_session": self.rc_new_session, "rc_prefix": self.rc_prefix, "index_tool_results": self.index_tool_results, "env": self.env.iter().map(|(k, v)| (k.clone(), Value::from(v.as_str()))).collect::<serde_json::Map<String, Value>>() })).unwrap_or_default()
     }
 
     /// Atomic write; failures are ignored (settings are a convenience, never a reason to interrupt the user).
@@ -219,7 +229,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_tolerates_junk() {
-        let s = Settings { theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, zoom: 130, fps: 120, efficiency: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, notify_done: true, auto_update: false, output_filter: false, read_dedup: false, filter_over_rtk: true, discord_rpc: true, discord_app_id: "123456789012345678".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false };
+        let s = Settings { theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, route_rules: vec![ccx_accounts::Rule { model: "opus".into(), pick: Some(ccx_accounts::Pick::MostWeeklyHeadroom), ..Default::default() }], zoom: 130, fps: 120, efficiency: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, notify_done: true, auto_update: false, output_filter: false, read_dedup: false, filter_over_rtk: true, discord_rpc: true, discord_app_id: "123456789012345678".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false };
         assert_eq!(Settings::from_bytes(&s.to_bytes()), s);
         assert_eq!(Settings::from_bytes(b"{ nope"), Settings::default());
         assert_eq!(Settings::from_bytes(br#"{"theme":"neon"}"#), Settings::default());

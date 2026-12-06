@@ -8,7 +8,7 @@
 //! * after a switch no message is ever resent: a failed turn only gets a **Continue** button the user must press.
 
 use super::*;
-use ccx_accounts::{Account, AccountList, AutoKind, AutoMsg, AutoOptions, AutoRun, Cswap, Strategy, Target};
+use ccx_accounts::{Account, AccountList, AutoKind, AutoMsg, AutoOptions, AutoRun, Cswap, Series, Strategy, Target};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 enum Msg {
@@ -101,6 +101,11 @@ pub struct AccountsState {
     /// The account that was active before the last switch: what sessions in `needs_restart` still run under.
     previous: Option<u32>,
     need_refresh: bool,
+    /// X10.3: recorded usage figures per account and window, for the burn forecast.
+    series: Series,
+    series_saved: Option<Instant>,
+    /// Sessions (by uid) whose routing/pre-flight banner was dismissed; cleared when that session sends a message.
+    pub(super) route_dismissed: HashSet<u64>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     waker: Arc<Waker>,
@@ -142,6 +147,9 @@ impl AccountsState {
             active_changed: false,
             previous: None,
             need_refresh: false,
+            series: Self::load_series(),
+            series_saved: None,
+            route_dismissed: HashSet::new(),
             tx,
             rx,
             waker,
@@ -235,6 +243,7 @@ impl AccountsState {
                         }
                     }
                     self.list = Some(l);
+                    self.record_series();
                 }
                 Msg::List(Err(e)) => {
                     self.loading = false;
@@ -374,6 +383,7 @@ fn age_label(secs: f64) -> String {
 }
 
 mod chip;
+mod route_ui;
 mod view;
 
 #[cfg(test)]

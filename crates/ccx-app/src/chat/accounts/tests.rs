@@ -168,3 +168,152 @@ fn sessions_restart_when_quiet_after_a_switch(cx: &mut gpui::TestAppContext) {
         assert!(v.transcript.items.iter().any(|i| matches!(i, Item::Notice(Notice::Info(s)) if s.contains("account changed"))));
     });
 }
+
+#[test]
+fn forecast_line_is_hidden_without_samples_and_shows_a_range_with_them() {
+    let mut a = AccountsState::with_cswap(None, waker());
+    let acc = ccx_accounts::parse_list(
+        r#"{"schemaVersion":1,"accounts":[{"number":1,"active":true,"usageStatus":"ok","usageAgeSeconds":1,"usage":{"fiveHour":{"pct":40.0,"resetsAt":"2099-01-01T00:00:00Z"}}}]}"#,
+    )
+    .unwrap()
+    .accounts
+    .remove(0);
+    assert_eq!(a.forecast_line(&acc), None);
+    let now = epoch(SystemTime::now());
+    for i in 0..10u64 {
+        a.series.push(1, ccx_accounts::Window::FiveHour, ccx_accounts::Sample { t: now - 3000 + i * 300, pct: 20.0 + i as f64 * 2.0 });
+    }
+    let line = a.forecast_line(&acc).unwrap();
+    assert!(line.starts_with("5-hour: about "), "{line}");
+}
+
+fn two_accounts(active_five: f64, other_five: f64) -> AccountList {
+    let acct = |n: u32, five: f64, active: bool| {
+        serde_json::json!({"number": n, "email": format!("a{n}@example.com"), "active": active, "usageStatus": "ok", "usageAgeSeconds": 20.0, "plan": {"label": "Pro"},
+        "usage": {"fiveHour": {"pct": five, "resetsAt": "2099-01-01T00:00:00Z"}, "sevenDay": {"pct": 10.0, "resetsAt": "2099-01-05T00:00:00Z"}}})
+    };
+    ccx_accounts::parse_list(&serde_json::json!({"schemaVersion": 1, "activeAccountNumber": 1, "accounts": [acct(1, active_five, true), acct(2, other_five, false)]}).to_string()).unwrap()
+}
+
+fn mock_view(cx: &mut gpui::TestAppContext) -> (Entity<ChatView>, &mut gpui::VisualTestContext) {
+    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    cx.executor().allow_parking();
+    let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![("MOCK_CLAUDE_SCENARIO".into(), "simple".into())], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+    cx.add_window_view(|window, cx| ChatView::new(window, cx, opts))
+}
+
+#[gpui::test]
+fn banner_advice_is_quiet_unless_heavy_and_near_a_limit_and_never_switches(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = mock_view(cx);
+    view.update(cx, |v, _| {
+        v.turns = 1; // a session already under way: routing rules for session start do not apply
+        v.accounts.list = Some(two_accounts(75.0, 20.0));
+        assert!(v.route_advice(10).is_none(), "a light prompt is never warned about");
+        let (msg, target, _, _) = v.route_advice(5000).expect("heavy prompt at 75% with a roomier account");
+        assert_eq!(target, Some(2));
+        assert!(msg.contains("75%") && msg.contains("#2"), "{msg}");
+        // Plenty of room: nothing to say even for a heavy prompt.
+        v.accounts.list = Some(two_accounts(30.0, 20.0));
+        assert!(v.route_advice(5000).is_none());
+        // A single account has nowhere to go: no banner at all.
+        let mut one = two_accounts(90.0, 20.0);
+        one.accounts.truncate(1);
+        v.accounts.list = Some(one);
+        assert!(v.route_advice(5000).is_none());
+        assert!(v.accounts.switching.is_none() && v.accounts.confirm.is_none(), "advice never starts or arms a switch");
+    });
+}
+
+#[gpui::test]
+fn routing_rules_and_folder_preference_only_ask(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = mock_view(cx);
+    view.update(cx, |v, _| {
+        v.accounts.list = Some(two_accounts(20.0, 20.0));
+        assert!(v.route_advice(10).is_none());
+        // Folder preference (X8.3) at session start.
+        let env = ccx_history::Environment::from_path(&v.cwd);
+        v.state.set_preferred_account(&env, Some(2));
+        let (msg, target, _, _) = v.route_advice(10).expect("asks once at session start");
+        assert_eq!(target, Some(2));
+        assert!(msg.contains("preferred account") && msg.contains("Switching restarts"), "{msg}");
+        // Mid-session it stays quiet unless the prompt is heavy.
+        v.turns = 2;
+        assert!(v.route_advice(10).is_none());
+        // An explicit rule beats the preference.
+        v.turns = 0;
+        v.settings.route_rules = vec![ccx_accounts::Rule { pick: Some(ccx_accounts::Pick::Account(1)), ..Default::default() }];
+        assert!(v.route_advice(10).is_none(), "rule names the active account");
+        assert!(v.accounts.switching.is_none() && v.accounts.confirm.is_none());
+    });
+}
+
+#[gpui::test]
+fn live_sessions_are_tagged_with_their_account_and_forks_are_recorded(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = mock_view(cx);
+    view.update(cx, |v, cx| {
+        v.accounts.list = Some(two_accounts(20.0, 20.0));
+        v.submit("hello".into(), cx);
+    });
+    let end = Instant::now() + Duration::from_secs(20);
+    let id = loop {
+        assert!(Instant::now() < end, "no session id");
+        std::thread::sleep(Duration::from_millis(20));
+        cx.run_until_parked();
+        let id = view.update(cx, |v, cx| {
+            v.pump(cx);
+            v.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty())
+        });
+        if let Some(id) = id {
+            break id;
+        }
+    };
+    view.update(cx, |v, _| {
+        v.pending_fork = Some(("parent-session".into(), "uuid-7".into()));
+        v.pump_session();
+        assert_eq!(v.state.session_account(&id), Some(1), "tagged by account number");
+        let f = &v.state.forks[&id];
+        assert_eq!((f.parent.as_str(), f.at.as_str()), ("parent-session", "uuid-7"));
+        assert!(v.pending_fork.is_none());
+        // After a switch the tag list grows; the email never enters the state.
+        v.accounts.list.as_mut().unwrap().active = Some(2);
+        for a in &mut v.accounts.list.as_mut().unwrap().accounts {
+            a.active = a.number == 2;
+        }
+        v.pump_session();
+        assert_eq!(v.state.session_accounts(&id), [1, 2]);
+        assert!(!serde_json::to_string(&v.state).unwrap().contains('@'));
+    });
+}
+
+#[gpui::test]
+fn queue_until_reset_holds_the_message_then_sends_it_once(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = mock_view(cx);
+    view.update(cx, |v, cx| {
+        let soon = epoch(SystemTime::now()) + 3600;
+        v.queue_until_reset("later".into(), soon, cx);
+        assert_eq!(v.outbox.items.len(), 1);
+        assert!(v.outbox.paused.is_some() && v.outbox.hold_until == Some(soon + 30));
+        v.hold_tick_for_test(cx);
+        assert_eq!(v.outbox.items.len(), 1, "nothing is sent before the reset");
+        assert!(v.session.is_none());
+        v.queue_until_reset("   ".into(), soon, cx);
+        assert_eq!(v.outbox.items.len(), 1, "a blank draft is not queued");
+        // The time arrives: it is released and sent, once.
+        v.outbox.hold_until = Some(1);
+        v.hold_tick_for_test(cx);
+        assert!(v.outbox.items.is_empty() && v.outbox.hold_until.is_none() && v.turn_active);
+    });
+}
+
+#[gpui::test]
+fn heavy_thresholds_and_the_cheaper_model_step(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = mock_view(cx);
+    view.update(cx, |v, _| {
+        assert!(!v.is_heavy(route_ui::HEAVY_CHARS - 1) && v.is_heavy(route_ui::HEAVY_CHARS), "a long prompt is heavy exactly at the limit");
+        for (model, want) in [("claude-opus-5-5", Some("claude-sonnet-5-5")), ("claude-fable-5-2", Some("claude-sonnet-5-5")), ("claude-sonnet-5-5", Some("claude-haiku-5-5")), ("claude-haiku-5-5", None)] {
+            v.model = Some(model);
+            assert_eq!(v.smaller_model().map(|m| m.1), want, "{model}");
+        }
+    });
+    assert!(route_ui::series_path().is_none(), "tests never touch the real usage series");
+}
