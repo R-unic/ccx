@@ -15,6 +15,10 @@ fn plan_usage_helpers() {
     assert_eq!(freshest(Some(l(10., 9, true)), Some(l(20., 5, false))).unwrap().pct, 10.);
     assert_eq!(freshest(None, Some(l(20., 5, false))).unwrap().pct, 20.);
     assert_eq!(freshest(None, None), None);
+    // A slightly lower later reading of the same window is lag, not a drop; after a reset it is real.
+    assert_eq!(freshest(Some(l(23., 5, true)), Some(l(20., 9, false))).unwrap().pct, 23.);
+    let next = Limit { resets_at: Some(23_000), ..l(2., 9, true) };
+    assert_eq!(freshest(Some(l(8., 5, true)), Some(next)).unwrap().pct, 2.);
     // A window whose reset time has passed no longer counts.
     assert!(!l(50., 0, true).has_reset(SystemTime::UNIX_EPOCH + Duration::from_secs(4_999)));
     assert!(l(50., 0, true).has_reset(SystemTime::UNIX_EPOCH + Duration::from_secs(5_000)));

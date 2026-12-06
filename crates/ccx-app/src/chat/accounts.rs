@@ -70,12 +70,19 @@ pub(super) fn when(at: u64, now: u64) -> String {
     ccx_log::local_when(t(at), t(now))
 }
 
-/// Freshest of the live stream figure and cswap's; `None` when neither has one.
-pub(super) fn freshest(live: Option<Limit>, cached: Option<Limit>) -> Option<Limit> {
-    match (live, cached) {
-        (Some(a), Some(b)) => Some(if b.seen > a.seen { b } else { a }),
-        (a, b) => a.or(b),
-    }
+/// A fall within one window smaller than this (in points) is a lagging reading; a larger one is taken as real (the
+/// limit was raised).
+const LAG_PCT: f64 = 10.0;
+
+/// Freshest of two readings of a window (live stream, cswap); `None` when neither has one. Usage only grows until the
+/// window resets, but a reading that arrives later can be older (parallel sessions, cswap behind the stream), so a
+/// slightly lower figure for the same reset time does not pull the percentage back down.
+pub(super) fn freshest(a: Option<Limit>, b: Option<Limit>) -> Option<Limit> {
+    let (Some(a), Some(b)) = (a, b) else { return a.or(b) };
+    let (old, new) = if b.seen > a.seen { (a, b) } else { (b, a) };
+    let same_window = old.resets_at.zip(new.resets_at).is_some_and(|(x, y)| x.abs_diff(y) < 300);
+    let lagging = same_window && old.pct > new.pct && old.pct - new.pct < LAG_PCT;
+    Some(if lagging { Limit { pct: old.pct, ..new } } else { new })
 }
 
 pub struct AccountsState {
@@ -377,7 +384,9 @@ impl AccountsState {
         let now = SystemTime::now();
         for w in &r.windows {
             if let Some(u) = w.utilization {
-                self.live.insert(w.kind.clone(), Limit { pct: (u * 100.0).clamp(0.0, 100.0), resets_at: w.resets_at, seen: now, live: true });
+                let new = Limit { pct: (u * 100.0).clamp(0.0, 100.0), resets_at: w.resets_at, seen: now, live: true };
+                let held = freshest(self.live.get(&w.kind).copied(), Some(new)).unwrap_or(new);
+                self.live.insert(w.kind.clone(), held);
             }
         }
     }
