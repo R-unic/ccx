@@ -4,7 +4,9 @@
 //! Hard line: nothing here opens `~/.claude.json`, `.credentials.json` or `~/.claude-swap-backup`, and no secret value
 //! (`env`, headers, command arguments) leaves the inventory.
 
+pub mod hooks;
 pub mod inventory;
+pub mod manage;
 pub mod rules;
 pub mod scope;
 pub mod writer;

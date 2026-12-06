@@ -4,11 +4,13 @@
 //! second click.
 
 use super::*;
-use ccx_config::inventory::{self, Inventory};
+use ccx_config::inventory::Inventory;
 use ccx_config::rules::{self, Behavior, Call, Ctx, Decision as RuleDecision, Entry, RuleSet, ShadowKind};
 use ccx_config::Scope;
 use std::cell::RefCell;
 use std::rc::Rc;
+
+mod ext;
 
 /// Re-read the settings files at most this often while a page is open.
 const TTL: Duration = Duration::from_secs(2);
@@ -26,6 +28,12 @@ pub(super) struct ConfigUi {
     confirm_user: Option<String>,
     rules: RefCell<Option<(Instant, PathBuf, Rc<RuleSet>)>>,
     inv: RefCell<Option<(Instant, PathBuf, Rc<Inventory>)>>,
+    /// Tool calls that raised a permission card; every other tool call ran because a rule or the mode allowed it.
+    prompted: std::collections::HashSet<String>,
+    /// The rule being edited: saving replaces it.
+    replacing: Option<Entry>,
+    /// Extensions page (`config_ui/ext.rs`).
+    ext: ext::ExtUi,
 }
 
 impl ConfigUi {
@@ -37,7 +45,7 @@ impl ConfigUi {
             }
         })
         .detach();
-        ConfigUi { input, scope: Scope::Local, behavior: Behavior::Allow, msg: None, tested: None, confirm_user: None, rules: Default::default(), inv: Default::default() }
+        ConfigUi { input, scope: Scope::Local, behavior: Behavior::Allow, msg: None, tested: None, confirm_user: None, rules: Default::default(), inv: Default::default(), prompted: Default::default(), replacing: None, ext: ext::ExtUi::new(cx) }
     }
 }
 
@@ -112,8 +120,14 @@ impl ChatView {
         }
         self.cfg.confirm_user = None;
         let file = scope.settings_path(&self.cfg_home(), &self.cwd);
+        let old = self.cfg.replacing.take().filter(|o| o.raw != text || o.behavior != behavior || o.scope != scope);
         match rules::add(&file, backups().as_deref(), behavior, &text) {
             Ok(true) => {
+                if let Some(o) = old {
+                    if let Err(e) = rules::remove(&o.file, backups().as_deref(), o.behavior, &o.raw) {
+                        return self.say(false, format!("Added the new rule but could not remove the old one: {e}"), cx);
+                    }
+                }
                 self.cfg.input.update(cx, |c, cx| c.clear(cx));
                 self.say(true, format!("Added to {}: {}", file.display(), text), cx)
             }
@@ -131,6 +145,12 @@ impl ChatView {
     }
 
     fn move_rule(&mut self, e: &Entry, to: Scope, cx: &mut Context<Self>) {
+        let key = format!("mv:{}", e.raw);
+        if to == Scope::User && self.cfg.confirm_user.as_deref() != Some(&key) {
+            self.cfg.confirm_user = Some(key);
+            return self.say(true, "This writes to ~/.claude/settings.json and applies to every project. Click the same button again to confirm.", cx);
+        }
+        self.cfg.confirm_user = None;
         let dest = to.settings_path(&self.cfg_home(), &self.cwd);
         match rules::move_to(&e.file, &dest, backups().as_deref(), e.behavior, &e.raw) {
             Ok(()) => self.say(true, format!("Moved {} to {}", e.raw, to.name()), cx),
@@ -171,6 +191,42 @@ impl ChatView {
         r
     }
 
+    /// The last few tool calls that ran with no permission card, and the rule (or mode) that most likely allowed each.
+    fn fired_calls(&self, set: &RuleSet) -> Vec<String> {
+        let ctx = self.rule_ctx();
+        let mut out: Vec<String> = self
+            .transcript
+            .items
+            .iter()
+            .rev()
+            .filter_map(|it| match it {
+                Item::Tool(t) if !self.cfg.prompted.contains(&t.id) => t.input.as_ref().map(|i| (t.name.clone(), i)),
+                _ => None,
+            })
+            .take(8)
+            .map(|(name, input)| {
+                let call = Call::from_input(&name, input);
+                let what = if call.arg.is_empty() { name.clone() } else { format!("{name} {}", call.arg.chars().take(48).collect::<String>()) };
+                match set.decide(&call, &ctx) {
+                    RuleDecision::Rule { behavior: Behavior::Allow, by } => format!("{what}  ←  {} ({})", set.entries[by[0]].raw, set.entries[by[0]].scope.name()),
+                    RuleDecision::Rule { behavior, .. } => format!("{what}  ←  ran although a {} rule matches (mode or hook)", behavior.key()),
+                    RuleDecision::Prompt => format!("{what}  ←  no rule: permission mode or built-in default"),
+                }
+            })
+            .collect();
+        if out.is_empty() {
+            out.push("None in this session yet".into());
+        }
+        out
+    }
+
+    /// Called while a permission card is up, so its call is not counted as auto-allowed afterwards.
+    pub(super) fn note_prompted(&mut self, tool_use_id: &str) {
+        if !self.cfg.prompted.contains(tool_use_id) {
+            self.cfg.prompted.insert(tool_use_id.to_owned());
+        }
+    }
+
     fn rule_line(&self, i: usize, e: &Entry, set: &RuleSet, cx: &mut Context<Self>) -> Div {
         let notes: Vec<(String, Hsla)> = set
             .warnings(i)
@@ -188,7 +244,7 @@ impl ChatView {
             }))
             .collect();
         let (del, mv_a) = (e.clone(), e.clone());
-        let others: Vec<Scope> = [Scope::Local, Scope::Project].into_iter().filter(|s| *s != e.scope).collect();
+        let others: Vec<Scope> = [Scope::Local, Scope::Project, Scope::User].into_iter().filter(|s| *s != e.scope).collect();
         let mut line = div()
             .flex()
             .items_center()
@@ -200,6 +256,13 @@ impl ChatView {
             let ent = mv_a.clone();
             line = line.child(ui::button(("rule-mv", i * 4 + k), format!("→ {}", to.name()), Kind::Ghost).text_xs().tooltip(ui::tip("Move this rule to that scope's settings file")).on_click(cx.listener(move |t, _, _, cx| t.move_rule(&ent, to, cx))));
         }
+        let edit = e.clone();
+        line = line.child(ui::button(("rule-edit", i), "edit", Kind::Ghost).text_xs().tooltip(ui::tip("Load this rule into the box above; Add then replaces it")).on_click(cx.listener(move |t, _, w, cx| {
+            t.cfg.input.update(cx, |c, cx| c.set_text(&edit.raw, cx));
+            (t.cfg.behavior, t.cfg.scope, t.cfg.replacing) = (edit.behavior, edit.scope, Some(edit.clone()));
+            w.focus(&t.cfg.input.focus_handle(cx));
+            cx.notify();
+        })));
         line = line.child(ui::icon_button(("rule-del", i), "×", false).tooltip(ui::tip("Remove this rule from its settings file (a backup is kept)")).on_click(cx.listener(move |t, _, _, cx| t.delete_rule(&del, cx))));
         div().flex().flex_col().gap_0p5().w_full().child(line).children(notes.into_iter().map(|(n, c)| div().pl_2().text_xs().text_color(c).child(n)))
     }
@@ -262,57 +325,11 @@ impl ChatView {
             div().w(px(LIST_W)).flex().flex_col().gap_1().children(items).children(empty.then(|| div().text_xs().text_color(theme::dim()).child("None")))
                 .into_any_element()
         };
+        let fired = self.fired_calls(&set);
+        rows.push(("Recent calls that ran without asking", "Tool calls in this session that never raised a card, matched against your rules. Inferred: Claude Code does not report which rule fired.", Self::info(fired)));
         rows.push(("Deny", "Always refused. Deny beats ask beats allow, from any scope.", list(Behavior::Deny, cx)));
         rows.push(("Ask", "Always asks first, even if an allow rule would match.", list(Behavior::Ask, cx)));
         rows.push(("Allow", "Runs without asking. Wide rules are flagged; a rule that can never take effect says why.", list(Behavior::Allow, cx)));
         rows
-    }
-
-    /// Settings > Extensions: what exists on disk. Read-only; loaded-now data is on the Plugins page.
-    pub(super) fn extension_settings_rows(&self, cx: &mut Context<Self>) -> Vec<(&'static str, &'static str, AnyElement)> {
-        let _ = cx;
-        let inv = self.inventory();
-        let dim = |t: String| div().text_xs().text_color(theme::dim()).child(t);
-        let col = || div().w(px(LIST_W)).flex().flex_col().gap_1();
-        let none = || div().text_xs().text_color(theme::dim()).child("None");
-
-        let md = col().children(inv.claude_md.iter().map(|m| {
-            let mut c = div().flex().flex_col().child(div().flex().gap_1p5().items_center().child(badge(m.scope.name())).child(div().flex_1().min_w_0().truncate().text_xs().font_family(ui::MONO).child(m.path.display().to_string())).child(div().flex_none().text_xs().text_color(theme::dim()).child(format!("{} · ~{} tokens", settings_pages::fmt_bytes(m.bytes), m.tokens))));
-            if m.bytes > inventory::LARGE_BYTES {
-                c = c.child(div().pl_2().text_xs().text_color(theme::warn()).child("Large: it is sent with every request."));
-            }
-            for b in &m.broken_imports {
-                c = c.child(div().pl_2().text_xs().text_color(theme::warn()).child(format!("Broken import: @{b}")));
-            }
-            c
-        })).children(inv.claude_md.is_empty().then(none));
-        let dups = inventory::duplicate_instructions(&inv.claude_md);
-        let dup_note = dups.iter().take(3).map(|(l, f)| format!("In {} files: {}", f.len(), l.chars().take(70).collect::<String>())).collect::<Vec<_>>();
-
-        let skills = col().children(inv.skills.iter().map(|s| {
-            div()
-                .flex()
-                .flex_col()
-                .child(div().flex().gap_1p5().items_center().child(badge(s.scope.name())).child(div().flex_1().min_w_0().truncate().text_xs().child(format!("{} · {}", s.name, s.description))).child(div().flex_none().text_xs().text_color(theme::dim()).child(format!("~{} tokens", s.tokens))))
-                .children(s.problems.iter().map(|p| div().pl_2().text_xs().text_color(theme::warn()).child(p.clone())))
-        })).children(inv.skills.is_empty().then(none));
-
-        let hooks = col().children(inv.hooks.iter().map(|h| {
-            div().flex().gap_1p5().items_center().child(badge(h.scope.name())).child(div().flex_none().text_xs().child(if h.matcher.is_empty() { h.event.clone() } else { format!("{} · {}", h.event, h.matcher) })).child(div().flex_1().min_w_0().truncate().text_xs().font_family(ui::MONO).text_color(theme::dim()).child(h.command.clone()))
-        })).children(inv.hooks.is_empty().then(none));
-
-        let mcp = col().children(inv.mcp.iter().map(|s| {
-            let secrets = if s.secret_names.is_empty() { String::new() } else { format!(" · secrets hidden: {}", s.secret_names.join(", ")) };
-            dim(format!("{} · {} · {}{}{secrets}", s.name, s.transport, s.target, if s.arg_count > 0 { format!(" (+{} args)", s.arg_count) } else { String::new() }))
-        })).children(inv.mcp.is_empty().then(none));
-
-        vec![
-            ("Instructions cost", "Estimated tokens of CLAUDE.md files (with their imports) and skill listings, paid on every request.", Self::info(vec![format!("about {} tokens", inv.always_loaded_tokens())])),
-            ("CLAUDE.md", "User, project and local instruction files, with imports. Edit them in your editor; a file larger than about 12 KB is flagged.", md.into_any_element()),
-            ("Repeated instructions", "The same line in more than one CLAUDE.md.", Self::info(if dup_note.is_empty() { vec!["None".into()] } else { dup_note })),
-            ("Skills on disk", "~/.claude/skills and the project's .claude/skills. Front matter needs `name` and `description`; plugin skills are on the Plugins page.", skills.into_any_element()),
-            ("Hooks", "From the user, project and local settings files. Hooks run commands, so they are shown in full and not editable here.", hooks.into_any_element()),
-            ("MCP servers (project)", "From .mcp.json. Environment and header values are never shown. User-scope servers live in a file ccx does not open: run `claude mcp list`.", mcp.into_any_element()),
-        ]
     }
 }

@@ -133,7 +133,7 @@ impl ChatView {
         div().w(px(300.)).flex().flex_col().items_end().gap_0p5().children(lines.into_iter().map(|l| div().max_w_full().text_xs().text_right().child(l))).into_any_element()
     }
 
-    fn reveal(p: &Path) {
+    pub(super) fn reveal(p: &std::path::Path) {
         if let Err(e) = ccx_tray::files::reveal(p) {
             ccx_log::warn!("could not open Explorer: {e}");
         }

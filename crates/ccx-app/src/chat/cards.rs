@@ -245,6 +245,7 @@ impl ChatView {
             return None;
         }
         let p = self.transcript.permissions.first()?.clone();
+        self.note_prompted(&p.tool_use_id);
         let more = self.transcript.permissions.len() - 1;
         let preview = self.preview(&p.tool_use_id, &p.tool_name, &p.input);
         let summary = ccx_session::transcript::summarize(&p.tool_name, Some(&p.input));
