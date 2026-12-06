@@ -431,4 +431,76 @@ mod tests {
         let c = vec![prompt(), read_call("r1", json!({})), result("r1", &arrow, false)];
         assert!(go(&c, &crlf, &payload()).is_some());
     }
+
+    /// Replay recorded sessions (`CCX_REPLAY_DIR=<dir with .jsonl transcripts> cargo test replay -- --ignored --nocapture`).
+    /// For each successful Read, the file's "disk" text is what that Read returned, so a refusal can only be reported
+    /// where the content was identical; this measures how often the hook would have fired, and how much it would have
+    /// kept out, on real work.
+    #[test]
+    #[ignore]
+    fn replay_recorded_sessions() {
+        let Some(dir) = std::env::var_os("CCX_REPLAY_DIR") else { return };
+        let mut files = Vec::new();
+        let mut stack = vec![PathBuf::from(dir)];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() && p.file_name().is_some_and(|n| n != "subagents") {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|x| x == "jsonl") && e.metadata().is_ok_and(|m| m.len() < 6_000_000) {
+                    files.push(p);
+                }
+            }
+        }
+        let (mut sessions, mut reads, mut fires, mut bytes, mut read_bytes) = (0, 0u64, 0u64, 0u64, 0u64);
+        for f in files {
+            let Ok(text) = std::fs::read_to_string(&f) else { continue };
+            let lines: Vec<&str> = text.lines().collect();
+            let vals: Vec<Value> = lines.iter().map(|l| serde_json::from_str(l).unwrap_or(Value::Null)).collect();
+            let mut results: HashMap<String, (String, bool)> = HashMap::new();
+            for v in &vals {
+                for b in v["message"]["content"].as_array().into_iter().flatten() {
+                    if b["type"] == "tool_result" {
+                        results.insert(b["tool_use_id"].as_str().unwrap_or("").to_owned(), (result_text(&b["content"]), b["is_error"] == true));
+                    }
+                }
+            }
+            let (mut s_reads, mut s_fires, mut s_bytes) = (0u64, 0u64, 0u64);
+            for (i, v) in vals.iter().enumerate() {
+                if v["type"] != "assistant" || v["isSidechain"] == true {
+                    continue;
+                }
+                for b in v["message"]["content"].as_array().into_iter().flatten() {
+                    if b["type"] != "tool_use" || b["name"] != "Read" {
+                        continue;
+                    }
+                    let Some((res, err)) = b["id"].as_str().and_then(|id| results.get(id)) else { continue };
+                    let Some(rows) = numbered(res).filter(|_| !err) else { continue };
+                    let len = rows.iter().map(|r| r.0).max().unwrap_or(0);
+                    let mut disk = vec!["\u{0}unknown".to_owned(); len];
+                    for (n, t) in rows {
+                        disk[n - 1] = t;
+                    }
+                    let disk = disk.join("\n");
+                    let payload = json!({ "tool_name": "Read", "cwd": v["cwd"], "tool_input": b["input"] });
+                    s_reads += 1;
+                    read_bytes += res.len() as u64;
+                    if let Some(fire) = decide(&payload, &lines[..i].join("\n"), Some(&disk)) {
+                        s_fires += 1;
+                        s_bytes += fire.bytes;
+                    }
+                }
+            }
+            if s_reads > 0 {
+                sessions += 1;
+                reads += s_reads;
+                fires += s_fires;
+                bytes += s_bytes;
+                if s_fires > 0 {
+                    println!("{}: {s_reads} reads, {s_fires} refusable, ~{} tokens", f.file_name().unwrap().to_string_lossy(), s_bytes / 4);
+                }
+            }
+        }
+        println!("TOTAL {sessions} sessions, {reads} reads ({} tokens read), {fires} refusable, ~{} tokens avoidable ({:.1}% of read tokens)", read_bytes / 4, bytes / 4, 100.0 * bytes as f64 / read_bytes.max(1) as f64);
+    }
 }

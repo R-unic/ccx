@@ -480,8 +480,18 @@ earlier in this conversation") instead of the file.
   are correctly not refused; a read under 1.5 KB is not refused; the transcript lines are `N<tab>text`. The first wording
   invited an immediate identical retry (net loss); the shipped wording ("answer from it; only if you can no longer see
   that output, repeat this same Read once") made the model answer from context without re-reading.
+- Outcome comparison (2026-12-06). Live A/B, same task (find and fix a bug, with a deliberate second read of the same
+  file) on `claude -p --model haiku`, two runs per arm: all four passed the check; with the hook one read was refused in
+  each run and cost was within noise (a 4 KB file is too small to matter). Offline over every recorded local session
+  (1,632 sessions, 17,301 unique reads, duplicate transcript records removed): only 88 reads (0.5%) repeat an unchanged,
+  same-range read with no edit or compact between, about 109k of 19.4M read tokens (0.6%); the other repeats are a
+  different range (2,351), after an edit (2,294), changed content (81), after a compact (79) or small (330). Every one of
+  the 88 was within 240,000 characters of the first read. `cargo test replay_recorded_sessions -- --ignored` (env
+  `CCX_REPLAY_DIR`) replays transcripts through the real `decide`. Conclusion: safe, but worth about 0.6% of Read tokens
+  in this usage, so it is not a headline saving; keep it on (no regressions seen) but do not expect X9.1 to move the
+  numbers. Edit-then-reread (2,294) and ranged re-reads are the bigger pattern and are not served by this hook.
 - Still open: the CLI's own clearing of old tool results (no cleared-result marker appears in any local transcript, so
-  the 240k-character bound stays a guess) and the recorded-session outcome comparison on a long real session.
+  the 240k-character bound stays a guess).
 
 ### X9.2 Cache-bust warnings
 
