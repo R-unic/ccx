@@ -56,6 +56,14 @@ The Settings modal (Ctrl+,) writes the same file.
 | `output_filter` | bool | true | Code | Route simple `git` and `cargo` Bash calls through `ccx filter` to cut output tokens |
 | `filter_over_rtk` | bool | false | settings.json only | Filter even when the global `rtk` hook is installed (otherwise Bash is left to rtk, since two rewriting hooks would race) |
 | `claude_customize` | bool | true | Appearance | Tells Claude it is running inside ccx, where `theme.json` and `settings.json` are, and how to rebuild ccx ("make my theme pink"); about 250 cached tokens per request; new sessions |
+| `ui_font`, `code_font` | point sizes | 14, 14 | Appearance | UI and code font sizes, applied live |
+| `density` | `compact`, `normal`, `roomy` | `normal` | Appearance | Spacing scale |
+| `corner_radius` | percent of default | 100 | Appearance | Roundness of cards and buttons |
+| `animations` | bool | true | Appearance | Spinners and glow; off removes motion |
+| `read_dedup` | bool | true | Code | Refuse a repeat read of an unchanged file range (`03`, X9.1) |
+| `index_tool_results` | bool | true | Usage | Also index tool results in the search index (`ccx-index`) |
+| `route_rules` | list of rule objects | empty | settings.json only | Account-routing rules over folder, model, effort and tag; first match wins, only ever asks (X10) |
+| `auto_retro` | list of folder paths | empty | Self-improvement view (per folder toggle) | Folders where a retro runs automatically when a session ends (`07`, W6) |
 | `env` | object of strings | empty | Code (names only) | Extra environment variables for every `claude` process. Values are never shown. Per-folder variables are in the context panel |
 | `auto` | object | cswap defaults | Accounts | `cswap auto` options, below |
 
@@ -75,7 +83,10 @@ without switching.
 | Notifications | Turn-finished notification, test button |
 | Privacy | What is stored and its size, open data folder, clear old logs, telemetry as reported by Claude Code |
 | Plugins | Read-only: plugins, MCP servers, skills, agents, tools, slash commands, output style, from `system/init` |
+| Permissions | Rule list across user, project and local scope, shadowed and redundant badges, hygiene warnings, add, delete, move, "Test a call" (X5) |
+| Extensions | CLAUDE.md files, skills, hooks and project MCP servers with load-cost estimates, editors and "Apply and restart session" (X6) |
 | Code | New-session defaults, live session limit, context cap, efficiency guide, thinking summaries, env var names |
+| Help | Shortcuts and feature overview |
 | About | Claude Code version, auto-update, paths of the settings file and log |
 
 The box at the top searches across pages.
@@ -98,7 +109,7 @@ The box at the top searches across pages.
 
 ## Discord Rich Presence
 
-Shows "Coding with Claude" and "in ccx", plus the elapsed time since ccx started, on your Discord profile. Nothing else
+Shows "Coding with Claude in ccx", a one-line description, the ccx cover art and icon, "Get ccx" and "Releases" buttons, plus the elapsed time since ccx started, on your Discord profile. Nothing else
 is ever sent: no project names, prompts, paths or account details (`crates/ccx-app/src/discord.rs`).
 
 **Setup:** none. It is on by default; switch **Discord Rich Presence** off in Settings > Window. ccx ships its own application id, so the
@@ -128,6 +139,12 @@ id is `APP_ID` in `discord.rs`, or set `CCX_DISCORD_APP_ID` when building.
 | Ctrl+Shift+B | Toggle context panel |
 | Ctrl+Shift+L | Dark / light |
 | Ctrl+L | Focus the composer |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous live session |
+| Ctrl+J | Jump to the next session that needs attention |
+| Ctrl+Shift+F | Search all sessions (`ccx-index`) |
+| Ctrl+Shift+U | Token history |
+| Ctrl+Shift+P | Prompt library |
+| Ctrl+Shift+D | Voice dictation |
 | Shift+Tab | Cycle permission mode |
 | Esc | Interrupt the running turn |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Zoom in / out / reset |
@@ -169,4 +186,6 @@ ccx [--cwd DIR] [--claude PATH] [--env KEY=VALUE]... [--model haiku|sonnet|opus]
 - **Token saving**: output filter and ledger (`03-token-saving.md`), efficiency guide, context cap.
 - **Customising**: live `theme.json`, saved themes, "make my theme pink", rebuild with `--hot`.
 - **Remote Control**: start a new session from a phone prompt (M7).
-- **Git** (in progress, not yet committed): branch chip, Git card in the context panel, commit with an explicit confirmation, worktree merge and remove. ccx never passes `--no-verify` or `--force` and has no push (`crates/ccx-git`).
+- **Git**: branch chip, Git page, commit with an explicit confirmation (optionally drafted by Claude on haiku), push (never forced), worktree merge and remove. ccx never passes `--no-verify` or `--force` (`crates/ccx-git`).
+- **Search and history**: full-text search over every session (`ccx-index`), token history, session branches page with compare and restore.
+- **Config**: permission rule editor, extensions inventory and editors, prompt library, per-account routing and burn forecast, workflows and retro inbox, voice dictation.

@@ -229,7 +229,7 @@ Original spec:
   Live checks stay read-only or `--dry-run`. Ask the owner before any real switch, and say exactly what will run.
 - Verify with the owner's permission only: whether a live `claude` picks up swapped credentials.
 
-### M6: Performance pass, comparison report, installer: **MOSTLY DONE** (baseline and idle-CPU fix measured 2026-12-06 with `tools/measure.ps1`; installer built; official-app comparison and focused-window idle CPU still open, see `01-findings.md`)
+### M6: Performance pass, comparison report, installer: **MOSTLY DONE** (baseline and idle-CPU fix measured 2026-12-06 with `tools/measure.ps1`; installer built; official-app comparison measured 2026-12-06; idle CPU, session switch and fps still open, see `01-findings.md`)
 - Measure the official Claude desktop app on the same scenarios where possible: cold start, 2,000-message session open,
   scroll, streaming, idle memory (private working set per process and total), idle CPU. Present a table next to ccx.
 - Optimise against the data, in the order measured. Don't optimise blind.

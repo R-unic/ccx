@@ -9,9 +9,8 @@
 ![Rust](https://img.shields.io/badge/rust-2021-orange?logo=rust)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows)
 ![UI](https://img.shields.io/badge/UI-GPUI-blueviolet)
-![Tests](https://img.shields.io/badge/tests-394%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-440%2B%20written-brightgreen)
 ![Crates](https://img.shields.io/badge/workspace-18%20crates-informational)
-![Status](https://img.shields.io/badge/status-personal%20project-lightgrey)
 
 </div>
 
@@ -43,6 +42,8 @@ Savings are only worth having if the model still sees what it needs.
 - **A filter panic falls back to the raw output.**
 - **Permissions stay as they are without ccx.** The hook only rewrites calls that would have been allowed anyway (read-only git, or a command matching your own allow rules). Everything else is untouched.
 - **Opt-outs everywhere:** `CCX_RAW=1`, the `output_filter` setting, and a deferral to a global `rtk` hook if you have one.
+- **Failing builds and tests lead with a one-line summary** (`ccx: 2 errors, 1 warning; first error at src/main.rs:42:9`), counted from the raw output so it is exact. A clean run gets no extra line.
+- **`ccx quality-report`** counts wasted-turn events (failed edits, repeated failures, repeated reads, unverified "tests pass" claims) over your own recorded sessions. On this repo's owner's 1,679 sessions every one was 2 per 1,000 tool calls or less, so none is claimed as a gain.
 - **Changes that alter model context are validated on recorded sessions** before they are kept (see the read-dedup row above for an example of a feature measured honestly and not oversold).
 
 ## Features
@@ -78,7 +79,7 @@ Everything ccx writes lives under `%APPDATA%\ccx` and Settings > Privacy lists i
 
 ## Run
 
-C: is nearly full on the dev machine, so build output goes to D: (set in `.cargo/config.toml`). Change `target-dir` there if you build elsewhere.
+C: is nearly full on the dev machine, so build output goes to D: (set in `.cargo/config.toml`). Change `target-dir` there if you build elsewhere. Optional: `powershell -File tools\setup-sccache.ps1` installs [sccache](https://github.com/mozilla/sccache) and enables it for your user, caching compiled dependencies across clean builds. Nothing in the repo requires it, so builds never fail without it; CI enables it itself.
 
 ```powershell
 cargo build --release -p ccx-app -p mock-claude
@@ -108,7 +109,15 @@ Windows 11, the [`claude` CLI](https://docs.claude.com/en/docs/claude-code), opt
 
 ## Status
 
-M2 to M4b are done. Accounts (M5), the performance pass (M6) and new sessions from Remote Control (M7) are built but still being reviewed or measured. The rest of the plan in `docs/05-feature-plan.md` is not built yet. This is a personal project, released under the MIT license (see `LICENSE`).
+M2 to M4b are done. Accounts (M5), the performance pass (M6) and new sessions from Remote Control (M7) are built but still being reviewed or measured. Most of the feature plan in `docs/05-feature-plan.md` (X0 to X8, X10) is built, X9 partly; the speed plan (`docs/11-speed-plan.md`), the multi-session efficiency plan (`docs/10-multi-session-efficiency-plan.md`) and most of the output-quality plan (`docs/09-output-quality-plan.md`) are plans only. ccx is released under the MIT license (see `LICENSE`).
+
+## Legal
+
+- **Not affiliated with Anthropic.** ccx is an independent, unofficial client. "Claude" and "Claude Code" are trademarks of Anthropic, PBC, and "Discord" is a trademark of Discord Inc. All trademarks belong to their respective owners and are used only to describe compatibility.
+- **No warranty.** The software is provided "as is", without warranty of any kind, express or implied, as stated in the MIT license. The authors are not liable for any claim, damages or other liability arising from its use.
+- **Your accounts and usage.** ccx drives the `claude` CLI and can switch between accounts. You are responsible for following the terms of service and usage policies of Anthropic and any other service you use it with.
+- **Your data.** ccx runs locally and stores sessions, settings and logs on your machine. It can run commands and edit files through Claude Code with the permissions you grant. Review what you approve and keep backups.
+- **Third-party software.** ccx depends on open-source crates that carry their own licenses.
 
 ## Documentation
 
@@ -121,6 +130,7 @@ M2 to M4b are done. Accounts (M5), the performance pass (M6) and new sessions fr
 - `docs/06-multi-session.md`: multi-session design
 - `docs/07-automation-and-shell.md`: queue, drafts, tray, workflows, improvement loop
 - `docs/09-releases.md`: versioning, automatic GitHub releases with changelogs (`.github/workflows`, `tools/release.ps1`) and ccx's own auto-update
+- `docs/09-output-quality-plan.md`, `docs/10-multi-session-efficiency-plan.md`, `docs/11-speed-plan.md`: plans (mostly unbuilt)
 - `docs/08-settings-and-features.md`: every setting, shortcut, flag and environment variable
 - `fixtures/`: recorded real output, emails scrubbed
 - `crates/`, `tools/`: the workspace, `mock-claude`, `mock-cswap`, install and measure scripts

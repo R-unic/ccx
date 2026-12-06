@@ -114,6 +114,11 @@ real command output, not from memory.
   `~/.claude/settings.json`, ccx leaves Bash to rtk unless `filter_over_rtk` is set (two rewriting hooks would race).
   No Settings page toggle yet (settings.json only).
 
+**Summary line (Q2.1, 2026-12-06).** `cargo build|check|clippy` output starts with `ccx: 2 errors, 1 warning; first error
+at src/main.rs:42:9` when there is an error (or warnings in output over 40 lines), and `cargo test` with
+`ccx: 41 passed, 2 failed (a::b, c::d)` when a test failed. Counted on the raw lines before anything is dropped, so the
+figures are exact; a clean run gets no extra line. Golden fixtures changed by that one line only.
+
 ## 3. The token ledger
 
 **Decision (owner): filters first.** The ledger follows the filters. R1 only needs a minimal ledger line per
@@ -192,8 +197,7 @@ something new.
 | `subagents` | ≥ 5 Task/Agent runs this session | each sub-agent rebuilds context; work directly for focused tasks |
 | `limit_pace` | 5-hour use ≥ 75 %, reset > 1 h away, on Opus/Fable or high+ effort | a smaller model or lower effort stretches the window |
 
-Tool-based rules are recomputed when the transcript grows, not every frame. Not built from the table above: MCP
-trimming, model choice from turn shape, image/paste hygiene and filter suggestions (they need the ledger or R1).
+Tool-based rules are recomputed when the transcript grows, not every frame. MCP trimming is partly built (a tip suggests disabling connected servers that were never used; no automatic trimming). Not built from the table above: model choice from turn shape, image/paste hygiene and filter suggestions (they need the ledger or R1).
 
 Rules live in `ccx-usage` (new pure crate) as small functions `fn(&SessionLedger) -> Option<Suggestion>` with unit
 tests over recorded ledgers, so they can be added and tuned without touching UI. Thresholds are settings with sane

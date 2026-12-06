@@ -17,7 +17,8 @@ ccx/
     ccx-accounts/ cswap wrapper: list/status/switch, `auto` event stream, usage cache
     ccx-md/       incremental markdown -> block model, highlighting on a worker thread
     ccx-app/      GPUI UI: sidebar, chat list, composer, permission modals, tool cards, diffs
-    added since:  ccx-diff, ccx-checkpoint, ccx-filter, ccx-usage, ccx-log, ccx-tray, ccx-workflow
+    added since:  ccx-diff, ccx-checkpoint, ccx-filter, ccx-usage, ccx-log, ccx-tray, ccx-workflow,
+                  ccx-config, ccx-git, ccx-index, ccx-dictate
                   (what each does: `00-milestones.md` section 3)
   fixtures/       recorded real output; mock-claude and mock-cswap replay these
   tools/          mock-claude.exe, mock-cswap.exe (small Rust bins) for tests
@@ -103,5 +104,7 @@ Ctrl+K environment/session switcher, Ctrl+N new session.
 - Composer is our own multi-line editor (`shape_text`, IME via `EntityInputHandler`), with undo/redo.
 - **Later changes:** several live sessions are a swap of `LiveSession` into `ChatView` (`06-multi-session.md`), not a
   `SessionActor` per session. There is no Ctrl+K switcher (shortcuts built: Ctrl+N, B, L,
-  Q, comma, Shift+B, Shift+L, Shift+R). WSL/SSH backends are not started. The account strip is the Accounts card in
-  the context panel and a composer chip.
+  Q, comma, Shift+B, Shift+L, Shift+R, plus Ctrl+Tab, Ctrl+J, Ctrl+Shift+F, U, P, D; full list in `08`). WSL/SSH
+  backends: WSL is started (last bullet), SSH is not. Accounts, Git and Workflows are pages opened from bottom-left sidebar buttons, and the
+  account state is also a composer chip.
+- **WSL sessions (built 2026-12-06, unverified on a real distro).** A folder under `\\wsl$\<distro>` or `\\wsl.localhost\<distro>` runs `claude` inside that distro. `ccx_proc::wsl::wrap` turns the spawn into `wsl.exe -d <distro> --cd <linux path> --exec bash -lc 'exec "$@"' ccx env K=V... claude <args>` (a login shell for `PATH`; stream-json over the same pipes). Path translation covers the distro's own UNC paths and `C:\x` to `/mnt/c/x`, and a parser reads `wsl.exe -l -q`. ccx's hooks (output filter, read-dedup, new-session) are left out of WSL sessions because they are Windows commands. Covered by unit tests only, because WSL is not installed on the dev machine, so hard rule 3 of `00-milestones.md` applies: record a fixture from a real distro before relying on it. **Not done:** listing a distro's `~/.claude/projects` in the sidebar and search (about 20 call sites use `LocalBackend::default_dir()`), git and checkpoints on UNC folders, a distro picker, and SSH (it needs path mapping and a way to read remote history).

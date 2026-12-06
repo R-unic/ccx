@@ -1,5 +1,7 @@
 # Output quality plan (Q-series)
 
+Status (2026-12-06): **Q0.1 and Q0.2 built and committed** (`ccx-history/src/quality.rs`, the scanner, `ccx quality-report` in `filter_cmd.rs`, with a hook audit and exact cargo summary lines). Everything else (Token history section, Q0.3 counters, Q1 to Q5, spikes) is not built; see `01-findings.md` for what was ruled out and why.
+
 Brainstormed 2026-12-06. Goal (see the headline goal in `00-milestones.md`): a *noticeable* quality difference against plain Claude Code, one that is measured and not asserted. Every item removes a wasted turn or a wrong answer. Items follow the house rules from `03-token-saving.md` and `read_dedup.rs`:
 
 * **Failure bias:** any doubt means no output, and the tool call proceeds as it would without ccx.
@@ -7,6 +9,12 @@ Brainstormed 2026-12-06. Goal (see the headline goal in `00-milestones.md`): a *
 * **Permissions unchanged:** a hook may *block with advice* or *add context*. It never answers `allow` for something that was not already allowed.
 * **Opt-out per feature** in `settings.json`, default on once validated.
 * **Validate on recorded sessions before keeping** (the read-dedup lesson: 0.5 % of reads qualified, so it is not a headline). Nothing here is a headline until Q0 numbers say so.
+
+**Status (2026-12-06): measured, mostly not worth building.** Q0 is built (`ccx quality-report`), and its numbers
+(`01-findings.md`, "Output quality measurement and verdicts") rank every event at 2 per 1,000 tool calls or less. Spike
+S1 settled Q1.2 and Q4.1: on CLI 2.1.337 a failed-validation `Edit` fires no hook at all, so those cannot be hooks
+(an edit-guard was built, tested and removed). Built from this plan: Q0.1, Q0.2 (with a marker-based hook audit) and Q2.1
+(cargo summary line). Everything else below is parked until a measured event justifies it.
 
 ## Q0. Measure first (gates everything else)
 

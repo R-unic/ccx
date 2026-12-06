@@ -1,12 +1,19 @@
 # Multi-session efficiency plan
 
-Status: **Plan, nothing built.** Goal: less CPU and RAM when several `claude` sessions are live, with the same output quality and speed. Read `00-milestones.md` (hard rules) and `06-multi-session.md` first. Nothing here has been profiled yet, so step 1 is measurement and the later steps are gated on what it shows.
+Status: **Steps 2, 3 and 4 built 2026-12-06, the rest not.** Goal: less CPU and RAM when several `claude` sessions are live, with the same output quality and speed. Read `00-milestones.md` (hard rules) and `06-multi-session.md` first. Nothing here has been profiled yet, so step 1 is measurement and the later steps are gated on what it shows.
 
 ## 1. Already in place (do not redo)
 
 - Parked sessions run in the background priority class (`chat/live.rs` `park` / `set_background`, `ccx_proc::tree::set_background`).
 - Per-session idle-exit, default 600 s (`main.rs`, `chat/live.rs` `idle_check`), and the live-process cap `max_live` (`settings.rs`).
 - Output filtering and read dedup (`ccx-filter`, `03-token-saving.md`).
+
+## 1b. Built 2026-12-06
+
+- **Step 2, parked sessions apply only.** `pump_parked` calls `pump_apply` (events into the transcript, status, unread, restart rules) and skips `splice_list` (markdown refresh, row measuring, `ListState::splice`). The transcript keeps its dirty mark, and `after_switch` runs `splice_list`, so the first frame after a switch pays the deferred work once. Test: `parked_stream_is_spliced_on_switch_back`.
+- **Step 3, background wakes.** `Waker::wake_for(uid)`: wakes from a session that is not the visible one go through at most every 150 ms (`BG_WAKE_GAP`), with one deferred wake so nothing waits longer than that. The visible session still wakes at once, and any pump of the visible session drains parked queues earlier. A permission request from a parked session can therefore show up to 150 ms late.
+- **Step 4, idle frames.** The animation ticker no longer redraws while the window is unfocused or minimised (it polls every 500 ms, and `render` records the window state in `ui::set_window_active`). Before, a live spinner kept it redrawing at the frame rate in the background.
+- Not measured yet: step 1 is still the gate for claiming any CPU figure. Run `CCX_BENCH_SESSIONS=4` with `tools/measure.ps1` before and after.
 
 ## 2. Suspected hot spots
 
