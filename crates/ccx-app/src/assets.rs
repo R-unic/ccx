@@ -55,6 +55,7 @@ const ICONS: &[(&str, &str)] = &[
     ("icons/git.svg", include_str!("../assets/icons/git.svg")),
     ("icons/mic.svg", include_str!("../assets/icons/mic.svg")),
     ("icons/workflows.svg", include_str!("../assets/icons/workflows.svg")),
+    ("icons/prompts.svg", include_str!("../assets/icons/prompts.svg")),
 ];
 
 pub struct Assets;
