@@ -13,11 +13,15 @@ const SHOWN_CHARS: usize = 900;
 
 /// Key shared by every rebuild status, so each one replaces the last.
 pub(super) const REBUILD_TOAST: &str = "rebuild";
+/// The `Rebuild` binding (main.rs) as shown on a keycap.
+const REBUILD_KEYS: &str = "Ctrl+Shift+R";
 
 pub(super) struct Toast {
     id: u64,
     key: Option<&'static str>,
     pub notice: Notice,
+    /// What the rebuild keybind does from here ("to cancel"), drawn after its keycap.
+    hint: Option<&'static str>,
     born: Instant,
 }
 
@@ -32,7 +36,7 @@ impl Toasts {
         // The same key, or the very same message again, replaces the old toast instead of stacking.
         self.list.retain(|t| !(key.is_some() && t.key == key) && t.notice != notice);
         self.next += 1;
-        self.list.push(Toast { id: self.next, key, notice, born: Instant::now() });
+        self.list.push(Toast { id: self.next, key, notice, hint: None, born: Instant::now() });
         let extra = self.list.len().saturating_sub(MAX_TOASTS);
         self.list.drain(..extra);
     }
@@ -68,6 +72,14 @@ impl ChatView {
         self.toasts.push(Some(REBUILD_TOAST), n);
     }
 
+    /// [`Self::toast_rebuild`] with the rebuild keybind under the text; `does` says what pressing it does.
+    pub(super) fn toast_rebuild_keys(&mut self, n: Notice, does: &'static str) {
+        self.toast_rebuild(n);
+        if let Some(t) = self.toasts.list.last_mut() {
+            t.hint = Some(does);
+        }
+    }
+
     /// Called by the file watch (~0.7 s). The rebuild status stays while the build or the pending restart lasts.
     pub(super) fn expire_toasts(&mut self, cx: &mut Context<Self>) {
         let hold = (self.hot.building || self.hot.built.is_some()).then_some(REBUILD_TOAST);
@@ -83,35 +95,52 @@ impl ChatView {
         }
         Some(div().absolute().top(px(52.)).right(px(16.)).w(px(380.)).max_w_full().flex().flex_col().gap_2().children(self.toasts.list.iter().map(|t| {
             let id = t.id;
-            let (glyph, color, text) = match &t.notice {
-                Notice::Info(s) => ("ℹ", theme::accent(), s),
-                Notice::Error(s) => ("⚠", theme::danger(), s),
+            let rebuild = t.key == Some(REBUILD_TOAST);
+            let (glyph, color, text, title) = match &t.notice {
+                Notice::Info(s) => (if rebuild { "↻" } else { "ℹ" }, theme::accent(), s, rebuild.then_some("Rebuild")),
+                Notice::Error(s) => ("⚠", theme::danger(), s, Some(if rebuild { "Rebuild failed" } else { "Error" })),
             };
             let copy = matches!(t.notice, Notice::Error(_)).then(|| {
                 let full = text.clone();
                 ui::icon_button(("toast-copy", id as usize), "⧉", false).tooltip(ui::tip("Copy")).on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(full.clone())))
             });
+            // A spinner while the build runs; it is only built then, so an idle toast asks for no frames.
+            let tile = if rebuild && self.hot.building {
+                div().flex().flex_none().items_center().justify_center().size(px(30.)).rounded(px(9.)).bg(color.opacity(0.1)).child(ui::spinner(("toast-spin", id as usize), color))
+            } else {
+                ui::glyph_tile(glyph, color, 30.)
+            };
+            let hint = t.hint.map(|does| div().flex().items_center().gap_1p5().mt_1().text_color(theme::dim()).child(ui::kbd(REBUILD_KEYS)).child(does));
+            let content = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .text_xs()
+                .children(title.map(|t| div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t)))
+                .child(div().when(title.is_some(), |d| d.text_color(theme::dim())).child(shown(text)))
+                .children(hint);
             ui::enter(
                 div()
                     .id(("toast", id as usize))
                     .occlude()
                     .w_full()
                     .flex()
-                    .items_start()
-                    .gap_2()
+                    .items_center()
+                    .gap_3()
                     .p_3()
                     .rounded(ui::radius(12.))
-                    .bg(theme::panel())
+                    .bg(theme::surface())
                     .border_1()
-                    .border_color(color.opacity(0.4))
-                    .shadow(theme::elevation(2))
-                    .child(div().flex_none().mt(px(2.)).child(ui::glyph(glyph, 14., color)))
-                    .child(div().flex_1().min_w_0().text_xs().child(shown(text)))
-                    .children(copy)
-                    .child(ui::icon_button(("toast-close", id as usize), "✕", false).tooltip(ui::tip("Dismiss")).on_click(cx.listener(move |this, _, _, cx| {
+                    .border_color(color.opacity(0.3))
+                    .shadow(theme::elevation(3))
+                    .child(tile)
+                    .child(content)
+                    .child(div().flex().flex_none().children(copy).child(ui::icon_button(("toast-close", id as usize), "✕", false).tooltip(ui::tip("Dismiss")).on_click(cx.listener(move |this, _, _, cx| {
                         this.toasts.list.retain(|t| t.id != id);
                         cx.notify();
-                    }))),
+                    })))),
                 ("toast-in", id as usize),
                 200,
                 8.,

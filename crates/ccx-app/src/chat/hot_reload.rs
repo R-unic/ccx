@@ -180,7 +180,7 @@ impl ChatView {
         self.hot.cancel = Default::default();
         let cancel = self.hot.cancel.clone();
         self.hot.stamp = hot::source_stamp(&root);
-        self.toast_rebuild(Notice::Info("Rebuilding ccx… (this window keeps working, and restarts only once every running turn has finished). Ctrl+Shift+R cancels.".into()));
+        self.toast_rebuild_keys(Notice::Info("Building ccx… This window keeps working, and restarts only once every running turn has finished.".into()), "to cancel");
         cx.notify();
         cx.spawn(async move |this, cx| {
             let t0 = std::time::Instant::now();
@@ -200,7 +200,7 @@ impl ChatView {
         match r {
             Ok(()) if self.any_busy() => {
                 self.hot.built = Some(took);
-                self.toast_rebuild(Notice::Info(format!("Built in {secs}s. ccx restarts into the new build when every running turn and background task has finished (Ctrl+Shift+R cancels).")));
+                self.toast_rebuild_keys(Notice::Info(format!("Built in {secs}s. ccx restarts into the new build when every running turn and background task has finished.")), "to cancel");
             }
             Ok(()) => self.relaunch_now(took, cx),
             Err(errors) => {
@@ -213,7 +213,7 @@ impl ChatView {
                         self.toast(Notice::Info(format!("Asking Claude to fix the build errors (attempt {} of {}).", self.hot.fixes, hot::MAX_AUTO_FIXES)));
                         self.submit(hot::fix_prompt(&errors), cx);
                     } else {
-                        self.toast_rebuild(Notice::Info(format!("Stopped after {} failed builds in a row. Fix the errors, then press Ctrl+Shift+R to retry.", hot::MAX_AUTO_FIXES)));
+                        self.toast_rebuild_keys(Notice::Info(format!("Stopped after {} failed builds in a row. Fix the errors, then retry.", hot::MAX_AUTO_FIXES)), "to retry");
                         self.hot.fixes = 0;
                     }
                 }
