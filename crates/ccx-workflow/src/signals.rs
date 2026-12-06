@@ -36,6 +36,8 @@ pub enum Kind {
     BigOutput,
     /// The same read-only call (Read, Grep, Glob) made again with nothing changed in between.
     RepeatedRead,
+    /// Claude reported another session getting in the way: its uncommitted edits, its build, its commit.
+    OtherSession,
 }
 
 /// A tool result longer than this (characters) counts as a [`Kind::BigOutput`].
@@ -88,6 +90,7 @@ impl SessionSignals {
             || self.count(Kind::ToolError) >= 5
             || self.count(Kind::BigOutput) >= 3
             || self.count(Kind::RepeatedRead) >= 3
+            || self.count(Kind::OtherSession) >= 3
     }
 
     /// Only what happened after the counts in `earlier` (those at the last retro); evidence is dropped.
@@ -98,7 +101,7 @@ impl SessionSignals {
 
     /// The signals present, in words, for the "retro suggested" hint ("2 corrections, 3 denied tool calls").
     pub fn summary(&self) -> String {
-        const WORDS: [(Kind, &str, &str); 7] = [
+        const WORDS: [(Kind, &str, &str); 8] = [
             (Kind::Correction, "correction", "corrections"),
             (Kind::Interrupt, "interrupt", "interrupts"),
             (Kind::Denial, "denied tool call", "denied tool calls"),
@@ -106,6 +109,7 @@ impl SessionSignals {
             (Kind::ToolError, "failed tool call", "failed tool calls"),
             (Kind::BigOutput, "huge output", "huge outputs"),
             (Kind::RepeatedRead, "repeated read", "repeated reads"),
+            (Kind::OtherSession, "clash with another session", "clashes with other sessions"),
         ];
         WORDS
             .iter()
@@ -135,12 +139,19 @@ pub fn from_file(path: &Path) -> SessionSignals {
 pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignals {
     let mut s = SessionSignals { session_id: session_id.into(), ..Default::default() };
     let mut last_assistant = String::new();
+    let mut last_call = String::new();
     let mut failed: HashSet<(String, String)> = HashSet::new();
     // Read-only calls that succeeded since the last thing that could have changed a file.
     let mut read_seen: HashSet<(String, String)> = HashSet::new();
     for e in entries {
         match e {
-            HistoryEntry::Message(Role::Assistant, t) => last_assistant = t.clone(),
+            HistoryEntry::Message(Role::Assistant, t) => {
+                // Once per message, however often it comes up in it.
+                if let Some(sentence) = other_session_report(t) {
+                    s.add(Kind::OtherSession, sentence, &last_call);
+                }
+                last_assistant = t.clone();
+            }
             HistoryEntry::Message(Role::User, t) => {
                 if is_interrupt(t) {
                     s.add(Kind::Interrupt, t, &last_assistant);
@@ -155,6 +166,7 @@ pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignal
                 s.tool_calls += 1;
                 let r = result.as_deref().unwrap_or("");
                 let call = format!("{name} {}", one_line_input(input));
+                last_call.clone_from(&call);
                 if !is_error {
                     let len = r.chars().count();
                     if len > BIG_OUTPUT_CHARS {
@@ -185,6 +197,38 @@ pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignal
         }
     }
     s
+}
+
+/// The first sentence in which Claude says another session is doing, or has done, something in the way. A mere mention
+/// of sessions (a feature that handles "another session") does not count: what follows must be an action or its result.
+fn other_session_report(text: &str) -> Option<&str> {
+    text.split_inclusive(['.', '!', '?', '\n']).map(str::trim).find(|sentence| {
+        let low = sentence.to_lowercase().replace('\u{2019}', "'");
+        ["another session", "other session"].iter().any(|p| low.match_indices(p).any(|(at, _)| acts(&low[at + p.len()..])))
+    })
+}
+
+/// Whether the words after "another session" / "other session(s)" describe it acting on the shared checkout.
+fn acts(rest: &str) -> bool {
+    // "sessions ..." is the plural; "session's" and "sessions'" are possessives.
+    let rest = match rest.strip_prefix('s') {
+        Some(r) if r.starts_with([' ', '\'']) => r,
+        _ => rest,
+    };
+    if let Some(owned) = rest.strip_prefix("'s ").or_else(|| rest.strip_prefix("' ")) {
+        const THEIRS: [&str; 11] = ["uncommitted", "edit", "change", "commit", "test", "build", "work", "half", "in-progress", "unfinished", "untracked"];
+        return THEIRS.iter().any(|w| owned.starts_with(w));
+    }
+    let Some(mut rest) = rest.strip_prefix(' ') else { return false };
+    const FILLERS: [&str; 13] = ["is ", "are ", "was ", "has ", "have ", "just ", "also ", "probably ", "still ", "now ", "had ", "already ", "may be "];
+    while let Some(r) = FILLERS.iter().find_map(|f| rest.strip_prefix(f)) {
+        rest = r;
+    }
+    const ACTIONS: [&str; 25] = [
+        "editing", "edited", "edits", "changing", "changed", "modified", "building", "running", "testing", "committing",
+        "committed", "working", "partway", "mid-", "renaming", "redesigning", "holds", "holding", "swept", "uncommitted", "unfinished", "wrote", "ran ", "adding", "added",
+    ];
+    ACTIONS.iter().any(|w| rest.starts_with(w))
 }
 
 fn is_interrupt(t: &str) -> bool {
@@ -340,6 +384,32 @@ mod tests {
         assert_eq!(s.waste(), 2);
         assert_eq!(s.friction(), 0, "waste is not friction");
         assert!(!s.worth_a_retro());
+    }
+
+    #[test]
+    fn reports_of_another_session_interfering() {
+        let h = vec![
+            user("fix the bug"),
+            tool("Bash", "cargo test", "ok", false),
+            asst("Tests ran. Another session is editing `sidebar.rs`. Another session's commit swept my file."),
+            asst("The failure is in another session\u{2019}s uncommitted test, so I left it."),
+            asst("Another session had unfinished edits in the same files."),
+        ];
+        let s = from_history("o", &h);
+        assert_eq!(s.count(Kind::OtherSession), 3, "once per message: {s:#?}");
+        let first = &s.evidence[0];
+        assert_eq!((first.excerpt.as_str(), first.context.as_str()), ("Another session is editing `sidebar.", "Bash cargo test"));
+        assert!(s.worth_a_retro());
+        assert_eq!(s.summary(), "3 clashes with other sessions");
+        assert_eq!((s.friction(), s.waste()), (0, 0));
+        for talk in [
+            "Opening a saved session in another session list switches to it.",
+            "The overlay hides when another session is shown.",
+            "Block commits that include only the other session's files.",
+            "Wakes from other sessions are rate limited.",
+        ] {
+            assert_eq!(other_session_report(talk), None, "{talk}");
+        }
     }
 
     #[test]

@@ -35,6 +35,7 @@ pub(super) struct Point {
     pub tool_errors: u32,
     pub big_outputs: u32,
     pub rereads: u32,
+    pub clashes: u32,
 }
 
 #[derive(Clone, Default)]
@@ -140,6 +141,7 @@ impl ChatView {
                                 tool_errors: g.count(signals::Kind::ToolError) + g.count(signals::Kind::RepeatedFailure),
                                 big_outputs: g.count(signals::Kind::BigOutput),
                                 rereads: g.count(signals::Kind::RepeatedRead),
+                                clashes: g.count(signals::Kind::OtherSession),
                             }
                         })
                         .collect();
@@ -182,8 +184,8 @@ impl ChatView {
         let n = d.sessions.len();
         let bars = d.sessions.iter().enumerate().map(|(i, p)| {
             let tip = format!(
-                "friction {}  ·  waste {}\ncorrections/interrupts {}, denials {}, tool errors {}\nhuge outputs {}, repeated reads {}",
-                p.friction, p.waste, p.corrections, p.denials, p.tool_errors, p.big_outputs, p.rereads
+                "friction {}  ·  waste {}\ncorrections/interrupts {}, denials {}, tool errors {}\nhuge outputs {}, repeated reads {}\nclashes with other sessions {}",
+                p.friction, p.waste, p.corrections, p.denials, p.tool_errors, p.big_outputs, p.rereads, p.clashes
             );
             div()
                 .id(("imp-bar", i))
@@ -275,7 +277,7 @@ impl ChatView {
 
         let mut review = panel("Waiting for review");
         if self.improve.running.is_empty() && pending.is_empty() {
-            review = review.child(empty("Nothing waiting. Run a retro from a session's menu (⋯ → Run retro); sessions with corrections, denials, repeated failures, huge outputs or repeated reads are worth one."));
+            review = review.child(empty("Nothing waiting. Run a retro from a session's menu (⋯ → Run retro); sessions with corrections, denials, repeated failures, huge outputs, repeated reads or clashes with other sessions are worth one."));
         }
         if !self.improve.running.is_empty() {
             review = review.child(empty("A retro is running…"));
@@ -433,7 +435,7 @@ check = \"cargo clippy\"
 
 
     fn p(ms: u64, friction: u32, waste: u32) -> Point {
-        Point { modified_ms: ms, friction, waste, corrections: 0, denials: 0, tool_errors: 0, big_outputs: 0, rereads: 0 }
+        Point { modified_ms: ms, friction, waste, corrections: 0, denials: 0, tool_errors: 0, big_outputs: 0, rereads: 0, clashes: 0 }
     }
 
     #[test]
