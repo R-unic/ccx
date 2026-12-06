@@ -475,5 +475,6 @@ impl ChatView {
                             }))
                     })),
             ).child(ui::scrollbar("saved", self.scrolls.saved.clone())))
+            .child(self.page_buttons(cx))
     }
 }

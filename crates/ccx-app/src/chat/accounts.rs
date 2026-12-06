@@ -106,6 +106,8 @@ pub struct AccountsState {
     series_saved: Option<Instant>,
     /// Sessions (by uid) whose routing/pre-flight banner was dismissed; cleared when that session sends a message.
     pub(super) route_dismissed: HashSet<u64>,
+    /// The Accounts page is showing.
+    pub(super) open: bool,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     waker: Arc<Waker>,
@@ -131,6 +133,7 @@ impl AccountsState {
         let (tx, rx) = channel();
         let mut s = Self {
             cswap,
+            open: false,
             list: None,
             error: None,
             loading: false,

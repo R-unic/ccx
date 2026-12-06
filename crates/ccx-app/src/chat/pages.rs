@@ -1,4 +1,4 @@
-//! Full-size pages for Git and Workflows. The context panel keeps a one-line summary and a button for each; the
+//! Full-size pages for Accounts, Git and Workflows. Sidebar buttons open each; the
 //! files, commit flow, worktree actions, workflow list and runs live here, with room to read them.
 
 use super::*;
@@ -90,22 +90,33 @@ impl ChatView {
         Some(page_frame(cx, "workflows-page", "Workflows", sub, body, |t, cx| t.toggle_workflows_page(cx)))
     }
 
-    /// Context-panel stand-in for the Git page: branch, dirty count, and a button.
-    pub(super) fn git_summary(&self, head: &dyn Fn(&str) -> Div, cx: &mut Context<Self>) -> Option<Div> {
-        let s = self.git.status.as_ref()?;
-        let dirty = s.entries.len();
-        let line = if dirty == 0 { "clean".to_owned() } else { format!("{dirty} changed file{}", if dirty == 1 { "" } else { "s" }) };
-        Some(
-            head("Git")
-                .child(div().flex().items_center().justify_between().gap_2().child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(s.label())).child(div().flex_none().text_color(if dirty == 0 { theme::dim() } else { theme::warn() }).child(line)))
-                .child(div().flex().child(ui::button("git-open", "Open Git", Kind::Ghost).on_click(cx.listener(|t, _, _, cx| t.toggle_git_page(cx))))),
-        )
+    pub(super) fn toggle_accounts_page(&mut self, cx: &mut Context<Self>) {
+        self.accounts.open = !self.accounts.open;
+        cx.notify();
     }
 
-    /// Context-panel stand-in for the Workflows page.
-    pub(super) fn workflows_summary(&self, head: &dyn Fn(&str) -> Div, cx: &mut Context<Self>) -> Div {
-        let (defs, running) = self.workflows.counts();
-        let line = if running > 0 { format!("{defs} available · {running} running") } else { format!("{defs} available") };
-        head("Workflows").child(div().text_color(theme::dim()).child(line)).child(div().flex().child(ui::button("wf-open-page", "Open Workflows", Kind::Ghost).on_click(cx.listener(|t, _, _, cx| t.toggle_workflows_page(cx)))))
+    pub(super) fn accounts_page(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.accounts.open {
+            return None;
+        }
+        let body = self.accounts_card(cx).map_or_else(|| div().text_color(theme::dim()).child("No account manager (cswap) found."), |c| div().child(c));
+        Some(page_frame(cx, "accounts-page", "Accounts", String::new(), body, |t, cx| t.toggle_accounts_page(cx)))
+    }
+
+    /// Bottom-left sidebar buttons that open the Accounts, Git and Workflows pages.
+    pub(super) fn page_buttons(&self, cx: &mut Context<Self>) -> Div {
+        let (_, running) = self.workflows.counts();
+        let btn = |id: &'static str, label: String, on: bool| div().id(id).flex_1().min_w_0().truncate().text_center().text_xs().px_2().py_1p5().rounded_lg().cursor_pointer().text_color(theme::sidebar_text()).bg(if on { theme::panel() } else { theme::sidebar() }).hover(|s| s.bg(theme::hover_bg())).child(label);
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_1()
+            .pt_2()
+            .border_t_1()
+            .border_color(theme::sidebar_border())
+            .child(btn("sb-accounts", "Accounts".into(), self.accounts.open).on_click(cx.listener(|t, _, _, cx| t.toggle_accounts_page(cx))))
+            .child(btn("sb-git", "Git".into(), self.git.open).on_click(cx.listener(|t, _, _, cx| t.toggle_git_page(cx))))
+            .child(btn("sb-workflows", if running > 0 { format!("Workflows ({running})") } else { "Workflows".into() }, self.workflows.open).on_click(cx.listener(|t, _, _, cx| t.toggle_workflows_page(cx))))
     }
 }

@@ -86,12 +86,9 @@ impl ChatView {
                             .child(self.remote_row(cx)),
                     )
                     .child(ctx)
-                    .children(self.accounts_card(cx))
-                    .children(self.git_summary(&card, cx))
                     .children(self.branches_section(&card, cx))
                     .child(self.changes_section(&card, cx))
                     .children(self.improvements_section(&card, cx))
-                    .child(self.workflows_summary(&card, cx))
                     .children(self.processes_section(&card)),
                 "ctx-in",
                 300,
