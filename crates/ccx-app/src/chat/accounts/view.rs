@@ -360,7 +360,7 @@ impl ChatView {
                 Box::new(move |this: &mut ChatView| this.accounts.start_switch(n)),
             ),
             Confirm::Auto => (
-                "Auto-switch runs `cswap auto --json` and can change your active account by itself when one nears its limit. Rotating accounts around usage limits may put the accounts at risk under Anthropic's terms. \"Watch only\" evaluates and reports but never switches.".into(),
+                "Auto-switch is experimental: a real switch has not been verified end to end. It runs `cswap auto --json` and can change your active account by itself when one nears its limit. Rotating accounts around usage limits may put the accounts at risk under Anthropic's terms. \"Watch only\" evaluates and reports but never switches.".into(),
                 Box::new(|this: &mut ChatView| {
                     let o = this.settings.auto.clone();
                     this.accounts.start_auto(false, &o)
@@ -389,9 +389,9 @@ impl ChatView {
     fn auto_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let on = self.accounts.auto.is_some();
         let label = match (on, self.accounts.auto_dry_run) {
-            (true, true) => "Auto-switch: watching only",
-            (true, false) => "Auto-switch: on",
-            _ => "Auto-switch: off",
+            (true, true) => "Auto-switch (experimental): watching only",
+            (true, false) => "Auto-switch (experimental): on",
+            _ => "Auto-switch (experimental): off",
         };
         div()
             .flex()

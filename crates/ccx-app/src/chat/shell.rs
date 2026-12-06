@@ -294,7 +294,7 @@ impl ChatView {
             ("Minimise to tray", "Minimising hides the window; click the tray icon to bring it back.", min.into_any_element()),
             ("Discord Rich Presence", "Shows \"Coding with Claude in ccx\" and the elapsed time on your Discord profile. Nothing else is shared. Needs the Discord desktop app running. Nothing to set up.", div().flex().flex_col().items_end().gap_1().child(rpc).child(div().text_xs().text_color(if rpc_id { theme::dim() } else { theme::warn() }).child(if rpc_id { "Ready" } else { "No application id in this build (see next row)" })).into_any_element()),
             ("Custom Discord application id (optional)", "Leave empty. Only for builds without a built-in id, or to show your own application name after \"Playing\". Saves as you paste, applies within seconds.", id_box.into_any_element()),
-            ("New session from Remote Control", "A Remote Control message that starts with \"ccx new \" (change it with rc_prefix in settings.json) opens a fresh session here, same folder and permission mode, and replies with its link. Costs the original session no tokens. Applies to sessions started after you switch it.", rc.into_any_element()),
+            ("New session from Remote Control (experimental)", "Not yet verified with a real phone session. A Remote Control message that starts with \"ccx new \" (change it with rc_prefix in settings.json) opens a fresh session here, same folder and permission mode, and replies with its link. Costs the original session no tokens. Applies to sessions started after you switch it.", rc.into_any_element()),
         ]
     }
 

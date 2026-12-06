@@ -24,6 +24,16 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `<install dir>\installed.json` | Installed ccx version and install time (decides whether self-update may replace `src\`) | `install.ps1`, the updater |
 | `logs\ccx.log` | Log (rotated) | the app |
 
+## Experimental features
+
+Labelled "(experimental)" in the UI because they are not verified or measured end to end. They may change or go.
+
+| Feature | Why |
+|---|---|
+| Hand off (tips) | Saves tokens but outcome against `/compact` is not measured (`05-feature-plan.md`) |
+| Auto-switch (`auto`) | The event `cswap auto` emits for a real switch is unverified (`01-findings.md`) |
+| New session from Remote Control (`rc_new_session`) | Not tested with a real phone session (`01-findings.md`) |
+
 ## settings.json
 
 Edits apply live: ccx watches the file, and a change made by hand or by Claude is applied within a moment with a notice
