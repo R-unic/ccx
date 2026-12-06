@@ -80,8 +80,8 @@ Ctrl+K environment/session switcher, Ctrl+N new session.
 2. **GPUI 0.2.2** is a moving API (crates.io release of Zed's framework). Pin the version and isolate it in `ccx-app`.
    Text input and IME are limited, so the composer needs care (GPUI has a text-input example to build on).
 3. **Disk**: C: is almost full. Keep `target` on D:. If C: fills up, builds fail confusingly.
-4. **cswap and a running `claude`**: it is unverified whether a live process picks up swapped credentials. We restart
-   after a switch regardless. We will test this with the mock first, then ask before any real switch.
+4. **cswap and a running `claude`**: we do not rely on a live process picking up swapped credentials. We restart
+   it on the next message after a switch, keeping history. Verified working in the app (2026-12-06).
 5. **Session rename** has no confirmed supported path yet (see findings).
 6. Cold start was 2.4 s on the first run of a fresh exe (AV scan), and 0.66 s after.
 7. Per-session `claude` RAM is about 210–270 MB, so the idle-exit policy matters more than the UI's footprint.

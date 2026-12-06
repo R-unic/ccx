@@ -229,13 +229,15 @@ Verified (read-only or help output only; nothing that switches, adds, removes or
 - Unverified: the event name `cswap auto --json` emits for a real switch (only `poll` and `no-switch` are recorded). The
   app therefore detects a switch from the account list (active number changed) and from `poll` events, and treats any other
   event as "noteworthy, re-list". `mock-cswap` emits `switched` as its own guess; no code depends on that name.
-- Unverified: whether a running `claude` notices swapped credentials. The app restarts sessions after a change instead.
-  Testing it needs the owner's permission (it requires a real switch).
+- Whether a running `claude` notices swapped credentials is moot: the app restarts sessions after a change instead.
+- **Verified (owner, 2026-12-06):** switching accounts during a running session works cleanly in the ccx app. The notice
+  "The account changed. This session restarts on your next message and keeps its history." appears, and the next message
+  resumes on the new account. (The "Session process exited with code 1" line shown at the restart is the old process ending.)
 
 Live switch check (2026-12-05, owner-approved; ran `cswap auto --once --json --dry-run`, `cswap switch 2`, `cswap switch 1`):
 - `cswap switch 2` takes effect for a **new** `claude` process at once: `claude auth status` changed email and org before/after.
   Restored to account 1 afterwards. So ccx's restart-after-switch rule is correct for fresh processes.
-- Still unverified: whether an already-running `claude` re-reads credentials (needs a live turn on the other account, which spends its quota).
+- Whether an already-running `claude` re-reads credentials: no longer needed (see the verified restart flow above).
 - Still unverified: the real auto-switch event name. A real `cswap auto --once` did not switch (active usage reading was stale, 429), and ccx
   must not force one. `--dry-run` printed `poll` with `threshold`, `headroomPct`, `windowsPct`, `fetchErrors`, then `no-switch`.
 - cswap ranges (from `--help`): threshold 40-99.9, weekly 50-99.9, interval min 15, cooldown default 300. Settings > Accounts clamps to these.

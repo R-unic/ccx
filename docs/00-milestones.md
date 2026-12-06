@@ -212,8 +212,7 @@ Also: the auto-switch confirmation has steppers for check interval (15-600 s), 5
 Settings > Accounts page done (interval, 5h and 7d thresholds, cooldown, strategy, reset; saved in `settings.json` `auto`, validated against cswap's ranges; the confirmation box shows the active options). A live manual switch was checked with the owner's OK (see findings).
 Usage-limit modal (owner request, 2026-12-05, `chat/limit.rs`): a turn refused by a plan limit opens a modal (which limit, reset time and countdown, 5h/weekly bars, Switch account when cswap has more than one, Not now), and it **always offers auto-continue at the reset**. This refines the "never resend automatically" rule: nothing is sent unless the user picks auto-continue for that hit; ccx then sends "Continue" 30 s after the reset (or retries every 15 min when no reset time is known), at most 4 tries, per session, never remembered. A banner above the composer shows the countdown with Continue now / Cancel. Also new: tool-result images as thumbnails with a lightbox (`chat/images.rs`) and the `AskUserQuestion` modal (`chat/ask.rs`). Mock scenarios: `image`, `ask`, `limit`.
 Not done: switch-event name for a real auto switch
-(unverified, see `01-findings.md` M5 notes), whether an already-running `claude` picks up swapped credentials
-(new processes do; a running one needs a live turn on the other account), per-session accounts via `cswap run` (experimental, see findings).
+(unverified, see `01-findings.md` M5 notes), per-session accounts via `cswap run` (experimental, see findings).
 Original spec:
 - `ccx-accounts` wraps `cswap list/status --json` (poll rarely; honour cache age; handle 429/stale). Side panel: active account,
   per-account 5h / 7d usage, manual switch (confirmation dialog, then `cswap switch <n>`).

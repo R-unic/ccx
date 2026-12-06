@@ -4,6 +4,8 @@
 
 **A native Rust desktop client for the `claude` CLI, built to spend fewer tokens without hiding anything the model needs.**
 
+[![CI](https://github.com/R-unic/ccx/actions/workflows/ci.yml/badge.svg)](https://github.com/R-unic/ccx/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Rust](https://img.shields.io/badge/rust-2021-orange?logo=rust)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows)
 ![UI](https://img.shields.io/badge/UI-GPUI-blueviolet)
@@ -106,7 +108,7 @@ Windows 11, the [`claude` CLI](https://docs.claude.com/en/docs/claude-code), opt
 
 ## Status
 
-M2 to M4b are done. Accounts (M5), the performance pass (M6) and new sessions from Remote Control (M7) are built but still being reviewed or measured. The rest of the plan in `docs/05-feature-plan.md` is not built yet. This is a personal project with no license file yet.
+M2 to M4b are done. Accounts (M5), the performance pass (M6) and new sessions from Remote Control (M7) are built but still being reviewed or measured. The rest of the plan in `docs/05-feature-plan.md` is not built yet. This is a personal project, released under the MIT license (see `LICENSE`).
 
 ## Documentation
 
