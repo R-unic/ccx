@@ -6,12 +6,11 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 fn mock_exe() -> PathBuf {
-    let mut p = std::env::current_exe().unwrap();
-    p.pop(); // deps
-    p.pop(); // debug|release
-    let exe = p.join("mock-cswap.exe");
-    assert!(exe.exists(), "build the mock first: cargo build -p mock-cswap (looked for {})", exe.display());
-    exe
+    // Newer cargo can put test binaries under `build/<pkg>/<hash>/out`, so search every ancestor.
+    let name = format!("mock-cswap{}", std::env::consts::EXE_SUFFIX);
+    let start = std::env::current_exe().unwrap();
+    let found = start.ancestors().skip(1).map(|d| d.join(&name)).find(|c| c.exists());
+    found.unwrap_or_else(|| panic!("build the mock first: cargo build -p mock-cswap (looked above {})", start.display()))
 }
 
 struct Rig {
