@@ -260,7 +260,7 @@ impl Render for ChatView {
             .children(self.pop_view(cx))
             .children(self.account_pop(cx))
             .child(
-                div().w_full().flex().justify_center().px_6().pt_4().pb_4().child(
+                div().w_full().flex().justify_center().px_6().pt_4().pb_8().child(
                     div()
                         .w_full()
                         .max_w(px(self.settings.width.px()))
