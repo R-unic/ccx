@@ -8,6 +8,7 @@
 | [features.md](features.md) | Gaps in existing features |
 | [terminal.md](terminal.md) | M8: side terminal, planned |
 | [accounts.md](accounts.md) | X8: sessions on different accounts at once, planned |
+| [multi-session.md](multi-session.md) | Session messaging and shared checkouts, planned |
 | [quality.md](quality.md) | Q-series: parked after measurement |
 
 ## Suggested order
