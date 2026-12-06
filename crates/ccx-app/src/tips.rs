@@ -144,7 +144,7 @@ pub fn failed_run(tools: &[ToolUse]) -> Option<Tip> {
     }
     let chars: usize = fails.iter().map(|t| t.result_len + t.input.map_or(0, |i| i.to_string().len())).sum();
     Some(Tip {
-        key: format!("failed-run:{}", fails.first().map_or("", |t| t.id)),
+        key: format!("{FAILED_RUN_KEY}{}", fails.first().map_or("", |t| t.id)),
         warn: true,
         text: format!(
             "{} of the last {} tool calls failed (~{} tokens, resent every turn). Hover your last message above them and choose Rewind to drop them, adding a line about what failed; or press Esc and say what is wrong.",
@@ -153,6 +153,36 @@ pub fn failed_run(tools: &[ToolUse]) -> Option<Tip> {
             thousands(approx_tokens(chars))
         ),
     })
+}
+
+/// Prefix of the key `failed_run` gives its tip; the id after it is the first failed call of the run.
+pub const FAILED_RUN_KEY: &str = "failed-run:";
+
+/// A short "what failed" note to add to a message that is re-sent after a rewind, so the next attempt does not walk
+/// into the same wall. `failed`: (tool name, what it was asked, first line of its error), oldest first. Identical
+/// entries count once, at most 3 are kept (the latest), each is cut short. Empty when there is nothing to say.
+pub fn failure_note(failed: &[(&str, &str, &str)]) -> String {
+    fn cut(s: &str, n: usize) -> String {
+        let one = s.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+        if one.chars().count() > n { format!("{}…", one.chars().take(n).collect::<String>()) } else { one.to_owned() }
+    }
+    let mut seen: Vec<String> = Vec::new();
+    for (name, what, err) in failed.iter().rev() {
+        let line = if err.trim().is_empty() { format!("- {name} {}", cut(what, 100)) } else { format!("- {name} {}: {}", cut(what, 100), cut(err, 140)) };
+        if !seen.contains(&line) {
+            seen.push(line);
+        }
+        if seen.len() == 3 {
+            break;
+        }
+    }
+    if seen.is_empty() {
+        return String::new();
+    }
+    seen.reverse();
+    format!("Note: an earlier attempt failed, so take a different approach. What failed:
+{}", seen.join("
+"))
 }
 
 /// The same file read whole several times: each read puts all of it into context again.
@@ -427,6 +457,22 @@ mod tests {
         assert!(limit_pace(Some(80.0), Some(1800), Some(99), Some("Opus")).is_none(), "reset is close: nothing to stretch");
         assert!(limit_pace(Some(80.0), Some(9000), Some(99), None).is_none(), "already on a light setting");
         assert!(limit_pace(Some(50.0), Some(9000), Some(99), Some("Opus")).is_none());
+    }
+
+    #[test]
+    fn failure_note_is_short_and_deduped() {
+        assert_eq!(failure_note(&[]), "");
+        let n = failure_note(&[("Bash", "cargo test", "error[E0432]: unresolved import
+  --> a.rs"), ("Bash", "cargo test", "error[E0432]: unresolved import
+  --> a.rs"), ("Read", "x.rs", "")]);
+        assert!(n.starts_with("Note: an earlier attempt failed"), "{n}");
+        assert_eq!(n.matches("cargo test").count(), 1, "identical calls count once: {n}");
+        assert!(n.contains("- Bash cargo test: error[E0432]: unresolved import") && !n.contains("a.rs"), "{n}");
+        assert!(n.ends_with("- Read x.rs"), "{n}");
+        let many: Vec<(&str, &str, &str)> = ["a", "b", "c", "d", "e"].iter().map(|c| ("Bash", *c, "boom")).collect();
+        let n = failure_note(&many);
+        assert_eq!(n.lines().count(), 4, "header plus the latest 3: {n}");
+        assert!(n.contains("- Bash e: boom") && !n.contains("- Bash a:"));
     }
 
     #[test]

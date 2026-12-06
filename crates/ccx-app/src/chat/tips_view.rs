@@ -144,10 +144,37 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Where a failed run should be rewound to: the user message that started the turn holding its first failed call,
+    /// with that message's text plus a note on what failed (editable before it is sent). None when that message is not
+    /// part of this session's checkpoints (resumed history), which is when Rewind itself is unavailable.
+    pub(super) fn failed_run_rewind(&self, first_id: &str) -> Option<(String, String)> {
+        let at = self.transcript.items.iter().position(|i| matches!(i, Item::Tool(t) if t.id == first_id))?;
+        let (ix, anchor) = self.user_anchors.iter().filter(|(ix, _)| **ix < at).max_by_key(|(ix, _)| **ix)?;
+        let Item::User { text } = self.transcript.items.get(*ix)? else { return None };
+        let inputs: Vec<String> = self.transcript.items[at..].iter().filter_map(|i| match i {
+            Item::Tool(t) if t.status == ToolStatus::Error => Some(t.input.as_ref().map(tool_what).unwrap_or_default()),
+            _ => None,
+        }).collect();
+        let failed: Vec<(&str, &str, &str)> = self.transcript.items[at..]
+            .iter()
+            .filter_map(|i| match i {
+                Item::Tool(t) if t.status == ToolStatus::Error => Some((t.name.as_str(), t.result.as_deref().unwrap_or(""))),
+                _ => None,
+            })
+            .zip(&inputs)
+            .map(|((n, r), w)| (n, w.as_str(), r))
+            .collect();
+        let note = crate::tips::failure_note(&failed);
+        Some((anchor.clone(), if note.is_empty() { text.clone() } else { format!("{}
+
+{note}", text.trim_end()) }))
+    }
+
     /// The list opened from the tips chip: every tip in full, each with Dismiss.
     pub(super) fn tips_popover(&self, pos: Point<Pixels>, tips: &[crate::tips::Tip], cx: &mut Context<Self>) -> impl IntoElement {
         let rows = tips.iter().enumerate().map(|(i, t)| {
             let key = t.key.clone();
+            let rewind = t.key.strip_prefix(crate::tips::FAILED_RUN_KEY).and_then(|id| self.failed_run_rewind(id)).filter(|_| !self.busy());
             div()
                 .flex()
                 .flex_col()
@@ -157,7 +184,16 @@ impl ChatView {
                 .bg(theme::panel())
                 .child(div().flex().gap_1p5().child(div().flex_none().text_color(if t.warn { theme::warn() } else { theme::dim() }).child(if t.warn { "⚠" } else { "💡" })).child(div().flex_1().min_w_0().child(t.text.clone())))
                 .child(
-                    div().flex().justify_end().child(
+                    div().flex().justify_end().gap_1().children(rewind.map(|(anchor, text)| {
+                        ui::button(("tip-rewind", i), "Rewind and add note", Kind::Primary)
+                            .text_xs()
+                            .tooltip(ui::tip("Opens the message that started this turn with a note on what failed. Edit it, then Save and resend: the failed calls leave the context."))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                cx.stop_propagation();
+                                this.tips_open = None;
+                                this.open_edit(&anchor, &text, w, cx);
+                            }))
+                    })).child(
                         ui::button(("tip-dismiss", i), "Dismiss", Kind::Ghost)
                             .text_xs()
                             .tooltip(ui::tip("Hide this tip; it comes back only for something new"))
@@ -193,4 +229,9 @@ impl ChatView {
             }));
         deferred(anchored().position(pos).snap_to_window_with_margin(px(8.)).child(card)).with_priority(2)
     }
+}
+
+/// What a tool call was asked, in a few words: the command, path or pattern.
+fn tool_what(input: &Value) -> String {
+    ["command", "file_path", "pattern", "path", "url", "query"].iter().find_map(|k| input.get(*k).and_then(Value::as_str)).unwrap_or("").to_owned()
 }

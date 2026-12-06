@@ -118,6 +118,40 @@ fn tool_runs_get_one_caption(cx: &mut TestAppContext) {
     });
 }
 
+/// The failed-run tip rewinds to the message that started the turn and carries a note on what failed.
+#[gpui::test]
+fn failed_run_rewind_targets_turn_start_with_note(cx: &mut TestAppContext) {
+    let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+    assert!(exe.exists(), "build mock-claude first: cargo build -p mock-claude ({exe:?})");
+    cx.executor().allow_parking();
+    let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    view.update(cx, |v, _| {
+        v.transcript.push_user("first task");
+        v.user_anchors.insert(0, "u1".into());
+        v.transcript.push_user("fix the build");
+        v.user_anchors.insert(1, "u2".into());
+        for i in 0..3 {
+            v.transcript.apply_tool_for_test(&format!("t{i}"), "Bash");
+        }
+        for it in v.transcript.items.iter_mut() {
+            if let Item::Tool(t) = it {
+                t.status = ToolStatus::Error;
+                t.result = Some("error: boom
+more".into());
+                t.input = Some(serde_json::json!({"command": "cargo build"}));
+            }
+        }
+        let (anchor, text) = v.failed_run_rewind("t0").unwrap();
+        assert_eq!(anchor, "u2", "the turn that holds the failures, not an earlier one");
+        assert!(text.starts_with("fix the build
+
+Note: an earlier attempt failed"), "{text}");
+        assert_eq!(text.matches("cargo build: error: boom").count(), 1, "identical failures once: {text}");
+        assert!(v.failed_run_rewind("nope").is_none());
+    });
+}
+
 /// A permission request that lands while the user is typing must not touch the half-written message or steal focus:
 /// the card only appears, and approval needs a click.
 #[gpui::test]
