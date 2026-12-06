@@ -406,6 +406,18 @@ impl RuleSet {
         })
     }
 
+    /// For each entry, the latest time (of the `(call, time)` pairs given) at which it matched a call; `None` = never in
+    /// those calls, so "unused" for however far back they reach. Entries with bad syntax are always `None`.
+    pub fn last_matched(&self, calls: &[(Call, i64)], ctx: &Ctx) -> Vec<Option<i64>> {
+        self.entries
+            .iter()
+            .map(|e| {
+                let r = e.rule.as_ref().ok()?;
+                calls.iter().filter(|(c, _)| matches(r, c, e.behavior, ctx)).map(|(_, t)| *t).max()
+            })
+            .collect()
+    }
+
     /// Hygiene warnings for entry `i`.
     pub fn warnings(&self, i: usize) -> Vec<String> {
         let e = &self.entries[i];
@@ -647,6 +659,19 @@ mod tests {
         let d = set(&[(Behavior::Allow, Scope::User, "Bash(ls)"), (Behavior::Allow, Scope::Local, "Bash(ls)")]);
         assert_eq!(d.shadow(0), None);
         assert_eq!(d.shadow(1), Some((0, ShadowKind::Redundant)));
+    }
+
+    #[test]
+    fn last_matched_is_the_newest_matching_call() {
+        let s = set(&[(Behavior::Allow, Scope::Local, "Bash(git status:*)"), (Behavior::Allow, Scope::Local, "Bash(cargo test)"), (Behavior::Deny, Scope::User, "Bash(rm:*)"), (Behavior::Allow, Scope::User, "Bash(")]);
+        let calls = [
+            (Call::new("Bash", "git status"), 10),
+            (Call::new("Bash", "git status -s"), 30),
+            (Call::new("Bash", "git status && rm x"), 20), // allow needs every part to match; deny needs one
+            (Call::new("Read", "a"), 99),
+        ];
+        assert_eq!(s.last_matched(&calls, &Ctx::default()), [Some(30), None, Some(20), None]);
+        assert_eq!(s.last_matched(&[], &Ctx::default()), [None, None, None, None]);
     }
 
     #[test]
