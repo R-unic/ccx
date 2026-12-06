@@ -106,12 +106,14 @@ Release build, `--mock` (no tokens), recorded in [`docs/findings/measurements.md
 
 | Metric | Measured | Target |
 |---|---|---|
-| Cold start to first frame | median 0.74 s | < 1 s (met) |
+| Cold start to first frame | median 0.76 s (0.65 to 0.86, 8 runs) | < 1 s (met) |
 | Private working set, 2,000 rows, idle | 32.1 MB | < 150 MB (met) |
 | Each extra live session | about 0.5 MB in ccx | |
 | Idle CPU, 2,000 rows | 1.46 % of one core | ~0 % (**missed**, being bisected) |
 
-The real memory cost of a busy session is the `claude` process itself, which is why the live-session cap and idle exit exist. A comparison with the official desktop app is not done yet.
+**Startup against the official app:** on the same PC (Ryzen 5 5600X, Windows 11) the official Claude desktop app (18.35363.2) took 2.45 s to show its main window, against ccx's 0.76 s median. The official figure is a single launch, so read it as indicative. The first run of a freshly built `ccx.exe` is slower (2.4 to 4.6 s recorded) because antivirus scans it. These times cover the window only, not starting the `claude` process for your first message.
+
+The real memory cost of a busy session is the `claude` process itself, which is why the live-session cap and idle exit exist.
 
 ## Privacy
 
