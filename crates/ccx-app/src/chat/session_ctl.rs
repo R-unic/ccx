@@ -81,6 +81,7 @@ impl ChatView {
         if self.busy() || self.preparing {
             return;
         }
+        let text = text.trim().to_owned();
         self.restart_before_send();
         if !self.ensure_session() {
             cx.notify();

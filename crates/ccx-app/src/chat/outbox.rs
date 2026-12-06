@@ -76,6 +76,7 @@ impl ChatView {
         if text.trim().is_empty() && self.attachments.is_empty() {
             return;
         }
+        let text = text.trim().to_owned();
         let attachments = std::mem::take(&mut self.attachments);
         self.outbox.items.push(Queued { text, attachments });
         ccx_log::info!("queued message uid={} queue={}", self.uid, self.outbox.items.len());
@@ -465,14 +466,17 @@ mod tests {
         v.transcript.items.iter().filter_map(|i| if let Item::User { text } = i { Some(text.clone()) } else { None }).collect()
     }
 
-    /// A message queued behind a turn that succeeds is sent by itself when the turn ends.
+    /// A message queued behind a turn that succeeds is sent by itself when the turn ends. Both are trimmed.
     #[gpui::test]
     fn queued_message_follows_a_successful_turn(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts("stream:40,simple")));
         view.update(cx, |v, cx| {
-            v.enqueue("second".into(), cx);
-            v.submit("first".into(), cx);
+            v.enqueue("  second
+
+".into(), cx);
+            v.submit("
+ first  ".into(), cx);
         });
         wait(&view, cx, "both turns done", |v| v.turns == 2 && !v.busy() && !v.turn_active);
         view.read_with(cx, |v, _| {
