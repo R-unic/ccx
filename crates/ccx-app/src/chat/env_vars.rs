@@ -68,7 +68,7 @@ impl ChatView {
                 self.env_editing = None;
                 self.env_error = None;
                 if changed && folder == self.cwd && self.session.as_ref().is_some_and(|s| s.is_alive()) {
-                    self.transcript.push_notice(Notice::Info("Folder variables saved. Sessions already running keep their old ones until they restart.".into()));
+                    self.toast(Notice::Info("Folder variables saved. Sessions already running keep their old ones until they restart.".into()));
                 }
             }
             Err(e) => self.env_error = Some(e),

@@ -205,7 +205,7 @@ impl ChatView {
             .when(!has_tray, |b| b.opacity(0.5).cursor_default())
             .on_click(cx.listener(|this, _, _, cx| {
                 if !this.test_notification() {
-                    this.transcript.push_notice(Notice::Info("No tray icon in this run, so notifications are off.".into()));
+                    this.toast(Notice::Info("No tray icon in this run, so notifications are off.".into()));
                 }
                 cx.notify();
             }));
@@ -254,7 +254,7 @@ impl ChatView {
                 let paths: Vec<&Path> = old.iter().map(PathBuf::as_path).collect();
                 match ccx_tray::files::recycle(&paths) {
                     Ok(()) => ccx_log::info!("recycled {} old log files", paths.len()),
-                    Err(e) => this.transcript.push_notice(Notice::Error(format!("Could not move the old logs: {e}"))),
+                    Err(e) => this.toast(Notice::Error(format!("Could not move the old logs: {e}"))),
                 }
                 this.privacy_files.forget();
                 cx.notify();

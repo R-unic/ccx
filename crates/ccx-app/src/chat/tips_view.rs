@@ -220,7 +220,7 @@ impl ChatView {
 
     fn run_tip_action(&mut self, act: TipAct, w: &mut Window, cx: &mut Context<Self>) {
         match act {
-            TipAct::Send(text) => self.submit(text.to_owned(), cx),
+            TipAct::Send(text) => self.send_typed(text.to_owned(), cx),
             TipAct::Prefill(text) => {
                 self.composer.update(cx, |c, cx| c.set_text(text, cx));
                 w.focus(&self.composer.focus_handle(cx));

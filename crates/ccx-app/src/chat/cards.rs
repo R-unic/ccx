@@ -275,7 +275,7 @@ impl ChatView {
                         this.transcript.push_notice(Notice::Info(format!("Always allowed in this project: {} ({}). Undo it in Settings > Permissions.", s.rule, s.covers)));
                         this.answer_permission(Decision::Allow, cx);
                     }
-                    Err(e) => this.transcript.push_notice(Notice::Error(format!("Could not save the rule: {e}"))),
+                    Err(e) => this.toast(Notice::Error(format!("Could not save the rule: {e}"))),
                 }
                 w.focus(&this.composer.focus_handle(cx));
             })));

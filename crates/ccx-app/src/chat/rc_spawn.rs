@@ -63,7 +63,8 @@ impl ChatView {
         // At the cap nothing is stopped for this: the user is away from the desk and must not lose a running session.
         let alive = self.parked.iter().filter(|p| p.alive()).count() + usize::from(self.session.as_ref().is_some_and(|s| s.is_alive()));
         if alive >= self.max_live {
-            let _ = reply.send(Reply::Refused(format!("{} sessions are already running on the PC. Close one there (or raise the limit in Settings > Code) and try again.", self.max_live)));
+            let kept = if req.prompt.is_empty() { String::new() } else { format!("\n\nNot sent:\n{}", req.prompt) };
+            let _ = reply.send(Reply::Refused(format!("{} sessions are already running on the PC. Close one there (or raise the limit in Settings > Code) and try again.{kept}", self.max_live)));
             return;
         }
         ccx_log::info!("new session from remote: parent={id} mode={} chars={}", mode.as_str(), req.prompt.chars().count());
@@ -73,7 +74,7 @@ impl ChatView {
         // Never wider than the parent; never a skip-permissions mode (there is none to inherit).
         self.mode = mode;
         self.transcript.remote.wanted = true;
-        let started = if req.prompt.is_empty() { self.ensure_session() } else { self.submit(req.prompt, cx); self.session.is_some() };
+        let started = if req.prompt.is_empty() { self.ensure_session() } else { self.send_typed(req.prompt, cx); self.session.is_some() };
         // Park it: the window stays on what the user was looking at.
         self.switch_to(back, cx);
         if started {

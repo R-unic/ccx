@@ -160,7 +160,7 @@ impl ChatView {
                         ccx_log::info!("auto retro for {id}: {} proposals (${:.3})", rep.added, rep.cost_usd);
                         if rep.added > 0 {
                             let n = rep.added;
-                            this.transcript.push_notice(Notice::Info(format!("Automatic retro of a session that just ended: {n} proposal{} waiting in the Self-improvement view (context panel → Improvements → Review).", if n == 1 { "" } else { "s" })));
+                            this.toast(Notice::Info(format!("Automatic retro of a session that just ended: {n} proposal{} waiting in the Self-improvement view (context panel → Improvements → Review).", if n == 1 { "" } else { "s" })));
                         }
                     }
                     Ok(None) => {}
@@ -194,7 +194,7 @@ impl ChatView {
         if let Some((eid, ed)) = self.improve.editing.clone().filter(|(e, _)| *e == id) {
             let text = ed.read(cx).text().to_owned();
             if let Err(e) = self.improve.inbox.edit(eid, &text) {
-                self.transcript.push_notice(Notice::Error(format!("Could not save the edit: {e}")));
+                self.toast(Notice::Error(format!("Could not save the edit: {e}")));
                 return cx.notify();
             }
             self.improve.editing = None;
@@ -211,9 +211,9 @@ impl ChatView {
         match self.improve.inbox.accept(id, None, &backups, baseline) {
             Ok(target) => {
                 let what = target.map(|t| format!("Added to {}.", t.display())).unwrap_or_else(|| "Noted.".into());
-                self.transcript.push_notice(Notice::Info(format!("Improvement accepted. {what}")));
+                self.toast(Notice::Info(format!("Improvement accepted. {what}")));
             }
-            Err(e) => self.transcript.push_notice(Notice::Error(format!("Could not apply the improvement: {e}"))),
+            Err(e) => self.toast(Notice::Error(format!("Could not apply the improvement: {e}"))),
         }
         self.save_inbox();
         cx.notify();
@@ -247,7 +247,7 @@ impl ChatView {
                 if let Some((_, ed)) = self.improve.editing.clone().filter(|(e, _)| *e == id) {
                     ed.update(cx, |c, cx| c.set_text(&text, cx));
                 }
-                self.transcript.push_notice(Notice::Error(format!("Could not save the edit: {e}")));
+                self.toast(Notice::Error(format!("Could not save the edit: {e}")));
             }
         }
         cx.notify();
@@ -283,8 +283,8 @@ impl ChatView {
 
     fn revert_proposal(&mut self, id: u64, cx: &mut Context<Self>) {
         match self.improve.inbox.revert(id) {
-            Ok(()) => self.transcript.push_notice(Notice::Info("Improvement reverted.".into())),
-            Err(e) => self.transcript.push_notice(Notice::Error(format!("Could not revert: {e}"))),
+            Ok(()) => self.toast(Notice::Info("Improvement reverted.".into())),
+            Err(e) => self.toast(Notice::Error(format!("Could not revert: {e}"))),
         }
         self.save_inbox();
         cx.notify();

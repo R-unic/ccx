@@ -81,7 +81,7 @@ impl Render for ChatView {
                     let text = this.composer.read(cx).text().to_owned();
                     if !text.trim().is_empty() {
                         this.composer.update(cx, |c, cx| c.clear(cx));
-                        this.submit(text, cx);
+                        this.send_typed(text, cx);
                     }
                     w.focus(&this.composer.focus_handle(cx));
                 }));
@@ -315,8 +315,8 @@ impl Render for ChatView {
             .children(self.prompts_page(cx))
             .children(self.branches_page(cx))
             .children(self.confirm_modal(cx))
-            .children(self.rebuild_modal(cx))
             .children(self.search_overlay(cx))
+            .children(self.toast_stack(cx))
     }
 }
 

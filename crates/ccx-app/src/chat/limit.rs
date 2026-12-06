@@ -302,7 +302,9 @@ impl ChatView {
         let mut buttons = div().flex().flex_none().items_center().gap_1p5();
         if st.auto {
             buttons = buttons
-                .child(ui::button("limit-now", "Continue now", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| this.submit(CONTINUE_TEXT.into(), cx))))
+                .child(ui::button("limit-now", "Continue now", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| {
+                    this.submit(CONTINUE_TEXT.into(), cx);
+                })))
                 .child(ui::button("limit-cancel", "Cancel", Kind::Secondary).on_click(cx.listener(|this, _, _, cx| this.limit_arm(false, cx))));
         } else {
             buttons = buttons

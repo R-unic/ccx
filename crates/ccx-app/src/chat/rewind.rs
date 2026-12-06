@@ -417,7 +417,7 @@ impl ChatView {
                 self.editing = None;
                 self.edit_composer.update(cx, |c, cx| c.clear(cx));
                 self.transcript.push_notice(Notice::Info(note));
-                self.submit(text, cx);
+                self.send_typed(text, cx);
             }
             Err(msg) => self.transcript.push_notice(Notice::Error(msg)),
         }

@@ -107,7 +107,7 @@ impl ChatView {
                     }
                     Err(e) => {
                         ccx_log::error!("could not delete session {id}: {e}");
-                        this.transcript.push_notice(Notice::Error(format!("Could not delete the session: {e}")));
+                        this.toast(Notice::Error(format!("Could not delete the session: {e}")));
                     }
                 }
                 this.refresh_saved(cx);

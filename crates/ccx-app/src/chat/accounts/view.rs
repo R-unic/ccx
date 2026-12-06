@@ -9,7 +9,7 @@ impl ChatView {
     pub(in crate::chat) fn pump_accounts(&mut self) {
         self.accounts.drain();
         for n in std::mem::take(&mut self.accounts.notes) {
-            self.transcript.push_notice(Notice::Info(n));
+            self.toast(Notice::Info(n));
         }
         self.pump_branches();
         if std::mem::take(&mut self.accounts.active_changed) {
@@ -209,7 +209,9 @@ impl ChatView {
                     .flex_col()
                     .gap_1()
                     .child(div().text_color(theme::dim()).child("The last turn ended with an error. After switching account you can pick up where it stopped."))
-                    .child(ui::button("acc-continue", "Continue", Kind::Secondary).on_click(cx.listener(|this, _, _, cx| this.submit("Continue".into(), cx)))),
+                    .child(ui::button("acc-continue", "Continue", Kind::Secondary).on_click(cx.listener(|this, _, _, cx| {
+                        this.submit("Continue".into(), cx);
+                    }))),
             );
         }
         Some(card)

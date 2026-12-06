@@ -31,6 +31,7 @@ mod ask;
 mod plan;
 mod bg_output;
 mod images;
+mod toasts;
 use accounts::AccountsState;
 
 actions!(ccx, [ToggleSearch, ToggleUsage, Interrupt, Quit, ToggleSidebar, ToggleTheme, CycleMode, FocusComposer, ToggleSettings, ToggleContext, NewSession, NextSession, PrevSession, NextAttention, Rebuild, ZoomIn, ZoomOut, ZoomReset, ToggleDictation, OpenPrompts]);
@@ -260,6 +261,8 @@ enum SettingsPage {
 pub struct ChatView {
     opts: Arc<Options>,
     hot: HotState,
+    /// App notifications drawn over the window (`toasts.rs`).
+    toasts: toasts::Toasts,
     /// Modification time of `theme.json` as last applied.
     theme_stamp: Option<std::time::SystemTime>,
     /// Modification time of `settings.json` as last looked at (hand edits and Claude's edits apply live).
@@ -806,7 +809,7 @@ impl ChatView {
                     // A turn (or a pending permission) is in progress: queue the message behind it (`outbox.rs`).
                     this.enqueue(text.clone(), cx);
                 } else {
-                    this.submit(text.clone(), cx)
+                    this.send_typed(text.clone(), cx)
                 }
             }
             ComposerEvent::Changed => {
@@ -1129,6 +1132,7 @@ impl ChatView {
             idx: { let mut i = search_view::IndexUi::new(); i.include_tool_results = crate::settings::Settings::load().index_tool_results; i },
             usage: usage_view::UsageUi::new(),
             hot: HotState { building: false, cancel: Default::default(), stamp: std::time::SystemTime::now(), fixes: 0, bounds: None, requested: false, from_claude: false, awaiting: false, built: None },
+            toasts: Default::default(),
             opts,
         };
         if !cfg!(test) {

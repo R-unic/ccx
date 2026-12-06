@@ -9,6 +9,10 @@ use super::*;
 use serde_json::Map;
 
 pub(super) const ASK_TOOL: &str = "AskUserQuestion";
+/// Request id of ccx's own "Rebuild?" question. Claude can only ask for a rebuild by leaving a file, so ccx puts the
+/// question itself, in the same card as Claude's questions; nothing builds until the user picks [`REBUILD_YES`].
+const REBUILD_ID: &str = "ccx-rebuild";
+const REBUILD_YES: &str = "Rebuild";
 const DECLINED: &str = "The user declined to answer the question(s). Continue without the answers, or ask in plain text.";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -126,7 +130,7 @@ impl AskState {
 
 impl ChatView {
     /// Keep `self.ask` in step with the first pending permission: built when an `AskUserQuestion` request comes first,
-    /// dropped when it is gone.
+    /// dropped when it is gone. With no permission pending, a waiting rebuild request is asked the same way.
     pub(super) fn ask_sync(&mut self, cx: &mut Context<Self>) {
         let p = self.transcript.permissions.first().filter(|p| p.tool_name == ASK_TOOL);
         match (p, &self.ask) {
@@ -141,9 +145,44 @@ impl ChatView {
                 self.ask = Some(AskState::new(&p.request_id, qs));
                 self.ask_other.update(cx, |c, cx| c.clear(cx));
             }
-            (None, Some(_)) => self.ask = None,
-            (None, None) => {}
+            (None, a) if self.hot.awaiting && self.transcript.permissions.is_empty() => {
+                if a.as_ref().is_none_or(|a| a.request_id != REBUILD_ID) {
+                    self.ask = Some(AskState::new(REBUILD_ID, vec![self.rebuild_question()]));
+                    self.ask_other.update(cx, |c, cx| c.clear(cx));
+                }
+            }
+            (None, _) => self.ask = None,
         }
+    }
+
+    fn rebuild_question(&self) -> Question {
+        let busy = if self.any_busy() { " The restart waits for the running turn or background task." } else { "" };
+        Question {
+            header: "Rebuild".into(),
+            question: "Can I rebuild ccx from its source and restart it?".into(),
+            options: vec![
+                (REBUILD_YES.into(), format!("Your sessions resume in the new build; a failed build changes nothing.{busy}")),
+                ("Not now".into(), "Keep running the current build".into()),
+            ],
+            multi: false,
+        }
+    }
+
+    /// The answer to the rebuild question. Typed text ("Other") declines and goes to Claude as a message.
+    fn answer_rebuild(&mut self, answer: Option<String>, cx: &mut Context<Self>) {
+        self.ask = None;
+        self.hot.awaiting = false;
+        match answer.as_deref() {
+            Some(REBUILD_YES) => self.approve_rebuild(cx),
+            Some("Not now") | None => {}
+            Some(other) if self.busy() => self.enqueue(other.to_owned(), cx),
+            Some(other) => {
+                if !self.submit(other.to_owned(), cx) {
+                    self.give_back(other, cx);
+                }
+            }
+        }
+        cx.notify();
     }
 
     pub(super) fn ask_showing(&self) -> bool {
@@ -193,6 +232,11 @@ impl ChatView {
 
     pub(super) fn ask_submit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.ask_save_other(cx);
+        if let Some(a) = self.ask.as_ref().filter(|a| a.request_id == REBUILD_ID) {
+            let Some(answer) = a.answer(0) else { return };
+            self.answer_rebuild(Some(answer), cx);
+            return w.focus(&self.composer.focus_handle(cx));
+        }
         let Some(p) = self.transcript.permissions.first() else { return };
         let Some(v) = self.ask.as_ref().filter(|a| a.request_id == p.request_id).and_then(|a| a.updated_input(&p.input)) else { return };
         self.ask = None;
@@ -201,6 +245,10 @@ impl ChatView {
     }
 
     pub(super) fn ask_decline(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.ask.as_ref().is_some_and(|a| a.request_id == REBUILD_ID) {
+            self.answer_rebuild(None, cx);
+            return w.focus(&self.composer.focus_handle(cx));
+        }
         self.ask = None;
         self.answer_permission(Decision::Deny(DECLINED.into()), cx);
         w.focus(&self.composer.focus_handle(cx));

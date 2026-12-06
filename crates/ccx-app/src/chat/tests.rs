@@ -474,8 +474,11 @@ fn live_cap_stops_idle_sessions_only(cx: &mut TestAppContext) {
     view2.update(cx, |v, _| v.max_live = 1);
     wait_for(&view2, cx, "permission", |v| !v.transcript.permissions.is_empty());
     view2.update(cx, |v, cx| v.new_session(folder("d"), cx));
-    view2.update(cx, |v, cx| v.submit("more".into(), cx));
-    view2.read_with(cx, |v, _| {
+    view2.update(cx, |v, cx| v.send_typed("more".into(), cx));
+    view2.read_with(cx, |v, cx| {
+        assert_eq!(v.composer.read(cx).text(), "more", "the refused prompt is back in the box");
+        assert!(v.toasts.list.iter().any(|t| matches!(&t.notice, Notice::Error(s) if s.contains("already running"))));
+        assert!(v.transcript.items.is_empty(), "the refusal is not a transcript row");
         assert!(v.session.is_none(), "no process started past the cap");
         assert!(v.parked[0].alive() && v.parked[0].status() == LiveStatus::NeedsPermission, "the waiting one is untouched");
     });
@@ -898,4 +901,30 @@ fn search_overlay_and_token_history(cx: &mut TestAppContext) {
     let t = view.read_with(cx, |v, _| v.usage.data.as_ref().unwrap().total);
     assert_eq!((t.messages, t.input, t.output, t.cache_read, t.cache_write), (1, 3, 9, 50, 5));
     assert!(view.read_with(cx, |v, _| v.usage.data.as_ref().unwrap().days.len() > 100), "one column per day, gaps filled");
+}
+
+/// A rebuild request is put as a question card; answering "Not now" or declining builds nothing.
+#[gpui::test]
+fn rebuild_request_is_a_question(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    for pick in [Some(1), None, Some(0)] {
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.hot.awaiting = true;
+                v.ask_sync(cx);
+                assert!(v.ask_showing());
+                match pick {
+                    Some(j) => {
+                        v.ask.as_mut().unwrap().pick(j);
+                        v.ask_advance(window, cx);
+                    }
+                    None => v.ask_decline(window, cx),
+                }
+                assert!(!v.ask_showing() && !v.hot.awaiting);
+                assert_eq!(v.hot.requested, pick == Some(0), "only Rebuild starts a build");
+                v.hot.requested = false;
+            })
+        });
+    }
 }

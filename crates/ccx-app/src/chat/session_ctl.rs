@@ -13,7 +13,7 @@ impl ChatView {
             return true;
         }
         if !self.make_room() {
-            self.transcript.push_notice(Notice::Error(format!("{} sessions are already running and none is idle. Wait for one to finish or close it, then try again.", self.max_live)));
+            self.toast(Notice::Error(format!("{} sessions are already running and none is idle. Wait for one to finish or close it, then try again.", self.max_live)));
             return false;
         }
         // Resuming a session another app is writing to would put two processes on one transcript: warn once, then allow.
@@ -77,15 +77,34 @@ impl ChatView {
         }
     }
 
-    pub(super) fn submit(&mut self, text: String, cx: &mut Context<Self>) {
+    /// Send what the user typed. If it is not taken (session cap reached, spawn failed, ...) it goes back into the
+    /// message box instead of being lost.
+    pub(super) fn send_typed(&mut self, text: String, cx: &mut Context<Self>) {
+        if !self.submit(text.clone(), cx) {
+            self.give_back(&text, cx);
+        }
+    }
+
+    /// Put an unsent message back into the message box, above anything typed there since.
+    pub(super) fn give_back(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.composer.update(cx, |c, cx| {
+            let text = if c.text().trim().is_empty() { text.to_owned() } else { format!("{text}\n\n{}", c.text()) };
+            c.set_text(&text, cx);
+        });
+        self.schedule_flush(cx);
+        cx.notify();
+    }
+
+    /// `false` when the message was not taken; the caller still owns it.
+    pub(super) fn submit(&mut self, text: String, cx: &mut Context<Self>) -> bool {
         if self.busy() || self.preparing {
-            return;
+            return false;
         }
         let text = text.trim().to_owned();
         self.restart_before_send();
         if !self.ensure_session() {
             cx.notify();
-            return;
+            return false;
         }
         self.last_active = Instant::now();
         self.accounts.route_dismissed.remove(&self.uid);
@@ -106,7 +125,7 @@ impl ChatView {
         if paths.is_empty() {
             let prepared = crate::attach::prepare(&text, &paths);
             self.finish_submit(text, paths, prepared, cx);
-            return;
+            return true;
         }
         // Reading, decoding and downscaling images can take long: do it on a worker so the window keeps drawing.
         let (turn, uid) = (self.turns, self.uid);
@@ -129,6 +148,7 @@ impl ChatView {
             });
         })
         .detach();
+        true
     }
 
     fn finish_submit(&mut self, text: String, paths: Vec<Attachment>, prepared: crate::attach::Prepared, cx: &mut Context<Self>) {
