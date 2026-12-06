@@ -509,6 +509,7 @@ mod branches_view;
 mod search_view;
 mod usage_view;
 mod improve_view;
+mod pages;
 mod sidebar;
 mod chips;
 mod tips_view;

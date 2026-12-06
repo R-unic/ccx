@@ -29,11 +29,13 @@ pub(super) struct GitUi {
     pub worktree: Option<(PathBuf, String)>,
     /// Top level of the repository, found during refresh so rendering never shells out.
     pub root: Option<PathBuf>,
+    /// The full Git page is showing (`pages.rs`).
+    pub open: bool,
 }
 
 impl GitUi {
     pub fn new() -> Self {
-        GitUi { status: None, cwd: PathBuf::new(), loading: false, selected: HashSet::new(), pending: None, message: None, result: None, stamp: None, worktree: None, root: None }
+        GitUi { open: false, status: None, cwd: PathBuf::new(), loading: false, selected: HashSet::new(), pending: None, message: None, result: None, stamp: None, worktree: None, root: None }
     }
 }
 
@@ -227,12 +229,8 @@ impl ChatView {
                 .text_xs()
                 .text_color(theme::dim())
                 .cursor_pointer()
-                .tooltip(ui::tip(if dirty == 0 { "Clean working tree" } else { "Changed files  ·  open the Git card" }))
-                .on_click(cx.listener(|t, _, _, cx| {
-                    if !t.settings.context_open {
-                        t.toggle_context(cx);
-                    }
-                }))
+                .tooltip(ui::tip(if dirty == 0 { "Clean working tree  ·  open Git" } else { "Changed files  ·  open Git" }))
+                .on_click(cx.listener(|t, _, _, cx| t.toggle_git_page(cx)))
                 .child("⎇")
                 .child(s.label())
                 .children((dirty > 0).then(|| div().size(px(6.)).rounded_full().bg(theme::warn()))),

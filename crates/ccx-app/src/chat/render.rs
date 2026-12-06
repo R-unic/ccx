@@ -158,6 +158,10 @@ impl Render for ChatView {
                     this.plan_escape(w, cx);
                 } else if this.limit_card_open() {
                     this.limit_dismiss(cx);
+                } else if this.git.open || this.workflows.open {
+                    this.git.open = false;
+                    this.workflows.open = false;
+                    cx.notify();
                 } else if this.session_menu.take().is_some() {
                     cx.notify();
                 } else if this.env_editing.is_some() {
@@ -283,6 +287,8 @@ impl Render for ChatView {
             .children(self.lightbox_view(cx))
             .children(self.usage_overlay(cx))
             .children(self.improve_overlay(cx))
+            .children(self.git_page(cx))
+            .children(self.workflows_page(cx))
             .children(self.search_overlay(cx))
     }
 }

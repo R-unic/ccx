@@ -56,6 +56,8 @@ pub(super) struct JobCfg {
 
 #[derive(Default)]
 pub(super) struct Workflows {
+    /// The full Workflows page is showing (`pages.rs`).
+    pub(super) open: bool,
     defs: Vec<Def>,
     errors: Vec<String>,
     jobs: Vec<Job>,
@@ -165,6 +167,11 @@ impl Workflows {
 
     fn job_of(&self, uid: u64) -> Option<usize> {
         self.jobs.iter().position(|j| j.uid == uid)
+    }
+
+    /// Workflows defined for this folder, and runs still going.
+    pub(super) fn counts(&self) -> (usize, usize) {
+        (self.defs.len(), self.jobs.iter().filter(|j| j.done.is_none()).count())
     }
 
     fn active(&self, name: &str) -> bool {
