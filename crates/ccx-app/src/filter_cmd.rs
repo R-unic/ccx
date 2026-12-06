@@ -36,6 +36,15 @@ pub fn dispatch() -> Option<i32> {
             println!("\nscanned {} in {:.1}s", dir.display(), t.elapsed().as_secs_f32());
             Some(0)
         }
+        "speed-report" => {
+            let dir = a.next().map(PathBuf::from).or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".claude").join("projects")));
+            let Some(dir) = dir else { return Some(2) };
+            let t = std::time::Instant::now();
+            let sp = ccx_history::speed::scan_dir(&dir);
+            print!("{}", ccx_history::speed::report(&sp));
+            println!("\nscanned {} in {:.1}s", dir.display(), t.elapsed().as_secs_f32());
+            Some(0)
+        }
         "hook" => match a.next().as_deref() {
             Some("pre-tool") => Some(run_hook()),
             Some("new-session") => Some(crate::new_session::run_hook()),
