@@ -2,6 +2,25 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.4.0] - 2026-12-06
+
+### Features
+
+- ui: Scroll long diff lines sideways and expand long diffs (`0b3d641`)
+- discord: Optionally show the current session in Rich Presence (`7ea5977`)
+- retro: Suggest a retro when a session has enough friction (`01c1358`)
+- ui: App notifications are toasts, rebuild is a question card, refused prompts are kept (`2f057cc`)
+- theme: Add more accent presets, including hot pink (`e24f991`)
+
+### Fixes
+
+- accounts: Base the usage forecast on recent work and show both windows (`1bb927a`)
+- settings: Stop tests from changing the real settings and checkpoint files (`f27d622`)
+- retro: Remember reviewed sessions so a restart does not suggest them again (`ee52197`)
+- retro: Import SessionSignals so the retro suggestion compiles (`e35e545`)
+- chat: Trim whitespace around sent messages (`f514f18`)
+- accounts: Locate mock-cswap by searching ancestor dirs of the test binary (`5c1ef90`)
+
 ## [0.3.0] - 2026-12-06
 
 ### Features
