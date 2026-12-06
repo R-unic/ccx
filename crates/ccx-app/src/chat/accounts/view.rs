@@ -144,82 +144,78 @@ impl ChatView {
         Some((part("5h", f).into_iter().chain(part("7d", w)).collect::<Vec<_>>().join(" · "), worst))
     }
 
-    /// The Accounts section of the context panel.
+    /// Body of the Accounts page: one card per account, then adding one and auto-switch.
     pub(in crate::chat) fn accounts_card(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let a = &self.accounts;
         a.cswap.as_ref()?;
-        let head = div()
+        // X10.1: advice only. Accounts with stale or missing figures are never candidates (and never shown as 0%).
+        let advice = (a.account_count() > 1).then(|| match a.best() {
+            Some(b) if b.is_active => format!("Best for the next task: #{} (already active), {}", b.number, b.reason),
+            Some(b) => format!("Best for the next task: #{}, {}", b.number, b.reason),
+            None => "Best for the next task: unknown (usage figures are stale or missing)".to_owned(),
+        });
+        let toolbar = div()
             .flex()
             .items_center()
-            .justify_between()
-            .child(ui::label("Accounts"))
+            .gap_2()
+            .child(div().flex_1().min_w_0().text_xs().text_color(theme::dim()).child(advice.unwrap_or_else(|| "Plan usage per account".to_owned())))
             .child(ui::icon_button("acc-refresh", "↻", a.loading).tooltip(ui::tip("Refresh (cswap caches usage; it can be a few minutes old)")).on_click(cx.listener(|this, _, _, cx| {
                 this.accounts.refresh_force();
                 cx.notify();
             })));
-        let mut card = div().flex().flex_col().gap_2().pb_4().border_b_1().border_color(theme::border()).child(head);
+        let mut page = div().flex().flex_col().gap_3().child(toolbar);
         if let Some(e) = &a.error {
-            card = card.child(div().text_color(theme::danger()).child(ccx_log::clip(e, 160)));
+            page = page.child(pages::banner("⚠", theme::danger(), ccx_log::clip(e, 160).to_string()));
+        }
+        if let Some(n) = a.switching {
+            page = page.child(pages::banner("↻", theme::accent(), format!("Switching to #{n}…")));
+        }
+        if !a.needs_restart.is_empty() {
+            page = page.child(pages::banner("ℹ", theme::warn(), "Running sessions restart on their next message (a working one finishes first)."));
+        }
+        // After a failed turn the user decides: nothing is ever resent automatically.
+        if self.transcript.last_result.as_ref().is_some_and(|r| r.is_error) && !self.busy() {
+            page = page.child(
+                pages::banner("⚠", theme::warn(), "The last turn ended with an error. After switching account you can pick up where it stopped.").child(ui::button("acc-continue", "Continue", Kind::Secondary).on_click(cx.listener(|this, _, _, cx| {
+                    this.submit("Continue".into(), cx);
+                }))),
+            );
         }
         match &a.list {
             None if a.error.is_none() => {
-                card = card.child(ui::loading("Loading accounts"));
+                page = page.child(ui::loading("Loading accounts"));
                 for i in 0..2 {
-                    card = card.child(div().flex().flex_col().gap_1p5().child(ui::skeleton(i).h(px(12.)).w(relative(0.6))).child(ui::skeleton(i + 1).h(px(6.)).w_full()).child(ui::skeleton(i + 2).h(px(6.)).w_full()));
+                    page = page.child(pages::card().child(ui::skeleton(i).h(px(14.)).w(relative(0.5))).child(ui::skeleton(i + 1).h(px(6.)).w_full()).child(ui::skeleton(i + 2).h(px(6.)).w_full()));
                 }
             }
             None => {}
-            Some(l) if l.accounts.is_empty() => card = card.child(div().text_color(theme::dim()).child("No accounts are managed by cswap yet.")),
+            Some(l) if l.accounts.is_empty() => page = page.child(pages::card().child(pages::empty("ℹ", theme::dim(), "No accounts yet", "cswap does not manage any account. Log one in below."))),
             Some(l) => {
                 for acc in &l.accounts {
-                    card = card.child(self.account_row(acc, cx));
-                }
-                // X10.1: advice only. Accounts with stale or missing figures are never candidates (and never shown as 0%).
-                if l.accounts.len() > 1 {
-                    card = card.child(div().text_color(theme::dim()).child(match a.best() {
-                        Some(b) if b.is_active => format!("Best for the next task: #{} (already active), {}", b.number, b.reason),
-                        Some(b) => format!("Best for the next task: #{}, {}", b.number, b.reason),
-                        None => "Best for the next task: unknown (usage figures are stale or missing)".to_owned(),
-                    }));
+                    page = page.child(self.account_row(acc, cx));
                 }
             }
         }
-        if let Some(n) = a.switching {
-            card = card.child(div().text_color(theme::accent()).child(format!("Switching to #{n}…")));
-        }
-        card = card.child(div().flex().child(
-            ui::button("acc-login", if a.logging_in { "Cancel sign-in (waiting…)" } else { "+ Log in another account" }, Kind::Secondary)
-                .tooltip(ui::tip("Runs `cswap login` and opens the sign-in page in your browser: sign in to another account and add it. The active account stays. Click again while waiting to cancel."))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if this.accounts.logging_in {
-                    this.accounts.cancel_login();
-                } else {
-                    this.accounts.start_login();
-                }
-                    cx.notify();
-                })),
-        ));
-        if let Some(s) = &a.last_switch {
-            card = card.child(div().text_color(theme::dim()).child(s.clone()));
-        }
-        if !a.needs_restart.is_empty() {
-            card = card.child(div().text_color(theme::warn()).child("Running sessions restart on their next message (a working one finishes first)."));
-        }
-        card = card.child(self.auto_row(cx));
-        // After a failed turn the user decides: nothing is ever resent automatically.
-        if self.transcript.last_result.as_ref().is_some_and(|r| r.is_error) && !self.busy() {
-            card = card.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(div().text_color(theme::dim()).child("The last turn ended with an error. After switching account you can pick up where it stopped."))
-                    .child(ui::button("acc-continue", "Continue", Kind::Secondary).on_click(cx.listener(|this, _, _, cx| {
-                        this.submit("Continue".into(), cx);
-                    }))),
-            );
-        }
-        Some(card)
+        page = page.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    ui::button("acc-login", if a.logging_in { "Cancel sign-in (waiting…)" } else { "+ Log in another account" }, Kind::Secondary)
+                        .tooltip(ui::tip("Runs `cswap login` and opens the sign-in page in your browser: sign in to another account and add it. The active account stays. Click again while waiting to cancel."))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if this.accounts.logging_in {
+                                this.accounts.cancel_login();
+                            } else {
+                                this.accounts.start_login();
+                            }
+                            cx.notify();
+                        })),
+                )
+                .children(a.last_switch.as_ref().map(|s| div().flex_1().min_w_0().text_xs().text_color(theme::dim()).child(s.clone()))),
+        );
+        Some(page.child(self.auto_row(cx)))
     }
 
     fn account_row(&self, acc: &Account, cx: &mut Context<Self>) -> impl IntoElement {
@@ -233,80 +229,98 @@ impl ChatView {
                 w.map(|w| Limit { pct: w.pct, resets_at: w.resets_epoch(), seen: now, live: false })
             }
         };
-        let bar = |label: &'static str, l: Option<Limit>| {
+        let meter = |label: &'static str, l: Option<Limit>| {
             l.map(|l| {
                 let reset = l.has_reset(now);
                 let pct = if reset { 0.0 } else { l.pct };
-                let left = if reset { "reset".to_string() } else { l.resets_at.map(|r| when(r, epoch(now))).unwrap_or_default() };
+                let left = if reset {
+                    "reset".to_string()
+                } else {
+                    l.resets_at.map(|r| format!("resets {} · in {}", when(r, epoch(now)), countdown(r.saturating_sub(epoch(now))))).unwrap_or_default()
+                };
+                let color = match pct {
+                    p if p >= 90.0 => theme::danger(),
+                    p if p >= 75.0 => theme::warn(),
+                    _ => theme::text(),
+                };
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().w(px(22.)).flex_none().text_color(theme::dim()).child(label))
-                    .child(div().flex_1().child(ui::bar((pct / 100.0) as f32, 4.)))
-                    .child(div().w(px(34.)).flex_none().text_right().child(format!("{pct:.0}%")))
-                    .child(div().w(px(96.)).flex_none().truncate().text_right().text_color(theme::dim()).child(left))
-            })
-        };
-        let mut meta = acc.plan.clone();
-        // cswap reports the subscription's status but no renewal or end date, so only a non-active state is worth a word.
-        let lapsed = acc.plan_expired || (!acc.subscription.is_empty() && acc.subscription != "active");
-        if lapsed {
-            let what = if acc.plan_expired { "expired".to_string() } else { acc.subscription.replace('_', " ") };
-            meta = format!("{meta}{}subscription {what}", if meta.is_empty() { "" } else { " · " });
-        }
-        let stale = acc.stale() && !(acc.active && !self.accounts.live.is_empty()); // live session figures replace a stale cache
-        let best = self.accounts.best().is_some_and(|b| b.number == n && self.accounts.account_count() > 1);
-        if best {
-            meta = format!("{meta}{}best for the next task", if meta.is_empty() { "" } else { " · " });
-        }
-        let forecast = (!acc.stale()).then(|| self.accounts.forecast_line(acc)).flatten();
-        if stale {
-            meta = format!("{meta}{}stale{}", if meta.is_empty() { "" } else { " · " }, acc.usage_age_secs.map(|s| format!(" ({})", age_label(s))).unwrap_or_default());
-            if let Some(e) = &acc.usage_error {
-                meta = format!("{meta} · {e}");
-            }
-        }
-        div()
-            .id(("acc", n as usize))
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_2()
-            .rounded(ui::radius(8.))
-            .border_1()
-            .border_color(if acc.active { theme::accent().opacity(0.6) } else { theme::border() })
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
+                    .flex_col()
+                    .gap_1p5()
                     .child(
                         div()
                             .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .min_w_0()
-                            .child(ui::dot(("acc-dot", n as usize), if acc.active { theme::ok() } else { theme::dim() }, false))
-                            .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(format!("#{n}  {}", acc.email))),
+                            .items_baseline()
+                            .justify_between()
+                            .child(div().text_xs().text_color(theme::dim()).child(label))
+                            .child(div().text_base().font_weight(FontWeight::SEMIBOLD).text_color(color).child(format!("{pct:.0}%"))),
                     )
-                    .child(if acc.active {
-                        div().flex_none().text_color(theme::ok()).child("Active").into_any_element()
-                    } else {
-                        ui::button(("acc-switch", n as usize), "Switch", Kind::Secondary)
-                            .py(px(1.))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.accounts.confirm = Some(Confirm::Switch(n));
-                                cx.notify();
-                            }))
-                            .into_any_element()
-                    }),
+                    .child(ui::bar((pct / 100.0) as f32, 6.))
+                    .child(div().truncate().text_xs().text_color(theme::dim()).child(left))
+            })
+        };
+        // cswap reports the subscription's status but no renewal or end date, so only a non-active state is worth a word.
+        let lapsed = acc.plan_expired || (!acc.subscription.is_empty() && acc.subscription != "active");
+        let stale = acc.stale() && !(acc.active && !self.accounts.live.is_empty()); // live session figures replace a stale cache
+        let best = self.accounts.best().is_some_and(|b| b.number == n && self.accounts.account_count() > 1);
+        let forecast = (!acc.stale()).then(|| self.accounts.forecast_line(acc)).flatten();
+        let mut notes = Vec::new();
+        if lapsed {
+            let what = if acc.plan_expired { "expired".to_string() } else { acc.subscription.replace('_', " ") };
+            notes.push(format!("subscription {what}"));
+        }
+        if stale {
+            notes.push(format!("stale{}", acc.usage_age_secs.map(|s| format!(" ({})", age_label(s))).unwrap_or_default()));
+            notes.extend(acc.usage_error.clone());
+        }
+        let initial: String = acc.email.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_default();
+        let avatar = div()
+            .flex_none()
+            .size(px(34.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(acc.active, |d| d.bg(theme::gradient(135.)).text_color(theme::on_accent()))
+            .when(!acc.active, |d| d.bg(theme::dim().opacity(0.16)).text_color(theme::dim()))
+            .child(initial);
+        let head = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(avatar)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(acc.email.clone()))
+                    .child(div().truncate().text_xs().text_color(theme::dim()).child(format!("#{n}{}{}", if acc.plan.is_empty() { "" } else { " · " }, acc.plan))),
             )
-            .children(bar("5h", pick(FIVE_HOUR, acc.five_hour.as_ref())))
-            .children(bar("7d", pick(SEVEN_DAY, acc.seven_day.as_ref())))
-            .child(div().text_color(if stale || lapsed { theme::warn() } else if best { theme::ok() } else { theme::dim() }).child(meta))
-            .children(forecast.map(|f| div().text_color(theme::dim()).child(f)))
+            .children(best.then(|| pages::chip("Best next", theme::accent())))
+            .child(if acc.active {
+                pages::chip("Active", theme::ok()).into_any_element()
+            } else {
+                ui::button(("acc-switch", n as usize), "Switch", Kind::Secondary)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.accounts.confirm = Some(Confirm::Switch(n));
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            });
+        let meters: Vec<Div> = [meter("5-hour window", pick(FIVE_HOUR, acc.five_hour.as_ref())), meter("Weekly window", pick(SEVEN_DAY, acc.seven_day.as_ref()))].into_iter().flatten().collect();
+        pages::card()
+            .gap_2()
+            .p_3()
+            .when(acc.active, |d| d.border_color(theme::accent().opacity(0.6)))
+            .child(head)
+            .children((!meters.is_empty()).then(|| div().flex().gap_5().children(meters)))
+            .children((!notes.is_empty()).then(|| div().text_xs().text_color(theme::warn()).child(notes.join(" · "))))
+            .children(forecast.map(|f| div().text_xs().text_color(theme::dim()).child(f)))
     }
 
     /// The "are you sure?" modal for a pending switch / auto-switch: a centred card over a scrim, above every page.
@@ -395,34 +409,39 @@ impl ChatView {
 
     fn auto_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let on = self.accounts.auto.is_some();
-        let label = match (on, self.accounts.auto_dry_run) {
-            (true, true) => "Auto-switch (experimental): watching only",
-            (true, false) => "Auto-switch (experimental): on",
-            _ => "Auto-switch (experimental): off",
+        let state = match (on, self.accounts.auto_dry_run) {
+            (true, true) => "Watching only: reports, never switches.",
+            (true, false) => "On: switches when an account nears its limit.",
+            _ => "Off. Turning it on asks first.",
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
+        pages::card()
+            .id("acc-auto")
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this.accounts.auto.is_some() {
+                    this.accounts.stop_auto();
+                } else {
+                    this.accounts.confirm = Some(Confirm::Auto);
+                }
+                cx.notify();
+            }))
             .child(
                 div()
-                    .id("acc-auto")
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .cursor_pointer()
-                    .child(div().text_color(if on { theme::accent() } else { theme::text() }).child(label))
-                    .child(ui::toggle("acc-auto-switch", on))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.accounts.auto.is_some() {
-                            this.accounts.stop_auto();
-                        } else {
-                            this.accounts.confirm = Some(Confirm::Auto);
-                        }
-                        cx.notify();
-                    })),
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().flex().items_center().gap_2().child(div().font_weight(FontWeight::SEMIBOLD).child("Auto-switch")).child(pages::chip("experimental", theme::warn())))
+                            .child(div().text_xs().text_color(if on { theme::accent() } else { theme::dim() }).child(state)),
+                    )
+                    .child(ui::toggle("acc-auto-switch", on)),
             )
-            .children(self.accounts.auto_last.as_ref().map(|s| div().text_color(theme::dim()).child(s.clone())))
+            .children(self.accounts.auto_last.as_ref().map(|s| div().text_xs().text_color(theme::dim()).child(s.clone())))
     }
 }
 

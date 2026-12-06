@@ -299,69 +299,73 @@ impl ChatView {
         )
     }
 
-    /// The Git card for the context panel.
-    pub(super) fn git_section(&self, head: &dyn Fn(&str) -> Div, cx: &mut Context<Self>) -> Option<Div> {
+    /// Body of the Git page: the branch, a pending confirmation, then the changed files.
+    pub(super) fn git_section(&self, cx: &mut Context<Self>) -> Option<Div> {
         let s = self.git.status.as_ref()?;
-        let root = ccx_git::run(&self.cwd, &["rev-parse", "--show-toplevel"]).ok().map(|o| PathBuf::from(o.stdout.trim()));
-        let edited: Vec<PathBuf> = self.changed_files().into_iter().map(|(p, _, _)| p).collect();
-        let mut card = head("Git").child(div().flex().items_center().justify_between().child(div().font_weight(FontWeight::SEMIBOLD).child(s.label())).children(s.upstream.clone().map(|u| div().text_color(theme::dim()).child(u))));
-        if s.entries.is_empty() {
-            card = card.child(div().text_color(theme::dim()).child("Working tree clean."));
-        } else {
-            let list = s.entries.iter().take(40).enumerate().map(|(i, e)| {
-                let on = self.git.selected.contains(&e.path);
-                let path = e.path.clone();
-                let mine = self.is_edited(&e.path, root.as_deref(), &edited);
-                let code = if e.is_untracked() { "?".to_owned() } else { format!("{}{}", e.staged.letter(), e.unstaged.letter()) };
-                div()
-                    .id(("git-row", i))
-                    .w_full()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |t, _, _, cx| t.git_toggle(&path, cx)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(14.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(3.))
-                            .border_1()
-                            .text_size(px(10.))
-                            .when(on, |d| d.bg(theme::accent()).border_color(theme::accent()).text_color(theme::bg()).child(ui::glyph("✓", 10., theme::bg())))
-                            .when(!on, |d| d.border_color(theme::dim().opacity(0.6))),
-                    )
-                    .child(div().flex_none().w(px(22.)).font_family(ui::MONO).text_color(theme::dim()).child(code))
-                    .child(div().flex_1().min_w_0().truncate().child(e.path.clone()))
-                    .children(mine.then(|| ui::glyph("●", 8., theme::accent())))
-            });
-            card = card
-                .child(div().flex().flex_col().gap_1().children(list))
-                .children((s.entries.len() > 40).then(|| div().text_color(theme::dim()).child(format!("+{} more", s.entries.len() - 40))))
+        let mut page = div().flex().flex_col().gap_3().child(self.git_branch_card(s, cx));
+        match &self.git.result {
+            Some(Ok(m)) => page = page.child(pages::banner("✓", theme::ok(), m.clone())),
+            Some(Err(e)) => page = page.child(pages::banner("⚠", theme::danger(), e.clone())),
+            None => {}
+        }
+        // Above the file list, so the question is in view however long the list is.
+        page = page.children(self.git.pending.as_ref().map(|a| self.git_confirm_card(a, cx)));
+        Some(page.child(if s.entries.is_empty() { pages::card().child(pages::empty("✓", theme::ok(), "Working tree clean", "Nothing to commit.")) } else { self.git_changes_card(s, cx) }))
+    }
+
+    /// Branch, upstream, ahead/behind and push; the worktree actions when this is a linked worktree.
+    fn git_branch_card(&self, s: &ccx_git::Status, cx: &mut Context<Self>) -> Div {
+        let name = match (&s.branch, &s.oid) {
+            (Some(b), _) => b.clone(),
+            (None, Some(o)) => format!("detached {o}"),
+            (None, None) => "no commits".into(),
+        };
+        let tracking = match &s.upstream {
+            Some(u) if s.ahead == 0 && s.behind == 0 => format!("Up to date with {u}"),
+            Some(u) => format!("Tracking {u}"),
+            None => "Not published to a remote".into(),
+        };
+        let push = (s.branch.is_some() && !s.detached() && (s.ahead > 0 || s.upstream.is_none())).then(|| {
+            let label = if s.upstream.is_none() { "Publish branch…".to_owned() } else { format!("Push {} commit{}…", s.ahead, if s.ahead == 1 { "" } else { "s" }) };
+            ui::button("git-push", label, ui::Kind::Secondary).on_click(cx.listener(|t, _, _, cx| t.git_ask_push(cx)))
+        });
+        let mut card = pages::card().child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(ui::glyph_tile("⎇", theme::accent(), 36.))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .flex()
-                        .gap_1p5()
-                        .child(ui::button("git-sel-edited", "Select Claude's edits", ui::Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.git_select_edited(cx))))
-                        .child(ui::button("git-commit", format!("Commit {}…", self.git.selected.len()), ui::Kind::Secondary).text_xs().on_click(cx.listener(|t, _, _, cx| t.git_ask_commit(cx)))),
-                );
-        }
-        if s.branch.is_some() && !s.detached() && (s.ahead > 0 || s.upstream.is_none()) {
-            let label = if s.upstream.is_none() { "Publish branch…".to_owned() } else { format!("Push {} commit{}…", s.ahead, if s.ahead == 1 { "" } else { "s" }) };
-            card = card.child(div().flex().gap_1p5().child(ui::button("git-push", label, ui::Kind::Secondary).text_xs().on_click(cx.listener(|t, _, _, cx| t.git_ask_push(cx)))));
-        }
+                        .flex_col()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().min_w_0().truncate().text_base().font_weight(FontWeight::SEMIBOLD).child(name))
+                                .children((s.ahead > 0).then(|| pages::chip(format!("↑ {}", s.ahead), theme::accent())))
+                                .children((s.behind > 0).then(|| pages::chip(format!("↓ {}", s.behind), theme::warn()))),
+                        )
+                        .child(div().truncate().text_xs().text_color(theme::dim()).child(tracking)),
+                )
+                .children(push),
+        );
         if let Some((main, base)) = &self.git.worktree {
-            let branch = s.branch.clone().unwrap_or_default();
-            card = card.child(div().text_color(theme::dim()).child(format!("This is a worktree of {}.", main.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())));
-            let (m2, b2, br) = (main.clone(), base.clone(), branch.clone());
+            let of = main.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let (m2, b2, br) = (main.clone(), base.clone(), s.branch.clone().unwrap_or_default());
             card = card.child(
                 div()
                     .flex()
-                    .gap_1p5()
+                    .items_center()
+                    .gap_2()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(theme::border())
+                    .child(div().flex_1().min_w_0().text_xs().text_color(theme::dim()).child(format!("Worktree of {of}")))
                     .child(ui::button("git-merge", format!("Merge into {base}…"), ui::Kind::Secondary).text_xs().on_click(cx.listener(move |t, _, _, cx| {
                         t.git.pending = Some(GitAction::Merge { main: m2.clone(), branch: br.clone() });
                         t.git.result = None;
@@ -374,64 +378,118 @@ impl ChatView {
                     }))),
             );
         }
-        if let Some(a) = &self.git.pending {
-            let (title, cmd) = match a {
-                GitAction::Commit => {
-                    let mut f: Vec<String> = self.git.selected.iter().cloned().collect();
-                    f.sort();
-                    let m = self.git.message.as_ref().map(|m| m.read(cx).text().to_owned()).unwrap_or_default();
-                    let mut c = ccx_git::commit_command(&f, &m);
-                    if !self.settings.commit_trailer.is_empty() {
-                        c.push_str(&format!("
-(adds the trailer: {})", self.settings.commit_trailer));
-                    }
-                    ("Commit", c)
-                }
-                GitAction::Push { branch, has_upstream } => ("Push", format!("git -C \"{}\" {}", self.cwd.display(), &ccx_git::push_command(branch, *has_upstream)["git ".len()..])),
-                GitAction::Merge { main, branch } => ("Merge", format!("git -C \"{}\" merge --no-edit {branch}", main.display())),
-                GitAction::Remove { main, force, .. } => ("Remove worktree", format!("git -C \"{}\" worktree remove{} \"{}\"", main.display(), if *force { " --force" } else { "" }, self.cwd.display())),
+        card
+    }
+
+    /// The changed files with their ticks, and the buttons that act on the ticked ones.
+    fn git_changes_card(&self, s: &ccx_git::Status, cx: &mut Context<Self>) -> Div {
+        const SHOWN: usize = 200;
+        let edited: Vec<PathBuf> = self.changed_files().into_iter().map(|(p, _, _)| p).collect();
+        let picked = self.git.selected.len();
+        let head = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child("Changes"))
+            .child(pages::chip(s.entries.len().to_string(), theme::dim()))
+            .child(div().flex_1())
+            .child(ui::button("git-sel-edited", "Select Claude's edits", ui::Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.git_select_edited(cx))))
+            .child(ui::button("git-commit", format!("Commit {picked}…"), if picked > 0 { ui::Kind::Primary } else { ui::Kind::Secondary }).text_xs().on_click(cx.listener(|t, _, _, cx| t.git_ask_commit(cx))));
+        let rows = s.entries.iter().take(SHOWN).enumerate().map(|(i, e)| {
+            let on = self.git.selected.contains(&e.path);
+            let path = e.path.clone();
+            let mine = self.is_edited(&e.path, self.git.root.as_deref(), &edited);
+            let code = if e.is_untracked() { "?".to_owned() } else { format!("{}{}", e.staged.letter(), e.unstaged.letter()).trim().to_owned() };
+            let tint = match () {
+                _ if code.contains('D') || code.contains('U') => theme::danger(),
+                _ if code.contains('A') || e.is_untracked() => theme::ok(),
+                _ if code.contains('M') => theme::warn(),
+                _ => theme::accent(),
             };
-            let force_remove = matches!(a, GitAction::Remove { .. });
-            card = card.child(
+            // An untracked folder is reported with a trailing slash; it stays part of the name.
+            let cut = e.path.trim_end_matches('/').rfind('/').map_or(0, |i| i + 1);
+            let (dir, file) = e.path.split_at(cut);
+            div()
+                .id(("git-row", i))
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .rounded(ui::radius(6.))
+                .cursor_pointer()
+                .when(on, |d| d.bg(theme::selected_bg()))
+                .hover(|d| d.bg(theme::hover_bg()))
+                .on_click(cx.listener(move |t, _, _, cx| t.git_toggle(&path, cx)))
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(16.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(ui::radius(4.))
+                        .border_1()
+                        .when(on, |d| d.bg(theme::accent()).border_color(theme::accent()).child(ui::glyph("✓", 11., theme::on_accent())))
+                        .when(!on, |d| d.border_color(theme::dim().opacity(0.6))),
+                )
+                .child(div().flex_none().w(px(24.)).flex().justify_center().rounded(ui::radius(4.)).bg(tint.opacity(0.14)).font_family(ui::MONO).text_xs().text_color(tint).child(code))
+                .child(div().min_w_0().truncate().child(file.to_owned()))
+                .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::dim()).child(dir.to_owned()))
+                .children(mine.then(|| pages::chip("Claude", theme::accent())))
+        });
+        pages::card()
+            .child(head)
+            .child(div().flex().flex_col().gap(px(2.)).children(rows))
+            .children((s.entries.len() > SHOWN).then(|| div().text_xs().text_color(theme::dim()).child(format!("+{} more", s.entries.len() - SHOWN))))
+    }
+
+    /// The question for a pending write, with the exact command it will run.
+    fn git_confirm_card(&self, a: &GitAction, cx: &mut Context<Self>) -> Div {
+        let (title, cmd) = match a {
+            GitAction::Commit => {
+                let mut f: Vec<String> = self.git.selected.iter().cloned().collect();
+                f.sort();
+                let m = self.git.message.as_ref().map(|m| m.read(cx).text().to_owned()).unwrap_or_default();
+                let mut c = ccx_git::commit_command(&f, &m);
+                if !self.settings.commit_trailer.is_empty() {
+                    c.push_str(&format!("\n(adds the trailer: {})", self.settings.commit_trailer));
+                }
+                ("Commit", c)
+            }
+            GitAction::Push { branch, has_upstream } => ("Push", format!("git -C \"{}\" {}", self.cwd.display(), &ccx_git::push_command(branch, *has_upstream)["git ".len()..])),
+            GitAction::Merge { main, branch } => ("Merge", format!("git -C \"{}\" merge --no-edit {branch}", main.display())),
+            GitAction::Remove { main, force, .. } => ("Remove worktree", format!("git -C \"{}\" worktree remove{} \"{}\"", main.display(), if *force { " --force" } else { "" }, self.cwd.display())),
+        };
+        let force_remove = matches!(a, GitAction::Remove { .. });
+        pages::card()
+            .border_color(theme::accent().opacity(0.6))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Confirm: {title}")))
+            .children((*a == GitAction::Commit).then(|| self.git.message.clone().map(|m| div().w_full().px_3().py_2().rounded(ui::radius(8.)).bg(theme::bg()).border_1().border_color(theme::border()).child(m))).flatten())
+            .child(div().px_3().py_2().rounded(ui::radius(8.)).bg(theme::code_bg()).font_family(ui::MONO).text_xs().text_color(theme::dim()).child(cmd))
+            .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap_1p5()
-                    .p_2()
-                    .rounded(ui::radius(8.))
-                    .bg(theme::surface())
-                    .border_1()
-                    .border_color(theme::border())
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Confirm: {title}")))
-                    .children((*a == GitAction::Commit).then(|| self.git.message.clone().map(|m| div().w_full().px_2().py_1().rounded(ui::radius(6.)).bg(theme::panel()).border_1().border_color(theme::border()).child(m))).flatten())
-                    .child(div().font_family(ui::MONO).text_color(theme::dim()).child(cmd))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_1p5()
-                            .child(ui::button("git-confirm", "Confirm", ui::Kind::Primary).text_xs().on_click(cx.listener(|t, _, _, cx| t.git_confirm(cx))))
-                            .child(ui::button("git-cancel", "Cancel", ui::Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.git_cancel(cx))))
-                            .children((*a == GitAction::Commit).then(|| {
-                                let label = if self.git.drafting { "Drafting…" } else { "Draft with Claude" };
-                                ui::button("git-draft", label, ui::Kind::Ghost).text_xs().tooltip(ui::tip("One small-model run over the selected files' diff (a few thousand tokens at most). Shows the result here for you to edit; nothing is committed.")).on_click(cx.listener(|t, _, _, cx| t.git_draft(cx)))
-                            }))
-                            .children((force_remove && matches!(&self.git.result, Some(Err(_)))).then(|| {
-                                ui::button("git-force", "Remove anyway", ui::Kind::Danger).text_xs().on_click(cx.listener(|t, _, _, cx| {
-                                    if let Some(GitAction::Remove { main, base, .. }) = t.git.pending.clone() {
-                                        t.git.pending = Some(GitAction::Remove { main, base, force: true });
-                                        t.git_confirm(cx);
-                                    }
-                                }))
-                            })),
-                    ),
-            );
-        }
-        match &self.git.result {
-            Some(Ok(m)) => card = card.child(div().text_color(theme::ok()).child(m.clone())),
-            Some(Err(e)) => card = card.child(div().text_color(theme::danger()).child(e.clone())),
-            None => {}
-        }
-        Some(card)
+                    .items_center()
+                    .gap_2()
+                    .child(ui::button("git-confirm", "Confirm", ui::Kind::Primary).on_click(cx.listener(|t, _, _, cx| t.git_confirm(cx))))
+                    .child(ui::button("git-cancel", "Cancel", ui::Kind::Ghost).on_click(cx.listener(|t, _, _, cx| t.git_cancel(cx))))
+                    .child(div().flex_1())
+                    .children((*a == GitAction::Commit).then(|| {
+                        let label = if self.git.drafting { "Drafting…" } else { "✦ Draft with Claude" };
+                        ui::button("git-draft", label, ui::Kind::Secondary).tooltip(ui::tip("One small-model run over the selected files' diff (a few thousand tokens at most). Shows the result here for you to edit; nothing is committed.")).on_click(cx.listener(|t, _, _, cx| t.git_draft(cx)))
+                    }))
+                    .children((force_remove && matches!(&self.git.result, Some(Err(_)))).then(|| {
+                        ui::button("git-force", "Remove anyway", ui::Kind::Danger).on_click(cx.listener(|t, _, _, cx| {
+                            if let Some(GitAction::Remove { main, base, .. }) = t.git.pending.clone() {
+                                t.git.pending = Some(GitAction::Remove { main, base, force: true });
+                                t.git_confirm(cx);
+                            }
+                        }))
+                    })),
+            )
     }
 }
 
