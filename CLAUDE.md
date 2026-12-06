@@ -19,3 +19,8 @@ Several sessions may share this checkout. Uncommitted work piles up and can be o
 
 ## Goal
 ccx must give noticeable throughput, efficiency, quality or usage gains over plain Claude Code. Judge features by that.
+
+## Learned from retros
+
+- Before a live trial that spends real turns on a stored account, state the account, the number of turns and the expected run time, then wait for the owner's OK.
+- Don't chain several `cat`/`sed -n` ranges into one Bash call. Search for the symbol first, then Read only the ranges needed, keeping each result under about 10k characters.
