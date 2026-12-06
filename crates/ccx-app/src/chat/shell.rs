@@ -281,7 +281,7 @@ impl ChatView {
         let typed = self.discord_id_input.read(cx).text().trim().to_owned();
         let rpc_id = crate::discord::app_id(&s.discord_app_id).is_some();
         let (id_note, id_ok) = if typed.is_empty() {
-            (if rpc_id { "Using CCX_DISCORD_APP_ID" } else { "Paste your application id" }, rpc_id)
+            (if rpc_id { "Using the built-in id" } else { "No built-in id in this build" }, rpc_id)
         } else if crate::settings::valid_discord_id(&typed) {
             ("Saved", true)
         } else {
@@ -292,8 +292,8 @@ impl ChatView {
         vec![
             ("Close button", "Hide to tray keeps sessions running; quit from the tray icon or Ctrl+Q.", close.into_any_element()),
             ("Minimise to tray", "Minimising hides the window; click the tray icon to bring it back.", min.into_any_element()),
-            ("Discord Rich Presence", "Shows \"Coding with Claude in ccx\" and the elapsed time on your Discord profile. Nothing else is shared. Needs the Discord desktop app and an application id (see Discord setup below).", div().flex().flex_col().items_end().gap_1().child(rpc).child(div().text_xs().text_color(if rpc_id { theme::dim() } else { theme::warn() }).child(if rpc_id { "Ready" } else { "Needs an application id (next row)" })).into_any_element()),
-            ("Discord application id", "Create an application at discord.com/developers/applications and name it ccx (Discord shows that name after \"Playing\"). Copy its Application ID from General Information and paste it here. It saves as you paste and applies within seconds, no restart. Full text: docs/08-settings-and-features.md.", id_box.into_any_element()),
+            ("Discord Rich Presence", "Shows \"Coding with Claude in ccx\" and the elapsed time on your Discord profile. Nothing else is shared. Needs the Discord desktop app running. Nothing to set up.", div().flex().flex_col().items_end().gap_1().child(rpc).child(div().text_xs().text_color(if rpc_id { theme::dim() } else { theme::warn() }).child(if rpc_id { "Ready" } else { "No application id in this build (see next row)" })).into_any_element()),
+            ("Custom Discord application id (optional)", "Leave empty. Only for builds without a built-in id, or to show your own application name after \"Playing\". Saves as you paste, applies within seconds.", id_box.into_any_element()),
             ("New session from Remote Control", "A Remote Control message that starts with \"ccx new \" (change it with rc_prefix in settings.json) opens a fresh session here, same folder and permission mode, and replies with its link. Costs the original session no tokens. Applies to sessions started after you switch it.", rc.into_any_element()),
         ]
     }

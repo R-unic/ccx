@@ -100,17 +100,13 @@ The box at the top searches across pages.
 Shows "Coding with Claude" and "in ccx", plus the elapsed time since ccx started, on your Discord profile. Nothing else
 is ever sent: no project names, prompts, paths or account details (`crates/ccx-app/src/discord.rs`).
 
-**Setup (one time)**
+**Setup:** none. Switch on **Discord Rich Presence** in Settings > Window. ccx ships its own application id, so the
+profile shows "Playing ccx".
 
-1. Create an application at <https://discord.com/developers/applications>. Its **name is what Discord shows** as
-   "Playing <name>", so call it `ccx`.
-2. Copy its **Application ID** (General Information).
-3. Settings > Window > **Discord application id**: paste it. It saves as soon as it is a valid id (17 to 20 digits) and
-   applies within a few seconds, no restart.
-4. Switch on **Discord Rich Presence** in the same page. It is off by default.
-
-The id is stored as `discord_app_id` in `settings.json`. If that is empty, `CCX_DISCORD_APP_ID` is used instead (the
-old way, still works, read at launch). With neither, the switch shows "Needs an application id" and does nothing.
+**Custom id (optional):** to show a different name, create an application at <https://discord.com/developers/applications>
+and paste its Application ID into Settings > Window > **Custom Discord application id** (17 to 20 digits, stored as
+`discord_app_id`), or set `CCX_DISCORD_APP_ID` at launch. A custom id wins over the built-in one. Maintainers: the built-in
+id is `APP_ID` in `discord.rs`, or set `CCX_DISCORD_APP_ID` when building.
 
 **How it behaves**
 

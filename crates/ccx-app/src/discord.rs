@@ -1,20 +1,23 @@
-//! Discord Rich Presence ("Playing ccx"), opt-in via Settings > Window (`discord_rpc`, off by default).
+//! Discord Rich Presence ("Playing ccx"), opt-in via Settings > Window (`discord_rpc`, off by default, no setup needed).
 //!
 //! One background thread per ccx process ([`start`] from `main`, never with `--mock` and never in tests). It polls the
 //! setting, connects to the local Discord client over its IPC pipe when switched on, and drops the connection when
 //! switched off. Discord not running is normal: it just retries on the next poll. Only a static line and the elapsed
 //! time are shown, never project names, prompts or paths.
 //!
-//! The application id comes from Settings > Window (`discord_app_id`), else `CCX_DISCORD_APP_ID`, else the build-time [`APP_ID`].
+//! The application id is ccx's built-in [`APP_ID`]. Power users can override it in Settings > Window (`discord_app_id`)
+//! or with `CCX_DISCORD_APP_ID` at launch.
 
 use discord_rich_presence::{activity::{Activity, Timestamps}, DiscordIpc, DiscordIpcClient};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Build-time application id (optional fallback; normally the id is pasted in Settings > Window).
-const APP_ID: &str = "";
+/// ccx's own Discord application id, shipped in the binary so users set nothing up. It is a public identifier, not a
+/// secret. The id of the "ccx" application at discord.com/developers/applications (set
+/// `CCX_DISCORD_APP_ID` at build time to override it).
+const APP_ID: &str = match option_env!("CCX_DISCORD_APP_ID") { Some(id) => id, None => "1579044857345740850" };
 const POLL: Duration = Duration::from_secs(5);
 
-/// The id to use: the one pasted in Settings, else `CCX_DISCORD_APP_ID`, else the build-time one.
+/// The id to use: the override pasted in Settings, else `CCX_DISCORD_APP_ID`, else the built-in one.
 pub fn app_id(setting: &str) -> Option<String> {
     let setting = setting.trim();
     (!setting.is_empty()).then(|| setting.to_owned()).or_else(|| std::env::var("CCX_DISCORD_APP_ID").ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())).or_else(|| (!APP_ID.is_empty()).then(|| APP_ID.to_owned()))
