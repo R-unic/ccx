@@ -94,6 +94,44 @@ Record results in `01-findings.md`. If S4 fails, the Edit hooks share one proces
 4. **Q2.1**, **Q3.1-Q3.3**, **Q2.4** if Q0 shows enough `wasted_read` events.
 5. **Q3.4**, **Q4.2**, **Q5.x** last (value depends on what Q0 shows; the UI-only ones are cheap and can slip in anywhere).
 
+## Definition of done (applies to every item)
+
+No Q item is finished, and none is described in the README as a gain, until all five hold:
+
+1. **Unit and golden tests** pass (see Testing below), including every doubt case that must produce no output.
+2. **Offline replay** over the recorded sessions: how often it would have fired, and for hooks, whether the recorded next call shows the hint would have helped. Numbers go in `01-findings.md`.
+3. **Real-run check** (haiku, 3 runs minimum) that the CLI honours the reply format and permissions behave as without ccx.
+4. **Live counters** (`fired`, `acted`, `turns_saved` or `bytes_saved`) recorded in the ledger, and a before and after comparison on the Token history page using the Q0 event rates.
+5. **A written verdict** in `01-findings.md`: kept on by default, kept opt-in, or removed, with the figures. A feature that did not pay off is recorded as such (as read-dedup was).
+
+### Per-item measurement and acceptance
+
+| Item | Metric (from Q0 events or ledger) | Test that proves it | Keep-on-by-default threshold |
+|---|---|---|---|
+| Q0.1 scanner | Event counts match hand-labelled sample | 20 hand-labelled transcripts per event type; precision and recall reported | Precision at least 90 % per event, or the event is reported as "approximate" |
+| Q1.1 stale-read guard | `stale_edit` per 1,000 calls | Synthetic transcripts: changed, unchanged, own-edit, never-read, retry-passes | Fires on at least 80 % of replayed true `stale_edit` cases; under 2 % blocks that the model retries unchanged |
+| Q1.2 edit-failure assist | `edit_miss` per 1,000 calls; turns from miss to a successful edit | Table tests: 0, 1, many matches; CRLF; tabs vs spaces; near-miss | Median turns to a successful edit after a miss falls from the recorded figure to 1 |
+| Q1.3 CRLF and BOM | `edit_miss` where the cause is line endings | Fixtures with CRLF, LF, mixed, BOM | Diagnosis correct on every fixture |
+| Q1.4 syntax check | Edits followed by a fix-up edit within 3 turns | Per-extension good and bad files; timeout case; missing tool case (must be silent) | Under 40 ms added p95 when it passes, and no false failure on the repo's own files (run it over this repo) |
+| Q2.1 summary line | Turns spent re-running or re-reading to find the first error | Golden fixtures; summary equals a count derived independently from the raw text | Zero mismatches against the raw text across all fixtures |
+| Q2.2 omitted-range marker | Re-runs of the same command after a filtered result | Golden fixtures; line numbers in the marker verified against the tee file | Marker ranges and error-line numbers exact in every fixture |
+| Q2.4 diff-aware re-read | Share of reads qualifying (exact match was 0.5 %) | Replay over all recorded sessions; unit tests for the changed-fraction cutoff | Qualifying reads at least 2 % of read tokens, otherwise opt-in only |
+| Q3.1-Q3.3 pins | `post_compact_violation` per compaction | Synthetic compaction transcripts; a recorded long session replayed with and without pins | Violation rate falls in replay; zero pins injected when none exist |
+| Q3.4 stale-context warning | `stale_edit` and wrong-answer corrections after long gaps | Table tests on gap length, own-edit exclusion, cap of 5 | Added context under 150 tokens on average per prompt, and the net token effect is not negative |
+| Q4.1 repeat-fail interrupt | `repeat_fail` per 1,000 calls | Synthetic repeat, changed-input, third-attempt-passes | Under 2 % of interrupts are followed by an unchanged retry |
+| Q4.2 claimed-vs-ran chip | `unverified_claim` shown vs confirmed by hand | Labelled sample from recorded sessions | False-positive rate under 10 % |
+| Q4.3 retro metrics | Before and after rates are displayed | Unit tests over the aggregation; a fixture session pair | Numbers agree with `ccx quality-report` |
+| Q5.1 outline injection | Tokens per task and first-Read precision | Prompt replay on recorded prompts, injected vs not | Net tokens per task lower, or first-read range hits higher, with a stated margin |
+| Q5.2 prompt hints | Rate of the event each line targets | A/B across comparable sessions, one line at a time | Remove any line whose event rate does not fall |
+| Q5.3 plan-vs-diff caption | Share of approved plans where edits left the plan | Unit tests on plan parsing and edited-file sets | No false caption on the recorded sessions that did follow their plan |
+
+### Measurement methods
+
+* **Before and after, honestly:** capture each event rate for a baseline period with the feature off (`settings.json` flag), then with it on, per 1,000 tool calls and per session, and report the sample size. Do not claim a gain from fewer than 200 qualifying events or fewer than 30 sessions; say "not enough data" instead.
+* **Replay, not guesswork:** the scanner and each hook are run over the same recorded transcripts, so a number can be reproduced with one command (`ccx quality-report --replay <hook>`).
+* **Cost side as well as benefit:** every item reports its own overhead (hook latency, added context tokens, false blocks). A feature whose overhead exceeds its measured saving is removed.
+* **Regression guard:** the Q0 event rates for the whole table are re-run on a fixed sample set in CI or before each release, and a rise above a stated tolerance fails the check.
+
 ## Testing
 
 * Pure logic lives in `ccx-filter` or new modules in `ccx-app` with no I/O (as in `read_dedup.rs`: payload in, `Option<Value>` out), so each hook is table-tested with synthetic transcripts and files.
