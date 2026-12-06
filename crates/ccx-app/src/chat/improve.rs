@@ -30,6 +30,16 @@ pub(super) struct Improve {
     after: std::cell::RefCell<HashMap<u64, (Instant, Option<(f32, usize)>)>>,
     /// When an automatic retro last started per folder (the spacing rule).
     auto_last: HashMap<PathBuf, Instant>,
+    /// Signals of the session on screen, scored off the UI thread; keyed by (session id, time of its last result).
+    friction: crate::lazy::Lazy<(String, Option<Instant>), ccx_workflow::signals::SessionSignals>,
+    /// Signals each session had at its last retro, so the hint only returns for new friction.
+    reviewed: HashMap<String, ccx_workflow::signals::SessionSignals>,
+}
+
+/// What the "retro suggested" chip says, or `None` while there is not enough (new) friction to pay for a retro.
+fn retro_hint(now: &SessionSignals, reviewed: Option<&SessionSignals>) -> Option<String> {
+    let fresh = reviewed.map_or_else(|| now.clone(), |r| now.since(r));
+    fresh.worth_a_retro().then(|| fresh.summary())
 }
 
 impl Improve {
@@ -85,6 +95,7 @@ impl ChatView {
                 match r {
                     Ok((rep, inbox)) => {
                         this.improve.inbox = inbox;
+                        this.improve.reviewed.insert(id.clone(), rep.signals.clone());
                         let msg = if rep.signals.evidence.is_empty() {
                             "Retro: no friction found in this session; nothing to propose.".to_owned()
                         } else if rep.added == 0 {
@@ -107,6 +118,55 @@ impl ChatView {
             });
         })
         .detach();
+    }
+
+    /// Composer chip that appears once the session on screen has enough friction for a retro to be worth its cost;
+    /// clicking it runs one. Scoring reads the saved history locally (no tokens).
+    pub(super) fn friction_chip(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        if self.is_job() {
+            return None;
+        }
+        let id = self.current_session_id()?;
+        let running = self.improve.running.contains(&id);
+        let key = (id.clone(), self.transcript.last_result_at);
+        let w = self.waker.clone();
+        let file_of = id.clone();
+        let signals = self.improve.friction.get(&key, Duration::from_secs(60), move || w.wake(), move || {
+            let file = ccx_history::LocalBackend::default_dir().and_then(|d| ccx_history::session_path(&d, &file_of));
+            // No history yet: empty signals under this id, so another session's value is not shown for it.
+            file.map_or_else(|| SessionSignals { session_id: file_of, ..Default::default() }, |f| ccx_workflow::signals::from_file(&f))
+        });
+        // The value may still be the previous session's while this one is being scored.
+        let hint = signals.filter(|s| s.session_id == id).and_then(|s| retro_hint(&s, self.improve.reviewed.get(&id)));
+        if hint.is_none() && !running {
+            return None;
+        }
+        let busy = self.busy();
+        let tip = match &hint {
+            _ if running => "A retro of this session is running".to_owned(),
+            Some(h) if busy => format!("Friction in this session: {h}. Run a retro once this turn ends."),
+            Some(h) => format!("Friction in this session: {h}. Click to run a retro (one short claude run, capped at ${RETRO_BUDGET_USD:.2}); proposals wait for your review."),
+            None => String::new(),
+        };
+        let chip = div()
+            .id("chip-retro")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1p5()
+            .px_2()
+            .py(px(3.))
+            .rounded(ui::radius(8.))
+            .text_xs()
+            .text_color(theme::warn())
+            .child(ui::glyph("↻", 13., theme::warn()))
+            .child(if running { "Retro running…" } else { "Retro suggested" })
+            .tooltip(ui::tip_owned(tip));
+        Some(if running || busy {
+            chip.opacity(0.5)
+        } else {
+            chip.cursor_pointer().hover(|s| s.bg(theme::surface())).active(|s| s.opacity(0.7)).on_click(cx.listener(move |this, _, _, cx| this.run_retro(id.clone(), cx)))
+        })
     }
 
     pub(super) fn auto_retro_enabled(&self, folder: &Path) -> bool {
@@ -157,6 +217,7 @@ impl ChatView {
                 match r {
                     Ok(Some((rep, inbox))) => {
                         this.improve.inbox = inbox;
+                        this.improve.reviewed.insert(id.clone(), rep.signals.clone());
                         ccx_log::info!("auto retro for {id}: {} proposals (${:.3})", rep.added, rep.cost_usd);
                         if rep.added > 0 {
                             let n = rep.added;
@@ -452,6 +513,15 @@ mod tests {
     }
     use ccx_workflow::retro::Draft;
     use ccx_workflow::signals::SessionSignals;
+
+    #[test]
+    fn retro_hint_needs_enough_new_friction() {
+        let mut s = SessionSignals::default();
+        assert_eq!(super::retro_hint(&s, None), None);
+        s.counts.insert(ccx_workflow::signals::Kind::Denial, 3);
+        assert_eq!(super::retro_hint(&s, None).as_deref(), Some("3 denied tool calls"));
+        assert_eq!(super::retro_hint(&s, Some(&s)), None, "already reviewed");
+    }
 
     /// Usage guidance reaches the tips chip, and Dismiss hides exactly that tip (the cold-cache rule, driven by the
     /// time of the last result and the context size).

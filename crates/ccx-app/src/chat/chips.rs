@@ -91,6 +91,7 @@ impl ChatView {
             .children(self.fast_chip(cx))
             .children(self.worktree_chip(cx))
             .children(self.account_chip(cx))
+            .children(self.friction_chip(cx))
     }
 
     /// The Fast chip: a one-click toggle for fast mode with the measured output speed of each mode.

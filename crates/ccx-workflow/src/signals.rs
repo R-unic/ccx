@@ -90,6 +90,34 @@ impl SessionSignals {
             || self.count(Kind::RepeatedRead) >= 3
     }
 
+    /// Only what happened after `earlier` (the signals at the last retro): counts are subtracted, evidence is dropped.
+    pub fn since(&self, earlier: &SessionSignals) -> SessionSignals {
+        let counts = self.counts.iter().map(|(k, n)| (*k, n.saturating_sub(earlier.count(*k)))).collect();
+        SessionSignals { session_id: self.session_id.clone(), counts, ..Default::default() }
+    }
+
+    /// The signals present, in words, for the "retro suggested" hint ("2 corrections, 3 denied tool calls").
+    pub fn summary(&self) -> String {
+        const WORDS: [(Kind, &str, &str); 7] = [
+            (Kind::Correction, "correction", "corrections"),
+            (Kind::Interrupt, "interrupt", "interrupts"),
+            (Kind::Denial, "denied tool call", "denied tool calls"),
+            (Kind::RepeatedFailure, "repeated failure", "repeated failures"),
+            (Kind::ToolError, "failed tool call", "failed tool calls"),
+            (Kind::BigOutput, "huge output", "huge outputs"),
+            (Kind::RepeatedRead, "repeated read", "repeated reads"),
+        ];
+        WORDS
+            .iter()
+            .filter_map(|(k, one, many)| match self.count(*k) {
+                0 => None,
+                1 => Some(format!("1 {one}")),
+                n => Some(format!("{n} {many}")),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     fn add(&mut self, kind: Kind, excerpt: &str, context: &str) {
         *self.counts.entry(kind).or_default() += 1;
         if self.evidence.iter().filter(|e| e.kind == kind).count() < MAX_EVIDENCE {
@@ -312,6 +340,21 @@ mod tests {
         assert_eq!(s.waste(), 2);
         assert_eq!(s.friction(), 0, "waste is not friction");
         assert!(!s.worth_a_retro());
+    }
+
+    #[test]
+    fn since_a_retro_only_new_friction_counts() {
+        let mut h = vec![user("build"), asst("done"), user("no, wrong"), user("actually, stop")];
+        let before = from_history("s", &h);
+        assert!(before.worth_a_retro());
+        assert_eq!(before.summary(), "2 corrections");
+        assert!(!before.since(&before).worth_a_retro());
+        h.push(user("[Request interrupted by user]"));
+        let one_more = from_history("s", &h).since(&before);
+        assert_eq!(one_more.summary(), "1 interrupt");
+        assert!(!one_more.worth_a_retro());
+        h.push(user("don't do that"));
+        assert!(from_history("s", &h).since(&before).worth_a_retro());
     }
 
     #[test]
