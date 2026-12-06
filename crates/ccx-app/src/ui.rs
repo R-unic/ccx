@@ -133,6 +133,14 @@ pub fn kbd(label: &'static str) -> Div {
         .child(label)
 }
 
+/// Cuts `text` to `width` (real pixels) with a trailing "…" using the UI face at `size`. gpui's own `truncate()` ellipsis
+/// is skipped when the text is first measured before its parent has a width (it caches that size), so rows whose
+/// width is known up front ellipsize themselves.
+pub fn ellipsize(cx: &App, text: &str, size: Pixels, width: Pixels) -> SharedString {
+    let font = Font { family: SANS.into(), features: FontFeatures::default(), fallbacks: None, weight: FontWeight::NORMAL, style: FontStyle::Normal };
+    cx.text_system().line_wrapper(font, size).truncate_line(text.to_owned().into(), width, "…", &mut Vec::new())
+}
+
 /// Upper-case section label.
 pub fn label(text: &str) -> Div {
     div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme::dim()).child(text.to_uppercase())

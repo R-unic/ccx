@@ -427,6 +427,9 @@ impl ChatView {
                             .group(format!("saved-row-{i}"))
                             .w_full()
                             .flex()
+                        // Row width = sidebar - padding (24) - rename button (34) - title padding (16) [- status dot (16)].
+                        let title_w = ui::px((self.settings.sidebar_w - 74.0 - if dot.is_some() { 16.0 } else { 0.0 }).max(40.0));
+                        let title = ui::ellipsize(cx, &title, ui::px(14.), title_w);
                             .items_center()
                             .gap_1()
                             .rounded_lg()
