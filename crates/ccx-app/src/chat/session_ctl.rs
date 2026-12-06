@@ -48,6 +48,8 @@ impl ChatView {
             cfg.worktree = j.worktree && cfg.resume.is_none() && in_git_repo(&self.cwd);
         }
         cfg.resume_at = self.resume_at.take().filter(|_| cfg.resume.is_some());
+        // After the workflow block, which replaces the allowed tools.
+        crate::task_list::enable(&mut cfg);
         // settings.json, then this folder's own variables, then `--env` and mock options (later ones override).
         cfg.env = self.spawn_env().into_iter().map(|(k, v)| (k.into(), v.into())).collect();
         if cfg.prompt_hook.is_some() {

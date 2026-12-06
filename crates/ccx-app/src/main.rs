@@ -30,6 +30,7 @@ mod new_session;
 mod select;
 mod selfupdate;
 mod settings;
+mod task_list;
 mod theme;
 mod theme_file;
 mod theme_store;
