@@ -1,4 +1,4 @@
-//! Time-breakdown scanner (docs/11-speed-plan.md, V0.1): where the wall-clock time of recorded sessions goes, so the
+//! Time-breakdown scanner (docs/roadmap/speed.md, V0.1): where the wall-clock time of recorded sessions goes, so the
 //! V-series items are ranked by a measurement and not a guess.
 //!
 //! Pure and read-only: one transcript text in, [`Speed`] out. Every gap between two consecutive main-thread events is

@@ -1,5 +1,5 @@
 //! Workflow files: one TOML file per workflow, in `%APPDATA%\ccx\workflows\` (global) or `<repo>\.ccx\workflows\`
-//! (per project). Format in `docs/07-automation-and-shell.md` (W5).
+//! (per project). Format in `docs/design/automation.md` (W5).
 //!
 //! Parsing is strict (`deny_unknown_fields`) so a typo in a key is an error rather than a silently ignored setting.
 //! A bad file never stops the others from loading: [`load_dir`] returns one result per file.

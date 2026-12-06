@@ -1,4 +1,4 @@
-//! Output filters for shell commands: ccx's built-in RTK (docs/03-token-saving.md, section 2).
+//! Output filters for shell commands: ccx's built-in RTK (docs/design/token-saving.md, section 2).
 //!
 //! Pure: no I/O. [`wrap_target`] decides whether the PreToolUse hook should route a Bash command through
 //! `ccx filter`, [`classify`] picks the filter for an argument list, and [`filter`] turns raw output into what the

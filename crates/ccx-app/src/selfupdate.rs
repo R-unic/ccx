@@ -1,4 +1,4 @@
-//! ccx updating itself from its GitHub releases (the `release` workflow publishes them, see `docs/09-releases.md`).
+//! ccx updating itself from its GitHub releases (the `release` workflow publishes them, see `docs/releases.md`).
 //!
 //! Runs inside the background updater (`updates.rs`, same schedule and Settings > About switch as `claude` and
 //! `cswap`), and only for an *installed* copy (`tools\install.ps1`: an exe with a `src\` folder beside it). A checkout

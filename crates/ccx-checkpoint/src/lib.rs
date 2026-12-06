@@ -1,4 +1,4 @@
-//! ccx-owned file checkpoints (design: `docs/04-ui-pass.md` section 3e, fallback (b)).
+//! ccx-owned file checkpoints (design: `docs/design/interface.md`).
 //!
 //! Before a file-touching tool runs, the caller [`Checkpoints::track`]s the target path: its current bytes go into a
 //! content-addressed blob store (deduplicated, size-capped) and the checkpoint remembers "this file looked like X". When

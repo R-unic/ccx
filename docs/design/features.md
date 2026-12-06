@@ -1,0 +1,101 @@
+# Features (X0 to X10)
+
+What exists. Gaps are in [../roadmap/features.md](../roadmap/features.md). All of it follows the hard rules in
+[../handoff.md](../handoff.md): supported CLI surfaces only, no credentials, no account change without asking.
+
+## X0. Live theme and settings
+
+`theme.json` and `settings.json` are watched and applied live, so Claude can restyle ccx by editing them; a short
+system-prompt paragraph (`customize.rs`) tells it where they are. The palette is derived from `accent`, contrast floors
+are enforced, there are presets, saved themes and a 50-step undo (`theme_file.rs`, `theme_store.rs`). Broken JSON is
+refused.
+
+There is **no MCP tool**, by choice: its schema would cost tokens every turn. Because the file is the only channel, a
+live edit to `env`, `mode`, `auto`, `auto_retro`, `rc_new_session`, `rc_prefix`, `commit_trailer` or `discord_app_id`
+is refused, the file is rewritten without it, and a notice names the keys (`settings::refuse_gated`).
+
+## X1. Prompt library
+
+`prompts.rs`: markdown files in `%APPDATA%\ccx\prompts` with `name`, `description`, `tags`, `scope: env:<path>` and
+`heavy` front matter. They lead the `/` menu (Ctrl+Shift+P). `{{branch}}`, `{{env}}`, `{{clipboard}}`,
+`{{git_status}}` and `{{git_diff}}` are filled in; other variables stay in the message box and are named in a notice.
+`---` lines split a prompt into queued steps. Settings > Code saves the message box as a prompt and exports one as a
+Claude command. The queue itself is W1.
+
+## X2. Git and worktrees
+
+`ccx-git` shells out to `git` (porcelain v2), so the user's own config and credentials apply.
+
+- Branch chip and Git card: dirty files, which ones Claude edited, refresh on `.git` changes and after each turn.
+- **Commit** and **push** each need a confirmation showing the exact commands. Never `--no-verify` or `--force`.
+  Optional one-line `commit_trailer`.
+- **Draft with Claude:** one `claude -p` run on haiku with no tools, fed the diff (capped at 12 KB). The text is shown
+  for editing.
+- Worktree sessions use `claude --worktree`. Merge and Remove refuse on uncommitted or unmerged work unless you choose
+  "Remove anyway".
+
+## X3. Search
+
+`ccx-index`: SQLite FTS5 in `index.db`, incremental by byte offset. Ctrl+Shift+F, with `tool:`, `file:`, `env:`,
+`role:`, `kind:`, `session:`, `after:`, `before:` and quoted phrases. Results are grouped by session; opening one jumps
+to the message by content, loading the whole session if needed. Tool results can be excluded, and the build paused.
+Measured on 3.7 GB in 1,618 files: first build 91 s in the background, text queries 2 to 30 ms, no-change update
+0.17 s.
+
+## X4. Token history
+
+Ctrl+Shift+U: tokens per day by category, totals, cache hit rate, by model, folder and session, and the 10 heaviest
+messages, backfilled from history. **No dollar figures:** history has no cost and ccx cannot yet tell a credit-billed
+turn from plan usage, and plan usage is never converted to dollars.
+
+## X5. Permission rules
+
+`ccx-config` writes Claude's settings files safely (key order and unknown keys kept, backup, atomic rename, refuses a
+file that does not parse). Settings > Permissions lists rules across user, project and local scope with shadowed,
+redundant and unused-for-30-days marks and hygiene warnings; add, edit, delete, move, and "Test a call". The matcher is
+**approximate** and labelled so. User-scope writes need a second click. "Always allow in this project" on a permission
+card writes the narrowest exact rule to `settings.local.json`.
+
+## X6. Extensions
+
+Settings > Extensions: CLAUDE.md files with `@import` resolution and size, skills, hooks and project MCP servers with
+load-cost estimates; CLAUDE.md editor, skill template, hook editor with dry run, MCP add and remove through
+`claude mcp`, "Apply and restart session". `~/.claude.json` is never opened, and secret values are never shown. The
+Plugins page is read-only, from `system/init`.
+
+## X7. Branches
+
+The tree is rebuilt from `uuid`/`parentUuid` in history plus ccx's own fork records. A context card and full page offer
+Continue from here (forks, confirmed), Rename, Compare, and Restore files (with a list and confirmation; externally
+changed files are skipped). File state is per session, not per turn.
+
+## X8. Account-aware routing
+
+Sessions are tagged with the account **number**, never the email. Heavy sends (long text, many attachments, long queue,
+or a `heavy` prompt) over 70 % or over the forecast show a non-blocking banner: continue, switch, queue until reset, or
+use a smaller model. A folder can have a preferred account, asked once at session start.
+
+## X9. Cache and context savings
+
+- **X9.1 Read-dedup** (`read_dedup.rs`, `read_dedup`, on): refuses a repeat Read of lines the model was already shown
+  that are unchanged on disk, once; repeating the same call gets through. It lets through after a compaction or edit,
+  for sub-agents, small or non-text reads, and anything it does not recognise. `CCX_NO_READ_DEDUP=1` bypasses it. Worth
+  about 0.6 % of read tokens, so not a headline.
+- **X9.2 Cache-cost warnings:** the model picker says what a switch costs; the `cache_cold` tip.
+- **X9.3 Keep-warm, advice only** (`keep_warm.rs`): a tip shows the break-even before the cache expires. Nothing is
+  pinged.
+- **X9.4 Hand off, experimental** (`handoff.rs`): starts a new session whose message box holds a seed built from the
+  first and latest requests, open todos, files touched and the last failure. It is never sent automatically and the
+  original stays. Much cheaper than `/compact` to make, but the outcome is not compared.
+- **X9.6 Rewind nudge:** the failed-call tip offers "Rewind and add note".
+
+## X10. Accounts at a glance
+
+Per-account bars, a best-account marker with its reason, `route_rules` (folder, model, effort, tag; first match wins,
+only ever asks, never changes the model), a burn forecast as a range (hidden until enough samples), "does queued work
+fit", and reset and threshold notices. Stale figures are never shown as zero. Logic is in `ccx-accounts::route`.
+
+## Also
+
+Voice dictation (`ccx-dictate`, Ctrl+Shift+D), Discord Rich Presence (see [../settings.md](../settings.md)), and hot
+reload (`--hot`, Ctrl+Shift+R).

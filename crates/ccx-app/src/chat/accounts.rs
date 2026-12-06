@@ -1,7 +1,7 @@
 //! M5 in the window: the Accounts card in the context panel (list, usage, manual switch, auto-switch) and the
 //! "restart sessions after a switch" rule. A child module of `chat` so it can reach `ChatView`'s private fields.
 //!
-//! Safety rules (docs/00-milestones.md hard rules 2 and 4):
+//! Safety rules (docs/handoff.md hard rules 2 and 4):
 //! * nothing here reads credentials; everything goes through `ccx-accounts` (cswap's JSON output only);
 //! * a real switch only happens after the user pressed the confirm button, and auto-switch is off at start and is never
 //!   remembered across runs; it has its own confirmation, plus a "watch only" dry-run option;

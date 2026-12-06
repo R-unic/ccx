@@ -1,7 +1,7 @@
 #!/bin/sh
 # Conventional Commits check for one commit subject. Usage: check-commit.sh <message-file | ->   (- = stdin)
 # Types: feat fix perf refactor docs test chore ci build style revert. Optional (scope) and ! for breaking changes.
-# The release workflow builds changelogs and version bumps from these subjects (docs/09-releases.md).
+# The release workflow builds changelogs and version bumps from these subjects (docs/releases.md).
 msg=$(if [ "$1" = "-" ]; then cat; else cat "$1"; fi)
 subject=$(printf '%s\n' "$msg" | head -n 1)
 case "$subject" in

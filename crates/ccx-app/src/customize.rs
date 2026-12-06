@@ -14,7 +14,7 @@ You run inside the ccx desktop client (not the terminal CLI). Only \"ccx\" (\"my
 ";
 
 /// The rebuild paragraph. `{root}` is ccx's source folder, `{reload}` the request file.
-const RELOAD: &str = "- ccx source: {root} (docs/08-settings-and-features.md). To make source edits live (\"hot reload ccx\"), create the empty file {reload} (PowerShell: ni -Force '{reload}'); ccx rebuilds after your turn and reports compile errors.
+const RELOAD: &str = "- ccx source: {root} (docs/settings.md). To make source edits live (\"hot reload ccx\"), create the empty file {reload} (PowerShell: ni -Force '{reload}'); ccx rebuilds after your turn and reports compile errors.
 ";
 
 /// Fills the path placeholders of [`THEME`].

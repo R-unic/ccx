@@ -1,6 +1,6 @@
 # Decides whether ccx is due a release, and if so prepares it: next version, Cargo.toml / Cargo.lock bump,
 # CHANGELOG.md section and release notes. It does NOT build, commit, tag or publish; .github/workflows/release.yml does
-# that after the build succeeds. Runs the same on a laptop (-DryRun) and in CI. Rules and how to steer them: docs/09-releases.md.
+# that after the build succeeds. Runs the same on a laptop (-DryRun) and in CI. Rules and how to steer them: docs/releases.md.
 #
 #   powershell -File tools\release.ps1 -DryRun            what would be released now, nothing written
 #   powershell -File tools\release.ps1 -Force -Bump patch prepare a release even if few changes are pending
@@ -31,7 +31,7 @@ function Read-Raw([string]$path) { [System.IO.File]::ReadAllText((Join-Path $roo
 function Write-Raw([string]$path, [string]$text) { [System.IO.File]::WriteAllText((Join-Path $root $path), $text, (New-Object System.Text.UTF8Encoding($false))) }
 function Write-Plan([string]$text) { Write-Host $text; if ($env:GITHUB_STEP_SUMMARY) { $text | Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8 } }
 
-$headerText = "# Changelog`n`nAll notable changes to ccx. Releases are cut automatically from the commit history (docs/09-releases.md).`n`n"
+$headerText = "# Changelog`n`nAll notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).`n`n"
 # Put a new section above the previous ones (below the header).
 function Add-Section([string]$section) {
     $path = Join-Path $root "CHANGELOG.md"

@@ -1,4 +1,4 @@
-//! X9.3: the break-even decision for keeping the prompt cache warm (`docs/05-feature-plan.md`).
+//! X9.3: the break-even decision for keeping the prompt cache warm (`docs/design/features.md`).
 //!
 //! A pure function plus the cost guard. This module only decides and explains; it sends nothing. Sending a keep-alive
 //! needs a mechanism that adds no turn to the conversation, which has not been verified (it needs a real, token-spending

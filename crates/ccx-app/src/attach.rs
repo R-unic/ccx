@@ -10,7 +10,7 @@ pub const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 /// Largest image current models read at full detail: 2576 px on the long edge and 3.75 megapixels (Opus 4.7+ and
 /// Sonnet 5+; older models were 1568 px). The API scales anything bigger down itself, so shrinking to exactly these
 /// limits loses nothing and only saves upload bytes. A tighter cap would throw away detail (small text in screenshots)
-/// that current models would otherwise read (see `docs/03-token-saving.md`, attachment hygiene).
+/// that current models would otherwise read (see `docs/design/token-saving.md`, attachment hygiene).
 pub const MAX_EDGE: u32 = 2576;
 pub const MAX_PIXELS: u64 = 3_750_000;
 

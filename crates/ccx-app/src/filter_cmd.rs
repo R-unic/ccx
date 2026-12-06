@@ -1,4 +1,4 @@
-//! Built-in output filter (docs/03-token-saving.md, section 2): `ccx.exe` doubles as the PreToolUse hook and the
+//! Built-in output filter (docs/design/token-saving.md, section 2): `ccx.exe` doubles as the PreToolUse hook and the
 //! filter runner, so nothing else needs installing.
 //!
 //! * `ccx hook pre-tool`: Claude Code runs it before each Bash call (inline `--settings`, see [`hook_command`]). For a

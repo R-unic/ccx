@@ -1,4 +1,4 @@
-//! X9.4: a handoff seed, the text a new session starts from instead of `/compact` (`docs/05-feature-plan.md`).
+//! X9.4: a handoff seed, the text a new session starts from instead of `/compact` (`docs/design/features.md`).
 //!
 //! Built only from material ccx already holds (the task, the latest request, files touched, open todos, the last
 //! failing command and its output), never from model recall, so it is deterministic and tested against fixtures. The

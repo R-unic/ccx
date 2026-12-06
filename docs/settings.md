@@ -1,8 +1,7 @@
-# Settings and features reference
+# Settings reference
 
 What you can configure in ccx and where it lives. Source of truth for the keys is `crates/ccx-app/src/settings.rs`
-(defaults and validation) and `crates/ccx-app/src/theme_file.rs` (theme). Status of each feature is in
-`00-milestones.md` and the table at the top of `05-feature-plan.md`; this file describes what exists today.
+(defaults and validation) and `crates/ccx-app/src/theme_file.rs` (theme). What each feature does is in `design/`.
 
 ## Where things live
 
@@ -17,9 +16,11 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `state.json` | Folder names, pins, archived sessions, per-folder environment variables | the app |
 | `drafts.json` | Unsent drafts and the message queue | the app |
 | `checkpoints\` | File snapshots behind Rewind (content-addressed, size-capped) | the app |
-| `ledger.jsonl` | Token ledger for the output filter (`03-token-saving.md`) | the app |
+| `ledger.jsonl` | Token ledger for the output filter ([token saving](design/token-saving.md)) | the app |
 | `tee\` | Raw output saved when the filter trims a command (pruned) | `ccx filter` |
-| `improvements.json`, `backups\`, `runs\` | Retro inbox, backups of files it edits, workflow run records (`07`) | the app |
+| `improvements.json`, `backups\`, `runs\` | Retro inbox, backups of files it edits, workflow run records ([automation](design/automation.md)) | the app |
+| `prompts\`, `workflows\` | Prompt library and global workflow files | you; the app |
+| `index.db`, `usage-series.json` | Search and token-history index; usage samples for the forecast | the app |
 | `dismissed-tips.json`, `updates.json` | Dismissed tips, last update check | the app |
 | `<install dir>\installed.json` | Installed ccx version and install time (decides whether self-update may replace `src\`) | `install.ps1`, the updater |
 | `logs\ccx.log` | Log (rotated) | the app |
@@ -30,9 +31,9 @@ Labelled "(experimental)" in the UI because they are not verified or measured en
 
 | Feature | Why |
 |---|---|
-| Hand off (tips) | Saves tokens but outcome against `/compact` is not measured (`05-feature-plan.md`) |
-| Auto-switch (`auto`) | The event `cswap auto` emits for a real switch is unverified (`01-findings.md`) |
-| New session from Remote Control (`rc_new_session`) | Not tested with a real phone session (`01-findings.md`) |
+| Hand off (tips) | Saves tokens but outcome against `/compact` is not measured ([X9.4](design/features.md#x9-cache-and-context-savings)) |
+| Auto-switch (`auto`) | The event `cswap auto` emits for a real switch is [unverified](roadmap/verification.md) |
+| New session from Remote Control (`rc_new_session`) | Not tested with a [real phone session](roadmap/verification.md) |
 
 ## settings.json
 
@@ -57,23 +58,25 @@ The Settings modal (Ctrl+,) writes the same file.
 | `rc_new_session` | bool | false | Window | A Remote Control prompt starting with `rc_prefix` opens a new session (M7) |
 | `rc_prefix` | non-blank string | `ccx new ` | settings.json only | The prefix above. `CCX_NEW_PREFIX` also exists |
 | `notify_done` | bool | false | Notifications | Notify when a turn ends while you are elsewhere. Permission requests always notify |
-| `auto_update` | bool | true | About | `claude update` and `cswap upgrade` in the background every 12 h, plus new ccx releases from GitHub for installed copies (`09-releases.md`) |
+| `auto_update` | bool | true | About | `claude update` and `cswap upgrade` in the background every 12 h, plus new ccx releases from GitHub for installed copies ([releases](releases.md)) |
 | `model`, `effort`, `ultracode`, `mode` | strings, bool, `default` / `acceptEdits` / `plan` / `auto` | CLI default | the composer chips | Defaults for every new session. `--model` / `--mode` override. No skip-permissions mode is ever accepted |
 | `max_live` | 1 to 8 | 4 | Code | Most `claude` processes alive at once; the least recently used idle one is stopped. `CCX_MAX_LIVE` overrides |
 | `context_limit` | 100000, 200000, 400000, 600000, or null | null (model's own) | Code | Caps the context window and the meter; applies to new sessions |
 | `efficiency` | bool | true | Code | Short efficiency guide appended to Claude's system prompt (`efficiency.rs`); new sessions |
+| `terse_output` | bool | false | Code | Ask Claude for shorter replies (no restating or recapping); new sessions |
+| `fast_chip` | bool | true | Code | Show the fast-mode chip |
 | `thinking_summaries` | bool | true | Code | `--thinking-display summarized`, so "Thought" rows have text; new sessions |
 | `output_filter` | bool | true | Code | Route simple `git` and `cargo` Bash calls through `ccx filter` to cut output tokens |
 | `filter_over_rtk` | bool | false | settings.json only | Filter even when the global `rtk` hook is installed (otherwise Bash is left to rtk, since two rewriting hooks would race) |
 | `claude_customize` | bool | true | Appearance | Tells Claude it is running inside ccx, where `theme.json` and `settings.json` are, and how to rebuild ccx ("make my theme pink"); about 250 cached tokens per request; new sessions |
-| `ui_font`, `code_font` | point sizes | 14, 14 | Appearance | UI and code font sizes, applied live |
+| `ui_font`, `code_font` | 11 to 20, 10 to 20 | 14, 14 | Appearance | UI and code font sizes, applied live |
 | `density` | `compact`, `normal`, `roomy` | `normal` | Appearance | Spacing scale |
-| `corner_radius` | percent of default | 100 | Appearance | Roundness of cards and buttons |
+| `corner_radius` | 0, 50, 100, 150, 200 (percent) | 100 | Appearance | Roundness of cards and buttons |
 | `animations` | bool | true | Appearance | Spinners and glow; off removes motion |
-| `read_dedup` | bool | true | Code | Refuse a repeat read of an unchanged file range (`03`, X9.1) |
+| `read_dedup` | bool | true | Code | Refuse a repeat read of an unchanged file range ([X9.1](design/features.md#x9-cache-and-context-savings)) |
 | `index_tool_results` | bool | true | Usage | Also index tool results in the search index (`ccx-index`) |
 | `route_rules` | list of rule objects | empty | settings.json only | Account-routing rules over folder, model, effort and tag; first match wins, only ever asks (X10) |
-| `auto_retro` | list of folder paths | empty | Self-improvement view (per folder toggle) | Folders where a retro runs automatically when a session ends (`07`, W6) |
+| `auto_retro` | list of folder paths | empty | Self-improvement view (per folder toggle) | Folders where a retro runs automatically when a session ends ([W6](design/automation.md#w6-self-improvement-loop)) |
 | `env` | object of strings | empty | Code (names only) | Extra environment variables for every `claude` process. Values are never shown. Per-folder variables are in the context panel |
 | `auto` | object | cswap defaults | Accounts | `cswap auto` options, below |
 
@@ -126,7 +129,7 @@ is ever sent: no project names, prompts, paths or account details (`crates/ccx-a
 profile shows "Playing ccx".
 
 **Custom id (optional):** to show a different name, create an application at <https://discord.com/developers/applications>
-and paste its Application ID into Settings > Window > **Custom Discord application id** (17 to 20 digits, stored as
+and paste its Application ID into Settings > Window > **Custom Discord application id** (stored as
 `discord_app_id`), or set `CCX_DISCORD_APP_ID` at launch. A custom id wins over the built-in one. Maintainers: the built-in
 id is `APP_ID` in `discord.rs`, or set `CCX_DISCORD_APP_ID` when building.
 
@@ -188,14 +191,8 @@ ccx [--cwd DIR] [--claude PATH] [--env KEY=VALUE]... [--model haiku|sonnet|opus]
 | `CCX_RAW` | Set to make `ccx filter` pass output through unfiltered |
 | `CCX_STATS`, `CCX_BENCH_SESSIONS` | Benchmark and measurement output |
 
-## Features in use today
+## Logging
 
-- **Chat**: streaming transcript, collapsible Thought rows, run captions, Jump to latest, context-window chip, permission and plan cards, Rewind (file checkpoints), queue and drafts, tray with notifications.
-- **Sessions**: many at once in the sidebar (up to `max_live` processes), pins, archive, names, per-folder environment variables, search.
-- **Accounts**: active account, plan usage, `cswap auto`, usage-limit modal.
-- **Token saving**: output filter and ledger (`03-token-saving.md`), efficiency guide, context cap.
-- **Customising**: live `theme.json`, saved themes, "make my theme pink", rebuild with `--hot`.
-- **Remote Control**: start a new session from a phone prompt (M7).
-- **Git**: branch chip, Git page, commit with an explicit confirmation (optionally drafted by Claude on haiku), push (never forced), worktree merge and remove. ccx never passes `--no-verify` or `--force` (`crates/ccx-git`).
-- **Search and history**: full-text search over every session (`ccx-index`), token history, session branches page with compare and restore.
-- **Config**: permission rule editor, extensions inventory and editors, prompt library, per-account routing and burn forecast, workflows and retro inbox, voice dictation.
+`%APPDATA%\ccx\logs\ccx.log`, rotated at 2 MB. Logged: startup, every spawn, exits, turn results with cost, permission
+decisions (tool name only), interrupts, submit lengths, `cswap` calls (account numbers only) and panics. Prompt text and
+emails are not logged, except at `trace`, which records the start of each line sent to `claude`; use it only to debug.

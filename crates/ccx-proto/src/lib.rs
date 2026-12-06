@@ -1,4 +1,4 @@
-//! Types and parser for the `claude` stream-json protocol (see docs/01-findings.md).
+//! Types and parser for the `claude` stream-json protocol (see docs/findings/cli-protocol.md).
 //!
 //! Pure: no I/O, no UI. Every line the CLI writes goes through [`parse_line`]; every line we write is built by
 //! the functions in [`out`].

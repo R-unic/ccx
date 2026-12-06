@@ -1,4 +1,4 @@
-//! Workflows (W5 in `docs/07-automation-and-shell.md`): repeatable `claude` jobs that send prompts, run a check command
+//! Workflows (W5 in `docs/design/automation.md`): repeatable `claude` jobs that send prompts, run a check command
 //! after a step, feed a failing check back to Claude, and leave a run record. This is the base the self-improvement loop
 //! (W6: retros, proposals, evals) is built on.
 //!

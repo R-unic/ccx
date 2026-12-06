@@ -102,7 +102,7 @@ Savings are only worth having if the model still sees what it needs.
 
 ## Performance
 
-Release build, `--mock` (no tokens), recorded in `docs/01-findings.md`:
+Release build, `--mock` (no tokens), recorded in [`docs/findings/measurements.md`](docs/findings/measurements.md):
 
 | Metric | Measured | Target |
 |---|---|---|
@@ -137,7 +137,7 @@ cargo build --release -p ccx-app
 powershell -File tools\install.ps1      # %LOCALAPPDATA%\Programs\ccx\ccx.exe + src\ + Start menu shortcut
 ```
 
-The installer ships the built `ccx.exe` and a copy of the source beside it. Rebuilding needs Rust (rustup.rs); running does not. `-Zip out.zip` makes a portable bundle and `-Uninstall` removes it. Installed copies update themselves from GitHub releases while their source is unedited, and `CHANGELOG.md` lists what each release changed (`docs/09-releases.md`).
+The installer ships the built `ccx.exe` and a copy of the source beside it. Rebuilding needs Rust (rustup.rs); running does not. `-Zip out.zip` makes a portable bundle and `-Uninstall` removes it. Installed copies update themselves from GitHub releases while their source is unedited, and `CHANGELOG.md` lists what each release changed ([releases](docs/releases.md)).
 
 ### Hot reload
 
@@ -149,7 +149,7 @@ Windows 11, the [`claude` CLI](https://docs.claude.com/en/docs/claude-code), opt
 
 ## Status
 
-M2 to M4b are done. Accounts (M5), the performance pass (M6) and new sessions from Remote Control (M7) are built but still being reviewed or measured. Most of the feature plan in `docs/05-feature-plan.md` (X0 to X8, X10) is built, X9 partly; the speed plan (`docs/11-speed-plan.md`), the multi-session efficiency plan (`docs/10-multi-session-efficiency-plan.md`) and most of the output-quality plan (`docs/09-output-quality-plan.md`) are plans only. ccx is released under the MIT license (see `LICENSE`).
+The core (chat, permissions, history, several live sessions) is done. Accounts, the performance pass and new sessions from Remote Control are built but still being verified or measured. Unfinished work is collected in [`docs/roadmap/`](docs/roadmap/README.md). ccx is released under the MIT license (see `LICENSE`).
 
 ## Legal
 
@@ -161,17 +161,13 @@ M2 to M4b are done. Accounts (M5), the performance pass (M6) and new sessions fr
 
 ## Documentation
 
-- `docs/00-milestones.md`: handoff guide and milestone status (read first)
-- `docs/01-findings.md`: environment, verified CLI protocol, cswap, measurements
-- `docs/02-architecture.md`: architecture and "As built" deviations
-- `docs/03-token-saving.md`: output filter and token ledger
-- `docs/04-ui-pass.md`: UI pass design
-- `docs/05-feature-plan.md`: feature plan X0 to X10 with a built/not-built table
-- `docs/06-multi-session.md`: multi-session design
-- `docs/07-automation-and-shell.md`: queue, drafts, tray, workflows, improvement loop
-- `docs/09-releases.md`: versioning, automatic GitHub releases with changelogs (`.github/workflows`, `tools/release.ps1`) and ccx's own auto-update
-- `docs/09-output-quality-plan.md`, `docs/10-multi-session-efficiency-plan.md`, `docs/11-speed-plan.md`: plans (mostly unbuilt)
-- `docs/08-settings-and-features.md`: every setting, shortcut, flag and environment variable
-- `fixtures/`: recorded real output, emails scrubbed
-- `crates/`, `tools/`: the workspace, `mock-claude`, `mock-cswap`, install and measure scripts
-- `proto/`: GPUI feasibility prototype (not in the workspace)
+Start at [`docs/README.md`](docs/README.md).
+
+| | |
+|---|---|
+| [`docs/handoff.md`](docs/handoff.md) | Rules, build and test, targets, milestone status |
+| [`docs/settings.md`](docs/settings.md) | Every setting, shortcut, flag and environment variable |
+| [`docs/design/`](docs/design) | How the built features work |
+| [`docs/findings/`](docs/findings) | Verified CLI behaviour and measurements |
+| [`docs/roadmap/`](docs/roadmap/README.md) | Everything unfinished |
+| `fixtures/`, `tools/`, `proto/` | Recorded output (scrubbed), mocks and scripts, the early GPUI prototype |

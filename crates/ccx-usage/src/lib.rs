@@ -1,4 +1,4 @@
-//! The token ledger (docs/03-token-saving.md, section 3).
+//! The token ledger (docs/design/token-saving.md, section 3).
 //!
 //! Two sources, both local and free: the `usage` / `total_cost_usd` of each `result` line the CLI already sends
 //! ([`TurnUsage`], summed per session in [`SessionLedger`]), and the byte counts of every `ccx filter` run

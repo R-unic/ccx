@@ -1,7 +1,7 @@
 # Cuts a release when enough user-visible changes have landed (default: 3 commits, or any change older than 14 days).
 # tools/release.ps1 decides and prepares (version, CHANGELOG.md, notes); this workflow builds, and only if the build
 # succeeds commits the bump, tags it and publishes a GitHub release with the zip that installed copies of ccx
-# download. Installed copies find it through the GitHub API (crates/ccx-app/src/selfupdate.rs). See docs/09-releases.md.
+# download. Installed copies find it through the GitHub API (crates/ccx-app/src/selfupdate.rs). See docs/releases.md.
 name: release
 
 on:

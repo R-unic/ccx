@@ -1,0 +1,41 @@
+# ccx documentation
+
+New to the project: read [handoff.md](handoff.md), then [architecture.md](architecture.md).
+
+## Reference
+
+| File | What is in it |
+|---|---|
+| [handoff.md](handoff.md) | The brief: hard rules, environment, build and test, targets, milestone status, working agreements |
+| [architecture.md](architecture.md) | Crates, process model, data flow, where the first plan changed |
+| [settings.md](settings.md) | Every file ccx writes, setting, shortcut, flag and environment variable |
+| [releases.md](releases.md) | Versioning, automatic GitHub releases, self-update |
+
+## Design (what is built)
+
+| File | Covers |
+|---|---|
+| [design/token-saving.md](design/token-saving.md) | Output filter, token ledger, tips, efficiency guide |
+| [design/interface.md](design/interface.md) | Layout, visual rules, rewind, brand mark |
+| [design/sessions.md](design/sessions.md) | Several live sessions, idle exit, background efficiency, accounts, Remote Control, WSL |
+| [design/automation.md](design/automation.md) | Queue, drafts, tray, workflows, retro loop (W1 to W6) |
+| [design/features.md](design/features.md) | Theme, prompts, git, search, usage, permissions, extensions, branches, routing (X0 to X10) |
+
+## Findings (verified facts and measurements)
+
+| File | Covers |
+|---|---|
+| [findings/cli-protocol.md](findings/cli-protocol.md) | `claude` and `cswap` behaviour observed from real runs |
+| [findings/measurements.md](findings/measurements.md) | Performance, time breakdown, quality events, A/B results |
+
+## Roadmap (unfinished)
+
+Everything not built, not verified or not measured is in [roadmap/](roadmap/README.md), and nowhere else.
+
+## Keeping this tidy
+
+- A design doc describes what exists. When something ships, move it from `roadmap/` to its design doc.
+- A finding is a dated fact with how it was obtained. Plans do not go in findings.
+- IDs (M milestones, X features, W automation, Q quality, V speed) are stable: code comments and commits cite them.
+- The original design write-ups that were replaced by "as built" text are in git history (before December 2026's docs
+  rework).

@@ -434,18 +434,18 @@ impl ChatView {
         ]
     }
 
-    /// Settings > Help: the short version of `docs/08-settings-and-features.md`.
+    /// Settings > Help: the short version of `docs/settings.md`.
     pub(super) fn help_settings_rows(&self) -> Vec<(&'static str, &'static str, AnyElement)> {
         let l = |v: &[&str]| Self::info(v.iter().map(|s| (*s).to_owned()).collect());
         vec![
             ("Keyboard shortcuts", "Ctrl+Shift+R needs ccx started with --hot.", l(&["Ctrl+,  Settings", "Ctrl+N  New session", "Ctrl+Tab / Ctrl+Shift+Tab  Next / previous session", "Ctrl+J  Jump to a session that needs you", "Ctrl+B  Sidebar", "Ctrl+Shift+B  Context panel", "Ctrl+Shift+L  Dark / light", "Ctrl+L  Focus the composer", "Shift+Tab  Cycle permission mode", "Esc  Interrupt the turn", "Ctrl+= / Ctrl+- / Ctrl+0  Zoom", "Ctrl+Shift+R  Rebuild and relaunch", "Ctrl+Q  Quit"])),
             ("Composer", "Type / at the start of a message for slash commands, @ to mention a file (gitignore-aware).", l(&["/  commands", "@  files"])),
-            ("Editing settings.json", "Hand edits and Claude's edits apply live. A file that does not parse is ignored; a bad value falls back to its default. Every key, range and default: docs/08-settings-and-features.md.", l(&["Open it from About > Settings file", "Asking Claude to edit it works too"])),
+            ("Editing settings.json", "Hand edits and Claude's edits apply live. A file that does not parse is ignored; a bad value falls back to its default. Every key, range and default: docs/settings.md.", l(&["Open it from About > Settings file", "Asking Claude to edit it works too"])),
             ("Settings only in the file", "No switch in this window.", l(&["commit_trailer  line added to commits made from Git, e.g. Co-Authored-By", "rc_prefix  Remote Control new-session prefix", "filter_over_rtk  filter even with the rtk hook", "env  variables for every claude process"])),
             ("Environment variables", "Read at launch.", l(&["CCX_LOG  log filter (debug)", "CCX_MAX_LIVE  live session limit", "CCX_DISCORD_APP_ID  Discord id (optional)", "CCX_NEW_PREFIX  Remote Control prefix", "CCX_CSWAP  path to cswap", "CCX_RAW  unfiltered ccx filter output"])),
             ("Command line", "Run ccx.exe with these. The full list is at the top of crates/ccx-app/src/main.rs.", l(&["--cwd DIR  --model  --mode", "--mock  no tokens, no real account", "--hot  rebuild and relaunch", "--log debug  more detail in the log", "--idle-exit SECS  (default 600, 0 = never)"])),
             ("Theme file", "theme.json in the data folder. Ask Claude: \"make my theme pink\". Contrast floors always apply and ok / warn / danger cannot be changed.", l(&["Appearance > Theme file", "Appearance > Undo theme change"])),
-            ("Documentation", "In the ccx repository: README.md and docs/. 08-settings-and-features.md is the settings reference.", l(&["docs/08-settings-and-features.md"])),
+            ("Documentation", "In the ccx repository: README.md and docs/. docs/settings.md is the settings reference.", l(&["docs/settings.md"])),
         ]
     }
 }

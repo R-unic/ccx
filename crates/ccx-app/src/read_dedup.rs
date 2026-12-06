@@ -1,4 +1,4 @@
-//! Read-dedup hook (docs/05-feature-plan.md, X9.1): `ccx hook read-dedup` runs before each `Read`. When the model has
+//! Read-dedup hook (docs/design/features.md, X9.1): `ccx hook read-dedup` runs before each `Read`. When the model has
 //! already been shown exactly the lines it asks for, and they are still in its context, the read is refused with a
 //! short note instead of paying for the same file twice.
 //!

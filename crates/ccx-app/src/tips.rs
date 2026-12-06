@@ -2,7 +2,7 @@
 //! the composer row: a very long message, a nearly full context window, code files that have grown long, and bulky
 //! CLAUDE.md / AGENTS.md files (loaded into every session). Pure functions so the thresholds are unit tested.
 //!
-//! Part of the ccx goal (`docs/03-token-saving.md`): visibly better throughput, efficiency, quality and usage than
+//! Part of the ccx goal (`docs/design/token-saving.md`): visibly better throughput, efficiency, quality and usage than
 //! plain Claude Code. These only advise; nothing is changed automatically.
 
 use std::path::{Path, PathBuf};
@@ -92,7 +92,7 @@ pub fn bulky_memory(files: &[(PathBuf, u64)]) -> Option<Tip> {
     })
 }
 
-// ---- Usage guidance (`docs/03-token-saving.md` 3b C): advice from what this session did, one concrete action each.
+// ---- Usage guidance (`docs/design/token-saving.md` section 4): advice from what this session did, one concrete action each.
 
 /// One tool call as the rules see it.
 #[derive(Debug, Clone, Copy)]
@@ -111,7 +111,7 @@ pub const FAILED_RUN: usize = 3;
 pub const REPEATED_READS: usize = 3;
 /// ~10K tokens: one tool result this size is a big share of a turn and stays in context afterwards.
 pub const BIG_OUTPUT_CHARS: usize = 40_000;
-/// The measured prompt-cache lifetime (`01-findings.md`: `ephemeral_1h_input_tokens`).
+/// The measured prompt-cache lifetime (`docs/findings/cli-protocol.md`: `ephemeral_1h_input_tokens`).
 pub const CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(3600);
 /// Below this, re-reading the context after the cache expires costs little.
 pub const CACHE_COLD_MIN_TOKENS: u64 = 30_000;

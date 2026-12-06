@@ -1,8 +1,8 @@
-//! Effort steering (docs/11-speed-plan.md V2.2): a one-line suggestion in the effort picker, from the last few turns.
+//! Effort steering (docs/roadmap/speed.md V2.2): a one-line suggestion in the effort picker, from the last few turns.
 //!
 //! Advice only. Nothing here changes the effort; the user picks a level (which restarts the session on the next send).
 //! Lower when recent turns were small edits with little thinking and no failures; raise when the same call keeps
-//! failing at a low level (the `repeat_fail` event of `docs/09-output-quality-plan.md`).
+//! failing at a low level (the `repeat_fail` event of `docs/roadmap/quality.md`).
 
 use ccx_session::transcript::{Item, ToolStatus};
 

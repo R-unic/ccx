@@ -1,4 +1,4 @@
-//! W5 workflow runner in the app (`docs/07-automation-and-shell.md`).
+//! W5 workflow runner in the app (`docs/design/automation.md`).
 //!
 //! A run is a normal live session (it shows in the sidebar, can be opened, and asks for permissions like any other)
 //! that is driven by a [`ccx_workflow::Runner`]: the runner decides what to send next, this file sends it, runs the

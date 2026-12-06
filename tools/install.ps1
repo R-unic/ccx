@@ -3,7 +3,7 @@
 #   powershell -File tools\install.ps1                 -> %LOCALAPPDATA%\Programs\ccx\{ccx.exe, src\} + Start menu shortcut
 #   powershell -File tools\install.ps1 -Uninstall      remove both (settings in %APPDATA%\ccx are kept; -Purge removes them too)
 #   powershell -File tools\install.ps1 -Zip out.zip    portable zip (ccx.exe + src\) instead of installing (also the release asset)
-# Installed copies update themselves from GitHub releases (docs\09-releases.md) while their source is unedited.
+# Installed copies update themselves from GitHub releases (docs\releases.md) while their source is unedited.
 # Rebuilding from inside ccx needs the Rust toolchain (https://rustup.rs); running ccx does not.
 param(
     [string]$Exe = "",

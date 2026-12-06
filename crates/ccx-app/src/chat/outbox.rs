@@ -1,4 +1,4 @@
-//! W1 message queue and W2 drafts (`docs/07-automation-and-shell.md`).
+//! W1 message queue and W2 drafts (`docs/design/automation.md`).
 //!
 //! * Enter while a turn runs queues the message. When the turn ends the next one is sent, but only after a clean
 //!   `success` result: an error, an interrupt, a usage limit or a pending permission **pauses** the queue instead, so a

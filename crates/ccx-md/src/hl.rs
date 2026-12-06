@@ -1,6 +1,6 @@
 //! Syntax highlighting on a worker thread.
 //!
-//! Engine choice (measured in M2, see docs/01-findings.md): tree-sitter. For the same 308 KB of mixed source it
+//! Engine choice (measured in M2, see docs/findings/measurements.md): tree-sitter. For the same 308 KB of mixed source it
 //! used 1.5 MB private working set and 0.17 s; syntect (default-fancy) used 46 MB and 1.4 s.
 //!
 //! Grammars load lazily on the worker the first time a language is requested, so a session with no code blocks pays

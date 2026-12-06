@@ -1,0 +1,65 @@
+# Sessions
+
+## Several live sessions (M4b)
+
+Leaving a session parks it instead of killing it. The per-session fields are a `LiveSession`, swapped in and out of
+`ChatView` with `swap_live!` (`chat.rs`, `chat/live.rs`).
+
+- Parked sessions keep streaming. A permission request waits for an explicit click; switching never allows or denies
+  it, and Stop applies only to the visible session.
+- Sidebar rows show status (needs permission, working, idle, stopped), with a "N need permission" line and folder
+  badges. Closing a busy or waiting session takes a second press.
+- Opening a saved session that is already live switches to it.
+- Two live sessions in one folder get a warning (no locking). Worktree sessions are the real isolation.
+- Live sessions are not persisted. After a restart they show as saved sessions.
+
+**Resource limits.** `max_live` processes (default 4, 1 to 8); starting another stops the least recently active idle
+one, and refuses when every other is busy or waiting. Idle exit applies per session (default 600 s, `--idle-exit`).
+
+## Background efficiency
+
+- Parked sessions apply events to their transcript but skip markdown refresh, row measuring and list splicing; that
+  work is paid once on switching back.
+- Wakes from parked sessions are coalesced to at most one per 150 ms, so a background permission can show up to 150 ms
+  late. The visible session wakes at once.
+- Parked `claude` processes run in the background priority class.
+- The animation ticker does not redraw while the window is unfocused or minimised.
+
+These have not been profiled: see [../roadmap/performance.md](../roadmap/performance.md#multi-session-cpu-and-ram).
+
+## History
+
+`ccx-history` reads `~/.claude/projects` and never writes to it. Pins, archive, names, the last folder and per-folder
+environment variables are in `state.json`. Renames are ccx's own; CLI `custom-title` lines are read.
+
+## Accounts (M5)
+
+- `ccx-accounts` wraps `cswap list/status --json`. The Accounts page and composer chip show 5-hour and weekly bars,
+  plan, and a stale marker with the cached age.
+- **Switch** always asks first and shows the exact command.
+- **Auto-switch** runs `cswap auto --json` and never reimplements its logic. It is off at every start, has a watch-only
+  dry run, and carries a note that rotating accounts around limits may put them at risk under Anthropic's terms.
+- After the active account changes, live sessions restart with `--resume` on their next message. A working session
+  finishes its turn first.
+- **Usage-limit modal** (`chat/limit.rs`): which limit, reset countdown, switch option, and opt-in auto-continue.
+  Nothing is resent unless the user picks it for that hit; then "Continue" is sent 30 s after the reset (or every
+  15 min if no reset time is known), at most 4 times.
+- Account tagging, pre-flight warnings, routing and forecasts are X8 and X10 in [features.md](features.md).
+
+## New session from Remote Control (M7, experimental)
+
+A prompt from a phone starting with `ccx new ` opens a fresh session in the same folder **without spending tokens in
+the parent**. A `UserPromptSubmit` hook (`ccx.exe hook new-session`) hands the prompt to the running ccx over a
+loopback socket with a random token (`new_session.rs`, `chat/rc_spawn.rs`) and blocks it, so the model never sees it.
+No MCP tool is used, because its schema would cost tokens every turn.
+
+The new session inherits the parent's permission mode, has Remote Control on, and is parked so it does not steal the
+window. At the live cap it refuses and stops nothing. If the hook cannot reach ccx, the prompt passes through
+unchanged. Off by default (`rc_new_session`).
+
+## WSL folders (unverified)
+
+A folder under `\\wsl$\<distro>` or `\\wsl.localhost\<distro>` runs `claude` inside that distro:
+`ccx_proc::wsl::wrap` builds `wsl.exe -d <distro> --cd <linux path> --exec bash -lc 'exec "$@"' ccx env K=V… claude …`
+(a login shell for `PATH`, stream-json over the same pipes). ccx's hooks are left out because they are Windows
+commands. Only unit tests cover this; see [../roadmap/verification.md](../roadmap/verification.md).

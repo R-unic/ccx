@@ -1,8 +1,7 @@
 # Versioning, releases and auto-update
 
 How a change becomes a numbered release, and how an installed ccx picks it up. Built: `tools/release.ps1`,
-`.github/workflows/{release,ci}.yml`, `crates/ccx-app/src/selfupdate.rs`. Not yet exercised on GitHub (the repo had no
-pushed commits when this was written), see "First run".
+`.github/workflows/{release,ci}.yml`, `crates/ccx-app/src/selfupdate.rs`.
 
 ## Versioning
 
@@ -22,7 +21,7 @@ bump, force, dry run). `tools/release.ps1` looks at the commits since the last `
 Change the numbers with `-Threshold` / `-MaxAgeDays` in the workflow, or run `pwsh tools/release.ps1 -DryRun` to see what
 would go out now.
 
-The first run, with no tag yet, releases the version already in `Cargo.toml` (0.2.0) as is. Every later release is a bump.
+With no tag yet, the version already in `Cargo.toml` is released as is. Every later release is a bump.
 
 ## What the commit messages decide
 
@@ -77,11 +76,10 @@ new version runs after a restart. Nothing restarts ccx for you.
 - Failures (offline, no release yet, bad checksum) show in About and the log; the next check retries.
 - Turning `auto_update` off stops all three updaters.
 
-## First run
+## Repository setup
 
-1. Push the repo (`git push -u origin master`). `ci.yml` and `release.yml` start; the first release run tags `v0.2.0`.
-2. Settings > Actions > General > Workflow permissions must allow the default token to write contents (the workflow asks
-   for `contents: write`; an org policy can still override it). If the branch is protected, allow the Actions bot to push.
-3. To rehearse: Actions > release > Run workflow with *dry run* ticked prints the plan and builds nothing.
-4. The updater has never talked to a real release yet; after the first one, "Check now" in About on an installed copy
-   built from an older version is the end-to-end test.
+- The first release run, with no tag, released `v0.2.0`.
+- Settings > Actions > General > Workflow permissions must let the default token write contents. If the branch is
+  protected, allow the Actions bot to push.
+- To rehearse: Actions > release > Run workflow with *dry run* ticked prints the plan and builds nothing.
+- The updater's end-to-end check against a real release is still [open](roadmap/verification.md).

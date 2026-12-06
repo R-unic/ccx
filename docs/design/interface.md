@@ -1,0 +1,45 @@
+# Interface
+
+Someone used to the Claude Code desktop app should know where everything is within seconds. Familiar means layout,
+behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork. Shortcuts and settings are listed in
+[../settings.md](../settings.md); open polish is in [../roadmap/features.md](../roadmap/features.md#interface).
+
+## Layout
+
+- **Sidebar** (Ctrl+B): new session, search, live and saved sessions with status marks, folder picker with pins, and
+  buttons for Accounts, Git, Workflows and Settings.
+- **Top bar:** session title, folder chip, branch chip.
+- **Transcript:** a centred column (narrow, medium or wide). Tool calls are collapsed rows, grouped runs get captions
+  ("Read 4 files, ran 2 searches"), thinking is one collapsed "Thought" row, edits end in an Edited-files card with
+  Undo, and a Jump to latest pill appears when scrolled up.
+- **Composer:** one card with attach and send, a status row below with model, effort, permission-mode and context
+  chips that open popovers, `/` command menu and `@` file mentions.
+- **Context panel** (Ctrl+Shift+B): environment, plan usage, context, outputs, changes, git, branches, processes,
+  workflows and improvements.
+
+## Visual rules
+
+- Every colour comes from theme tokens. Dark is the default; light gets the same care, not an inversion.
+- Orange accent by default, used sparingly: primary button, selection, focus, active status.
+- Calm contrast: surfaces step gently and borders are hairlines, but body text never drops below 4.5:1 and
+  affordances below 3:1. `theme.rs` tests enforce the floors.
+- `ok`, `warn` and `danger` are locked, so a restyle cannot make a permission card look harmless.
+- Animation runs only while something is happening and the window is active. No performance target may regress for
+  looks.
+
+## Edit, cancel and rewind
+
+- **Stop** (button or Esc) interrupts the turn; the process survives, partial output stays, pending permissions are
+  denied.
+- **Edit and resend** rewinds to just before a message and sends the new text.
+- **Rewind** restores the conversation, the files, or both. The conversation is continued with
+  `--resume-session-at` and `--fork-session`; the CLI's history files are never edited.
+- **File checkpoints** (`ccx-checkpoint`): content-addressed snapshots taken before Edit, Write and MultiEdit,
+  size-capped. Changes made by Bash commands are not tracked, and a file changed by something else is not silently
+  overwritten.
+
+## Brand mark
+
+An original mark with no Anthropic names, logos or sunburst shapes. Files and regeneration are described in
+`assets/brand/README.md`; the concepts it was chosen from are in `docs/ref/brand/`. Reference screenshots of the
+official app, used for structure only, are in `docs/ref/`.

@@ -1,4 +1,4 @@
-//! W6 self-improvement loop in the app (`docs/07-automation-and-shell.md`): "Run retro" on a session (session menu)
+//! W6 self-improvement loop in the app (`docs/design/automation.md`): "Run retro" on a session (session menu)
 //! and the Improvements card in the context panel (Accept / Reject / Revert). The work lives in `ccx_workflow`
 //! (`signals`, `retro`, `inbox`, `improve`); this file only starts it off the UI thread and shows the inbox.
 

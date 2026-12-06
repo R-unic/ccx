@@ -2,7 +2,7 @@
 //!
 //! Tokens only. The CLI's history carries no dollar figures, and plan usage is never converted to dollars, so there is
 //! no "API-equivalent" number anywhere. The Credits strip stays empty and says why until a credit-billed turn can be
-//! told apart from plan usage (see docs/05-feature-plan.md, X4).
+//! told apart from plan usage (see docs/design/features.md, X4).
 
 use super::search_view::fmt_n;
 use super::*;

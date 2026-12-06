@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to ccx. Releases are cut automatically from the commit history (docs/09-releases.md).
+All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
 ## [0.3.0] - 2026-12-06
 

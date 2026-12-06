@@ -1,4 +1,4 @@
-//! W3/W4 (`docs/07-automation-and-shell.md`): tray icon, close/minimise to tray, notifications while the window is
+//! W3/W4 (`docs/design/automation.md`): tray icon, close/minimise to tray, notifications while the window is
 //! hidden or in the background, a second launch handed to this one, and the Processes card in the context panel.
 //!
 //! GPUI only renders a visible, non-minimised window, and the session queues are drained from `render`. So while

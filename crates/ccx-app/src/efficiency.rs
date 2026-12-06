@@ -1,6 +1,6 @@
 //! Efficiency guidance appended to Claude's system prompt (`--append-system-prompt`, verified on CLI 2.1.336).
 //!
-//! Goal (see `docs/03-token-saving.md`): a session in ccx should be noticeably faster, cheaper and better than the
+//! Goal (see `docs/design/token-saving.md`): a session in ccx should be noticeably faster, cheaper and better than the
 //! same session in plain Claude Code. Most wasted turns come from a few repeatable stumbles: trusting a misleading
 //! exit code, missing output that was cut or elided, and reading the wrong lines after an off-by-one range or an edit
 //! that shifted them. Each rule below targets one of those and costs one sentence. The text is sent with every request

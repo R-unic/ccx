@@ -1,0 +1,197 @@
+# Measurements
+
+Recorded on the dev PC: Ryzen 5 5600X, RTX 3060 Ti, 16 GB, Windows 11 Home. Memory is **private working set** unless
+said otherwise. Sections are dated; where two disagree the newer one holds. Targets are in
+[../handoff.md](../handoff.md); misses and unmeasured items are in [../roadmap/performance.md](../roadmap/performance.md).
+
+## Environment (2026-12-05)
+
+| Item | Result |
+|---|---|
+| Rust | 1.98.0 stable, `x86_64-pc-windows-msvc` |
+| MSVC | VS 18 BuildTools, MSVC 14.51 (links fine) |
+| `claude` | 2.1.336, `C:\Users\Riley Peel\.local\bin\claude.exe` (a real `.exe`, not a `.cmd` shim) |
+| `cswap` | 1.4.0, `C:\Users\Riley Peel\.local\bin\cswap.exe` (also a real `.exe`) |
+| **Disk** | **C: has only ~3.9 GB free.** D: 313 GB, E: 65 GB. GPUI release build needs several GB, so build with `CARGO_TARGET_DIR=D:\ccx-target`. The cargo registry (1.3 GB) is on C:. |
+| Windows SDK `fxc.exe` | Not found, but GPUI 0.2.2 builds and runs without it |
+| Official app | Claude desktop is installed (Electron, `AnthropicClaude\app-18.35363.2`) and running |
+
+Path hazard: `$env:TEMP` expands to the 8.3 short form (`C:\Users\RILEYP~1\...`). Claude Code then keys history by that
+spelling, so the same folder appears as two project dirs (`C--Users-Riley-Peel-...` and `C--Users-RILEYP-1-...`).
+The app must canonicalise paths (`dunce::canonicalize` / `GetLongPathNameW`) before using them as environment ids.
+
+## ccx against the official app (M6, 2026-12-06, current)
+
+| Metric | ccx | Official app (18.35363.2) | Target |
+|---|---|---|---|
+| Cold start to first frame / window | median 0.76 s (0.65 to 0.86), 8 runs | 2.45 s to main window (1 run) | < 1 s: met |
+| Private working set, idle | 32.7 to 33.8 MB, 2,000 rows, 1 process | 762 MB, 10 processes (1,076 MB / 18 processes 12 s after launch) | < 150 MB: met |
+| Idle CPU, settled | minimized 1.48%, visible 2.03% of one core (20 s, system CPU 10 to 19%) | 1.41% of one core (75 s after launch, system CPU 4%); 68% in the first 40 s | ~0%: **miss** (about the official app's level) |
+
+- ccx idle CPU on a loaded machine (system 27 to 100%) read 1.0 to 2.6%; only the quiet-machine pair above is comparable. The `--stats` counter shows 0 to 2 draws/s while CPU stays above 1%, so what is left is not window redraws; per-thread sampling puts it on one thread (main). Proposal unchanged: cache the transcript view so the caret blink does not redraw the list, then re-sample with a per-thread profile.
+- Live sessions (mock `claude`, ccx's own cost): 1 session 39.7 MB, 2 sessions 36.7 MB, 4 sessions 43.4 MB.
+- Real `claude` children, observed on the running ccx: 154 to 200 MB private each (a debug-build ccx parent at 338 MB). Four live sessions are about 0.7 GB plus ccx, against 0.76 GB for the official app with no session running. The cap of 4 plus idle-exit stays the guard.
+- **Not measured:** session switch time with 2,000 messages, scroll and streaming fps (needs interactive input; the mock stream is too short, 48 draws/s during a one-second burst). The official-app numbers are one launch; the app was closed afterwards and nothing of it was left running.
+
+## Idle CPU bisect (2026-12-06)
+
+`--stats` at idle showed 2 to 2.5 full-window draws per second with nothing happening: the composer's caret blink
+(530 ms phase) called `cx.notify()` even when the window was minimised or unfocused, and a draw with 2,000 rows costs
+about 8 ms. Fix: the blink task skips the notify while `ui::window_active()` is false. Idle CPU (2,000 rows, minimised,
+15 s): 1.88% (same machine, same day, before) to 1.04% of one core. Cold start 0.53 to 0.56 s, private working set 32 MB.
+
+## Several live sessions (M4b P4, 2026-12-05)
+
+`tools/measure.ps1` section 3, release build, `--mock` (so the child `claude` is the tiny mock: ccx's own cost per
+session, not the real CLI's). `CCX_BENCH_SESSIONS=N` with `--auto-prompt` starts N sessions. 2,000 rows loaded.
+
+| Live sessions | ccx private working set | child processes (incl. mock-cswap) |
+|---|---|---|
+| 1 | 37.8 MB | 2 |
+| 2 | 37.5 MB | 3 |
+| 4 | 39.4 MB | 5 |
+
+ccx itself costs about 0.5 MB per extra session, so the app budget (< 150 MB) is not what limits the cap of 4. The real
+limit is the `claude` processes (each is a Node-sized process, hundreds of MB in a busy session), which this mock run
+does not show; the cap of 4 and idle-exit stay the guard. Not measured: session-switch time (the switch is a field swap,
+no I/O, but unmeasured) and total memory with real `claude` children. The idle CPU of this run (5%) was taken while
+another build was running and must not be compared with the 1.46% above; repeat on a quiet machine.
+
+## Where session time goes (V0.2, 2026-12-06)
+
+Produced by `ccx speed-report`; raw output in `speed-report-2026-12-06.txt`.
+
+| Bucket | Time | Share |
+|---|---|---|
+| Model (first block + generation) | 339 h | 52% |
+| Tools (incl. permission waits) | 175 h | 27% |
+| Human wait between turns | 137 h | 21% |
+
+The scan takes 7 s (release build; acceptance was under 60 s). **The plan's prior is not confirmed: human wait is the smallest bucket, generation is the largest.** About 14 h of the tool bucket is `AskUserQuestion` (310 calls, median 1.3 min) and `ExitPlanMode` (47 calls), which are also human waits, so human time is about 151 h (23%) and real tool time about 161 h (25%). Bash is 136 h of the tool time: `python` 34 h (p95 1.8 min), `gradlew` 9 h, `dotnet test` 5.8 h, `cargo test` 3.6 h (p95 2.9 min). 4,517 adjacent single read-only calls could have been one turn; 13,200 of 77,694 tool turns were already parallel. Not recoverable from transcripts: permission wait (no request record), time to first token (the model bucket includes it). Both need a live recorder (V0.3).
+
+## Speed spikes (2026-12-06)
+
+- **S-V2 (Enter to first token), 3 runs each, haiku, empty temp folder:** cold process (spawn then send at once) median 2.94 s; pre-warmed (initialized and idle) median 1.48 s. **Saving 1.46 s, far above the 300 ms bar, so V3.1 stays.** Spawn to `initialize` reply is 1.7 s. The temp folder has no project MCP servers or memory files, so a real project's saving is larger, not smaller.
+- **S-V3 (toast action buttons): not measured.** Needs a registered AUMID and a Start menu shortcut (see `../design/automation.md`, W3); no code path to test yet.
+- **S-V4 (terse prompt replay on 20 prompts): partly run, output length only.** `python tools/spike_claude.py terse 2` (haiku, no tools, 4 post-edit style prompts x 2 runs, with and without `efficiency::TERSE`): mean output 787 -> 609 tokens (-23%), median 862 -> 649. Small and noisy (n=8 per arm, one terse run 882), but the direction supports V2.1 since generation is 52% of time. **Gate run on real prompts (`python tools/s_v4_gate.py 2`, haiku, read-only tools in this repo, 10 real prompts from this project's transcripts, not 20: only 12 self-contained read-only questions exist, 2 dropped):** terse did not cut output on tool-using answers (mean 2560 off vs 2778 terse tokens, median 2196 vs 1762; 14 and 15 of 20 runs finished, the rest hit errors/turn cap), and a blind sonnet pairwise judge split 6 terse / 7 off / 0 tie over 13 pairs. So: no measurable saving on analysis-style turns and no quality signal either way. `user_correction` cannot be replayed (it needs the user's next message), so the judge stands in for it. **Gate not passed: V2.1 stays opt-in.** The earlier -23% holds only for short post-edit replies without tools; a fair test needs edit turns, which means a sandbox copy of the repo.
+
+## Fast mode (V2.3)
+
+The chip is built (toggle through `apply_flag_settings {fastMode}`, no restart, applies from the next request). Measured output speed is about 90 to 250 tokens/s depending on model and effort (haiku ~250, opus low effort ~95). **The fast speedup itself could not be measured: this account answers `fast_mode_state: off`, `fast_mode_disabled_reason: extra_usage_disabled` for every run with `fastMode: true`.** The chip shows "Fast unavailable · extra usage disabled" in that case instead of claiming a gain. Measure the gain after enabling extra usage (one `python tools/spike_claude.py fast 3` with `SPIKE_MODEL=claude-opus-5-5`).
+
+## Shell start cost (V4.3)
+
+Git Bash `-c true` 35 to 42 ms. PowerShell 5.1 `-NoProfile` 150 to 175 ms (the floor for powershell.exe). **PowerShell with the user profile 500 to 620 ms (first run 1.1 s), and the profile errors on every start (`fnm` not found at line 1 of `Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1`).** If the CLI's PowerShell tool loads the profile, that is about 0.4 s per call plus noise in output; fix is to remove or guard the `fnm` line. The Bash tool is unaffected (35 ms).
+
+## Output quality events (2026-12-06, CLI 2.1.337)
+
+Scanner: `ccx quality-report [dir]` (`ccx-history/src/quality.rs`, defaults to `~/.claude/projects`; about 1 minute on a
+debug build). Over **1,679 recorded sessions, 98,201 tool calls**:
+
+| Event | Count | Per 1,000 calls | Est. tokens | Note |
+|---|---|---|---|---|
+| `wasted_read` (identical output, in context, unedited) | 128 | 1.30 | 111K | Agrees with the read-dedup replay (102 refusable, ~115K tokens) |
+| `edit_miss` ("String to replace not found") | 204 | 2.08 | 54K | 138 of 204 recovered; median 1 call to a successful Edit of the file; 19 needed a Read first |
+| `edit_stale`, `edit_unread` | 43, 53 | 0.44, 0.54 | 33K, 31K | The CLI already blocks these itself |
+| `repeat_fail` | 11 | 0.11 | 5.6K | Too rare to justify a hook |
+| `unverified_claim` (approximate) | 164 | 1.67 | n/a | Words, not tool results |
+| `user_correction` (approximate), `post_compact_violation` | 19, 0 | 0.19, 0 | n/a | Too few to justify pins |
+
+Everything the plan listed is small: the largest avoidable cost is about 0.1 % of the sessions' tokens. Quality events are
+rare, so none of them is a headline; the measure is useful mostly as a regression guard and for judging claims.
+
+**Measurement pitfall (fixed):** transcripts contain `api-request-blob` / `api-request-shape` / `attachment` lines that
+replay earlier tool calls and results. A scanner that reads every line double-counts: the first run reported 5,513
+"wasted reads" and 119K calls. Only `user` / `assistant` / `system` lines are conversation.
+
+**Built:** the scanner and `quality-report` (Q0.1, Q0.2) with a hook audit section: for each blocking hook found by its
+marker (`[ccx read-dedup]`) it counts fires, whether the model changed course, retried unchanged, dropped the read, and
+whether the follow-up succeeded. First live reading: 5 blocks, 0 changed course, 2 retried unchanged, 3 moved on without
+re-reading, 2 follow-ups succeeded. Far too few for a verdict ("not enough data" per the plan's 200-event rule).
+`cargo build|check|clippy|test` output now starts with an exact `ccx: ...` summary line (Q2.1): counts of errors and
+warnings with the first error's location, and `N passed, M failed (names)`. It appears only when there is an error, a
+failed test, or warnings in output over 40 lines; a green run gets no extra line. Checked against independent counts
+from the raw fixtures (1 error, 1 warning, first at `src\lib.rs:1:43`; 2 passed, 1 failed).
+
+## Read-dedup: live A/B and replay (X9.1)
+
+- Outcome comparison (2026-12-06). Live A/B, same task (find and fix a bug, with a deliberate second read of the same
+  file) on `claude -p --model haiku`, two runs per arm: all four passed the check; with the hook one read was refused in
+  each run and cost was within noise (a 4 KB file is too small to matter). Offline over every recorded local session
+  (1,632 sessions, 17,301 unique reads, duplicate transcript records removed): only 88 reads (0.5%) repeat an unchanged,
+  same-range read with no edit or compact between, about 109k of 19.4M read tokens (0.6%); the other repeats are a
+  different range (2,351), after an edit (2,294), changed content (81), after a compact (79) or small (330). Every one of
+  the 88 was within 240,000 characters of the first read. `cargo test replay_recorded_sessions -- --ignored` (env
+  `CCX_REPLAY_DIR`) replays transcripts through the real `decide`. Conclusion: safe, but worth about 0.6% of Read tokens
+  in this usage, so it is not a headline saving; keep it on (no regressions seen) but do not expect X9.1 to move the
+  numbers. Edit-then-reread (2,294) and ranged re-reads are the bigger pattern and are not served by this hook.
+
+## Handoff against /compact (X9.4)
+
+- **Handoff vs `/compact`, 46 real compactions** (45 auto, 1 manual, from `~/.claude/projects` transcripts; the seed was
+  rebuilt from each pre-compact segment with the same fields): the context being compacted was a median ~365K tokens
+  (mean ~499K). `/compact` has to read all of it and write a summary of a median ~3.3K tokens (mean ~4.1K); a handoff
+  seed is a median ~0.7K tokens, about 0.16x the summary, and needs no read of the old context. Where `durationMs`
+  was recorded, a compaction took about 49 s on average. So the transition is far cheaper by handoff, and the new
+  session also starts about 2.6K tokens smaller. **Outcome is not measured:** the seed carries no decisions or reasoning,
+  which the `/compact` summary does, and the new session must re-read files it needs. Judging that takes paired runs
+  of the same task, which spend tokens. Until then handoff stays labelled experimental and is offered beside, not
+  instead of, "Compact now".
+
+## M2 baseline (2026-12-05)
+
+Release build, same PC. Memory = private working set (`Get-Counter '\Process(ccx)\Working Set - Private'`).
+
+| Metric | Result | Target |
+|---|---|---|
+| Cold start to first frame (warm exe, 8 runs) | 0.62 to 1.35 s, median ~0.8 s; first run of a fresh exe 2.6 to 4.6 s (AV scan) | < 1 s: borderline |
+| Private working set, 2,000 rows, highlighting on, idle | 22 to 24 MB | < 150 MB |
+| Private working set, streaming into that session | 26 MB | < 150 MB |
+| Renders while streaming (2,000 rows, 4,000 deltas) | steady ~240/s | 60 fps |
+| Idle CPU (2,000 rows, no stats flags) | ~0.8% of one core | ~0 %: near, not zero |
+| Loading 2,000 rows into the transcript | ~11 to 13 ms | n/a |
+| Session switch < 100 ms | not measured (M4: no session switching yet) | < 100 ms |
+| `claude` child RAM | not reduced yet (idle-exit is M4/M6) | report |
+
+- **Highlighter choice (measured):** 308 KB of mixed Rust/Python/JS/JSON/bash. tree-sitter: 1.5 MB, 0.17 s. syntect
+  (default-fancy): 46 MB, 1.39 s. tree-sitter chosen.
+- **Per-message list rows missed 60 fps** for long replies (22 KB: ~27 renders/s late in the stream); fixed by one row
+  per markdown block (see architecture notes).
+- **`--resume` verified** with a real haiku run: same `session_id`, earlier context remembered
+  (`fixtures/claude/resume.jsonl`), and via `ccx-session`'s opt-in real test across a process restart.
+- Killing `ccx.exe` with `Stop-Process -Force` while a session runs leaves no `mock-claude` (Job Object).
+- Not measured: scroll smoothness by hand (needs an interactive run), 120+ Hz display effects on the render counter,
+  first-frame cost breakdown (the ~0.8 s is mostly GPUI/window creation, as in the M1 prototype).
+
+## GPUI feasibility prototype (M1, `proto/`)
+
+2,000 markdown messages (heading, paragraph, bold and inline code, list, code block), virtualized with GPUI's
+`list` element (variable height, `ListAlignment::Bottom`, 800 px overdraw), plus a live streaming message appended
+and re-parsed every 16 ms tick from a 500 Hz producer. Release build, Windows 11.
+
+| Metric | Result | Target |
+|---|---|---|
+| Parse and build 2,000 messages | 12–27 ms | — |
+| Window ready (warm exe) | **~0.66 s** (two runs); first run of a fresh exe was 2.4 s (AV scan) | < 1 s |
+| Private working set, streaming at 35 fps | **32–37 MB** | < 150 MB |
+| CPU while streaming | 1–4 % of total CPU | — |
+| `render()` rate | 34–38/s | 60 fps |
+
+Notes:
+- The 35/s render rate is **my prototype's timer**, not GPUI. The 16 ms `Timer` on Windows has about 15.6 ms
+  granularity, so it fires about every 31 ms. M2 will drive batching from the frame callback (`window.on_next_frame` /
+  `request_animation_frame`) instead, and re-measure.
+- This prototype has no syntax highlighting, images or tool cards. Highlighting will add memory (syntect grammars are
+  several MB). It is the main risk to the 150 MB target and is measured in M2.
+- Scroll smoothness was not measured; that needs an interactive run, which is planned for M2.
+- **Verdict: GPUI is viable. No need to compare Slint or Iced yet.** I will revisit it if M2 shows a real problem.
+- `gpui` 0.2.2 from crates.io builds with stable Rust 1.98 on this PC. A clean release build takes ~3m20s.
+
+## Official desktop app, first rough look (M1)
+
+16 `claude.exe` processes: Electron pieces plus 5 spawned Claude Code CLI children
+(`AppData\Roaming\Claude\claude-code\2.1.335\…`).
+- Sum of private working set across all 16: **~1.7 GB**, with a Claude session open and busy.
+- 5 CLI children at 210–270 MB working set each (~1.2 GB). This supports the plan to exit idle `claude` processes.
+- This is **not** a like-for-like benchmark. The proper side-by-side, with an identical 2,000-message session, cold start
+  and scroll tests, is done in M6, above.

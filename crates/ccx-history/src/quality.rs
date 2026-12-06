@@ -1,4 +1,4 @@
-//! Quality-event scanner (docs/09-output-quality-plan.md, Q0.1): counts the wasted-turn events the Q-series hooks
+//! Quality-event scanner (docs/roadmap/quality.md, Q0.1): counts the wasted-turn events the Q-series hooks
 //! target, over recorded session transcripts, so every later feature has a baseline and a number to beat.
 //!
 //! Pure and read-only: one transcript text in, [`Events`] out. Events are heuristics read from the CLI's own tool
