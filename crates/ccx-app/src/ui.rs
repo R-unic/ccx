@@ -585,6 +585,74 @@ pub fn scrollbar(id: &'static str, source: impl ScrollSource) -> impl IntoElemen
     )
 }
 
+/// Overlay scrollbar along the bottom of a sideways scroll area: put it last inside a `relative()` parent that also
+/// holds the scrolling element. Draws nothing while the content fits.
+pub fn hscrollbar(key: u64, handle: ScrollHandle) -> impl IntoElement {
+    const H: f32 = 8.;
+    let h2 = handle.clone();
+    div().absolute().left_0().right_0().bottom_0().h(px(H)).child(
+        canvas(
+            move |bounds, window, _| (handle.max_offset().width > px(0.5)).then(|| window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll)),
+            move |track, hitbox, window, _| {
+                let Some(hitbox) = hitbox else { return };
+                let (off, max) = (-h2.offset().x, h2.max_offset().width);
+                let Some((left, w)) = thumb_geometry(track.size.width, off, max) else { return };
+                let dragging = DRAG.get().is_some_and(|(k, _)| k == key);
+                let hovered = hitbox.is_hovered(window);
+                window.set_cursor_style(CursorStyle::Arrow, &hitbox);
+                let h = if hovered || dragging { px(7.) } else { px(4.) };
+                let alpha = if dragging { 0.75 } else if hovered { 0.55 } else { 0.3 };
+                let thumb = Bounds::new(point(track.left() + left, track.bottom() - h), size(w, h));
+                window.paint_quad(fill(thumb, theme::scrollbar().opacity(alpha)).corner_radii(h / 2.));
+
+                let set = {
+                    let s = h2.clone();
+                    move |thumb_left: Pixels| s.set_offset(point(-offset_for_thumb(track.size.width, w, thumb_left, max), s.offset().y))
+                };
+                let (down, hb) = (set.clone(), hitbox.clone());
+                window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Bubble || e.button != MouseButton::Left || !hb.is_hovered(window) {
+                        return;
+                    }
+                    let x = e.position.x - track.left();
+                    let grab = if x >= left && x <= left + w {
+                        x - left
+                    } else {
+                        down(x - w / 2.);
+                        w / 2.
+                    };
+                    DRAG.set(Some((key, grab)));
+                    cx.stop_propagation();
+                    window.refresh();
+                });
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| match DRAG.get() {
+                    Some((k, grab)) if k == key => {
+                        if phase != DispatchPhase::Capture {
+                            return;
+                        }
+                        if e.pressed_button != Some(MouseButton::Left) {
+                            DRAG.set(None);
+                        } else {
+                            set(e.position.x - track.left() - grab);
+                            cx.stop_propagation();
+                        }
+                        window.refresh();
+                    }
+                    _ if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) != hovered => window.refresh(),
+                    _ => {}
+                });
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, window, _| {
+                    if phase == DispatchPhase::Capture && e.button == MouseButton::Left && DRAG.get().is_some_and(|(k, _)| k == key) {
+                        DRAG.set(None);
+                        window.refresh();
+                    }
+                });
+            },
+        )
+        .size_full(),
+    )
+}
+
 /// Paint a scrollbar into `track` and wire its mouse handling (paint phase only). `set` scrolls to an offset.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_scrollbar(

@@ -312,7 +312,7 @@ impl ChatView {
                 .children(always.map(|s| div().text_xs().text_color(theme::dim()).child(format!("\"Always allow\" saves {} to this project's settings.local.json: {}.", s.rule, s.covers))))
                 .children(p.decision_reason.clone().map(|r| div().text_xs().text_color(theme::dim()).child(r)))
                 .children((preview.is_none() && !summary.is_empty()).then(|| div().text_xs().font_family(ui::MONO).text_color(theme::dim()).child(summary)))
-                .child(div().max_h(px(260.)).overflow_hidden().child(tool_card::input_body(&p.tool_name, Some(&p.input), preview.as_deref())))
+                .child(div().id(ElementId::Name(format!("perm-body-{}", p.request_id).into())).max_h(px(260.)).overflow_y_scroll().child(tool_card::input_body(&p.request_id, &p.tool_name, Some(&p.input), preview.as_deref())))
                 .child(buttons)
                 .children(self.deny_open.then(|| div().w_full().px_3().py_2().rounded(ui::radius(8.)).bg(theme::code_bg()).border_1().border_color(theme::border()).child(self.deny_composer.clone()))),
         ))

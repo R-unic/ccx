@@ -7,8 +7,25 @@ use gpui::*;
 use crate::ui::px;
 use serde_json::Value;
 
-/// Lines shown before "… N more lines". Cards are collapsed by default, so this only bounds an expanded card.
+/// Lines shown before "Show N more lines". Cards are collapsed by default, so this only bounds an expanded card.
 const MAX_LINES: usize = 120;
+/// Lines shown once a diff is expanded; bounds the cost of a frame.
+const MAX_EXPANDED_LINES: usize = 3000;
+
+/// What the user did to one diff. Kept outside the element tree so it survives the row scrolling out of view.
+#[derive(Clone, Default)]
+struct DiffState {
+    expanded: bool,
+    scroll: ScrollHandle,
+}
+
+thread_local! {
+    static DIFFS: std::cell::RefCell<std::collections::HashMap<u64, DiffState>> = Default::default();
+}
+
+fn diff_state(key: u64) -> DiffState {
+    DIFFS.with(|d| d.borrow_mut().entry(key).or_default().clone())
+}
 
 fn mono() -> &'static str {
     crate::ui::MONO
@@ -41,7 +58,8 @@ pub fn counts(d: &FileDiff) -> impl IntoElement {
         .child(div().text_color(theme::danger()).child(format!("−{}", d.removed)))
 }
 
-pub fn diff_view(p: &EditPreview) -> AnyElement {
+/// `key` tells this diff apart from every other one on screen (it owns the scroll position and the expanded flag).
+pub fn diff_view(key: &str, p: &EditPreview) -> AnyElement {
     let d = &p.diff;
     if d.too_large {
         return div().text_xs().text_color(theme::tool_text()).child(format!("Change too large to preview (+{} −{} lines).", d.added, d.removed)).into_any_element();
@@ -49,6 +67,9 @@ pub fn diff_view(p: &EditPreview) -> AnyElement {
     if d.hunks.is_empty() {
         return div().text_xs().text_color(theme::tool_text()).child("No changes.").into_any_element();
     }
+    let key = crate::ui::scroll_key(&format!("{key}\u{0}{}", p.path));
+    let state = diff_state(key);
+    let limit = if state.expanded { MAX_EXPANDED_LINES } else { MAX_LINES };
     let mut shown = 0usize;
     let total: usize = d.hunks.iter().map(|h| h.lines.len()).sum();
     let mut rows: Vec<AnyElement> = Vec::new();
@@ -57,7 +78,7 @@ pub fn diff_view(p: &EditPreview) -> AnyElement {
             rows.push(div().px_2().text_xs().text_color(theme::tool_text()).child("⋯").into_any_element());
         }
         for l in &h.lines {
-            if shown >= MAX_LINES {
+            if shown >= limit {
                 break 'outer;
             }
             shown += 1;
@@ -67,7 +88,7 @@ pub fn diff_view(p: &EditPreview) -> AnyElement {
                 Kind::Context => " ",
             };
             let no = l.new_no.or(l.old_no).map(|n| n.to_string()).unwrap_or_default();
-            let mut text = div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().flex().child(div().w(px(12.)).flex_none().text_color(theme::tool_text()).child(marker));
+            let mut text = div().flex_1().whitespace_nowrap().flex().child(div().w(px(12.)).flex_none().text_color(theme::tool_text()).child(marker));
             for s in &l.spans {
                 let mut seg = div().flex_none().child(s.text.replace(' ', "\u{a0}"));
                 if s.changed {
@@ -86,10 +107,43 @@ pub fn diff_view(p: &EditPreview) -> AnyElement {
             );
         }
     }
-    if total > shown {
-        rows.push(div().px_2().text_xs().text_color(theme::tool_text()).child(format!("… {} more lines", total - shown)).into_any_element());
-    }
-    div().w_full().flex().flex_col().py_1().rounded(crate::ui::radius(8.)).overflow_hidden().bg(theme::tool_bg()).border_1().border_color(theme::tool_border()).text_xs().font_family(mono()).children(rows).into_any_element()
+    // Long lines scroll sideways (Shift+wheel, touchpad or the bar); rows are as wide as the longest line.
+    let mut body = div().id(("diff-scroll", key)).w_full().flex().overflow_x_scroll().track_scroll(&state.scroll).child(div().flex_none().min_w_full().flex().flex_col().children(rows));
+    // A plain vertical wheel must keep scrolling the transcript, not slide the diff.
+    body.style().restrict_scroll_to_axis = Some(true);
+    let toggle = (total > MAX_LINES).then(|| {
+        let label = if !state.expanded {
+            format!("▸ Show {} more lines", total - shown)
+        } else if total > shown {
+            format!("▾ Show less ({} lines past the preview limit)", total - shown)
+        } else {
+            "▾ Show less".to_owned()
+        };
+        div().id(("diff-more", key)).px_2().text_color(theme::tool_text()).cursor_pointer().hover(|s| s.text_color(theme::text())).child(label).on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            DIFFS.with(|d| {
+                let mut d = d.borrow_mut();
+                let s = d.entry(key).or_default();
+                s.expanded = !s.expanded;
+            });
+            window.refresh();
+        })
+    });
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .py_1()
+        .rounded(crate::ui::radius(8.))
+        .overflow_hidden()
+        .bg(theme::tool_bg())
+        .border_1()
+        .border_color(theme::tool_border())
+        .text_xs()
+        .font_family(mono())
+        .child(div().relative().w_full().child(body).child(crate::ui::hscrollbar(key, state.scroll.clone())))
+        .children(toggle)
+        .into_any_element()
 }
 
 fn code_block(text: String) -> Div {
@@ -109,9 +163,9 @@ fn clip_lines(s: &str, max: usize) -> String {
 
 /// The body of an expanded tool card (also used for the permission card): a diff for edits, the command for shell
 /// tools, the formatted input for everything else (the generic JSON card for unknown tools).
-pub fn input_body(name: &str, input: Option<&Value>, preview: Option<&EditPreview>) -> AnyElement {
+pub fn input_body(key: &str, name: &str, input: Option<&Value>, preview: Option<&EditPreview>) -> AnyElement {
     if let Some(p) = preview {
-        return div().w_full().flex().flex_col().gap_1().child(div().flex().gap_2().text_xs().child(div().font_family(mono()).text_color(theme::tool_text()).child(p.path.clone())).child(counts(&p.diff))).child(diff_view(p)).into_any_element();
+        return div().w_full().flex().flex_col().gap_1().child(div().flex().gap_2().text_xs().child(div().font_family(mono()).text_color(theme::tool_text()).child(p.path.clone())).child(counts(&p.diff))).child(diff_view(key, p)).into_any_element();
     }
     let Some(v) = input else { return div().text_xs().text_color(theme::tool_text()).child("Waiting for input…").into_any_element() };
     match name {
@@ -243,4 +297,30 @@ pub fn result_body(text: &str, is_error: bool) -> AnyElement {
         return div().into_any_element();
     }
     code_block(t).text_color(if is_error { theme::danger() } else { theme::tool_text() }).into_any_element()
+}
+
+#[cfg(test)]
+mod diff_tests {
+    use super::{diff_state, diff_view, EditPreview};
+    use gpui::{div, Context, IntoElement, ParentElement, Render, Styled, TestAppContext, Window};
+
+    struct Card(&'static str, EditPreview);
+
+    impl Render for Card {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(gpui::px(300.)).child(diff_view(self.0, &self.1))
+        }
+    }
+
+    /// A line wider than the card must be reachable by scrolling; a short one must not scroll.
+    #[gpui::test]
+    fn long_diff_lines_scroll_sideways(cx: &mut TestAppContext) {
+        for (key, text, scrolls) in [("long", "word ".repeat(100), true), ("short", "word".to_owned(), false)] {
+            let p = EditPreview { path: "a.rs".into(), diff: ccx_diff::diff_text("", &text, 2), is_write: true };
+            let (_, vcx) = cx.add_window_view(|_, _| Card(key, p));
+            vcx.run_until_parked();
+            let state = diff_state(crate::ui::scroll_key(&format!("{key}\u{0}a.rs")));
+            assert_eq!(state.scroll.max_offset().width > gpui::px(0.), scrolls, "{key}");
+        }
+    }
 }

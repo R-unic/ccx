@@ -224,6 +224,7 @@ impl ChatView {
             .children(card.files.iter().enumerate().filter(|_| expanded).map(|(i, (p, a, r))| {
                 let open = card.open.contains(&i);
                 let anchor = anchor.to_owned();
+                let anchor_key = anchor.clone();
                 div()
                     .w_full()
                     .flex()
@@ -246,7 +247,7 @@ impl ChatView {
                             .child(div().w(px(34.)).text_right().font_family(ui::MONO).text_color(theme::ok()).child(format!("+{a}")))
                             .child(div().w(px(34.)).text_right().font_family(ui::MONO).text_color(theme::danger()).child(format!("−{r}"))),
                     )
-                    .children(open.then(|| div().w_full().pl(px(30.)).child(crate::tool_card::diff_view(&card.diffs[i]))))
+                    .children(open.then(|| div().w_full().pl(px(30.)).child(crate::tool_card::diff_view(&format!("edit-{anchor_key}"), &card.diffs[i]))))
             }))
             .children(note.map(|(t, c)| div().pl(px(30.)).text_xs().text_color(c).child(ui::spaced_glyph(&t, 12., c))))
             .into_any_element()

@@ -508,7 +508,7 @@ impl ChatView {
                 .gap_2()
                 .pt_1()
                 .pl(px(30.))
-                .child(tool_card::input_body(&t.name, t.input.as_ref(), preview))
+                .child(tool_card::input_body(&format!("tool-{}-{item_ix}", self.uid), &t.name, t.input.as_ref(), preview))
                 .children(t.result.as_deref().map(|r| tool_card::result_body(r, t.status == ToolStatus::Error)))
         });
         let card = div().id(("tool-card", item_ix)).w_full().flex().flex_col();
