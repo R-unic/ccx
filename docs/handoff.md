@@ -110,7 +110,7 @@ Details in [findings/measurements.md](findings/measurements.md).
 | M5 | Accounts, auto-switch, usage-limit modal | built; real auto-switch event unverified |
 | M6 | Performance pass, comparison report, installer | mostly done; idle CPU, switch and fps open |
 | M7 | Start a new session from a Remote Control prompt | built; needs a phone test |
-| M8 | [Inline terminal](roadmap/terminal.md): `!command` cards, output shared with Claude on request | planned |
+| M8 | [Side terminal](roadmap/terminal.md): Claude can read and write it; one click runs a command and sends the output | planned |
 
 Feature work after the milestones (X, W, Q, V series) is described in `design/`, and what is left in `roadmap/`.
 
