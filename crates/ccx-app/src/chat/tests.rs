@@ -131,6 +131,12 @@ fn tool_runs_get_one_caption(cx: &mut TestAppContext) {
         // Expanding the run shows them all.
         v.runs_open.insert(1);
         assert_eq!((1..=4).map(|i| v.tool_hidden(i)).collect::<Vec<_>>(), [false; 4]);
+        // Failed calls are counted in the caption, on top of their kind.
+        for item in &mut v.transcript.items[3..=4] {
+            let Item::Tool(t) = item else { panic!("tool expected") };
+            t.status = ToolStatus::Error;
+        }
+        assert_eq!(v.run_summary(1).map(|r| (r.0, r.2)), Some(("Read 2 files, ran 1 search, ran 1 command, 2 tools failed".to_owned(), true)));
         assert_eq!(v.context_fraction(), None);
         v.transcript.context_tokens = 50_000;
         assert_eq!(v.context_fraction(), Some(0.25));

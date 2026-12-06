@@ -324,9 +324,10 @@ impl ChatView {
         ix <= last
     }
 
-    /// Summary of a run of tool calls: "Read 4 files, ran 2 commands", in the present tense with a spinner while
-    /// a call is still running. None unless `ix` is the first tool of a run of two or more.
-    pub(super) fn run_summary(&self, ix: usize) -> Option<(String, bool)> {
+    /// Summary of a run of tool calls: "Read 4 files, ran 2 commands, 1 tool failed", in the present tense with a
+    /// spinner while a call is still running; the flags are (still running, any failed). None unless `ix` is the
+    /// first tool of a run of two or more.
+    pub(super) fn run_summary(&self, ix: usize) -> Option<(String, bool, bool)> {
         if !matches!(self.transcript.items.get(ix), Some(Item::Tool(_))) {
             return None;
         }
@@ -335,10 +336,11 @@ impl ChatView {
             return None;
         }
         let (mut reads, mut searches, mut cmds, mut edits, mut other) = (0, 0, 0, 0, 0);
-        let mut live = false;
+        let (mut live, mut failed) = (false, 0);
         for it in &self.transcript.items[a..=b] {
             let Item::Tool(t) = it else { continue };
             live |= matches!(t.status, ToolStatus::Running) && self.busy();
+            failed += usize::from(t.status == ToolStatus::Error);
             match t.name.as_str() {
                 "Read" => reads += 1,
                 "Grep" | "Glob" | "WebSearch" | "ToolSearch" => searches += 1,
@@ -355,21 +357,23 @@ impl ChatView {
         if cmds > 0 { parts.push(format!("{run} {}", plural(cmds, "command", "commands"))); }
         if edits > 0 { parts.push(format!("{edit} {}", plural(edits, "edit", "edits"))); }
         if other > 0 { parts.push(format!("{used} {}", plural(other, "other tool", "other tools"))); }
+        if failed > 0 { parts.push(format!("{} failed", plural(failed, "tool", "tools"))); }
         let mut text = parts.join(", ");
         if let Some(c) = text.get(..1) { text = c.to_uppercase() + &text[1..]; }
         if live { text.push('…'); }
-        Some((text, live))
+        Some((text, live, failed > 0))
     }
 
     /// The clickable header above a run of tool calls; clicking collapses or expands the run's cards.
     pub(super) fn run_header(&self, ix: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (text, live) = self.run_summary(ix)?;
+        let (text, live, failed) = self.run_summary(ix)?;
         let (_, end) = self.run_bounds(ix);
         let collapsed = !self.runs_open.contains(&ix);
         let lead: AnyElement = if live {
             ui::spinner(("run-spin", ix), theme::accent()).into_any_element()
         } else {
-            div().flex_none().child(ui::glyph("✓", 12., theme::ok())).into_any_element()
+            let (mark, color) = if failed { ("✕", theme::danger()) } else { ("✓", theme::ok()) };
+            div().flex_none().child(ui::glyph(mark, 12., color)).into_any_element()
         };
         Some(
             div()
