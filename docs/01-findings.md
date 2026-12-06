@@ -416,3 +416,55 @@ from the raw fixtures (1 error, 1 warning, first at `src\lib.rs:1:43`; 2 passed,
 for successful edits, but no measured event it would remove: fix-up edits after a bad edit were not counted, so it stays
 unbuilt until that is measured), Q4.1 (0.11 per 1,000 calls), Q3 pins (0 post-compaction corrections in 33 compactions),
 Q2.4 (wasted reads are 1.3 per 1,000 calls), Q5.x (see above).
+
+## V-series and M6 measurements (2026-12-06, CLI 2.1.337)
+
+Scripts: `ccx speed-report` (V0), `tools/spike_claude.py` (S-V1, S-V2, V2.3; real `claude`, haiku, a few hundred tokens), `tools/measure.ps1` (M6). Raw report: `docs/speed-report-2026-12-06.txt`.
+
+### V0.2 where the time goes (1,701 recorded sessions, 4,202 prompts, 650 h wall time, away gaps over 30 min excluded)
+
+| Bucket | Time | Share |
+|---|---|---|
+| Model (first block + generation) | 339 h | 52% |
+| Tools (incl. permission waits) | 175 h | 27% |
+| Human wait between turns | 137 h | 21% |
+
+The scan takes 7 s (release build; acceptance was under 60 s). **The plan's prior is not confirmed: human wait is the smallest bucket, generation is the largest.** About 14 h of the tool bucket is `AskUserQuestion` (310 calls, median 1.3 min) and `ExitPlanMode` (47 calls), which are also human waits, so human time is about 151 h (23%) and real tool time about 161 h (25%). Bash is 136 h of the tool time: `python` 34 h (p95 1.8 min), `gradlew` 9 h, `dotnet test` 5.8 h, `cargo test` 3.6 h (p95 2.9 min). 4,517 adjacent single read-only calls could have been one turn; 13,200 of 77,694 tool turns were already parallel. Not recoverable from transcripts: permission wait (no request record), time to first token (the model bucket includes it). Both need a live recorder (V0.3).
+
+### Spikes
+
+- **S-V1 (detach a running Bash call): yes.** Control request `{"subtype":"background_tasks","tool_use_id":"..."}` (omit the id for Ctrl+B on everything) answers `{"backgrounded":true}`; the Bash call then returns a normal `tool_result` ("Command was manually backgrounded by user with ID ... output is written to <path>") within 0.2 s and the turn ended 2.4 s later. The tool result contract is intact, so V4.2 is feasible with no workaround. Tested with `tail -f` on a file in the session folder.
+- **S-V2 (Enter to first token), 3 runs each, haiku, empty temp folder:** cold process (spawn then send at once) median 2.94 s; pre-warmed (initialized and idle) median 1.48 s. **Saving 1.46 s, far above the 300 ms bar, so V3.1 stays.** Spawn to `initialize` reply is 1.7 s. The temp folder has no project MCP servers or memory files, so a real project's saving is larger, not smaller.
+- **S-V3 (toast action buttons): not measured.** Needs a registered AUMID and a Start menu shortcut (see `07`); no code path to test yet.
+- **S-V4 (terse prompt replay on 20 prompts): partly run, output length only.** `python tools/spike_claude.py terse 2` (haiku, no tools, 4 post-edit style prompts x 2 runs, with and without `efficiency::TERSE`): mean output 787 -> 609 tokens (-23%), median 862 -> 649. Small and noisy (n=8 per arm, one terse run 882), but the direction supports V2.1 since generation is 52% of time. **Quality is not measured**: the 20 real-prompt replay and `user_correction` comparison are still needed before it goes default; it stays opt-in until then.
+
+### V2.3 fast mode
+
+The chip is built (toggle through `apply_flag_settings {fastMode}`, no restart, applies from the next request). Measured output speed is about 90 to 250 tokens/s depending on model and effort (haiku ~250, opus low effort ~95). **The fast speedup itself could not be measured: this account answers `fast_mode_state: off`, `fast_mode_disabled_reason: extra_usage_disabled` for every run with `fastMode: true`.** The chip shows "Fast unavailable · extra usage disabled" in that case instead of claiming a gain. Measure the gain after enabling extra usage (one `python tools/spike_claude.py fast 3` with `SPIKE_MODEL=claude-opus-5-5`).
+
+### V4.3 shell start cost (this PC, 10 runs)
+
+Git Bash `-c true` 35 to 42 ms. PowerShell 5.1 `-NoProfile` 150 to 175 ms (the floor for powershell.exe). **PowerShell with the user profile 500 to 620 ms (first run 1.1 s), and the profile errors on every start (`fnm` not found at line 1 of `Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1`).** If the CLI's PowerShell tool loads the profile, that is about 0.4 s per call plus noise in output; fix is to remove or guard the `fnm` line. The Bash tool is unaffected (35 ms).
+
+### M6 (release build, same PC, mock claude)
+
+| Metric | ccx | Official app (18.35363.2) | Target |
+|---|---|---|---|
+| Cold start to first frame / window | median 0.76 s (0.65 to 0.86), 8 runs | 2.45 s to main window (1 run) | < 1 s: met |
+| Private working set, idle | 32.7 to 33.8 MB, 2,000 rows, 1 process | 762 MB, 10 processes (1,076 MB / 18 processes 12 s after launch) | < 150 MB: met |
+| Idle CPU, settled | minimized 1.48%, visible 2.03% of one core (20 s, system CPU 10 to 19%) | 1.41% of one core (75 s after launch, system CPU 4%); 68% in the first 40 s | ~0%: **miss** (about the official app's level) |
+
+- ccx idle CPU on a loaded machine (system 27 to 100%) read 1.0 to 2.6%; only the quiet-machine pair above is comparable. The `--stats` counter shows 0 to 2 draws/s while CPU stays above 1%, so what is left is not window redraws; per-thread sampling puts it on one thread (main). Proposal unchanged: cache the transcript view so the caret blink does not redraw the list, then re-sample with a per-thread profile.
+- Live sessions (mock `claude`, ccx's own cost): 1 session 39.7 MB, 2 sessions 36.7 MB, 4 sessions 43.4 MB.
+- Real `claude` children, observed on the running ccx: 154 to 200 MB private each (a debug-build ccx parent at 338 MB). Four live sessions are about 0.7 GB plus ccx, against 0.76 GB for the official app with no session running. The cap of 4 plus idle-exit stays the guard.
+- **Not measured:** session switch time with 2,000 messages, scroll and streaming fps (needs interactive input; the mock stream is too short, 48 draws/s during a one-second burst). The official-app numbers are one launch; the app was closed afterwards and nothing of it was left running.
+
+### Spike: per-session accounts via `CLAUDE_CONFIG_DIR` (X8.4)
+
+Checked with `claude` 2.1.337 and an **empty temp dir**; no real credential file was opened.
+
+- `CLAUDE_CONFIG_DIR=<empty dir> claude auth status` reports `loggedIn: false` and points `projectsDirectory` and `configDirectory` into that dir; the CLI creates `.claude.json` and `backups/` there. So credentials, `.claude.json` and history are all per config dir: a second dir is an independent login that never touches `~/.claude` or cswap's swap.
+- `SessionConfig.env` already exists, so ccx could set the variable on one spawned process without reading anything.
+- **Costs found in the code:** ccx reads `~/.claude` directly for settings, skills, CLAUDE.md, history (`cli_defaults.rs`, `filter_cmd.rs`, `tips.rs`, `config_ui/ext.rs`, `ccx-config`), so a session on another dir would not see or show those unless they are shared into it. `--resume <id>` looks in the dir's own `projects/`, so moving a conversation between accounts needs the transcript shared (a junction on `projects/`) or copied (which touches CLI history: hard rule 3 spirit).
+- cswap does not manage such a dir, so its usage figures would come only from the session's own `rate_limit_event`.
+- **Still unverified, needs the owner:** signing in to a second dir (`CLAUDE_CONFIG_DIR=<dir> claude auth login`, interactive in a browser) and whether `--resume` works with `projects/` junctioned to `~/.claude/projects`.
