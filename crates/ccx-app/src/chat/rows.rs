@@ -42,7 +42,7 @@ impl ChatView {
                         .text_xs()
                         .text_color(theme::dim())
                         .cursor_pointer()
-                        .hover(|s| s.bg(theme::panel()).text_color(theme::text()))
+                        .hover(|s| s.bg(theme::hover_bg()).text_color(theme::text()))
                         .active(|s| s.opacity(0.7))
                         .child(label)
                 };
@@ -114,6 +114,7 @@ impl ChatView {
                             .py_2p5()
                             .rounded_2xl()
                             .bg(theme::user_bg())
+                            .text_color(theme::user_text())
                             .child(select::text((ix, 0), StyledText::new(text.clone()), text.clone().into())),
                     )
                     .child(actions)
@@ -124,7 +125,7 @@ impl ChatView {
                 let c = md.committed().len();
                 let block = if block_ix < c { Some(&*md.committed()[block_ix]) } else { md.tail().get(block_ix - c) };
                 match block {
-                    Some(b) => div().w_full().px_1().when(nested, |d| d.text_color(theme::dim())).child(render_one(b, ix)).into_any_element(),
+                    Some(b) => div().w_full().px_1().text_color(theme::chat_text()).when(nested, |d| d.text_color(theme::dim())).child(render_one(b, ix)).into_any_element(),
                     None => div().into_any_element(),
                 }
             }
@@ -152,7 +153,7 @@ impl ChatView {
                     .flex_col()
                     .gap_1()
                     .text_xs()
-                    .text_color(theme::dim())
+                    .text_color(theme::thinking_text())
                     .child(
                         div()
                             .id(("think", item_ix))
@@ -163,7 +164,7 @@ impl ChatView {
                             .px_2()
                             .py_1()
                             .rounded_lg()
-                            .when(!empty, |d| d.cursor_pointer().hover(|s| s.bg(theme::panel()).text_color(theme::text())))
+                            .when(!empty, |d| d.cursor_pointer().hover(|s| s.bg(theme::hover_bg()).text_color(theme::text())))
                             .child(label)
                             .children((live && !open).then(|| div().flex_1().min_w_0().truncate().italic().child(tail.replace('\n', " "))))
                             .children((!empty).then(|| div().flex_none().w(px(10.)).child(if open { "▾" } else { "▸" })))
@@ -232,7 +233,7 @@ impl ChatView {
                             .text_xs()
                             .text_color(c)
                             .child(div().flex_none().child(glyph))
-                            .child(t),
+                            .child(div().min_w_0().child(t)),
                     )
                     .into_any_element()
             }
@@ -380,7 +381,7 @@ impl ChatView {
                 .text_xs()
                 .text_color(theme::dim())
                 .cursor_pointer()
-                .hover(|s| s.bg(theme::panel()).text_color(theme::text()))
+                .hover(|s| s.bg(theme::hover_bg()).text_color(theme::text()))
                 .child(lead)
                 .child(div().flex_1().min_w_0().truncate().child(text))
                 .child(div().flex_none().w(px(10.)).child(if collapsed { "▸" } else { "▾" }))
@@ -521,7 +522,7 @@ impl ChatView {
                 .border_color(if t.status == ToolStatus::AwaitingPermission { theme::warn().opacity(0.5) } else { theme::border() })
                 .hover(|s| s.bg(theme::surface()))
         } else {
-            card.px_2().py(px(2.)).rounded_lg().text_xs().text_color(theme::dim()).hover(|s| s.bg(theme::panel()))
+            card.px_2().py(px(2.)).rounded_lg().text_xs().text_color(theme::dim()).hover(|s| s.bg(theme::hover_bg()))
         };
         let strip = self.image_strip(item_ix, [t], if framed { 30. } else { 24. }, cx);
         card.child(header)

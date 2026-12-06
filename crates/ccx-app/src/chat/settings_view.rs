@@ -131,6 +131,8 @@ impl ChatView {
         );
         let open = self.settings.context_open;
         let panel_ctl = ui::toggle("set-ctx", open).on_click(cx.listener(|t, _, _, cx| t.toggle_context(cx)));
+        let low = crate::theme_file::low_contrast();
+        let low_ctl = ui::toggle("set-lowcontrast", low).on_click(cx.listener(move |t, _, _, cx| t.set_low_contrast(!low, cx)));
         let current = crate::theme_file::accent();
         let swatches = div().flex().flex_wrap().justify_end().gap_1p5().max_w(px(260.)).children(crate::theme_file::PRESETS.iter().enumerate().map(|(i, (name, rgb))| {
             let (name, rgb) = (*name, *rgb);
@@ -189,6 +191,7 @@ impl ChatView {
                 ("Theme", "Dark is the default. Ctrl+Shift+L switches.", theme_ctl.into_any_element()),
                 ("Accent colour", "Buttons, links and highlights. Orange is the default.", swatches.into_any_element()),
                 ("Theme file", "theme.json in the data folder sets any colour and applies live. Claude can write it: ask \"make my theme pink\".", file_ctl.into_any_element()),
+                ("Allow low contrast", "Use theme.json colours exactly as written. Off, ccx nudges text that would be hard to read (4.5:1).", low_ctl.into_any_element()),
                 ("Undo theme change", "Every change to theme.json, by Claude or by you, keeps the previous file (last 50).", undo_ctl.into_any_element()),
                 ("Saved themes", "Copies of theme.json in the data folder's themes folder.", saved_ctl.into_any_element()),
                 ("Claude can restyle ccx", "Tells Claude where theme.json is and how to ask ccx to rebuild itself (\"hot reload ccx\"). Costs about 250 cached tokens per request. New sessions.", customize_ctl.into_any_element()),

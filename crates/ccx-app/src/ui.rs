@@ -88,7 +88,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Ki
             .text_color(theme::text())
             .hover(|s| s.bg(theme::surface()).border_color(theme::accent()))
             .active(|s| s.opacity(0.75)),
-        Kind::Ghost => d.text_color(theme::dim()).hover(|s| s.bg(theme::panel()).text_color(theme::text())).active(|s| s.opacity(0.75)),
+        Kind::Ghost => d.text_color(theme::dim()).hover(|s| s.bg(theme::hover_bg()).text_color(theme::text())).active(|s| s.opacity(0.75)),
         Kind::Danger => d
             .border_1()
             .border_color(theme::danger().opacity(0.6))
@@ -110,8 +110,8 @@ pub fn icon_button(id: impl Into<ElementId>, glyph: &'static str, on: bool) -> S
         .rounded_lg()
         .cursor_pointer()
         .text_color(if on { theme::accent() } else { theme::dim() })
-        .when(on, |d| d.bg(theme::accent_bg()))
-        .hover(|s| s.bg(theme::panel()).text_color(theme::text()))
+        .when(on, |d| d.bg(theme::selected_bg()))
+        .hover(|s| s.bg(theme::hover_bg()).text_color(theme::text()))
         .active(|s| s.opacity(0.7))
         .child(glyph)
 }
@@ -426,7 +426,7 @@ pub fn paint_scrollbar(
     let w = if hovered || dragging { px(7.) } else { px(4.) };
     let alpha = if dragging { 0.75 } else if hovered { 0.55 } else { 0.3 };
     let thumb = Bounds::new(point(track.right() - w - px(2.), track.top() + top), size(w, h));
-    window.paint_quad(fill(thumb, theme::dim().opacity(alpha)).corner_radii(w / 2.));
+    window.paint_quad(fill(thumb, theme::scrollbar().opacity(alpha)).corner_radii(w / 2.));
 
     let tr = track;
     {

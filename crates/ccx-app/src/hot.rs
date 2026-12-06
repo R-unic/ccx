@@ -44,8 +44,17 @@ pub fn reload_request_path() -> Option<PathBuf> {
     crate::settings::Settings::path().and_then(|p| p.parent().map(|d| d.join("reload")))
 }
 
-/// The workspace this binary was built from, if its sources are still on disk.
+/// The source tree the installer put next to the exe (`<install dir>\src`), if there is one.
+pub fn installed_root() -> Option<PathBuf> {
+    let src = exe_path()?.parent()?.join("src");
+    src.join("Cargo.toml").is_file().then_some(src)
+}
+
+/// The workspace to edit and rebuild: the installed copy next to the exe, else the checkout this binary was built from.
 pub fn workspace_root() -> Option<PathBuf> {
+    if let Some(r) = installed_root() {
+        return Some(r);
+    }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent()?.parent()?.to_path_buf();
     root.join("Cargo.toml").is_file().then_some(root)
 }
@@ -132,9 +141,12 @@ impl Moved {
 pub fn build(root: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     let exe = exe().ok_or("exe path unknown")?.clone();
+    if installed_root().as_deref() == Some(root) {
+        return build_installed(root, &exe);
+    }
     let release = !exe.components().any(|c| c.as_os_str() == "debug");
     let moved = Moved::aside(&exe);
-    let mut cmd = Command::new("cargo");
+    let mut cmd = cargo_cmd();
     // Human format, not `short`: short drops the span labels and help lines, and a vaguer error costs another fix round.
     cmd.current_dir(root).args(["build", "-p", "ccx-app", "--color", "never"]);
     if release {
@@ -152,6 +164,42 @@ pub fn build(root: &Path) -> Result<(), String> {
             Err(format!("could not run cargo: {e}"))
         }
     }
+}
+
+/// `cargo`, falling back to rustup's default location when a Start-menu launch has no cargo on PATH.
+fn cargo_cmd() -> Command {
+    let on_path = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("cargo.exe").is_file()));
+    let fallback = std::env::var_os("USERPROFILE").map(|u| PathBuf::from(u).join(".cargo").join("bin").join("cargo.exe")).filter(|p| p.is_file());
+    match fallback {
+        Some(p) if !on_path => Command::new(p),
+        _ => Command::new("cargo"),
+    }
+}
+
+/// Installed copy: build into `<src>	arget`, then swap the result over the running exe (a running exe can be
+/// renamed but not overwritten). The old exe is put back if the copy fails.
+fn build_installed(root: &Path, exe: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let target = root.join("target");
+    let out = cargo_cmd()
+        .current_dir(root)
+        .env("CARGO_TARGET_DIR", &target)
+        .args(["build", "--release", "-p", "ccx-app", "--color", "never"])
+        .stdin(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("could not run cargo ({e}). The Rust toolchain (https://rustup.rs) is needed to rebuild ccx."))?;
+    let built = target.join("release").join("ccx.exe");
+    if !out.status.success() || !built.is_file() {
+        return Err(trim_errors(&String::from_utf8_lossy(&out.stderr)));
+    }
+    let moved = Moved::aside(exe);
+    if let Err(e) = std::fs::copy(&built, exe) {
+        let _ = std::fs::remove_file(exe); // a partial copy must not count as "already there" in restore
+        moved.restore();
+        return Err(format!("built, but could not replace {}: {e}", exe.display()));
+    }
+    Ok(())
 }
 
 /// Most error diagnostics and characters sent back to Claude.

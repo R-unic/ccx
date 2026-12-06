@@ -280,6 +280,7 @@ impl ChatView {
             self.accounts.refresh_if_older(Duration::from_secs(30));
             self.hot_check(cx);
             self.git_refresh(cx);
+            self.index_update(cx);
         }
     }
 

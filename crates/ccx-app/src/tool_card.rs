@@ -44,17 +44,17 @@ pub fn counts(d: &FileDiff) -> impl IntoElement {
 pub fn diff_view(p: &EditPreview) -> AnyElement {
     let d = &p.diff;
     if d.too_large {
-        return div().text_xs().text_color(theme::dim()).child(format!("Change too large to preview (+{} −{} lines).", d.added, d.removed)).into_any_element();
+        return div().text_xs().text_color(theme::tool_text()).child(format!("Change too large to preview (+{} −{} lines).", d.added, d.removed)).into_any_element();
     }
     if d.hunks.is_empty() {
-        return div().text_xs().text_color(theme::dim()).child("No changes.").into_any_element();
+        return div().text_xs().text_color(theme::tool_text()).child("No changes.").into_any_element();
     }
     let mut shown = 0usize;
     let total: usize = d.hunks.iter().map(|h| h.lines.len()).sum();
     let mut rows: Vec<AnyElement> = Vec::new();
     'outer: for (hi, h) in d.hunks.iter().enumerate() {
         if hi > 0 {
-            rows.push(div().px_2().text_xs().text_color(theme::dim()).child("⋯").into_any_element());
+            rows.push(div().px_2().text_xs().text_color(theme::tool_text()).child("⋯").into_any_element());
         }
         for l in &h.lines {
             if shown >= MAX_LINES {
@@ -67,7 +67,7 @@ pub fn diff_view(p: &EditPreview) -> AnyElement {
                 Kind::Context => " ",
             };
             let no = l.new_no.or(l.old_no).map(|n| n.to_string()).unwrap_or_default();
-            let mut text = div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().flex().child(div().w(px(12.)).flex_none().text_color(theme::dim()).child(marker));
+            let mut text = div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().flex().child(div().w(px(12.)).flex_none().text_color(theme::tool_text()).child(marker));
             for s in &l.spans {
                 let mut seg = div().flex_none().child(s.text.replace(' ', "\u{a0}"));
                 if s.changed {
@@ -80,20 +80,20 @@ pub fn diff_view(p: &EditPreview) -> AnyElement {
                     .w_full()
                     .flex()
                     .bg(line_bg(l.kind))
-                    .child(div().w(px(40.)).flex_none().px_1().text_right().text_color(theme::dim()).child(no))
+                    .child(div().w(px(40.)).flex_none().px_1().text_right().text_color(theme::tool_text()).child(no))
                     .child(text)
                     .into_any_element(),
             );
         }
     }
     if total > shown {
-        rows.push(div().px_2().text_xs().text_color(theme::dim()).child(format!("… {} more lines", total - shown)).into_any_element());
+        rows.push(div().px_2().text_xs().text_color(theme::tool_text()).child(format!("… {} more lines", total - shown)).into_any_element());
     }
-    div().w_full().flex().flex_col().py_1().rounded_lg().overflow_hidden().bg(theme::code_bg()).border_1().border_color(theme::border()).text_xs().font_family(mono()).children(rows).into_any_element()
+    div().w_full().flex().flex_col().py_1().rounded_lg().overflow_hidden().bg(theme::tool_bg()).border_1().border_color(theme::tool_border()).text_xs().font_family(mono()).children(rows).into_any_element()
 }
 
 fn code_block(text: String) -> Div {
-    div().w_full().px_3().py_2().rounded_lg().bg(theme::code_bg()).border_1().border_color(theme::border()).text_xs().font_family(mono()).child(text)
+    div().w_full().px_3().py_2().rounded_lg().bg(theme::tool_bg()).border_1().border_color(theme::tool_border()).text_xs().font_family(mono()).child(text)
 }
 
 fn clip_lines(s: &str, max: usize) -> String {
@@ -111,9 +111,9 @@ fn clip_lines(s: &str, max: usize) -> String {
 /// tools, the formatted input for everything else (the generic JSON card for unknown tools).
 pub fn input_body(name: &str, input: Option<&Value>, preview: Option<&EditPreview>) -> AnyElement {
     if let Some(p) = preview {
-        return div().w_full().flex().flex_col().gap_1().child(div().flex().gap_2().text_xs().child(div().font_family(mono()).text_color(theme::dim()).child(p.path.clone())).child(counts(&p.diff))).child(diff_view(p)).into_any_element();
+        return div().w_full().flex().flex_col().gap_1().child(div().flex().gap_2().text_xs().child(div().font_family(mono()).text_color(theme::tool_text()).child(p.path.clone())).child(counts(&p.diff))).child(diff_view(p)).into_any_element();
     }
-    let Some(v) = input else { return div().text_xs().text_color(theme::dim()).child("Waiting for input…").into_any_element() };
+    let Some(v) = input else { return div().text_xs().text_color(theme::tool_text()).child("Waiting for input…").into_any_element() };
     match name {
         // Plan mode's plan: Markdown, as the plan card showed it (only parsed while the card is expanded).
         "ExitPlanMode" if v.get("plan").and_then(Value::as_str).is_some_and(|p| !p.trim().is_empty()) => {
@@ -125,7 +125,7 @@ pub fn input_body(name: &str, input: Option<&Value>, preview: Option<&EditPrevie
         "Bash" | "PowerShell" if v.get("command").and_then(Value::as_str).is_some() => {
             let mut d = div().w_full().flex().flex_col().gap_1().child(code_block(format!("$ {}", v["command"].as_str().unwrap_or(""))));
             if let Some(desc) = v.get("description").and_then(Value::as_str) {
-                d = d.child(div().text_xs().text_color(theme::dim()).child(desc.to_owned()));
+                d = d.child(div().text_xs().text_color(theme::tool_text()).child(desc.to_owned()));
             }
             d.into_any_element()
         }
@@ -168,14 +168,14 @@ fn str_field<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 }
 
 fn note(text: String) -> Div {
-    div().text_xs().text_color(theme::dim()).child(text)
+    div().text_xs().text_color(theme::tool_text()).child(text)
 }
 
 fn labelled(v: &Value, fields: &[(&str, &str)], mono_text: bool) -> Div {
     let mut d = div().w_full().flex().flex_col().gap_1();
     for (label, key) in fields {
         if let Some(t) = str_field(v, key) {
-            let mut row = div().flex().gap_2().text_xs().child(div().text_color(theme::dim()).child((*label).to_owned()));
+            let mut row = div().flex().gap_2().text_xs().child(div().text_color(theme::tool_text()).child((*label).to_owned()));
             let val = div().child(t.to_owned());
             row = row.child(if mono_text { val.font_family(mono()) } else { val });
             d = d.child(row);
@@ -242,5 +242,5 @@ pub fn result_body(text: &str, is_error: bool) -> AnyElement {
     if t.trim().is_empty() {
         return div().into_any_element();
     }
-    code_block(t).text_color(if is_error { theme::danger() } else { theme::dim() }).into_any_element()
+    code_block(t).text_color(if is_error { theme::danger() } else { theme::tool_text() }).into_any_element()
 }

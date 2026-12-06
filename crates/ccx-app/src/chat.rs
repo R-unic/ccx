@@ -272,6 +272,8 @@ pub struct ChatView {
     /// (session uid, turns, folder, transcript length, computed at): when the cached tips were computed.
     tips_key: Option<(u64, u64, PathBuf, usize, Instant)>,
     tips_static: Vec<crate::tips::Tip>,
+    /// The disk-based tips (bulky instructions, long edited files), computed off the UI thread.
+    tips_disk: crate::lazy::Lazy<(PathBuf, u64, Vec<PathBuf>), Vec<crate::tips::Tip>>,
     /// Dismissed tip keys (persisted, see `tips::dismissed_path`).
     tips_dismissed: Vec<String>,
     /// The tips list is open (clicked the chip), at this window position.
@@ -289,10 +291,10 @@ pub struct ChatView {
     attachments: Vec<Attachment>,
     /// Pasted images so far, for naming.
     pasted: usize,
-    /// Edit/Write diffs, computed once per tool call when first shown.
-    previews: HashMap<String, Option<Rc<EditPreview>>>,
     /// Voice dictation into the composer (`dictation.rs`).
     dictation: dictation::DictationUi,
+    /// Edit/Write diffs, computed once per tool call when first shown.
+    previews: HashMap<String, Option<Rc<EditPreview>>>,
     session: Option<Session>,
     queue: Arc<EventQueue>,
     waker: Arc<Waker>,
@@ -364,7 +366,7 @@ pub struct ChatView {
     /// Settings > Window: where the Discord application id is pasted.
     discord_id_input: Entity<Composer>,
     /// Settings > Privacy: what ccx keeps on disk, (read at, rows); re-read at most every few seconds while shown.
-    privacy_files: std::cell::RefCell<Option<(Instant, Vec<settings_pages::StoredItem>)>>,
+    privacy_files: crate::lazy::Lazy<(), (Vec<settings_pages::StoredItem>, Vec<PathBuf>)>,
     /// Permission rule editor and extension inventory state (`config_ui.rs`).
     cfg: config_ui::ConfigUi,
     /// Thinking rows (by item index) the user expanded.
@@ -472,9 +474,9 @@ macro_rules! swap_live {
 mod session_ctl;
 mod remote;
 mod attachments;
+mod dictation;
 mod rewind;
 mod rows;
-mod dictation;
 mod slash_menu;
 mod live;
 mod history;
@@ -803,8 +805,11 @@ impl ChatView {
             })
             .detach();
         }
+        // The `stat` calls (theme, settings, git) run on a worker thread: a slow disk or antivirus scan must not stall a frame.
         cx.spawn(async move |this, cx| loop {
-            if this.update(cx, |this, cx| this.watch_files(cx)).is_err() {
+            let Ok(input) = this.read_with(cx, |this, _| this.watch_input()) else { break };
+            let probe = cx.background_executor().spawn(async move { hot_reload::probe(input) }).await;
+            if this.update(cx, |this, cx| this.watch_apply(probe, cx)).is_err() {
                 break;
             }
             cx.background_executor().timer(Duration::from_millis(700)).await;
@@ -877,12 +882,12 @@ impl ChatView {
             deny_open: false,
             attachments: Vec::new(),
             pasted: 0,
+            dictation: Default::default(),
             previews: HashMap::new(),
             session: None,
             queue,
             accounts: AccountsState::new(waker.clone()),
             worktree: false,
-            dictation: Default::default(),
             waker,
             model: MODELS.iter().find(|(_, m)| *m == opts.model.as_deref()).and_then(|(_, m)| *m),
             effort: None,
@@ -957,6 +962,7 @@ impl ChatView {
             unread: false,
             tips_key: None,
             tips_static: Vec::new(),
+            tips_disk: Default::default(),
             tips_dismissed: if cfg!(test) { Vec::new() } else { crate::tips::dismissed_path().map(|p| crate::tips::load_dismissed(&p)).unwrap_or_default() },
             tips_open: None,
             tips_closed_at: None,
@@ -980,7 +986,8 @@ impl ChatView {
             shell: Default::default(),
             improve: improve::Improve::load(),
             max_live: settings_pages::max_live_env().unwrap_or(crate::settings::Settings::load().max_live as usize),
-            theme_stamp: None,
+            // main() already loaded theme.json; start from its stamp so the first watcher tick is not a "change".
+            theme_stamp: crate::theme_file::path().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok()),
             settings_stamp: None,
             git: git_view::GitUi::new(),
             gsearch: search_view::SearchUi::new(),

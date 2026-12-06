@@ -133,7 +133,7 @@ impl Render for ChatView {
             .size_full()
             .relative()
             .flex()
-            .bg(theme::bg())
+            .bg(theme::chat_bg())
             .text_color(theme::text())
             .text_sm()
             .font_family(ui::SANS)
@@ -177,14 +177,17 @@ impl Render for ChatView {
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_step(1, cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom_step(-1, cx)))
             .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.set_zoom(100, cx)))
+            .on_action(cx.listener(|this, _: &NextSession, _, cx| this.step_session(1, cx)))
+            .on_action(cx.listener(|this, _: &PrevSession, _, cx| this.step_session(-1, cx)))
+            .on_action(cx.listener(|this, _: &NextAttention, _, cx| this.jump_to_attention(cx)))
             .on_action(cx.listener(|this, _: &CycleMode, _, cx| this.cycle_mode(cx)))
             .on_action(cx.listener(|this, _: &FocusComposer, w, cx| w.focus(&this.composer.focus_handle(cx))))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &ToggleContext, _, cx| this.toggle_context(cx)))
+            .on_action(cx.listener(|this, _: &ToggleDictation, _, cx| this.toggle_dictation(cx)))
             .on_action(cx.listener(|this, _: &ToggleSettings, w, cx| {
                 this.toggle_settings(cx);
                 let h = if this.settings_open { this.settings_search.focus_handle(cx) } else { this.composer.focus_handle(cx) };
-            .on_action(cx.listener(|this, _: &ToggleDictation, _, cx| this.toggle_dictation(cx)))
                 w.focus(&h);
             }))
             .on_action(cx.listener(|this, _: &ToggleTheme, _, cx| {
@@ -237,29 +240,29 @@ impl Render for ChatView {
                         .pt_3()
                         .pb_2()
                         .rounded_2xl()
-                        .bg(theme::panel())
+                        .bg(theme::composer_bg())
                         .border_1()
-                        .border_color(if focused { theme::accent().opacity(0.4) } else { theme::border() })
+                        .border_color(if focused { theme::accent().opacity(0.4) } else { theme::composer_border() })
                         .shadow(theme::elevation(1))
                         .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.add_attachments(paths.paths().iter().cloned(), cx)))
                         .children(self.attachment_chips(cx))
                         .child(div().px_1().child(self.composer.clone()))
+                        .children(self.dictation_line())
                         .child(
                             div()
                                 .flex()
-                        .children(self.dictation_line())
                                 .items_center()
                                 .gap_1()
                                 .child(ui::icon_button("attach", "+", false).text_base().tooltip(ui::tip("Attach files  ·  or drop / paste")).on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))))
-                                .child(self.status_chips(cx))
-                                .children(tips_chip)
-                                .children(ctx_meter)
                                 .child(
                                     ui::icon_button("dictate", "🎤", self.dictation.active())
                                         .text_sm()
                                         .tooltip(ui::tip(if self.dictation.active() { "Stop dictation  ·  Ctrl+Shift+D" } else { "Dictate  ·  Ctrl+Shift+D" }))
                                         .on_click(cx.listener(|this, _, _, cx| this.toggle_dictation(cx))),
                                 )
+                                .child(self.status_chips(cx))
+                                .children(tips_chip)
+                                .children(ctx_meter)
                                 .child(action_button),
                         ),
                 ),

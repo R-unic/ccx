@@ -90,7 +90,7 @@ fn inline_el(i: &Inline, id: usize, p: &mut Pieces) -> AnyElement {
 fn render_block(b: &Block, id: usize, p: &mut Pieces) -> AnyElement {
     match b {
         Block::Heading { level, text } => {
-            let d = div().w_full().pt_3().pb_0p5().font_weight(FontWeight::BOLD).child(inline_el(text, id, p));
+            let d = div().w_full().pt_3().pb_0p5().font_weight(FontWeight::BOLD).text_color(theme::heading()).child(inline_el(text, id, p));
             match level {
                 1 => d.text_2xl(),
                 2 => d.text_xl(),
@@ -129,7 +129,7 @@ fn render_block(b: &Block, id: usize, p: &mut Pieces) -> AnyElement {
             .gap_1()
             .children(bs.iter().enumerate().map(|(i, b)| render_block(b, id * 64 + i + 1, p)))
             .into_any_element(),
-        Block::Rule => div().w_full().h(px(1.)).my_3().bg(theme::border()).into_any_element(),
+        Block::Rule => div().w_full().h(px(1.)).my_3().bg(theme::divider()).into_any_element(),
         Block::Table { head, rows } => {
             let mut cell = |i: &Inline, header: bool| {
                 let t = select::text(p.next(), styled(i), SharedString::from(i.text.clone()));
@@ -173,8 +173,9 @@ fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
         .rounded_lg()
         .overflow_hidden()
         .bg(theme::code_bg())
+        .text_color(theme::code_text())
         .border_1()
-        .border_color(theme::border())
+        .border_color(theme::code_border())
         .flex()
         .flex_col()
         .child(
@@ -187,7 +188,7 @@ fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
                 .py_1()
                 .bg(theme::panel())
                 .border_b_1()
-                .border_color(theme::border())
+                .border_color(theme::code_border())
                 .text_xs()
                 .text_color(theme::dim())
                 .child(div().font_family(ui::MONO).child(lang))

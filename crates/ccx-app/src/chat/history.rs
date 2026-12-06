@@ -38,18 +38,29 @@ impl ChatView {
         }
         let Some(dir) = ccx_history::LocalBackend::default_dir() else { return };
         let ids: Vec<String> = self.parked.iter().filter_map(|p| p.session_id()).chain(self.current_session_id()).collect();
-        let mut changed = false;
-        for id in ids {
-            if let Some(name) = ccx_history::session_name(&dir, &id) {
-                if self.cli_names.get(&id) != Some(&name) {
-                    self.cli_names.insert(id, name);
-                    changed = true;
+        if ids.is_empty() {
+            return;
+        }
+        // Reads the tail of each history file: off the UI thread, since those files grow into the hundreds of MB.
+        cx.spawn(async move |this, cx| {
+            let found: Vec<(String, String)> = cx
+                .background_executor()
+                .spawn(async move { ids.into_iter().filter_map(|id| Some((id.clone(), ccx_history::session_name(&dir, &id)?))).collect() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let mut changed = false;
+                for (id, name) in found {
+                    if this.cli_names.get(&id) != Some(&name) {
+                        this.cli_names.insert(id, name);
+                        changed = true;
+                    }
                 }
-            }
-        }
-        if changed {
-            cx.notify();
-        }
+                if changed {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Id of the session shown now (a resumed one, or the one the CLI reported).

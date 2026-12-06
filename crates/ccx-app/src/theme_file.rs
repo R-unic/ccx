@@ -5,6 +5,15 @@
 //! { "accent": "#ec6fa8", "dark": { "bg": "#1a1418" }, "light": { "bg": "pink" } }
 //! ```
 //!
+//! `"allow_low_contrast": true` switches the readability pass off, so every colour is used exactly as written (also
+//! settable per mode). Locked `ok`/`warn`/`danger` still stay readable.
+//!
+//! Per-element keys (see `theme::ROLES`), each following its parent token until set: text (`chat_text`, `user_text`,
+//! `heading`, `code_text`, `thinking_text`, `placeholder`, `sidebar_text`, `sidebar_dim`, `composer_text`,
+//! `tool_text`), fills (`chat_bg`, `composer_bg`, `card_bg`, `tool_bg`, `hover_bg`, `selected_bg`) and lines
+//! (`composer_border`, `card_border`, `tool_border`, `code_border`, `sidebar_border`, `divider`, `scrollbar`),
+//! e.g. `{ "chat_text": "pink", "composer_border": "#ec6fa8" }`.
+//!
 //! Top-level colours apply to both modes; `dark` / `light` sections to one. Colours are `#rrggbb`, `#rgb` or a plain
 //! name. Giving only `accent` (and/or `bg`) is enough: the rest of the palette is derived from it. The result is
 //! always pushed through the same contrast floors the built-in themes meet (text 4.5:1, accent 3:1, ...), by moving
@@ -18,8 +27,10 @@ use std::sync::Mutex;
 
 /// Colours a file may set.
 const FIELDS: [&str; 18] = [
-    "bg", "panel", "sidebar", "surface", "border", "text", "dim", "accent", "accent_2", "on_accent", "accent_bg", "user_bg", "code_bg", "inline_code_fg", "inline_code_bg", "link", "selection", "shadow",
+    "bg", "panel", "sidebar", "surface", "border", "text", "dim", "accent", "accent_2", "on_accent", "accent_bg", "user_bg", "code_bg", "inline_code_fg", "inline_code_bg", "link", "selection", "shadow"
 ];
+/// `true` stops the contrast pass from touching the file's colours (top level, or inside `dark` / `light`).
+const LOW_CONTRAST: &str = "allow_low_contrast";
 /// Named in the file but never applied.
 const LOCKED: [&str; 3] = ["ok", "warn", "danger"];
 
@@ -51,6 +62,12 @@ pub const PRESETS: [(&str, u32); 8] = [
 ];
 
 static ACCENT: Mutex<Option<u32>> = Mutex::new(None);
+static LOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the file has the top-level `allow_low_contrast: true` (for the Appearance toggle).
+pub fn low_contrast() -> bool {
+    LOW.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// `%APPDATA%\ccx\theme.json`.
 pub fn path() -> Option<PathBuf> {
@@ -129,7 +146,7 @@ fn mix(a: u32, b: u32, t: f64) -> u32 {
 
 /// Move `fg`'s lightness away from the surfaces until it reaches `floor` against every one of them (or runs out of
 /// range). Returns whether it had to change.
-fn fix(fg: &mut u32, surfaces: &[u32], floor: f64) -> bool {
+fn fix_raw(fg: &mut u32, surfaces: &[u32], floor: f64) -> bool {
     let worst = |c: u32| surfaces.iter().map(|s| ratio(c, *s)).fold(f64::MAX, f64::min);
     if worst(*fg) >= floor {
         return false;
@@ -222,11 +239,18 @@ pub fn resolve(base: Theme, light: bool, set: &[(String, u32)]) -> (Theme, Vec<S
             t.shadow = *v << 8 | if light { 0x12 } else { 0x52 };
         }
     }
+    for (i, (name, _)) in theme::ROLES.iter().enumerate() {
+        if let Some(v) = get(name) {
+            t.roles[i] = Some(v);
+        }
+    }
     if given("accent") && !given("on_accent") {
         t.on_accent = 0x1d130e; // settled by the contrast pass below
     }
 
-    // Contrast floors.
+    // Contrast floors. `allow_low_contrast` lets the file's colours through exactly as written.
+    let lenient = given("allow_low_contrast");
+    let fix = |fg: &mut u32, surfaces: &[u32], floor: f64| !lenient && fix_raw(fg, surfaces, floor);
     let surfaces = [t.bg, t.panel, t.sidebar, t.surface, t.user_bg];
     let mut adjusted: Vec<&str> = Vec::new();
     macro_rules! floor {
@@ -242,6 +266,27 @@ pub fn resolve(base: Theme, light: bool, set: &[(String, u32)]) -> (Theme, Vec<S
     floor!("dim", dim, &surfaces, 4.5);
     floor!("link", link, &surfaces, 4.5);
     floor!("accent", accent, &with_accent_bg, 3.0);
+    // Per-element text must read on every surface and on any fill the file recoloured; code and tool text on theirs.
+    let mut fills: Vec<u32> = with_accent_bg.to_vec();
+    for (i, (name, _)) in theme::ROLES.iter().enumerate().skip(theme::TEXT_ROLES) {
+        if i < 16 && name.ends_with("_bg") && t.roles[i].is_some() {
+            fills.push(theme::role_value(&t, i));
+        }
+    }
+    for (i, (name, _)) in theme::ROLES.iter().enumerate().take(theme::TEXT_ROLES) {
+        let mut v = theme::role_value(&t, i);
+        let against: Vec<u32> = match *name {
+            "code_text" => vec![t.code_bg],
+            "tool_text" => vec![theme::role_value(&t, 13)],
+            _ => fills.clone(),
+        };
+        // Code and tool text sit on fills no other floor covers, so they are checked even when left at their default.
+        let always = matches!(*name, "code_text" | "tool_text");
+        if (always || t.roles[i].is_some()) && fix(&mut v, &against, 4.5) {
+            t.roles[i] = Some(v);
+            adjusted.push(name);
+        }
+    }
     let code = [t.code_bg];
     for (i, s) in t.syntax.iter_mut().enumerate() {
         fix(s, &code, if i == 4 { 3.0 } else { 4.5 });
@@ -250,11 +295,11 @@ pub fn resolve(base: Theme, light: bool, set: &[(String, u32)]) -> (Theme, Vec<S
     floor!("inline code", inline_code_fg, &inline, 4.5);
     for (name, fg) in [("ok", &mut t.ok), ("warn", &mut t.warn), ("danger", &mut t.danger)] {
         // Locked hues, but still readable on a recoloured background.
-        if fix(fg, &surfaces, 3.0) {
+        if fix_raw(fg, &surfaces, 3.0) {
             adjusted.push(name);
         }
     }
-    if ratio(t.on_accent, t.accent) < 4.5 || ratio(t.on_accent, t.accent_2) < 4.5 {
+    if !(lenient && given("on_accent")) && (ratio(t.on_accent, t.accent) < 4.5 || ratio(t.on_accent, t.accent_2) < 4.5) {
         let score = |fg: u32, t: &Theme| ratio(fg, t.accent).min(ratio(fg, t.accent_2));
         let best = |t: &Theme| [0x1d130e, 0x000000, 0xffffff].into_iter().max_by(|a, b| score(*a, t).total_cmp(&score(*b, t))).unwrap_or(0xffffff);
         t.on_accent = best(&t);
@@ -277,11 +322,25 @@ pub fn parse(text: &str) -> Result<([Vec<(String, u32)>; 2], Vec<String>), Strin
     let mut sets: [Vec<(String, u32)>; 2] = [Vec::new(), Vec::new()];
     let mut warn = Vec::new();
     let put = |sets: &mut [Vec<(String, u32)>; 2], modes: &[usize], k: &str, v: &Value, warn: &mut Vec<String>| {
+        if k == LOW_CONTRAST {
+            match v.as_bool() {
+                Some(on) => {
+                    for m in modes {
+                        sets[*m].retain(|(n, _)| n != k);
+                        if on {
+                            sets[*m].push((k.to_owned(), 1));
+                        }
+                    }
+                }
+                None => warn.push(format!("`{k}` must be true or false")),
+            }
+            return;
+        }
         if LOCKED.contains(&k) {
             warn.push(format!("`{k}` is fixed and was ignored"));
             return;
         }
-        if !FIELDS.contains(&k) {
+        if !FIELDS.contains(&k) && !theme::ROLES.iter().any(|(n, _)| *n == k) {
             warn.push(format!("unknown key `{k}` ignored"));
             return;
         }
@@ -332,6 +391,7 @@ pub fn reload() -> Result<Vec<String>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             theme::set_custom(None);
             set_accent(None);
+            LOW.store(false, std::sync::atomic::Ordering::Relaxed);
             return Ok(vec![]);
         }
         Err(e) => return Err(format!("could not read theme.json: {e}")),
@@ -339,6 +399,7 @@ pub fn reload() -> Result<Vec<String>, String> {
     let (custom, accent, notes) = resolve_text(&text)?;
     theme::set_custom(custom);
     set_accent(accent);
+    LOW.store(serde_json::from_str::<Value>(&text).ok().and_then(|v| v.get(LOW_CONTRAST).and_then(Value::as_bool)).unwrap_or(false), std::sync::atomic::Ordering::Relaxed);
     Ok(notes)
 }
 
@@ -356,6 +417,20 @@ pub fn write_accent(accent: Option<u32>) -> Result<(), String> {
     obj.remove("accent_2");
     if let Some(a) = accent {
         obj.insert("accent".into(), Value::from(format!("#{a:06x}")));
+    }
+    if obj.is_empty() {
+        return reset();
+    }
+    write_atomic(&p, &serde_json::to_vec_pretty(&Value::Object(obj)).unwrap_or_default())
+}
+
+/// Settings > Appearance: turn `allow_low_contrast` on or off at the top level, keeping everything else.
+pub fn write_low_contrast(on: bool) -> Result<(), String> {
+    let p = path().ok_or("no data folder")?;
+    let mut obj: Map<String, Value> = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    obj.remove(LOW_CONTRAST);
+    if on {
+        obj.insert(LOW_CONTRAST.into(), Value::Bool(true));
     }
     if obj.is_empty() {
         return reset();
@@ -389,6 +464,13 @@ mod tests {
         for (sn, s) in [("bg", t.bg), ("panel", t.panel), ("sidebar", t.sidebar), ("surface", t.surface), ("user_bg", t.user_bg)] {
             for (fn_, fg, floor) in [("text", t.text, 4.5), ("dim", t.dim, 4.5), ("accent", t.accent, 3.0), ("link", t.link, 4.5), ("ok", t.ok, 3.0), ("warn", t.warn, 3.0), ("danger", t.danger, 3.0)] {
                 assert!(ratio(fg, s) >= floor, "{name}: {fn_} on {sn} is {:.2}", ratio(fg, s));
+            }
+        }
+        for i in 0..theme::TEXT_ROLES {
+            if theme::ROLES[i].0 == "code_text" {
+                assert!(ratio(theme::role_value(t, i), t.code_bg) >= 4.5, "{name}: code_text");
+            } else if theme::ROLES[i].0 != "tool_text" {
+                assert!(ratio(theme::role_value(t, i), t.bg) >= 4.5, "{name}: {}", theme::ROLES[i].0);
             }
         }
         assert!(ratio(t.on_accent, t.accent) >= 4.5, "{name}: on_accent/accent {:.2}", ratio(t.on_accent, t.accent));
@@ -431,6 +513,44 @@ mod tests {
         assert_ne!(d.accent_2, DARK.accent_2);
         assert!(!notes.iter().any(|n| n.starts_with("dark")), "{notes:?}");
         check(&d, "pink");
+    }
+
+    #[test]
+    fn chat_text_can_be_set_alone() {
+        let (c, _, _) = resolve_text(r##"{"chat_text":"pink"}"##).unwrap();
+        let [d, l] = c.unwrap();
+        assert_eq!(theme::role_value(&d, 0), 0xec6fa8);
+        assert_eq!(d.text, DARK.text);
+        assert_eq!(theme::role_value(&d, 1), DARK.text);
+        check(&d, "chat pink dark");
+        check(&l, "chat pink light");
+    }
+
+    #[test]
+    fn element_colours_follow_parents_and_stay_readable() {
+        let (c, _, _) = resolve_text(r##"{"composer_border":"#ec6fa8","chat_bg":"#101010","sidebar_text":"#202020","hover_bg":"blue"}"##).unwrap();
+        let [d, _] = c.unwrap();
+        let i = |n: &str| theme::ROLES.iter().position(|(k, _)| *k == n).unwrap();
+        assert_eq!(theme::role_value(&d, i("composer_border")), 0xec6fa8);
+        assert_eq!(theme::role_value(&d, i("chat_bg")), 0x101010);
+        assert_eq!(theme::role_value(&d, i("card_border")), d.border);
+        // Near-black sidebar text on a dark theme is pulled back to readable.
+        assert!(ratio(theme::role_value(&d, i("sidebar_text")), d.sidebar) >= 4.5);
+        assert!(parse(r##"{"light":{"scrollbar":"red"}}"##).unwrap().1.is_empty());
+    }
+
+    #[test]
+    fn low_contrast_keeps_exact_colours() {
+        let src = r##"{"bg":"#808080","text":"#818181","chat_text":"#7f7f7f"}"##;
+        let strict = resolve_text(src).unwrap().0.unwrap()[0];
+        assert_ne!(strict.text, 0x818181);
+        let lax = resolve_text(&src.replace('{', r#"{"allow_low_contrast":true,"#)).unwrap().0.unwrap()[0];
+        assert_eq!((lax.text, theme::role_value(&lax, 0)), (0x818181, 0x7f7f7f));
+        // Per mode, and a non-boolean is reported.
+        let [d, l] = resolve_text(r##"{"light":{"allow_low_contrast":true,"text":"#fafafa"}}"##).unwrap().0.unwrap();
+        assert_ne!(d.text, 0xfafafa);
+        assert_eq!(l.text, 0xfafafa);
+        assert_eq!(parse(r#"{"allow_low_contrast":"yes"}"#).unwrap().1.len(), 1);
     }
 
     #[test]

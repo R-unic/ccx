@@ -63,7 +63,7 @@ impl ChatView {
     fn ext_say(&mut self, ok: bool, text: impl Into<String>, cx: &mut Context<Self>) {
         self.cfg.ext.msg = Some((ok, text.into()));
         self.cfg.ext.armed = None;
-        *self.cfg.inv.borrow_mut() = None;
+        self.cfg.inv.invalidate();
         cx.notify();
     }
 

@@ -7,13 +7,31 @@ use super::*;
 use ccx_config::inventory::Inventory;
 use ccx_config::rules::{self, Behavior, Call, Ctx, Decision as RuleDecision, Entry, RuleSet, ShadowKind};
 use ccx_config::Scope;
-use std::cell::RefCell;
-use std::rc::Rc;
+use crate::lazy::{Lazy, Shared};
+use std::sync::Arc;
 
 mod ext;
 
 /// Re-read the settings files at most this often while a page is open.
 const TTL: Duration = Duration::from_secs(2);
+/// A rule with no matching call in this many days is marked unused.
+const UNUSED_DAYS: i64 = 30;
+/// Below this much indexed history "unused" would claim more than we know, so no marker is shown.
+const MIN_COVERED_DAYS: i64 = 7;
+/// Re-query the index for tool calls at most this often.
+const CALLS_TTL: Duration = Duration::from_secs(60);
+
+/// Tool calls of the last [`UNUSED_DAYS`] days from the index, and which rules they matched.
+struct Used {
+    /// The query result `calls` was built from; a new one rebuilds it.
+    src: Option<Shared<(Vec<(String, String, i64)>, i64)>>,
+    calls: Vec<(Call, i64)>,
+    /// How many days back the indexed history reaches (0 = no index or no calls).
+    covered_days: i64,
+    /// The rules `last` was computed for, so an edit recomputes it.
+    key: Vec<String>,
+    last: Vec<Option<i64>>,
+}
 const LIST_W: f32 = 440.;
 
 pub(super) struct ConfigUi {
@@ -26,8 +44,11 @@ pub(super) struct ConfigUi {
     tested: Option<Vec<String>>,
     /// A user-wide write is waiting for its second click (the rule text).
     confirm_user: Option<String>,
-    rules: RefCell<Option<(Instant, PathBuf, Rc<RuleSet>)>>,
-    inv: RefCell<Option<(Instant, PathBuf, Rc<Inventory>)>>,
+    /// Read from disk on worker threads (`lazy.rs`); a frame only ever takes the last result.
+    rules: Lazy<PathBuf, Shared<RuleSet>>,
+    inv: Lazy<PathBuf, Shared<Inventory>>,
+    calls: Lazy<(), Shared<(Vec<(String, String, i64)>, i64)>>,
+    used: std::cell::RefCell<Option<Used>>,
     /// Tool calls that raised a permission card; every other tool call ran because a rule or the mode allowed it.
     prompted: std::collections::HashSet<String>,
     /// The rule being edited: saving replaces it.
@@ -45,7 +66,7 @@ impl ConfigUi {
             }
         })
         .detach();
-        ConfigUi { input, scope: Scope::Local, behavior: Behavior::Allow, msg: None, tested: None, confirm_user: None, rules: Default::default(), inv: Default::default(), prompted: Default::default(), replacing: None, ext: ext::ExtUi::new(cx) }
+        ConfigUi { input, scope: Scope::Local, behavior: Behavior::Allow, msg: None, tested: None, confirm_user: None, rules: Default::default(), inv: Default::default(), calls: Default::default(), used: Default::default(), prompted: Default::default(), replacing: None, ext: ext::ExtUi::new(cx) }
     }
 }
 
@@ -70,28 +91,55 @@ impl ChatView {
         ccx_config::scope::home_dir().unwrap_or_default()
     }
 
-    fn rule_set(&self) -> Rc<RuleSet> {
-        let mut c = self.cfg.rules.borrow_mut();
-        if let Some((at, cwd, set)) = c.as_ref() {
-            if at.elapsed() < TTL && *cwd == self.cwd {
-                return set.clone();
-            }
-        }
-        let set = Rc::new(RuleSet::load(&self.cfg_home(), &self.cwd));
-        *c = Some((Instant::now(), self.cwd.clone(), set.clone()));
-        set
+    fn rule_set(&self) -> Arc<RuleSet> {
+        let (home, cwd, w) = (self.cfg_home(), self.cwd.clone(), self.waker.clone());
+        let key = cwd.clone();
+        self.cfg.rules.get(&key, TTL, move || w.wake(), move || Shared(Arc::new(RuleSet::load(&home, &cwd)))).map(|s| s.0).unwrap_or_default()
     }
 
-    fn inventory(&self) -> Rc<Inventory> {
-        let mut c = self.cfg.inv.borrow_mut();
-        if let Some((at, cwd, inv)) = c.as_ref() {
-            if at.elapsed() < Duration::from_secs(5) && *cwd == self.cwd {
-                return inv.clone();
+    /// Per rule, when a call last matched it within [`UNUSED_DAYS`] days, and how many days of history that covers. Calls
+    /// come from the index (as of its last run, queried on a worker thread) plus this session's own, which the history
+    /// file may not have yet.
+    fn rule_usage(&self, set: &RuleSet) -> (Vec<Option<i64>>, i64) {
+        let now = super::usage_view::now_secs();
+        let ctx = self.rule_ctx();
+        let key: Vec<String> = set.entries.iter().map(|e| format!("{}:{}", e.behavior.key(), e.raw)).collect();
+        let (db, w) = (self.idx.db.clone(), self.waker.clone());
+        let src = self.cfg.calls.get(&(), CALLS_TTL, move || w.wake(), move || {
+            let (mut calls, mut covered_days) = (Vec::new(), 0);
+            if db.exists() {
+                if let Ok(ix) = ccx_index::Index::open(&db) {
+                    calls = ix.tool_calls_since(now - UNUSED_DAYS * 86_400).unwrap_or_default();
+                    covered_days = ix.oldest_call().ok().flatten().map_or(0, |t| (now - t) / 86_400);
+                }
             }
+            Shared(Arc::new((calls, covered_days)))
+        });
+        let mut c = self.cfg.used.borrow_mut();
+        if c.as_ref().is_none_or(|u| u.src != src) {
+            let (calls, covered_days) = src.as_ref().map_or((Vec::new(), 0), |s| (s.0 .0.iter().map(|(t, a, ts)| (Call::new(t, a), *ts)).collect(), s.0 .1));
+            *c = Some(Used { src, calls, covered_days, key: Vec::new(), last: Vec::new() });
         }
-        let inv = Rc::new(Inventory::load(&self.cfg_home(), &self.cwd));
-        *c = Some((Instant::now(), self.cwd.clone(), inv.clone()));
-        inv
+        let u = c.as_mut().expect("just filled");
+        if u.key != key {
+            let mut all = u.calls.clone();
+            for it in &self.transcript.items {
+                if let Item::Tool(t) = it {
+                    if let Some(i) = &t.input {
+                        all.push((Call::from_input(&t.name, i), now));
+                    }
+                }
+            }
+            u.last = set.last_matched(&all, &ctx);
+            u.key = key;
+        }
+        (u.last.clone(), u.covered_days)
+    }
+
+    fn inventory(&self) -> Arc<Inventory> {
+        let (home, cwd, w) = (self.cfg_home(), self.cwd.clone(), self.waker.clone());
+        let key = cwd.clone();
+        self.cfg.inv.get(&key, Duration::from_secs(5), move || w.wake(), move || Shared(Arc::new(Inventory::load(&home, &cwd)))).map(|s| s.0).unwrap_or_default()
     }
 
     fn rule_ctx(&self) -> Ctx {
@@ -100,7 +148,7 @@ impl ChatView {
 
     fn say(&mut self, ok: bool, text: impl Into<String>, cx: &mut Context<Self>) {
         self.cfg.msg = Some((ok, text.into()));
-        *self.cfg.rules.borrow_mut() = None;
+        self.cfg.rules.invalidate();
         cx.notify();
     }
 
@@ -165,7 +213,7 @@ impl ChatView {
         if tool.is_empty() {
             return self.say(false, "Type a tool and its argument, for example `Bash git status` or `Edit src/main.rs`.", cx);
         }
-        let set = self.rule_set();
+        let set = RuleSet::load(&self.cfg_home(), &self.cwd);
         let lines = match set.decide(&Call::new(tool, arg), &self.rule_ctx()) {
             RuleDecision::Prompt => vec!["No rule matches: Claude would ask (or follow the permission mode).".to_owned()],
             RuleDecision::Rule { behavior, by } => {
@@ -186,7 +234,7 @@ impl ChatView {
     pub(super) fn always_allow(&mut self, rule: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let file = Scope::Local.settings_path(&self.cfg_home(), &self.cwd);
         let r = rules::add(&file, backups().as_deref(), Behavior::Allow, rule).map(|_| ()).map_err(|e| e.to_string());
-        *self.cfg.rules.borrow_mut() = None;
+        self.cfg.rules.invalidate();
         cx.notify();
         r
     }
@@ -227,7 +275,7 @@ impl ChatView {
         }
     }
 
-    fn rule_line(&self, i: usize, e: &Entry, set: &RuleSet, cx: &mut Context<Self>) -> Div {
+    fn rule_line(&self, i: usize, e: &Entry, set: &RuleSet, unused: Option<i64>, cx: &mut Context<Self>) -> Div {
         let notes: Vec<(String, Hsla)> = set
             .warnings(i)
             .into_iter()
@@ -242,6 +290,7 @@ impl ChatView {
                     theme::dim(),
                 )
             }))
+            .chain(unused.map(|days| (format!("Unused for {UNUSED_DAYS} days: no call matched it in the {days} days of history indexed."), theme::dim())))
             .collect();
         let (del, mv_a) = (e.clone(), e.clone());
         let others: Vec<Scope> = [Scope::Local, Scope::Project, Scope::User].into_iter().filter(|s| *s != e.scope).collect();
@@ -319,8 +368,15 @@ impl ChatView {
             lines.extend(set.unreadable.iter().map(|(s, e)| format!("{} settings: {e}", s.name())));
             rows.push(("Mode and problems", "Shown, never changed here. A settings file that does not parse is never rewritten.", Self::info(lines)));
         }
+        let (last, covered) = self.rule_usage(&set);
         let list = |b: Behavior, cx: &mut Context<Self>| -> AnyElement {
-            let items: Vec<AnyElement> = set.entries.iter().enumerate().filter(|(_, e)| e.behavior == b).map(|(i, e)| self.rule_line(i, e, &set, cx).into_any_element()).collect();
+            let items: Vec<AnyElement> = set
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| e.behavior == b)
+                .map(|(i, e)| self.rule_line(i, e, &set, (covered >= MIN_COVERED_DAYS && e.rule.is_ok() && last[i].is_none()).then_some(covered.min(UNUSED_DAYS)), cx).into_any_element())
+                .collect();
             let empty = items.is_empty();
             div().w(px(LIST_W)).flex().flex_col().gap_1().children(items).children(empty.then(|| div().text_xs().text_color(theme::dim()).child("None")))
                 .into_any_element()

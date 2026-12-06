@@ -10,7 +10,7 @@ const STORED_TTL: Duration = Duration::from_secs(10);
 const WALK_CAP: usize = 20_000;
 
 /// One thing ccx keeps on disk, for Settings > Privacy.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct StoredItem {
     pub label: &'static str,
     /// `None` when it does not exist yet.
@@ -116,16 +116,17 @@ impl ChatView {
         cx.notify();
     }
 
-    fn stored(&self) -> Vec<StoredItem> {
-        let mut cache = self.privacy_files.borrow_mut();
-        if let Some((at, rows)) = cache.as_ref() {
-            if at.elapsed() < STORED_TTL {
-                return rows.clone();
-            }
-        }
-        let rows = data_dir().map(|d| stored_items(&d, ccx_log::default_dir())).unwrap_or_default();
-        *cache = Some((Instant::now(), rows.clone()));
-        rows
+    /// Sizes of what ccx stores and the old log files, read on a worker thread: the first frame shows "…" rows, the
+    /// next shows the numbers (walking `checkpoints\` can take long on a big folder or a slow disk).
+    fn stored(&self) -> (Vec<StoredItem>, Vec<PathBuf>) {
+        let w = self.waker.clone();
+        self.privacy_files
+            .get(&(), STORED_TTL, move || w.wake(), || {
+                let items = data_dir().map(|d| stored_items(&d, ccx_log::default_dir())).unwrap_or_default();
+                let old = ccx_log::default_dir().as_deref().map(old_logs).unwrap_or_default();
+                (items, old)
+            })
+            .unwrap_or_default()
     }
 
     /// Text block for a control column: wraps inside a fixed width so long values do not push the label away.
@@ -209,7 +210,7 @@ impl ChatView {
 
     /// Settings > Privacy.
     pub(super) fn privacy_settings_rows(&self, cx: &mut Context<Self>) -> Vec<(&'static str, &'static str, AnyElement)> {
-        let items = self.stored();
+        let (items, old) = self.stored();
         let total: u64 = items.iter().filter_map(|i| i.bytes).sum();
         let list = div()
             .w(px(300.))
@@ -232,7 +233,6 @@ impl ChatView {
             }
         }));
         let logs = ccx_log::default_dir();
-        let old = logs.as_deref().map(old_logs).unwrap_or_default();
         let n = old.len();
         let clear = ui::button("set-priv-logs", if n == 0 { "No old logs".to_owned() } else { format!("Move {n} to Recycle Bin") }, ui::Kind::Secondary)
             .text_xs()
@@ -247,7 +247,7 @@ impl ChatView {
                     Ok(()) => ccx_log::info!("recycled {} old log files", paths.len()),
                     Err(e) => this.transcript.push_notice(Notice::Error(format!("Could not move the old logs: {e}"))),
                 }
-                *this.privacy_files.borrow_mut() = None;
+                this.privacy_files.forget();
                 cx.notify();
             }));
         let telemetry = match self.transcript.init.as_ref() {

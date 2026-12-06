@@ -2,6 +2,36 @@
 
 use super::*;
 
+/// Inputs of [`probe`].
+pub(super) struct WatchIn {
+    cwd: PathBuf,
+    settings_stamp: Option<std::time::SystemTime>,
+}
+
+/// Everything the 0.7 s file watch learns from disk. Built off the UI thread.
+pub(super) struct Probe {
+    cwd: PathBuf,
+    theme: Option<std::time::SystemTime>,
+    settings: Option<std::time::SystemTime>,
+    /// The new `settings.json`, read only when its time changed.
+    settings_bytes: Option<Vec<u8>>,
+    git: Option<(Option<std::time::SystemTime>, Option<std::time::SystemTime>)>,
+    /// Claude left a rebuild request (the file is consumed here).
+    reload_request: bool,
+}
+
+pub(super) fn probe(i: WatchIn) -> Probe {
+    let mtime = |p: Option<PathBuf>| p.and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
+    let settings_path = crate::settings::Settings::path();
+    let settings = mtime(settings_path.clone());
+    let settings_bytes = if settings != i.settings_stamp { settings_path.and_then(|p| std::fs::read(p).ok()) } else { None };
+    let reload_request = hot::reload_request_path().filter(|p| p.is_file()).is_some_and(|p| {
+        let _ = std::fs::remove_file(p);
+        true
+    });
+    Probe { theme: mtime(crate::theme_file::path()), settings, settings_bytes, git: super::git_view::git_stamp(&i.cwd), reload_request, cwd: i.cwd }
+}
+
 impl ChatView {
     /// A turn just ended: with `--hot`, rebuild if Claude changed ccx's source during it.
     pub(super) fn hot_check(&mut self, cx: &mut Context<Self>) {
@@ -13,14 +43,19 @@ impl ChatView {
         }
     }
 
-    /// Every ~0.7 s: apply a changed `theme.json`, and pick up a rebuild request from Claude. Two `stat` calls.
-    pub(super) fn watch_files(&mut self, cx: &mut Context<Self>) {
+    /// What the file probe needs from the view (the probe itself runs on a worker thread).
+    pub(super) fn watch_input(&self) -> WatchIn {
+        WatchIn { cwd: self.cwd.clone(), settings_stamp: self.settings_stamp }
+    }
+
+    /// Every ~0.7 s, with the result of [`probe`]: apply a changed `theme.json` and `settings.json`, refresh git state, and
+    /// pick up a rebuild request from Claude.
+    pub(super) fn watch_apply(&mut self, p: Probe, cx: &mut Context<Self>) {
         if cfg!(test) {
             return;
         }
-        let stamp = crate::theme_file::path().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
-        if stamp != self.theme_stamp {
-            self.theme_stamp = stamp;
+        if p.theme != self.theme_stamp {
+            self.theme_stamp = p.theme;
             let changed = crate::theme_store::note_change();
             match crate::theme_file::reload() {
                 Ok(notes) => {
@@ -34,16 +69,16 @@ impl ChatView {
             }
             cx.notify();
         }
-        self.git_tick(cx);
-        let sstamp = crate::settings::Settings::path().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
-        if sstamp != self.settings_stamp {
-            self.settings_stamp = sstamp;
-            if let Some(bytes) = crate::settings::Settings::path().and_then(|p| std::fs::read(p).ok()) {
+        if p.cwd == self.cwd {
+            self.git_tick(p.git, cx);
+        }
+        if p.settings != self.settings_stamp {
+            self.settings_stamp = p.settings;
+            if let Some(bytes) = p.settings_bytes {
                 self.apply_settings_bytes(&bytes, cx);
             }
         }
-        if let Some(p) = hot::reload_request_path().filter(|p| p.is_file()) {
-            let _ = std::fs::remove_file(p);
+        if p.reload_request {
             if hot::workspace_root().is_some() {
                 self.hot.requested = true;
                 self.hot.from_claude = true;

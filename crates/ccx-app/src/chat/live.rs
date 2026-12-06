@@ -105,6 +105,27 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Ctrl+Tab / Ctrl+Shift+Tab: show the next or previous live session in sidebar order, wrapping around.
+    pub(super) fn step_session(&mut self, dir: isize, cx: &mut Context<Self>) {
+        let rows = self.live_rows();
+        let Some(at) = rows.iter().position(|r| r.0 == self.uid) else { return };
+        let n = rows.len() as isize;
+        if n < 2 {
+            return;
+        }
+        let uid = rows[(at as isize + dir).rem_euclid(n) as usize].0;
+        self.switch_to(uid, cx);
+    }
+
+    /// Ctrl+J: jump to the session that most needs the user: a permission request first, then a finished turn they
+    /// have not seen. Does nothing when every other session is quiet.
+    pub(super) fn jump_to_attention(&mut self, cx: &mut Context<Self>) {
+        let pick = self.parked.iter().filter(|p| p.status() == LiveStatus::NeedsPermission).map(|p| p.uid).next().or_else(|| self.parked.iter().find(|p| p.unread).map(|p| p.uid));
+        if let Some(uid) = pick {
+            self.switch_to(uid, cx);
+        }
+    }
+
     /// Close a live session (its process tree is killed). Busy or permission-waiting ones need a second press.
     pub(super) fn close_live(&mut self, uid: u64, cx: &mut Context<Self>) {
         let status = if uid == self.uid { Some(LiveStatus::of(&self.transcript, &self.session)) } else { self.parked.iter().find(|p| p.uid == uid).map(|p| p.status()) };

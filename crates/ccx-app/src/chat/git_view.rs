@@ -50,13 +50,17 @@ fn mtime(p: PathBuf) -> Option<SystemTime> {
     std::fs::metadata(p).ok().and_then(|m| m.modified().ok())
 }
 
+/// Modified times of `.git/HEAD` and `.git/index` for `dir` (a few `stat` calls).
+pub(super) fn git_stamp(dir: &std::path::Path) -> Option<(Option<SystemTime>, Option<SystemTime>)> {
+    git_dir(dir).map(|g| (mtime(g.join("HEAD")), mtime(g.join("index"))))
+}
+
 impl ChatView {
-    /// Cheap check from the file tick: refresh when HEAD or the index changed, or the folder changed.
-    pub(super) fn git_tick(&mut self, cx: &mut Context<Self>) {
+    /// Refresh when HEAD or the index changed, or the folder changed. `stamp` comes from [`git_stamp`], read off-thread.
+    pub(super) fn git_tick(&mut self, stamp: Option<(Option<SystemTime>, Option<SystemTime>)>, cx: &mut Context<Self>) {
         if cfg!(test) {
             return;
         }
-        let stamp = git_dir(&self.cwd).map(|g| (mtime(g.join("HEAD")), mtime(g.join("index"))));
         if self.git.cwd != self.cwd || stamp != self.git.stamp {
             self.git.stamp = stamp;
             self.git_refresh(cx);

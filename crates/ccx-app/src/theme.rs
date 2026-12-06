@@ -44,6 +44,8 @@ pub struct Theme {
     pub border: u32,
     pub text: u32,
     pub dim: u32,
+    /// Per-element overrides (`ROLES`); `None` follows the role's parent token.
+    pub roles: [Option<u32>; ROLE_COUNT],
     pub accent: u32,
     /// Second gradient stop after `accent`.
     pub accent_2: u32,
@@ -64,6 +66,37 @@ pub struct Theme {
     /// keyword, function, type, string, comment, number, property, punctuation
     pub syntax: [u32; 8],
 }
+
+/// Per-element colours: (key in theme.json, the token it follows until set). The first ten are text, the rest are
+/// fills and lines.
+pub const ROLES: [(&str, &str); ROLE_COUNT] = [
+    ("chat_text", "text"),
+    ("user_text", "text"),
+    ("heading", "text"),
+    ("code_text", "text"),
+    ("thinking_text", "dim"),
+    ("placeholder", "dim"),
+    ("sidebar_text", "text"),
+    ("sidebar_dim", "dim"),
+    ("composer_text", "text"),
+    ("tool_text", "dim"),
+    ("chat_bg", "bg"),
+    ("composer_bg", "panel"),
+    ("card_bg", "panel"),
+    ("tool_bg", "code_bg"),
+    ("hover_bg", "panel"),
+    ("selected_bg", "accent_bg"),
+    ("composer_border", "border"),
+    ("card_border", "border"),
+    ("tool_border", "border"),
+    ("code_border", "border"),
+    ("sidebar_border", "border"),
+    ("divider", "border"),
+    ("scrollbar", "dim"),
+];
+pub const ROLE_COUNT: usize = 23;
+/// Roles below this index are text colours (held to the contrast floor).
+pub const TEXT_ROLES: usize = 10;
 
 pub const DARK: Theme = Theme {
     bg: 0x1c1b20,
@@ -87,6 +120,7 @@ pub const DARK: Theme = Theme {
     danger: 0xdf8c90,
     selection: 0xe0956a40,
     shadow: 0x00000052,
+    roles: [None; ROLE_COUNT],
     syntax: [0xb7a1dc, 0x8aaed9, 0xd5b97f, 0xa6c7a4, 0x75717e, 0xdca184, 0x8fc3cd, 0xa29eab],
 };
 
@@ -112,6 +146,7 @@ pub const LIGHT: Theme = Theme {
     danger: 0xae3d40,
     selection: 0xa5522a30,
     shadow: 0x1e1a2812,
+    roles: [None; ROLE_COUNT],
     syntax: [0x7445a0, 0x2b5aa3, 0x80590a, 0x37723f, 0x7d7a84, 0xa24e28, 0x1f6c7e, 0x5f5c66],
 };
 
@@ -168,6 +203,51 @@ pub fn link() -> Hsla { c(current().link) }
 pub fn ok() -> Hsla { c(current().ok) }
 pub fn warn() -> Hsla { c(current().warn) }
 pub fn danger() -> Hsla { c(current().danger) }
+/// A token by name (the parents named in `ROLES`).
+pub fn base(t: &Theme, name: &str) -> u32 {
+    match name {
+        "text" => t.text,
+        "dim" => t.dim,
+        "bg" => t.bg,
+        "panel" => t.panel,
+        "code_bg" => t.code_bg,
+        "accent_bg" => t.accent_bg,
+        _ => t.border,
+    }
+}
+
+/// The colour of role `i`: the file's value, else its parent token.
+pub fn role_value(t: &Theme, i: usize) -> u32 {
+    t.roles[i].unwrap_or_else(|| base(t, ROLES[i].1))
+}
+
+fn role(i: usize) -> Hsla {
+    c(role_value(&current(), i))
+}
+pub fn chat_text() -> Hsla { role(0) }
+pub fn user_text() -> Hsla { role(1) }
+pub fn heading() -> Hsla { role(2) }
+pub fn code_text() -> Hsla { role(3) }
+pub fn thinking_text() -> Hsla { role(4) }
+pub fn placeholder() -> Hsla { role(5) }
+pub fn sidebar_text() -> Hsla { role(6) }
+pub fn sidebar_dim() -> Hsla { role(7) }
+pub fn composer_text() -> Hsla { role(8) }
+pub fn tool_text() -> Hsla { role(9) }
+pub fn chat_bg() -> Hsla { role(10) }
+pub fn composer_bg() -> Hsla { role(11) }
+pub fn card_bg() -> Hsla { role(12) }
+pub fn tool_bg() -> Hsla { role(13) }
+pub fn hover_bg() -> Hsla { role(14) }
+pub fn selected_bg() -> Hsla { role(15) }
+pub fn composer_border() -> Hsla { role(16) }
+pub fn card_border() -> Hsla { role(17) }
+pub fn tool_border() -> Hsla { role(18) }
+pub fn code_border() -> Hsla { role(19) }
+pub fn sidebar_border() -> Hsla { role(20) }
+pub fn divider() -> Hsla { role(21) }
+pub fn scrollbar() -> Hsla { role(22) }
+
 pub fn selection() -> Hsla { rgba(current().selection).into() }
 pub fn shadow_color() -> Hsla { rgba(current().shadow).into() }
 

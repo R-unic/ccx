@@ -18,6 +18,7 @@ mod efficiency;
 mod filter_cmd;
 mod read_dedup;
 mod hot;
+mod lazy;
 mod md_view;
 mod menu;
 mod new_session;

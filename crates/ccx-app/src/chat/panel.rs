@@ -43,7 +43,7 @@ impl ChatView {
             .overflow_y_scroll()
             .bg(theme::sidebar())
             .border_l_1()
-            .border_color(theme::border())
+            .border_color(theme::sidebar_border())
             .text_xs()
             .child(ui::enter(
                 div()
@@ -64,7 +64,7 @@ impl ChatView {
                     .child(ctx)
                     .children(self.accounts_card(cx))
                     .children(self.git_section(&card, cx))
-                    .child(self.outputs_section(&card))
+                    .child(self.outputs_section(&card, cx))
                     .child(self.changes_section(&card))
                     .children(self.improvements_section(&card, cx))
                     .children(self.processes_section(&card)),
@@ -94,7 +94,7 @@ impl ChatView {
         out
     }
 
-    pub(super) fn outputs_section(&self, head: &dyn Fn(&str) -> Div) -> Div {
+    pub(super) fn outputs_section(&self, head: &dyn Fn(&str) -> Div, cx: &mut Context<Self>) -> Div {
         let files = self.changed_files();
         let body = if files.is_empty() {
             div().text_color(theme::dim()).child("Files this session writes appear here.")
@@ -103,10 +103,22 @@ impl ChatView {
                 .flex()
                 .flex_col()
                 .gap_1p5()
-                .children(files.iter().take(8).map(|(p, _, _)| {
+                .children(files.iter().take(8).enumerate().map(|(i, (p, _, _))| {
                     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     let rel = p.strip_prefix(&self.cwd).map(|r| r.display().to_string()).unwrap_or_else(|_| p.display().to_string());
-                    div().w_full().min_w_0().flex().flex_col().child(div().w_full().truncate().child(name)).child(div().w_full().truncate().text_color(theme::dim()).child(rel))
+                    let q = format!("kind:tool_use file:{name}");
+                    div()
+                        .id(("out-file", i))
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme::surface()))
+                        .tooltip(ui::tip("Search every session that used this file"))
+                        .on_click(cx.listener(move |t, _, w, cx| t.toggle_search(Some(&q), w, cx)))
+                        .child(div().w_full().truncate().child(name))
+                        .child(div().w_full().truncate().text_color(theme::dim()).child(rel))
                 }))
                 .children((files.len() > 8).then(|| div().text_color(theme::dim()).child(format!("+{} more", files.len() - 8))))
         };

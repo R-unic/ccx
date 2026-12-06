@@ -60,7 +60,7 @@ impl ChatView {
                     .px_3()
                     .py(px(7.))
                     .rounded_xl()
-                    .bg(theme::panel())
+                    .bg(theme::card_bg())
                     .border_1()
                     .border_color(theme::accent().opacity(0.15))
                     .child(head)
@@ -104,7 +104,7 @@ impl ChatView {
                 cx.notify();
             }));
         let list = (!collapsed && !todos.is_empty()).then(|| {
-            div().flex().flex_col().gap(px(5.)).px_3().pt_1().pb_2p5().border_t_1().border_color(theme::border()).children(todos.iter().enumerate().map(|(i, (st, text))| {
+            div().flex().flex_col().gap(px(5.)).px_3().pt_1().pb_2p5().border_t_1().border_color(theme::card_border()).children(todos.iter().enumerate().map(|(i, (st, text))| {
                 let (mark, text_el): (AnyElement, Div) = match st.as_str() {
                     "completed" => (div().w(px(14.)).flex_none().text_color(theme::ok()).child("✓").into_any_element(), div().text_color(theme::dim()).line_through().child(text.clone())),
                     "in_progress" if busy && !waiting => (div().w(px(14.)).flex_none().child(ui::spinner(("todo-spin", i), theme::accent())).into_any_element(), div().font_weight(FontWeight::MEDIUM).child(text.clone())),
@@ -123,7 +123,7 @@ impl ChatView {
                     .flex_col()
                     .rounded_xl()
                     .overflow_hidden()
-                    .bg(theme::panel())
+                    .bg(theme::card_bg())
                     .border_1()
                     .border_color(theme::accent().opacity(if busy { 0.35 } else { 0.15 }))
                     .child(head)
@@ -184,9 +184,9 @@ impl ChatView {
                                     .px_2()
                                     .py(px(2.))
                                     .rounded_full()
-                                    .bg(theme::panel())
+                                    .bg(theme::card_bg())
                                     .border_1()
-                                    .border_color(theme::border())
+                                    .border_color(theme::card_border())
                                     .text_xs()
                                     .text_color(theme::dim())
                                     .child(env),

@@ -55,19 +55,28 @@ impl ChatView {
 
     /// Recompute the disk-based tips when the session, turn count or folder changed, or every 30 s.
     pub(super) fn refresh_tips(&mut self) {
+        // Disk reads (instruction file sizes, line counts of edited files) run on a worker thread; a frame only starts them.
+        let mut paths: Vec<PathBuf> = self.edited.values().flat_map(|c| c.files.iter().map(|f| f.0.clone())).collect();
+        paths.sort();
+        paths.dedup();
+        paths.truncate(40);
+        let key = (self.cwd.clone(), self.turns, paths.clone());
+        let cwd = self.cwd.clone();
+        let w = self.waker.clone();
+        self.tips_disk.get(&key, Duration::from_secs(30), move || w.wake(), move || {
+            let mut out = Vec::new();
+            let mem: Vec<(PathBuf, u64)> = crate::tips::memory_files(&cwd).into_iter().filter_map(|p| Some((p.clone(), std::fs::metadata(&p).ok()?.len()))).collect();
+            out.extend(crate::tips::bulky_memory(&mem));
+            let files: Vec<(PathBuf, usize)> = paths.into_iter().filter_map(|p| Some((p.clone(), crate::tips::line_count(&p)?))).collect();
+            out.extend(crate::tips::long_files(&files));
+            out
+        });
         let n = self.transcript.items.len();
-        let fresh = self.tips_key.as_ref().is_some_and(|(u, t, c, len, at)| *u == self.uid && *t == self.turns && *c == self.cwd && *len == n && at.elapsed() < Duration::from_secs(30));
+        let fresh = self.tips_key.as_ref().is_some_and(|(u, t, c, len, _)| *u == self.uid && *t == self.turns && *c == self.cwd && *len == n);
         if fresh {
             return;
         }
         let mut out = Vec::new();
-        let mem: Vec<(PathBuf, u64)> = crate::tips::memory_files(&self.cwd).into_iter().filter_map(|p| Some((p.clone(), std::fs::metadata(&p).ok()?.len()))).collect();
-        out.extend(crate::tips::bulky_memory(&mem));
-        let mut paths: Vec<&PathBuf> = self.edited.values().flat_map(|c| c.files.iter().map(|f| &f.0)).collect();
-        paths.sort();
-        paths.dedup();
-        let files: Vec<(PathBuf, usize)> = paths.into_iter().take(40).filter_map(|p| Some((p.clone(), crate::tips::line_count(p)?))).collect();
-        out.extend(crate::tips::long_files(&files));
         // Usage guidance from this session's tool calls (recomputed when the transcript grows, not every frame).
         let tools: Vec<crate::tips::ToolUse> = self
             .transcript
@@ -105,6 +114,7 @@ impl ChatView {
         let idle = if self.busy() { None } else { self.transcript.last_result_at.map(|t| t.elapsed()) };
         v.extend(crate::tips::cache_cold(idle, self.transcript.context_tokens, self.turns));
         v.extend(self.pace_tip());
+        v.extend(self.tips_disk.peek().unwrap_or_default());
         v.extend(self.tips_static.iter().cloned());
         v.retain(|t| !self.tips_dismissed.contains(&t.key));
         v

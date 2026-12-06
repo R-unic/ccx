@@ -129,9 +129,9 @@ impl Element for ComposerElement {
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Prepaint {
         let c = self.input.read(cx);
         let (text, color, placeholder) = if c.content.is_empty() {
-            (c.placeholder.clone(), theme::dim(), true)
+            (c.placeholder.clone(), theme::placeholder(), true)
         } else {
-            (SharedString::from(c.content.clone()), theme::text(), false)
+            (SharedString::from(c.content.clone()), theme::composer_text(), false)
         };
         let (lines, starts) = shape(window, text, color, c.marked.clone(), (bounds.size.width - px(GUTTER)).max(px(20.)));
         let lh = window.line_height();

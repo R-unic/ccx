@@ -15,6 +15,11 @@ impl ChatView {
         self.apply_theme_file(crate::theme_file::write_accent(accent), cx);
     }
 
+    /// Appearance > Allow low contrast: write the flag to `theme.json` and apply it now.
+    pub(super) fn set_low_contrast(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.apply_theme_file(crate::theme_file::write_low_contrast(on), cx);
+    }
+
     /// Appearance > Reset theme: delete `theme.json`.
     pub(super) fn reset_theme(&mut self, cx: &mut Context<Self>) {
         self.apply_theme_file(crate::theme_file::reset(), cx);
@@ -71,7 +76,7 @@ impl ChatView {
             .h_full()
             .relative()
             .cursor_col_resize()
-            .child(div().absolute().top_0().bottom_0().left(px(3.)).w(px(1.5)).bg(if active { theme::accent() } else { theme::border().opacity(0.0) }))
+            .child(div().absolute().top_0().bottom_0().left(px(3.)).w(px(1.5)).bg(if active { theme::accent() } else { theme::sidebar_border().opacity(0.0) }))
             .hover(|s| s.bg(theme::accent().opacity(0.25)))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                 this.resizing = Some(which);
@@ -146,7 +151,7 @@ impl ChatView {
             .pt_3()
             .bg(theme::sidebar())
             .border_r_1()
-            .border_color(theme::border())
+            .border_color(theme::sidebar_border())
             .child(
                 div()
                     .flex()
@@ -189,10 +194,10 @@ impl ChatView {
                     .rounded_lg()
                     .cursor_pointer()
                     .when(self.env_menu, |d| d.bg(theme::panel()))
-                    .hover(|s| s.bg(theme::panel()))
+                    .hover(|s| s.bg(theme::hover_bg()))
                     .active(|s| s.opacity(0.7))
-                    .child(div().flex_1().min_w_0().flex().flex_col().child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(env)).child(div().truncate().text_xs().text_color(theme::dim()).child(self.cwd.display().to_string())))
-                    .child(div().flex_none().text_xs().text_color(theme::dim()).child(if self.env_menu { "▴" } else { "▾" }))
+                    .child(div().flex_1().min_w_0().flex().flex_col().child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(env)).child(div().truncate().text_xs().text_color(theme::sidebar_dim()).child(ui::ellipsize(cx, &self.cwd.display().to_string(), ui::px(12.), ui::px(self.settings.sidebar_w - 62.0)))))
+                    .child(div().flex_none().text_xs().text_color(theme::sidebar_dim()).child(if self.env_menu { "▴" } else { "▾" }))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_env_menu(cx))),
             )
             .children(self.env_menu.then(|| {
@@ -215,9 +220,9 @@ impl ChatView {
                             .rounded_lg()
                             .border_1()
                             .border_dashed()
-                            .border_color(theme::border())
-                            .text_color(theme::dim())
-                            .hover(|s| s.text_color(theme::text()).border_color(theme::accent()))
+                            .border_color(theme::sidebar_border())
+                            .text_color(theme::sidebar_dim())
+                            .hover(|s| s.text_color(theme::sidebar_text()).border_color(theme::accent()))
                             .child("＋  Open another folder…")
                             .on_click(cx.listener(|this, _, _, cx| this.pick_environment(cx))),
                     )
@@ -244,7 +249,7 @@ impl ChatView {
                             .gap_1()
                             .rounded_lg()
                             .overflow_hidden()
-                            .bg(if cur { theme::accent_bg() } else { theme::panel() })
+                            .bg(if cur { theme::selected_bg() } else { theme::panel() })
                             .child(
                                 div()
                                     .id(("env", i))
@@ -256,7 +261,7 @@ impl ChatView {
                                     .flex_col()
                                     .gap(px(2.))
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(theme::accent_bg()))
+                                    .hover(|s| s.bg(theme::selected_bg()))
                                     .active(|s| s.opacity(0.7))
                                     .child(
                                         div()
@@ -264,9 +269,9 @@ impl ChatView {
                                             .items_center()
                                             .gap_1p5()
                                             .children(self.folder_status(p).map(|st| ui::dot(("env-dot", i), st.color(), matches!(st, LiveStatus::Working | LiveStatus::NeedsPermission))))
-                                            .child(div().truncate().text_color(if cur { theme::accent() } else { theme::text() }).child(name)),
+                                            .child(div().truncate().text_color(if cur { theme::accent() } else { theme::sidebar_text() }).child(name)),
                                     )
-                                    .child(div().truncate().text_xs().text_color(theme::dim()).child(p.display().to_string()))
+                                    .child(div().truncate().text_xs().text_color(theme::sidebar_dim()).child(p.display().to_string()))
                                     .on_click(cx.listener(move |this, _, _, cx| this.new_session(p2.clone(), cx))),
                             )
                             .child(
@@ -275,7 +280,7 @@ impl ChatView {
                                     .flex_none()
                                     .px_2()
                                     .cursor_pointer()
-                                    .text_color(if pinned { theme::accent() } else { theme::dim() })
+                                    .text_color(if pinned { theme::accent() } else { theme::sidebar_dim() })
                                     .hover(|s| s.text_color(theme::accent()))
                                     .child(if pinned { "★" } else { "☆" })
                                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_pin(&p3, cx))),
@@ -286,7 +291,7 @@ impl ChatView {
                         div()
                             .px_2()
                             .text_xs()
-                            .text_color(theme::dim())
+                            .text_color(theme::sidebar_dim())
                             .child("Loading recent folders…")
                             .with_animation("env-loading", Animation::new(Duration::from_millis(1100)).repeat().with_easing(pulsating_between(0.4, 1.0)), |el, d| el.opacity(d))
                     }))
@@ -316,7 +321,7 @@ impl ChatView {
                                 .border_1()
                                 .border_color(theme::accent())
                                 .child(self.rename_composer.clone())
-                                .child(div().text_xs().text_color(theme::dim()).child("Enter saves, empty resets, Esc cancels"));
+                                .child(div().text_xs().text_color(theme::sidebar_dim()).child("Enter saves, empty resets, Esc cancels"));
                         }
                         let mtitle = title.clone();
                         div()
@@ -331,7 +336,7 @@ impl ChatView {
                             .rounded_lg()
                             .cursor_pointer()
                             .bg(if cur { theme::panel() } else { theme::sidebar() })
-                            .hover(|d| d.bg(theme::panel()))
+                            .hover(|d| d.bg(theme::hover_bg()))
                             .child({
                                 let unread = !cur && self.parked.iter().any(|p| p.uid == uid && p.unread);
                                 let (c, pulse) = Self::session_dot(*st, unread).map_or((st.color(), false), |(c, p, _)| (c, p));
@@ -348,7 +353,7 @@ impl ChatView {
                                         let unread = !cur && matches!(*st, LiveStatus::Idle | LiveStatus::Background) && self.parked.iter().any(|p| p.uid == uid && p.unread);
                                         let elsewhere = *st == LiveStatus::Stopped && sid.as_deref().is_some_and(Self::elsewhere_active);
                                         let label = if unread { "Done, unread" } else if elsewhere { "Running elsewhere" } else { st.label() };
-                                        div().truncate().text_xs().text_color(if shared { theme::warn() } else { theme::dim() }).child(format!("{label}  ·  {folder_name}{}", if shared { "  ·  shared folder" } else { "" }))
+                                        div().truncate().text_xs().text_color(if shared { theme::warn() } else { theme::sidebar_dim() }).child(format!("{label}  ·  {folder_name}{}", if shared { "  ·  shared folder" } else { "" }))
                                     }),
                             )
                             .child(
@@ -358,7 +363,7 @@ impl ChatView {
                                     .px_1()
                                     .text_xs()
                                     .cursor_pointer()
-                                    .text_color(if closing { theme::danger() } else { theme::dim() })
+                                    .text_color(if closing { theme::danger() } else { theme::sidebar_dim() })
                                     .when(!closing, |d| d.invisible().group_hover(format!("live-row-{i}"), |d| d.visible()))
                                     .hover(|d| d.text_color(theme::danger()))
                                     .child(if closing { "Close?" } else { "×" })
@@ -384,8 +389,8 @@ impl ChatView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().flex().items_center().gap_2().px_2().py_1p5().rounded_lg().bg(theme::panel()).child(div().text_color(theme::dim()).child("⌕")).child(div().flex_1().min_w_0().child(self.search.clone())))
-                    .child(div().flex().items_center().justify_between().px_2().pt_2().text_xs().text_color(theme::dim()).child(if searching {
+                    .child(div().flex().items_center().gap_2().px_2().py_1p5().rounded_lg().bg(theme::panel()).child(div().text_color(theme::sidebar_dim()).child("⌕")).child(div().flex_1().min_w_0().child(self.search.clone())))
+                    .child(div().flex().items_center().justify_between().px_2().pt_2().text_xs().text_color(theme::sidebar_dim()).child(if searching {
                         if self.searching { "Searching…".to_owned() } else if self.search_hits.is_empty() { "No matches".to_owned() } else { format!("{} matches, all folders", self.search_hits.len()) }
                     } else if self.show_archived {
                         "Archived sessions".to_owned()
@@ -417,23 +422,23 @@ impl ChatView {
                                 .border_1()
                                 .border_color(theme::accent())
                                 .child(self.rename_composer.clone())
-                                .child(div().text_xs().text_color(theme::dim()).child("Enter saves, empty resets, Esc cancels"));
+                                .child(div().text_xs().text_color(theme::sidebar_dim()).child("Enter saves, empty resets, Esc cancels"));
                         }
                         let (rid, rtitle) = (s.id.clone(), title.clone());
                         let (mid, mtitle) = (s.id.clone(), title.clone());
                         let dot = self.live_by_session_id(&s.id).and_then(|(st, unread)| Self::session_dot(st, unread));
+                        // Row width = sidebar - padding (24) - rename button (34) - title padding (16) [- status dot (16)].
+                        let title_w = ui::px((self.settings.sidebar_w - 74.0 - if dot.is_some() { 16.0 } else { 0.0 }).max(40.0));
+                        let title = ui::ellipsize(cx, &title, ui::px(14.), title_w);
                         div()
                             .id(("saved", i))
                             .group(format!("saved-row-{i}"))
                             .w_full()
                             .flex()
-                        // Row width = sidebar - padding (24) - rename button (34) - title padding (16) [- status dot (16)].
-                        let title_w = ui::px((self.settings.sidebar_w - 74.0 - if dot.is_some() { 16.0 } else { 0.0 }).max(40.0));
-                        let title = ui::ellipsize(cx, &title, ui::px(14.), title_w);
                             .items_center()
                             .gap_1()
                             .rounded_lg()
-                            .hover(|d| d.bg(theme::panel()))
+                            .hover(|d| d.bg(theme::hover_bg()))
                             .child(
                                 div()
                                     .id(("saved-open", i))
@@ -444,7 +449,7 @@ impl ChatView {
                                     .cursor_pointer()
                                     .active(|d| d.opacity(0.7))
                                     .child(div().flex().items_center().gap_1p5().min_w_0().children(dot.map(|(c, pulse, tip)| div().id(("saved-dot", i)).flex_none().tooltip(ui::tip(tip)).child(ui::dot(("saved-dot-in", i), c, pulse)))).child(div().flex_1().min_w_0().truncate().text_sm().child(title)))
-                                    .children(extra.map(|e| div().truncate().text_xs().text_color(theme::dim()).child(e)))
+                                    .children(extra.map(|e| div().truncate().text_xs().text_color(theme::sidebar_dim()).child(e)))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.search.update(cx, |c, cx| c.clear(cx));
                                         this.open_saved(info.clone(), cx)
@@ -456,7 +461,7 @@ impl ChatView {
                                     .flex_none()
                                     .px_2()
                                     .cursor_pointer()
-                                    .text_color(theme::dim())
+                                    .text_color(theme::sidebar_dim())
                                     .invisible()
                                     .group_hover(format!("saved-row-{i}"), |d| d.visible())
                                     .hover(|d| d.text_color(theme::accent()))
