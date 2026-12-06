@@ -1,0 +1,435 @@
+//! The Self-improvement view: one overlay for everything the improvement loop knows about this folder (W6).
+//!
+//! * a trend of friction and wasted context over the folder's recent sessions, with a marker where each accepted
+//!   change landed, so "did it help" is visible rather than a single number;
+//! * the proposals waiting for review (Accept / Edit / Reject), the changes in use (Revert, friction before and
+//!   after), and what was rejected (those are fed to later retros so the same idea is not proposed again);
+//! * how each workflow has been doing (runs, completion, turns, cost), with Run.
+//!
+//! The context panel keeps only a one-line summary and a button that opens this. Numbers are computed off the UI
+//! thread from the saved history and run records (nothing is sent anywhere).
+
+use super::improve::{kind_label, same_folder};
+use super::search_view::fmt_n;
+use super::*;
+use ccx_workflow::inbox::{Proposal, Status as PStatus};
+use ccx_workflow::record::{RunRecord, RunStats};
+use ccx_workflow::signals;
+
+/// Sessions drawn in the trend (newest), and averaged for the headline figures.
+const TREND_SESSIONS: usize = 24;
+const AVERAGED: usize = ccx_workflow::inbox::METRIC_SESSIONS;
+/// Rejected or reverted ideas listed.
+const SHOWN_REJECTED: usize = 5;
+/// Runs per workflow that feed its stats.
+const RUNS_PER_WORKFLOW: usize = 20;
+
+/// One saved session's numbers.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Point {
+    pub modified_ms: u64,
+    pub friction: u32,
+    pub waste: u32,
+    pub corrections: u32,
+    pub denials: u32,
+    pub tool_errors: u32,
+    pub big_outputs: u32,
+    pub rereads: u32,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct ImproveData {
+    /// Oldest first.
+    pub sessions: Vec<Point>,
+    pub runs: Vec<(String, RunStats)>,
+}
+
+impl ImproveData {
+    /// Mean of `f` over the newest [`AVERAGED`] sessions.
+    pub fn mean(&self, f: impl Fn(&Point) -> u32) -> Option<f32> {
+        let s: Vec<&Point> = self.sessions.iter().rev().take(AVERAGED).collect();
+        (!s.is_empty()).then(|| s.iter().map(|p| f(p)).sum::<u32>() as f32 / s.len() as f32)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ImproveUi {
+    pub open: bool,
+    pub data: Option<ImproveData>,
+    pub loading: bool,
+}
+
+/// Index of the first session written at or after `at_ms`: where a change accepted then starts to count.
+pub(super) fn first_after(sessions: &[Point], at_ms: u64) -> Option<usize> {
+    sessions.iter().position(|p| p.modified_ms >= at_ms)
+}
+
+fn panel(title: &str) -> Div {
+    div().flex().flex_col().gap_2().p_3().rounded_lg().bg(theme::surface()).border_1().border_color(theme::border()).child(ui::label(title))
+}
+
+fn tile(caption: &str, value: String, sub: Option<String>, accent: Option<Hsla>) -> Div {
+    div()
+        .flex_1()
+        .min_w(px(120.))
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .p_3()
+        .rounded_lg()
+        .bg(theme::surface())
+        .border_1()
+        .border_color(theme::border())
+        .child(div().text_xs().text_color(theme::dim()).child(caption.to_owned()))
+        .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).text_color(accent.unwrap_or_else(theme::text)).child(value))
+        .children(sub.map(|s| div().text_xs().text_color(theme::dim()).child(s)))
+}
+
+fn empty(text: &str) -> Div {
+    div().text_xs().text_color(theme::dim()).child(text.to_owned())
+}
+
+impl ChatView {
+    pub(super) fn toggle_improve(&mut self, cx: &mut Context<Self>) {
+        self.improve_ui.open = !self.improve_ui.open;
+        if self.improve_ui.open {
+            if let Some(path) = ccx_workflow::inbox::Inbox::default_path().filter(|_| !cfg!(test)) {
+                // Another window or a retro may have changed it.
+                if !self.improve.running.is_empty() {
+                    // A running retro saves on its own; keep what is on screen until it reports.
+                } else {
+                    self.improve.inbox = ccx_workflow::inbox::Inbox::load(&path);
+                }
+            }
+            self.improve_load(cx);
+        }
+        cx.notify();
+    }
+
+    /// Read this folder's recent sessions and workflow runs in the background.
+    pub(super) fn improve_load(&mut self, cx: &mut Context<Self>) {
+        if self.improve_ui.loading {
+            return;
+        }
+        self.improve_ui.loading = true;
+        let folder = self.cwd.clone();
+        let names = self.workflows.names();
+        cx.spawn(async move |this, cx| {
+            let data = cx
+                .background_executor()
+                .spawn(async move {
+                    if cfg!(test) {
+                        return ImproveData::default();
+                    }
+                    let want = ccx_history::canonical(&folder);
+                    let mut sessions: Vec<Point> = ccx_history::LocalBackend::default_dir()
+                        .map(|d| ccx_history::scan_dir(&d))
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|s| s.env.id == want)
+                        .take(TREND_SESSIONS)
+                        .map(|s| {
+                            let g = signals::from_file(&s.path);
+                            let ms = s.modified.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+                            Point {
+                                modified_ms: ms,
+                                friction: g.friction(),
+                                waste: g.waste(),
+                                corrections: g.count(signals::Kind::Correction) + g.count(signals::Kind::Interrupt),
+                                denials: g.count(signals::Kind::Denial),
+                                tool_errors: g.count(signals::Kind::ToolError) + g.count(signals::Kind::RepeatedFailure),
+                                big_outputs: g.count(signals::Kind::BigOutput),
+                                rereads: g.count(signals::Kind::RepeatedRead),
+                            }
+                        })
+                        .collect();
+                    sessions.reverse();
+                    let root = RunRecord::default_root();
+                    let runs = names
+                        .into_iter()
+                        .map(|n| {
+                            let recs: Vec<RunRecord> = root
+                                .as_deref()
+                                .map(|r| RunRecord::list(r, &n).into_iter().filter(|x| ccx_history::canonical(&x.env) == want).take(RUNS_PER_WORKFLOW).collect())
+                                .unwrap_or_default();
+                            (n, RunStats::of(&recs))
+                        })
+                        .collect();
+                    ImproveData { sessions, runs }
+                })
+                .await;
+            let _ = this.update(cx, |t, cx| {
+                t.improve_ui.loading = false;
+                t.improve_ui.data = Some(data);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn improve_trend(&self, d: &ImproveData, accepted: &[&Proposal]) -> Div {
+        let h = 90.0_f32;
+        let max = d.sessions.iter().map(|p| p.friction + p.waste).max().unwrap_or(1).max(1) as f32;
+        // Session index → the changes that start to count there.
+        let mut marks: HashMap<usize, Vec<String>> = HashMap::new();
+        for p in accepted {
+            if let PStatus::Accepted { at_unix_ms, .. } = &p.status {
+                if let Some(i) = first_after(&d.sessions, *at_unix_ms) {
+                    marks.entry(i).or_default().push(p.text.lines().next().unwrap_or("").to_owned());
+                }
+            }
+        }
+        let n = d.sessions.len();
+        let bars = d.sessions.iter().enumerate().map(|(i, p)| {
+            let tip = format!(
+                "friction {}  ·  waste {}\ncorrections/interrupts {}, denials {}, tool errors {}\nhuge outputs {}, repeated reads {}",
+                p.friction, p.waste, p.corrections, p.denials, p.tool_errors, p.big_outputs, p.rereads
+            );
+            div()
+                .id(("imp-bar", i))
+                .flex_1()
+                .min_w(px(3.))
+                .h(px(h))
+                .flex()
+                .flex_col()
+                .justify_end()
+                .tooltip(ui::tip_owned(tip))
+                .child(div().w_full().h(px(p.waste as f32 / max * h)).bg(theme::warn().opacity(0.8)))
+                .child(div().w_full().h(px(p.friction as f32 / max * h)).bg(theme::danger().opacity(0.85)))
+        });
+        let markers = (0..n).map(|i| {
+            let m = div().id(("imp-mark", i)).flex_1().min_w(px(3.)).h(px(12.)).flex().justify_center();
+            match marks.get(&i) {
+                Some(texts) => m.text_xs().text_color(theme::ok()).tooltip(ui::tip_owned(format!("Accepted: {}", texts.join("\n")))).child("▲"),
+                None => m,
+            }
+        });
+        panel("Friction and wasted context per session")
+            .child(div().flex().gap_3().text_xs().children([("Friction (corrections, denials, repeated failures)", theme::danger()), ("Waste (huge outputs, repeated reads)", theme::warn()), ("▲ change accepted", theme::ok())].map(|(t, c)| div().flex().items_center().gap_1().child(div().size(px(8.)).rounded_sm().bg(c)).child(t))))
+            .child(div().w_full().h(px(h)).flex().items_end().gap(px(if n > 30 { 1. } else { 3. })).border_b_1().border_color(theme::border()).children(bars))
+            .child(div().w_full().flex().gap(px(if n > 30 { 1. } else { 3. })).children(markers))
+            .child(div().flex().justify_between().text_xs().text_color(theme::dim()).child("older").child("newer"))
+    }
+
+    fn improve_workflows(&self, d: &ImproveData, cx: &mut Context<Self>) -> Div {
+        let mut p = panel("Workflows in this folder");
+        if d.runs.is_empty() {
+            return p.child(empty("No workflows here."));
+        }
+        for (i, (name, st)) in d.runs.iter().enumerate() {
+            let n = name.clone();
+            let stats = if st.runs == 0 {
+                "never run".to_owned()
+            } else {
+                format!("{} run{} · {}% done · {:.1} turns · ${:.2}{}", st.runs, if st.runs == 1 { "" } else { "s" }, st.completed * 100 / st.runs, st.mean_turns, st.cost_usd, if st.check_failed > 0 { format!(" · stuck {}×", st.check_failed) } else { String::new() })
+            };
+            p = p.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(div().flex_1().min_w_0().flex().flex_col().child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(name.clone())).child(div().text_xs().text_color(if st.check_failed > 0 { theme::warn() } else { theme::dim() }).child(stats)))
+                    .child(ui::button(("imp-wf-run", i), "Run", Kind::Ghost).on_click(cx.listener(move |t, _, _, cx| t.start_workflow(&n, cx)))),
+            );
+        }
+        p.child(empty("Runs that end stuck leave a note and show up in the next run's prompt ({{past_runs}})."))
+    }
+
+    pub(super) fn improve_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.improve_ui.open {
+            return None;
+        }
+        let items = &self.improve.inbox.items;
+        let here = |p: &&Proposal| same_folder(&p.folder, &self.cwd);
+        let pending: Vec<&Proposal> = items.iter().filter(here).filter(|p| p.status == PStatus::Pending).collect();
+        let mut accepted: Vec<&Proposal> = items.iter().filter(here).filter(|p| matches!(p.status, PStatus::Accepted { .. })).collect();
+        accepted.sort_by_key(|p| std::cmp::Reverse(p.created_unix_ms));
+        let mut dropped: Vec<&Proposal> = items.iter().filter(here).filter(|p| matches!(p.status, PStatus::Rejected { .. } | PStatus::Reverted { .. })).collect();
+        dropped.sort_by_key(|p| std::cmp::Reverse(p.created_unix_ms));
+        let elsewhere = items.iter().filter(|p| p.status == PStatus::Pending && !same_folder(&p.folder, &self.cwd)).count();
+
+        let data = self.improve_ui.data.clone().unwrap_or_default();
+        let f = data.mean(|p| p.friction);
+        let w = data.mean(|p| p.waste);
+        let fmt = |v: Option<f32>| v.map_or("n/a".to_owned(), |v| format!("{v:.1}"));
+        let tiles = div().flex().flex_wrap().gap_3().children([
+            tile("Friction / session", fmt(f), Some(format!("last {} sessions", data.sessions.len().min(AVERAGED))), f.filter(|v| *v >= 2.0).map(|_| theme::danger())),
+            tile("Wasted context / session", fmt(w), Some("huge outputs, repeated reads".into()), w.filter(|v| *v >= 2.0).map(|_| theme::warn())),
+            tile("To review", pending.len().to_string(), (elsewhere > 0).then(|| format!("{elsewhere} in other folders")), (!pending.is_empty()).then(theme::warn)),
+            tile("In use", accepted.len().to_string(), Some("accepted changes".into()), None),
+        ]);
+
+        let trend: Div = if data.sessions.is_empty() {
+            panel("Friction and wasted context per session").child(empty(if self.improve_ui.loading { "Reading this folder's sessions…" } else { "No saved sessions for this folder yet." }))
+        } else {
+            self.improve_trend(&data, &accepted)
+        };
+
+        let mut review = panel("Waiting for review");
+        if self.improve.running.is_empty() && pending.is_empty() {
+            review = review.child(empty("Nothing waiting. Run a retro from a session's menu (⋯ → Run retro); sessions with corrections, denials, repeated failures, huge outputs or repeated reads are worth one."));
+        }
+        if !self.improve.running.is_empty() {
+            review = review.child(empty("A retro is running…"));
+        }
+        for p in &pending {
+            review = review.child(self.proposal_card(p, cx));
+        }
+        let can_retro = self.current_session_id().is_some_and(|id| !self.improve.is_running(&id)) && !self.busy();
+        review = review.child(div().flex().child(
+            ui::button("imp-retro", "Run retro on this session", if can_retro { Kind::Secondary } else { Kind::Ghost }).tooltip(ui::tip("One short claude run over this session's friction. Nothing is applied until you accept it.")).on_click(cx.listener(move |t, _, _, cx| {
+                if let Some(id) = t.current_session_id().filter(|id| !t.improve.is_running(id)).filter(|_| !t.busy()) {
+                    t.run_retro(id, cx);
+                }
+            })),
+        ));
+
+        let mut in_use = panel("In use");
+        if accepted.is_empty() {
+            in_use = in_use.child(empty("Accepted proposals appear here with the friction before and after, and a Revert."));
+        }
+        for p in &accepted {
+            in_use = in_use.child(self.accepted_row(p, cx));
+        }
+
+        let mut rejected = panel("Rejected and reverted");
+        if dropped.is_empty() {
+            rejected = rejected.child(empty("Nothing yet. What you reject is passed to later retros so it is not proposed again."));
+        }
+        for p in dropped.iter().take(SHOWN_REJECTED) {
+            let how = match &p.status {
+                PStatus::Rejected { reason } if !reason.is_empty() => format!("rejected: {reason}"),
+                PStatus::Rejected { .. } => "rejected".to_owned(),
+                _ => "accepted, then reverted".to_owned(),
+            };
+            rejected = rejected.child(div().flex().flex_col().child(div().truncate().child(p.text.lines().next().unwrap_or("").to_owned())).child(div().text_xs().text_color(theme::dim()).child(format!("{}, {how}", kind_label(p.kind)))));
+        }
+
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(tiles)
+            .child(trend)
+            .child(review)
+            .child(div().flex().gap_4().items_start().child(div().flex_1().min_w_0().child(in_use)).child(div().flex_1().min_w_0().child(rejected)))
+            .child(self.improve_workflows(&data, cx));
+        let folder = self.cwd.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let sessions = data.sessions.len();
+        Some(
+            div()
+                .id("improve-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_4()
+                .bg(gpui::black().opacity(0.35))
+                .on_click(cx.listener(|t, _, _, cx| t.toggle_improve(cx)))
+                .child(ui::enter(
+                    div()
+                        .id("improve-card")
+                        .w(px(860.))
+                        .max_w_full()
+                        .h(px(640.))
+                        .max_h_full()
+                        .flex()
+                        .flex_col()
+                        .rounded_2xl()
+                        .overflow_hidden()
+                        .bg(theme::bg())
+                        .border_1()
+                        .border_color(theme::border())
+                        .shadow(theme::elevation(3))
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .px_5()
+                                .py_3()
+                                .border_b_1()
+                                .border_color(theme::border())
+                                .child(div().flex().items_baseline().gap_2().child(div().text_base().font_weight(FontWeight::SEMIBOLD).child("Self-improvement")).child(div().text_xs().text_color(theme::dim()).child(folder)))
+                                .child(ui::icon_button("imp-close", "✕", false).on_click(cx.listener(|t, _, _, cx| t.toggle_improve(cx)))),
+                        )
+                        .child(div().id("improve-body").flex_1().min_h_0().overflow_y_scroll().p_5().child(body))
+                        .child(div().px_5().py_2().border_t_1().border_color(theme::border()).text_xs().text_color(theme::dim()).child(format!("{} saved sessions read. Local only; nothing changes until you accept it, and every accepted change can be reverted.", fmt_n(sessions as u64)))),
+                    "improve-in",
+                    160,
+                    6.,
+                )),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ccx_workflow::retro::{Draft, ProposalKind};
+    use ccx_workflow::signals::SessionSignals;
+    use core::prelude::v1::test;
+    use gpui::TestAppContext;
+
+    fn opts() -> Arc<Options> {
+        let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mock-claude.exe");
+        assert!(exe.exists(), "build mock-claude first: cargo build -p mock-claude ({exe:?})");
+        Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None })
+    }
+
+    /// The overlay opens from the card, lists this folder's pending proposals (a workflow among them) and the accepted
+    /// ones, and closes again; the context card shrinks to a summary with a Review button.
+    #[gpui::test]
+    fn the_view_opens_with_proposals_and_closes(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts()));
+        view.update(cx, |v, cx| {
+            v.settings.context_open = true;
+            let folder = v.cwd.clone();
+            let d = |kind, text: &str| Draft { kind, text: text.into(), why: "w".into(), evidence: vec![] };
+            let wf = "name = \"fix-clippy\"
+[[step]]
+prompt = \"fix it\"
+check = \"cargo clippy\"
+";
+            v.improve.inbox.add_from_retro(&folder, &SessionSignals::default(), &[], vec![d(ProposalKind::Workflow, wf), d(ProposalKind::Note, "Try plan mode first.")]);
+            let note = v.improve.inbox.items[1].id;
+            v.improve.inbox.accept(note, None, &std::env::temp_dir(), Some(3.0)).unwrap();
+            assert!(!v.improve_ui.open);
+            v.toggle_improve(cx);
+            assert!(v.improve_ui.open);
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert!(v.improve_ui.data.is_some(), "loaded in the background");
+            assert!(!v.improve_ui.loading);
+            assert_eq!(v.improve.inbox.pending().count(), 1);
+        });
+        view.update(cx, |v, cx| v.toggle_improve(cx));
+        view.read_with(cx, |v, _| assert!(!v.improve_ui.open));
+    }
+
+
+    fn p(ms: u64, friction: u32, waste: u32) -> Point {
+        Point { modified_ms: ms, friction, waste, corrections: 0, denials: 0, tool_errors: 0, big_outputs: 0, rereads: 0 }
+    }
+
+    #[test]
+    fn means_use_the_newest_sessions_and_markers_land_on_the_first_later_one() {
+        let mut d = ImproveData::default();
+        assert_eq!(d.mean(|p| p.friction), None);
+        // Oldest first: 12 sessions, the two oldest are outside the averaged ten.
+        for i in 0..12u64 {
+            d.sessions.push(p(i * 100, if i < 2 { 50 } else { 2 }, 1));
+        }
+        assert_eq!(d.mean(|p| p.friction), Some(2.0));
+        assert_eq!(d.mean(|p| p.waste), Some(1.0));
+        assert_eq!(first_after(&d.sessions, 250), Some(3));
+        assert_eq!(first_after(&d.sessions, 300), Some(3));
+        assert_eq!(first_after(&d.sessions, 10_000), None);
+    }
+}

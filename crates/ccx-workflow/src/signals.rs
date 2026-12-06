@@ -32,7 +32,14 @@ pub enum Kind {
     ToolError,
     /// The same failing call made again with identical input: a wasted turn.
     RepeatedFailure,
+    /// A successful tool call whose output was huge: tokens spent on text nobody needed (an unfiltered build log).
+    BigOutput,
+    /// The same read-only call (Read, Grep, Glob) made again with nothing changed in between.
+    RepeatedRead,
 }
+
+/// A tool result longer than this (characters) counts as a [`Kind::BigOutput`].
+pub const BIG_OUTPUT_CHARS: usize = 20_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Evidence {
@@ -52,6 +59,9 @@ pub struct SessionSignals {
     pub evidence: Vec<Evidence>,
     /// Tool names whose calls were denied, with counts (candidate deny/allow rule discussions).
     pub denied_tools: HashMap<String, u32>,
+    /// Characters of tool output beyond [`BIG_OUTPUT_CHARS`]-sized results, summed (a rough measure of wasted context).
+    #[serde(default)]
+    pub big_output_chars: u64,
 }
 
 impl SessionSignals {
@@ -64,12 +74,20 @@ impl SessionSignals {
         self.count(Kind::Correction) + self.count(Kind::Interrupt) + self.count(Kind::Denial) + self.count(Kind::RepeatedFailure)
     }
 
+    /// Wasted context per session: oversized outputs plus repeated reads. Not part of [`SessionSignals::friction`] (it
+    /// does not interrupt the user), but a retro can act on it and the Improve view shows it.
+    pub fn waste(&self) -> u32 {
+        self.count(Kind::BigOutput) + self.count(Kind::RepeatedRead)
+    }
+
     /// Worth a retro: at least 2 corrections/interrupts, 3 denials, 2 repeated failures or 5 failed tool calls.
     pub fn worth_a_retro(&self) -> bool {
         self.count(Kind::Correction) + self.count(Kind::Interrupt) >= 2
             || self.count(Kind::Denial) >= 3
             || self.count(Kind::RepeatedFailure) >= 2
             || self.count(Kind::ToolError) >= 5
+            || self.count(Kind::BigOutput) >= 3
+            || self.count(Kind::RepeatedRead) >= 3
     }
 
     fn add(&mut self, kind: Kind, excerpt: &str, context: &str) {
@@ -90,6 +108,8 @@ pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignal
     let mut s = SessionSignals { session_id: session_id.into(), ..Default::default() };
     let mut last_assistant = String::new();
     let mut failed: HashSet<(String, String)> = HashSet::new();
+    // Read-only calls that succeeded since the last thing that could have changed a file.
+    let mut read_seen: HashSet<(String, String)> = HashSet::new();
     for e in entries {
         match e {
             HistoryEntry::Message(Role::Assistant, t) => last_assistant = t.clone(),
@@ -105,11 +125,23 @@ pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignal
             }
             HistoryEntry::Tool { name, input, result, is_error, .. } => {
                 s.tool_calls += 1;
-                if !is_error {
-                    continue;
-                }
                 let r = result.as_deref().unwrap_or("");
                 let call = format!("{name} {}", one_line_input(input));
+                if !is_error {
+                    let len = r.chars().count();
+                    if len > BIG_OUTPUT_CHARS {
+                        s.big_output_chars += (len - BIG_OUTPUT_CHARS) as u64;
+                        s.add(Kind::BigOutput, &format!("{len} characters of output"), &call);
+                    }
+                    if matches!(name.as_str(), "Read" | "Grep" | "Glob") {
+                        if !read_seen.insert((name.clone(), input.to_string())) {
+                            s.add(Kind::RepeatedRead, "read again with nothing changed since", &call);
+                        }
+                    } else if matches!(name.as_str(), "Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "Bash" | "PowerShell") {
+                        read_seen.clear();
+                    }
+                    continue;
+                }
                 if is_denial(r) {
                     *s.denied_tools.entry(name.clone()).or_default() += 1;
                     s.add(Kind::Denial, r, &call);
@@ -259,6 +291,27 @@ mod tests {
         assert_eq!(c.context, "I ran cargo build.");
         assert!(s.worth_a_retro());
         assert_eq!(s.friction(), 5);
+    }
+
+    #[test]
+    fn waste_signals_big_outputs_and_pointless_rereads() {
+        let big = "x".repeat(BIG_OUTPUT_CHARS + 500);
+        let read = |p: &str| HistoryEntry::Tool { id: "r".into(), name: "Read".into(), input: json!({ "file_path": p }), result: Some("fn main() {}".into()), is_error: false };
+        let h = vec![
+            user("build"),
+            tool("Bash", "cargo build", &big, false),
+            read("a.rs"),
+            read("a.rs"),
+            tool("Edit", "a.rs", "ok", false),
+            read("a.rs"),
+        ];
+        let s = from_history("w", &h);
+        assert_eq!(s.count(Kind::BigOutput), 1);
+        assert_eq!(s.big_output_chars, 500);
+        assert_eq!(s.count(Kind::RepeatedRead), 1, "the read after the edit is legitimate: {s:#?}");
+        assert_eq!(s.waste(), 2);
+        assert_eq!(s.friction(), 0, "waste is not friction");
+        assert!(!s.worth_a_retro());
     }
 
     #[test]

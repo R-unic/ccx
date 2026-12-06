@@ -414,6 +414,7 @@ pub struct ChatView {
     shell: shell::Shell,
     /// Self-improvement inbox and running retros (`improve.rs`).
     improve: improve::Improve,
+    improve_ui: improve_view::ImproveUi,
     /// Workflow definitions and runs (`workflows.rs`).
     workflows: workflows::Workflows,
     /// Index into this session's sent prompts while walking back with Up (`recall_prompt`).
@@ -507,6 +508,7 @@ mod git_view;
 mod branches_view;
 mod search_view;
 mod usage_view;
+mod improve_view;
 mod sidebar;
 mod chips;
 mod tips_view;
@@ -1031,6 +1033,7 @@ impl ChatView {
             drafts_flush_pending: false,
             shell: Default::default(),
             improve: improve::Improve::load(),
+            improve_ui: improve_view::ImproveUi::default(),
             workflows: Default::default(),
             recall: None,
             max_live: settings_pages::max_live_env().unwrap_or(crate::settings::Settings::load().max_live as usize),

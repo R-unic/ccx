@@ -95,12 +95,45 @@ pub struct Runner {
     /// The prompt of the turn in flight, resent on Resume after a pause.
     last_prompt: String,
     record: RunRecord,
+    /// Values for `{{project}}` and `{{past_runs}}` in prompts (see [`Runner::set_context`]).
+    project: String,
+    past_runs: String,
+    /// Tail of the most recent check's output, for `{{check_output}}`.
+    last_check: String,
+    /// The step's `on_fail` turn is in flight; when it ends the run ends as `CheckFailed`.
+    in_on_fail: bool,
 }
 
 impl Runner {
     pub fn new(wf: Workflow, env: impl Into<std::path::PathBuf>) -> Runner {
         let record = RunRecord::new(&wf.name, env.into());
-        Runner { wf, state: State::NotStarted, step: 0, round: 1, last_prompt: String::new(), record }
+        Runner {
+            wf,
+            state: State::NotStarted,
+            step: 0,
+            round: 1,
+            last_prompt: String::new(),
+            record,
+            project: String::new(),
+            past_runs: String::new(),
+            last_check: String::new(),
+            in_on_fail: false,
+        }
+    }
+
+    /// What the placeholders in step prompts expand to: `{{project}}` (folder name) and `{{past_runs}}` (see
+    /// [`crate::record::summarize`]), which lets a workflow start from what earlier runs learned.
+    /// `{{check_output}}` is filled in by the runner from the latest check.
+    pub fn set_context(&mut self, project: &str, past_runs: &str) {
+        self.project = project.to_owned();
+        self.past_runs = past_runs.to_owned();
+    }
+
+    fn expand(&self, prompt: &str) -> String {
+        prompt
+            .replace("{{project}}", &self.project)
+            .replace("{{past_runs}}", if self.past_runs.is_empty() { "(no earlier runs)" } else { &self.past_runs })
+            .replace("{{check_output}}", if self.last_check.is_empty() { "(no check has run yet)" } else { &self.last_check })
     }
 
     pub fn workflow(&self) -> &Workflow {
@@ -131,7 +164,7 @@ impl Runner {
             return Action::Wait;
         }
         self.record.steps.push(StepRecord { index: 0, turns: 0, checks: Vec::new() });
-        let p = self.wf.steps[0].prompt.clone();
+        let p = self.expand(&self.wf.steps[0].prompt);
         self.send(p, b)
     }
 
@@ -140,6 +173,7 @@ impl Runner {
             return Action::Wait;
         }
         let reason = match end {
+            TurnEnd::Success if self.in_on_fail => return self.finish(Outcome::CheckFailed { step: self.step }),
             TurnEnd::Success => {
                 return match &self.wf.steps[self.step].check {
                     Some(c) => {
@@ -165,13 +199,21 @@ impl Runner {
         let status = r.status_text();
         let tail = r.output_tail.clone();
         self.current_step_record().checks.push(CheckRecord::from(&r));
+        self.last_check = tail.clone();
         if passed {
             return self.next_step(b);
         }
         let step = &self.wf.steps[self.step];
         let max = step.iterations();
         if self.round >= max {
-            return self.finish(Outcome::CheckFailed { step: self.step });
+            return match step.on_fail.clone() {
+                Some(f) => {
+                    self.in_on_fail = true;
+                    let p = self.expand(&f);
+                    self.send(p, b)
+                }
+                None => self.finish(Outcome::CheckFailed { step: self.step }),
+            };
         }
         self.round += 1;
         let prompt = fix_prompt(step.check.as_deref().unwrap_or(""), &status, &tail, self.round, max);
@@ -199,7 +241,7 @@ impl Runner {
             return self.finish(Outcome::Completed);
         }
         self.record.steps.push(StepRecord { index: self.step, turns: 0, checks: Vec::new() });
-        let p = self.wf.steps[self.step].prompt.clone();
+        let p = self.expand(&self.wf.steps[self.step].prompt);
         self.send(p, b)
     }
 
@@ -355,6 +397,40 @@ prompt = "summarise"
         assert_eq!(r.record().turns, 0);
         let low = BudgetInput { usage_5h_percent: Some(40.0), ..Default::default() };
         assert_eq!(r.resume(&low), Action::Send("fix it".into()));
+    }
+
+    #[test]
+    fn on_fail_runs_once_after_the_last_round_then_ends_the_run() {
+        let t = "name = \"t\"
+[[step]]
+prompt = \"fix {{project}}\"
+check = \"c\"
+max_iterations = 2
+on_fail = \"write notes: {{check_output}}\"
+";
+        let b = BudgetInput::default();
+        let mut r = Runner::new(wf(t), "C:/x");
+        r.set_context("ccx", "");
+        assert_eq!(r.start(&b), Action::Send("fix ccx".into()));
+        r.turn_ended(TurnEnd::Success, &b);
+        assert!(matches!(r.check_done(check(1), &b), Action::Send(_)));
+        r.turn_ended(TurnEnd::Success, &b);
+        assert_eq!(r.check_done(check(2), &b), Action::Send("write notes: exit 2".into()));
+        assert_eq!(r.turn_ended(TurnEnd::Success, &b), Action::Finished(Outcome::CheckFailed { step: 0 }));
+        assert_eq!(r.record().turns, 3);
+    }
+
+    #[test]
+    fn past_runs_placeholder_is_filled() {
+        let t = "name = \"t\"
+[[step]]
+prompt = \"history: {{past_runs}}\"
+";
+        let mut r = Runner::new(wf(t), "C:/x");
+        r.set_context("p", "3 runs");
+        assert_eq!(r.start(&BudgetInput::default()), Action::Send("history: 3 runs".into()));
+        let mut r = Runner::new(wf(t), "C:/x");
+        assert_eq!(r.start(&BudgetInput::default()), Action::Send("history: (no earlier runs)".into()));
     }
 
     #[test]

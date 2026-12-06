@@ -99,6 +99,16 @@ fn pause_text(r: &PauseReason) -> String {
     }
 }
 
+/// What earlier runs of `workflow` in `env` did, for `{{past_runs}}` (empty in tests: they must not read the user's records).
+pub(super) fn past_runs_summary(env: &Path, workflow: &str) -> String {
+    if cfg!(test) {
+        return String::new();
+    }
+    let Some(root) = RunRecord::default_root() else { return String::new() };
+    let here: Vec<RunRecord> = RunRecord::list(&root, workflow).into_iter().filter(|r| ccx_history::canonical(&r.env) == ccx_history::canonical(env)).collect();
+    ccx_workflow::record::summarize(&here)
+}
+
 fn outcome_text(o: &Outcome) -> String {
     match o {
         Outcome::Completed => "done".into(),
@@ -110,6 +120,11 @@ fn outcome_text(o: &Outcome) -> String {
 }
 
 impl Workflows {
+    /// Names of the workflows visible from the current folder (files and built-in templates), for the Improve view.
+    pub(super) fn names(&self) -> Vec<String> {
+        self.defs.iter().map(|d| d.wf.name.clone()).collect()
+    }
+
     /// Definitions visible from `folder`: global files, then the folder's own `.ccx\workflows`, then the built-in
     /// templates that no file replaces. A bad file is listed as an error and never hides the good ones.
     fn load(folder: &Path) -> (Vec<Def>, Vec<String>) {
@@ -134,9 +149,9 @@ impl Workflows {
                 }
             }
         }
-        for (name, _) in builtin::TEMPLATES {
-            if defs.iter().all(|d| d.wf.name != *name) {
-                if let Some(wf) = builtin::template(name) {
+        for name in builtin::names_for(folder) {
+            if defs.iter().all(|d| d.wf.name != name) {
+                if let Some(wf) = builtin::template(folder, &name) {
                     defs.push(Def { wf, source: Source::Project(folder.to_path_buf()), file: None });
                 }
             }
@@ -345,7 +360,8 @@ impl ChatView {
         fresh.mode = PermissionMode::from_str(wf.permission_mode.cli()).unwrap_or(PermissionMode::Default);
         let uid = fresh.uid;
         self.workflows.cfgs.insert(uid, JobCfg { model: wf.model.clone(), allowed_tools: wf.allowed_tools.clone(), worktree: wf.worktree });
-        let mut runner = Runner::new(wf, env);
+        let mut runner = Runner::new(wf, env.clone());
+        runner.set_context(&env.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), &past_runs_summary(&env, &runner.workflow().name));
         let b = BudgetInput { elapsed: Duration::ZERO, usage_5h_percent: self.accounts.limit(accounts::FIVE_HOUR).map(|l| l.pct as f32) };
         let first = runner.start(&b);
         self.workflows.jobs.push(Job { uid, runner, started: Instant::now(), paused: None, checking: false, interrupted: false, done: None });
@@ -484,7 +500,7 @@ impl ChatView {
 
     /// Write a built-in template to `%APPDATA%\ccx\workflows` so it can be edited (never overwrites a file).
     fn copy_template(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some(text) = builtin::TEMPLATES.iter().find(|(n, _)| *n == name).map(|(_, t)| *t) else { return };
+        let Some(text) = builtin::template_text(&self.cwd, name) else { return };
         let Some(dir) = global_dir() else { return };
         let path = dir.join(format!("{name}.toml"));
         self.workflows.message = Some(if path.exists() {
@@ -577,9 +593,11 @@ mod tests {
     #[test]
     fn templates_load_for_any_folder_and_files_win() {
         let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("Cargo.toml"), "").unwrap();
         let (defs, errors) = Workflows::load(d.path());
         assert!(errors.is_empty());
-        assert_eq!(defs.len(), builtin::TEMPLATES.len());
+        assert!(defs.iter().any(|d| d.wf.name == "test-until-green"), "a cargo folder gets the cargo templates");
+        assert_eq!(defs.len(), builtin::names_for(d.path()).len());
         let wdir = d.path().join(".ccx").join("workflows");
         std::fs::create_dir_all(&wdir).unwrap();
         std::fs::write(wdir.join("test-until-green.toml"), "name = \"test-until-green\"\n[[step]]\nprompt = \"mine\"\n").unwrap();
@@ -588,7 +606,7 @@ mod tests {
         assert_eq!(errors.len(), 1);
         let mine = defs.iter().find(|d| d.wf.name == "test-until-green").unwrap();
         assert!(mine.file.is_some() && mine.wf.steps[0].prompt == "mine");
-        assert_eq!(defs.len(), builtin::TEMPLATES.len());
+        assert_eq!(defs.len(), builtin::names_for(d.path()).len());
     }
 
     #[test]

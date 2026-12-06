@@ -282,6 +282,7 @@ impl Render for ChatView {
             .children(self.bg_output_view(cx))
             .children(self.lightbox_view(cx))
             .children(self.usage_overlay(cx))
+            .children(self.improve_overlay(cx))
             .children(self.search_overlay(cx))
     }
 }

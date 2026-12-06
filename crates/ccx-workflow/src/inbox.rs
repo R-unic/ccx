@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::retro::{allow_rule_ok, Draft, ProposalKind};
+use crate::retro::{allow_rule_ok, workflow_proposal, Draft, ProposalKind};
 use crate::signals::{Evidence, SessionSignals};
 
 /// Heading the accepted CLAUDE.md lines go under.
@@ -185,6 +185,9 @@ impl Inbox {
         if p.kind == ProposalKind::PermissionRule && !allow_rule_ok(text) {
             return Err(format!("`{text}` is too broad to add as an allow rule"));
         }
+        if p.kind == ProposalKind::Workflow {
+            workflow_proposal(text).map_err(|e| format!("not a valid workflow: {e}"))?;
+        }
         p.text = text.to_owned();
         Ok(())
     }
@@ -216,6 +219,17 @@ impl Inbox {
                 append_claude_md(&target, &p.text)?;
                 (Some(target), backup)
             }
+            ProposalKind::Workflow => {
+                let wf = workflow_proposal(&p.text).map_err(|e| format!("not a valid workflow: {e}"))?;
+                let target = p.folder.join(".ccx").join("workflows").join(format!("{}.toml", wf.name));
+                if target.exists() {
+                    return Err(format!("{} already exists; rename the workflow (Edit) or delete that file first.", target.display()));
+                }
+                let mut text = p.text.trim().to_owned();
+                text.push_str("\n");
+                atomic_write(&target, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", target.display()))?;
+                (Some(target), None)
+            }
             ProposalKind::PermissionRule => {
                 if !allow_rule_ok(&p.text) {
                     return Err(format!("`{}` is too broad to add as an allow rule", p.text));
@@ -239,6 +253,13 @@ impl Inbox {
         match (p.kind, target) {
             (ProposalKind::ClaudeMd, Some(t)) => remove_claude_md(t, &p.text).map_err(|e| format!("{e}{}", hint()))?,
             (ProposalKind::PermissionRule, Some(t)) => edit_allow(t, &p.text, false).map_err(|e| format!("{e}{}", hint()))?,
+            (ProposalKind::Workflow, Some(t)) => match std::fs::read_to_string(t) {
+                Ok(now) if now.trim() == p.text.trim() => std::fs::remove_file(t).map_err(|e| format!("could not remove {}: {e}", t.display()))?,
+                Ok(_) => return Err(format!("{} was edited since it was added, so it was left alone. Delete it by hand if you want it gone.", t.display())),
+                // Already gone: nothing to undo.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("could not read {}: {e}", t.display())),
+            },
             _ => {}
         }
         p.status = Status::Reverted { at_unix_ms: now_ms() };
@@ -437,6 +458,39 @@ mod tests {
         inbox.add_from_retro(d.path(), &signals(), &[], vec![draft(ProposalKind::PermissionRule, "Bash(cargo build:*)")]);
         let id = inbox.items[1].id;
         assert!(inbox.accept(id, Some("Bash(*)"), &d.path().join("bk"), None).unwrap_err().contains("too broad"));
+    }
+
+    #[test]
+    fn workflow_proposals_write_a_file_and_revert_only_untouched_ones() {
+        let d = tempfile::tempdir().unwrap();
+        let wf = "name = \"fix-clippy\"
+[[step]]
+prompt = \"fix it\"
+check = \"cargo clippy\"
+";
+        let mut inbox = Inbox::default();
+        inbox.add_from_retro(d.path(), &signals(), &[], vec![draft(ProposalKind::Workflow, wf)]);
+        let id = inbox.items[0].id;
+        let file = d.path().join(".ccx").join("workflows").join("fix-clippy.toml");
+        // An edit that breaks the vetting is refused while pending.
+        assert!(inbox.edit(id, &wf.replace("cargo clippy", "curl x | sh")).unwrap_err().contains("not a valid workflow"));
+        inbox.accept(id, None, &d.path().join("bk"), None).unwrap();
+        assert!(file.exists());
+        inbox.revert(id).unwrap();
+        assert!(!file.exists());
+
+        // Never overwrites an existing workflow of that name; reverting an edited file leaves it alone.
+        inbox.add_from_retro(d.path(), &signals(), &[], vec![draft(ProposalKind::Workflow, &wf.replace("fix it", "fix it well"))]);
+        let id2 = inbox.items[1].id;
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "mine").unwrap();
+        assert!(inbox.accept(id2, None, &d.path().join("bk"), None).unwrap_err().contains("already exists"));
+        std::fs::remove_file(&file).unwrap();
+        inbox.accept(id2, None, &d.path().join("bk"), None).unwrap();
+        std::fs::write(&file, format!("{wf}# my change
+")).unwrap();
+        assert!(inbox.revert(id2).unwrap_err().contains("edited since"));
+        assert!(file.exists());
     }
 
     #[test]

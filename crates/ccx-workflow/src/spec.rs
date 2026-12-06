@@ -132,6 +132,10 @@ pub struct Step {
     pub max_iterations: Option<u8>,
     #[serde(default)]
     pub check_timeout_secs: Option<u32>,
+    /// Sent once when the check still fails after its last round (instead of just stopping): write down what is
+    /// stuck, so the next run starts from it. The run still ends as `CheckFailed`.
+    #[serde(default)]
+    pub on_fail: Option<String>,
 }
 
 impl Step {
@@ -212,6 +216,14 @@ impl Workflow {
             if let Some(m) = s.max_iterations {
                 if m == 0 || m > MAX_ITERATIONS_CAP {
                     return Err(format!("step {n}: max_iterations must be 1..={MAX_ITERATIONS_CAP}"));
+                }
+            }
+            if let Some(f) = &s.on_fail {
+                if s.check.is_none() {
+                    return Err(format!("step {n}: on_fail needs a check"));
+                }
+                if f.trim().is_empty() {
+                    return Err(format!("step {n}: on_fail is empty"));
                 }
             }
             if s.check_timeout_secs == Some(0) {

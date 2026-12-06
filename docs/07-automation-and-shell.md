@@ -296,6 +296,14 @@ Also built (2026-12-06): the accepted rows show "friction a → b/session (n sin
 Not built yet: automatic retros on session end (per-folder opt-in), reject reasons in the UI, skill
 edits/evals (W6.P2), and a screenshot pass of the card. Global `~/.claude/CLAUDE.md` is never a target (open question 4).
 
+### As built: better self-improving workflows (2026-12-06)
+
+- **Engine**: a step may have `on_fail`, a prompt sent once when its check still fails after the last round (then the run ends `CheckFailed` as before). Prompts expand `{{project}}` (folder name), `{{past_runs}}` (`record::summarize`: the last 5 runs of that workflow in that folder, with the last failing output) and `{{check_output}}` (the latest check's tail). `record::RunStats` totals runs, completions, stuck runs, mean turns and cost.
+- **Templates are project-aware**: `builtin::detect` reads Cargo.toml, package.json, go.mod, pyproject.toml or a .sln/.csproj, and `builtin::templates_for(folder)` builds `fix-build`, `test-until-green`, `fix-lint` (when the ecosystem has a default linter) with that project's commands and exactly those `Bash(...)` rules. `test-until-green` and `fix-build` read earlier failures and, when stuck, write `.ccx/last-failure.md`. `review-diff` and a new read-only `claude-md-audit` (stale, vague, missing lines; writes `CLAUDE.audit.md`) work in any folder. An unrecognised folder gets only those two.
+- **Retro signals**: `BigOutput` (a successful tool result over 20,000 characters) and `RepeatedRead` (the same Read/Grep/Glob again with no edit or Bash call in between) count as `waste()`, not friction, so the before/after friction figure is unchanged. Three of either make a session worth a retro, and the prompt tells the model to answer with a short filtering rule rather than an allow rule.
+- **New proposal kind `workflow`**: the retro may propose a complete workflow file when the same routine is done by hand again and again. `retro::workflow_proposal` vets it harder than a hand-written file (manual trigger, `env = "."`, no worktree/model/permission_mode, only narrow `allowed_tools`, `check` limited to one known build/test/lint program with no shell operators). Accept writes `<repo>\.ccx\workflows\<name>.toml` and never overwrites; Revert deletes it only if it is unchanged; Edit re-runs the vetting.
+- **Self-improvement view**: the Improvements card in the context panel is now a one-line summary with Review / Open. The view (`chat/improve_view.rs`) shows friction and wasted context per session as bars with a marker where each accepted change landed, the proposals to review (Accept / Edit / Reject, Run retro on this session), the changes in use with friction before and after and Revert, rejected and reverted ideas, and every workflow's run stats with Run.
+
 ## W6. Self-improvement loop
 
 Idea: the agent's environment gets better from its own history. Each session leaves evidence of friction; a retro

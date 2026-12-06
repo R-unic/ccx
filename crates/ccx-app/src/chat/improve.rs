@@ -16,11 +16,11 @@ const SHOWN_ACCEPTED: usize = 3;
 
 #[derive(Default)]
 pub(super) struct Improve {
-    inbox: Inbox,
+    pub(super) inbox: Inbox,
     /// Session ids with a retro running.
-    running: HashSet<String>,
+    pub(super) running: HashSet<String>,
     /// A permission rule waiting for its second click.
-    confirm: Option<u64>,
+    pub(super) confirm: Option<u64>,
     /// The proposal being edited and its editor (Enter saves, Cancel drops the change).
     editing: Option<(u64, Entity<Composer>)>,
     /// "Friction since the change" per accepted proposal, recomputed at most once a minute (it reads session files).
@@ -40,7 +40,7 @@ impl Improve {
     }
 }
 
-fn same_folder(a: &Path, b: &Path) -> bool {
+pub(super) fn same_folder(a: &Path, b: &Path) -> bool {
     ccx_history::canonical(a) == ccx_history::canonical(b)
 }
 
@@ -85,7 +85,7 @@ impl ChatView {
                         } else if rep.added == 0 {
                             format!("Retro: nothing new to propose (${:.3}).", rep.cost_usd)
                         } else {
-                            format!("Retro: {} proposal{} in Improvements, in the context panel (${:.3}).", rep.added, if rep.added == 1 { "" } else { "s" }, rep.cost_usd)
+                            format!("Retro: {} proposal{} in the Self-improvement view (context panel → Improvements → Review) (${:.3}).", rep.added, if rep.added == 1 { "" } else { "s" }, rep.cost_usd)
                         };
                         ccx_log::info!("retro for {id}: {msg}");
                         this.transcript.push_notice(Notice::Info(msg));
@@ -104,7 +104,7 @@ impl ChatView {
         .detach();
     }
 
-    fn save_inbox(&mut self) {
+    pub(super) fn save_inbox(&mut self) {
         if cfg!(test) {
             return;
         }
@@ -206,7 +206,7 @@ impl ChatView {
         cx.notify();
     }
 
-    fn friction_after(&self, p: &Proposal, since_ms: u64) -> Option<(f32, usize)> {
+    pub(super) fn friction_after(&self, p: &Proposal, since_ms: u64) -> Option<(f32, usize)> {
         if let Some((at, v)) = self.improve.after.borrow().get(&p.id) {
             if at.elapsed() < Duration::from_secs(60) {
                 return *v;
@@ -219,117 +219,129 @@ impl ChatView {
         v
     }
 
-    /// Improvements card: pending proposals for this folder (Accept / Reject), then the last few accepted (Revert).
+    /// One pending proposal: kind, text (or its editor), why, a few evidence quotes, and Accept / Edit / Reject.
+    pub(super) fn proposal_card(&self, p: &Proposal, cx: &mut Context<Self>) -> Div {
+        let id = p.id;
+        let confirm = self.improve.confirm == Some(id);
+        let editor = self.improve.editing.as_ref().filter(|(e, _)| *e == id).map(|(_, ed)| ed.clone());
+        let editing = editor.is_some();
+        let text: AnyElement = match editor {
+            Some(ed) => div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().p_1().rounded_md().bg(theme::surface()).border_1().border_color(theme::accent()).font_family(ui::MONO).child(ed))
+                .child(div().text_color(theme::dim()).child("Enter saves, Shift+Enter adds a line"))
+                .into_any_element(),
+            None => div().font_family(ui::MONO).whitespace_normal().child(p.text.clone()).into_any_element(),
+        };
+        let accept_label = match p.kind {
+            ProposalKind::ClaudeMd => "Add to CLAUDE.md",
+            ProposalKind::PermissionRule if confirm => "Click again to allow",
+            ProposalKind::PermissionRule => "Allow",
+            ProposalKind::Workflow => "Add workflow",
+            ProposalKind::Note => "Got it",
+        };
+        let evidence = p.evidence.iter().take(3).map(|e| div().text_color(theme::dim()).truncate().child(format!("“{}”", e.excerpt)));
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::panel())
+            .child(div().text_color(theme::dim()).child(kind_label(p.kind)))
+            .child(text)
+            .child(div().child(p.why.clone()))
+            .children(evidence)
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .pt_1()
+                    .child(
+                        ui::button(("imp-accept", id as usize), accept_label, if confirm { Kind::Primary } else { Kind::Secondary })
+                            .on_click(cx.listener(move |this, _, _, cx| this.accept_proposal(id, cx))),
+                    )
+                    .map(|d| {
+                        if editing {
+                            d.child(ui::button(("imp-save", id as usize), "Save", Kind::Ghost).tooltip(ui::tip("Keep the edited text; accept later  ·  Enter")).on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some((_, ed)) = this.improve.editing.clone() {
+                                    let t = ed.read(cx).text().to_owned();
+                                    this.save_edit_proposal(id, t, cx);
+                                }
+                            })))
+                            .child(ui::button(("imp-cancel", id as usize), "Cancel", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| {
+                                this.improve.editing = None;
+                                cx.notify();
+                            })))
+                        } else {
+                            d.child(ui::button(("imp-edit", id as usize), "Edit", Kind::Ghost).tooltip(ui::tip("Change the text before accepting it")).on_click(cx.listener(move |this, _, w, cx| this.start_edit_proposal(id, w, cx))))
+                        }
+                    })
+                    .child(ui::button(("imp-reject", id as usize), "Reject", Kind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.reject_proposal(id, cx)))),
+            )
+    }
+
+    /// An accepted proposal: its text, the friction before and after, and Revert.
+    pub(super) fn accepted_row(&self, p: &Proposal, cx: &mut Context<Self>) -> Div {
+        let id = p.id;
+        let baseline = match &p.status {
+            PStatus::Accepted { baseline: Some(b), at_unix_ms, .. } => match self.friction_after(p, *at_unix_ms) {
+                Some((a, n)) => format!(" · friction {b:.1} → {a:.1}/session ({n} since)"),
+                None => format!(" · friction before: {b:.1}/session (after: too few sessions yet)"),
+            },
+            _ => String::new(),
+        };
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(div().min_w_0().flex().flex_col().child(div().truncate().child(p.text.lines().next().unwrap_or("").to_owned())).child(div().text_color(theme::dim()).child(format!("{}, accepted{baseline}", kind_label(p.kind)))))
+            .when(p.kind != ProposalKind::Note, |d| {
+                d.child(ui::button(("imp-revert", id as usize), "Revert", Kind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.revert_proposal(id, cx))))
+            })
+    }
+
+    /// Improvements card in the context panel: a short summary and the way into the Self-improvement view, where
+    /// proposals are reviewed. Hidden until there is something to say.
     pub(super) fn improvements_section(&self, head: &dyn Fn(&str) -> Div, cx: &mut Context<Self>) -> Option<Div> {
         let items = &self.improve.inbox.items;
         let here = |p: &&Proposal| same_folder(&p.folder, &self.cwd);
-        let pending: Vec<&Proposal> = items.iter().filter(here).filter(|p| p.status == PStatus::Pending).collect();
-        let mut accepted: Vec<&Proposal> = items.iter().filter(here).filter(|p| matches!(p.status, PStatus::Accepted { .. })).collect();
-        accepted.sort_by_key(|p| std::cmp::Reverse(p.created_unix_ms));
+        let pending = items.iter().filter(here).filter(|p| p.status == PStatus::Pending).count();
+        let accepted = items.iter().filter(here).filter(|p| matches!(p.status, PStatus::Accepted { .. })).count();
         let elsewhere = items.iter().filter(|p| p.status == PStatus::Pending && !same_folder(&p.folder, &self.cwd)).count();
         let running = !self.improve.running.is_empty();
-        if pending.is_empty() && accepted.is_empty() && elsewhere == 0 && !running {
+        if pending == 0 && accepted == 0 && elsewhere == 0 && !running {
             return None;
         }
-        let kind_label = |k: ProposalKind| match k {
-            ProposalKind::ClaudeMd => "CLAUDE.md",
-            ProposalKind::PermissionRule => "Allow rule",
-            ProposalKind::Note => "Note",
-        };
         let mut card = head("Improvements");
         if running {
             card = card.child(div().text_color(theme::dim()).child("A retro is running…"));
         }
-        for p in pending {
-            let id = p.id;
-            let confirm = self.improve.confirm == Some(id);
-            let editor = self.improve.editing.as_ref().filter(|(e, _)| *e == id).map(|(_, ed)| ed.clone());
-            let editing = editor.is_some();
-            let text: AnyElement = match editor {
-                Some(ed) => div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(div().p_1().rounded_md().bg(theme::surface()).border_1().border_color(theme::accent()).font_family(ui::MONO).child(ed))
-                    .child(div().text_color(theme::dim()).child("Enter saves, Shift+Enter adds a line"))
-                    .into_any_element(),
-                None => div().font_family(ui::MONO).child(p.text.clone()).into_any_element(),
-            };
-            let accept_label = match p.kind {
-                ProposalKind::ClaudeMd => "Add to CLAUDE.md",
-                ProposalKind::PermissionRule if confirm => "Click again to allow",
-                ProposalKind::PermissionRule => "Allow",
-                ProposalKind::Note => "Got it",
-            };
-            let evidence = p.evidence.iter().take(3).map(|e| div().text_color(theme::dim()).truncate().child(format!("“{}”", e.excerpt)));
-            card = card.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p_2()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(theme::border())
-                    .bg(theme::panel())
-                    .child(div().text_color(theme::dim()).child(kind_label(p.kind)))
-                    .child(text)
-                    .child(div().child(p.why.clone()))
-                    .children(evidence)
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .pt_1()
-                            .child(
-                                ui::button(("imp-accept", id as usize), accept_label, if confirm { Kind::Primary } else { Kind::Secondary })
-                                    .on_click(cx.listener(move |this, _, _, cx| this.accept_proposal(id, cx))),
-                            )
-                            .map(|d| {
-                                if editing {
-                                    d.child(ui::button(("imp-save", id as usize), "Save", Kind::Ghost).tooltip(ui::tip("Keep the edited text; accept later  ·  Enter")).on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some((_, ed)) = this.improve.editing.clone() {
-                                            let t = ed.read(cx).text().to_owned();
-                                            this.save_edit_proposal(id, t, cx);
-                                        }
-                                    })))
-                                    .child(ui::button(("imp-cancel", id as usize), "Cancel", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| {
-                                        this.improve.editing = None;
-                                        cx.notify();
-                                    })))
-                                } else {
-                                    d.child(ui::button(("imp-edit", id as usize), "Edit", Kind::Ghost).tooltip(ui::tip("Change the text before accepting it")).on_click(cx.listener(move |this, _, w, cx| this.start_edit_proposal(id, w, cx))))
-                                }
-                            })
-                            .child(ui::button(("imp-reject", id as usize), "Reject", Kind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.reject_proposal(id, cx)))),
-                    ),
-            );
-        }
-        for p in accepted.into_iter().take(SHOWN_ACCEPTED) {
-            let id = p.id;
-            let baseline = match &p.status {
-                PStatus::Accepted { baseline: Some(b), at_unix_ms, .. } => match self.friction_after(p, *at_unix_ms) {
-                    Some((a, n)) => format!(" · friction {b:.1} → {a:.1}/session ({n} since)"),
-                    None => format!(" · friction before: {b:.1}/session (after: too few sessions yet)"),
-                },
-                _ => String::new(),
-            };
-            card = card.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(div().min_w_0().flex().flex_col().child(div().truncate().child(p.text.clone())).child(div().text_color(theme::dim()).child(format!("{}, accepted{baseline}", kind_label(p.kind)))))
-                    .when(p.kind != ProposalKind::Note, |d| {
-                        d.child(ui::button(("imp-revert", id as usize), "Revert", Kind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.revert_proposal(id, cx))))
-                    }),
-            );
-        }
+        let line = match (pending, accepted) {
+            (0, 0) => "Nothing to review here.".to_owned(),
+            (0, a) => format!("{a} accepted so far."),
+            (p, 0) => format!("{p} waiting for review."),
+            (p, a) => format!("{p} waiting for review · {a} accepted."),
+        };
+        card = card.child(div().text_color(if pending > 0 { theme::warn() } else { theme::dim() }).child(line));
         if elsewhere > 0 {
             card = card.child(div().text_color(theme::dim()).child(format!("{elsewhere} more waiting in other folders.")));
         }
-        Some(card)
+        Some(card.child(div().flex().child(ui::button("imp-open", if pending > 0 { "Review" } else { "Open Self-improvement" }, if pending > 0 { Kind::Secondary } else { Kind::Ghost }).on_click(cx.listener(|this, _, _, cx| this.toggle_improve(cx))))))
+    }
+}
+
+pub(super) fn kind_label(k: ProposalKind) -> &'static str {
+    match k {
+        ProposalKind::ClaudeMd => "CLAUDE.md",
+        ProposalKind::PermissionRule => "Allow rule",
+        ProposalKind::Workflow => "Workflow",
+        ProposalKind::Note => "Note",
     }
 }
 
@@ -378,8 +390,8 @@ mod tests {
         cx.executor().allow_parking();
         let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts()));
         let (md, rule) = view.update(cx, |v, _| {
-            // The Improvements card lives in the context panel; the saved settings (the user's real file) may have it closed.
-            v.settings.context_open = true;
+            // The editor is drawn by the Self-improvement view.
+            v.improve_ui.open = true;
             let folder = v.cwd.clone();
             let d = |kind, text: &str| Draft { kind, text: text.into(), why: "w".into(), evidence: vec![] };
             v.improve.inbox.add_from_retro(&folder, &SessionSignals::default(), &[], vec![d(ProposalKind::ClaudeMd, "Use rtk."), d(ProposalKind::PermissionRule, "Bash(cargo test:*)")]);

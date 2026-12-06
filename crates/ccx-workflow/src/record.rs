@@ -120,9 +120,84 @@ impl RunRecord {
     }
 }
 
+/// Totals over a workflow's recent runs (newest first), for the Improve view and for `{{past_runs}}`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RunStats {
+    pub runs: usize,
+    pub completed: usize,
+    pub check_failed: usize,
+    pub cost_usd: f64,
+    /// Mean turns per finished run.
+    pub mean_turns: f32,
+}
+
+impl RunStats {
+    pub fn of(records: &[RunRecord]) -> RunStats {
+        let done: Vec<&RunRecord> = records.iter().filter(|r| r.outcome.is_some()).collect();
+        RunStats {
+            runs: done.len(),
+            completed: done.iter().filter(|r| r.outcome == Some(Outcome::Completed)).count(),
+            check_failed: done.iter().filter(|r| matches!(r.outcome, Some(Outcome::CheckFailed { .. }))).count(),
+            cost_usd: done.iter().map(|r| r.cost_usd).sum(),
+            mean_turns: if done.is_empty() { 0.0 } else { done.iter().map(|r| r.turns).sum::<u32>() as f32 / done.len() as f32 },
+        }
+    }
+}
+
+fn outcome_word(o: &Option<Outcome>) -> String {
+    match o {
+        Some(Outcome::Completed) => "completed".into(),
+        Some(Outcome::CheckFailed { step }) => format!("check still failing at step {}", step + 1),
+        Some(Outcome::OutOfTurns) => "ran out of turns".into(),
+        Some(Outcome::OutOfTime) => "ran out of time".into(),
+        Some(Outcome::Stopped) => "stopped by the user".into(),
+        None => "did not finish".into(),
+    }
+}
+
+/// A short plain-text summary of the last few runs (newest first), for a prompt: what happened, how many turns, and
+/// the last failing check's output, so a new run does not repeat a dead end. Empty for no runs.
+pub fn summarize(records: &[RunRecord]) -> String {
+    const SHOWN: usize = 5;
+    const TAIL_CHARS: usize = 400;
+    let mut out = String::new();
+    for r in records.iter().take(SHOWN) {
+        out.push_str(&format!("- {} turns, {}", r.turns, outcome_word(&r.outcome)));
+        let last_fail = r.steps.iter().rev().flat_map(|s| s.checks.iter().rev()).find(|c| c.exit_code != Some(0));
+        if let (Some(c), Some(Outcome::CheckFailed { .. })) = (last_fail, &r.outcome) {
+            let t: String = c.output_tail.trim().chars().rev().take(TAIL_CHARS).collect::<Vec<_>>().into_iter().rev().collect();
+            out.push_str(&format!("; last failing output:\n```\n{t}\n```"));
+        }
+        out.push_str("\n");
+    }
+    out.trim_end().to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn summary_and_stats_cover_failures() {
+        let mut a = RunRecord::new("w", "C:/x".into());
+        a.turns = 4;
+        a.steps.push(StepRecord { index: 0, turns: 4, checks: vec![CheckRecord { exit_code: Some(1), timed_out: false, duration_ms: 1, output_tail: "error[E0308]".into() }] });
+        a.finish(Outcome::CheckFailed { step: 0 });
+        let mut b = RunRecord::new("w", "C:/x".into());
+        b.turns = 2;
+        b.add_cost(0.5);
+        b.finish(Outcome::Completed);
+        let unfinished = RunRecord::new("w", "C:/x".into());
+        let all = [a, b, unfinished];
+        let s = summarize(&all);
+        assert!(s.contains("4 turns, check still failing at step 1") && s.contains("error[E0308]"), "{s}");
+        assert!(s.contains("2 turns, completed") && s.contains("did not finish"));
+        assert_eq!(summarize(&[]), "");
+        let st = RunStats::of(&all);
+        assert_eq!((st.runs, st.completed, st.check_failed), (2, 1, 1));
+        assert_eq!(st.mean_turns, 3.0);
+        assert_eq!(st.cost_usd, 0.5);
+    }
 
     #[test]
     fn round_trip_and_list_newest_first() {
