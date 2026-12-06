@@ -363,9 +363,14 @@ impl ChatView {
             return None;
         }
         let b = &self.branches;
-        let sub = if b.loading.is_some() && b.tree.is_none() { "Reading history…".to_owned() } else { String::new() };
         let body = match b.tree.as_ref().filter(|t| !t.nodes.is_empty()) {
-            None => div().text_color(theme::dim()).child(if b.loading.is_some() { "Reading this conversation's history…" } else { "Nothing to show yet: send a message first." }),
+            None if b.loading.is_some() => {
+                let rows = [(0, 0.7), (0, 0.55), (1, 0.6), (1, 0.45), (2, 0.5), (0, 0.65)].into_iter().enumerate().map(|(i, (depth, w))| {
+                    div().flex().items_center().gap_2().pl(px(depth as f32 * 14.)).child(ui::skeleton(i).size(px(8.)).rounded_full()).child(ui::skeleton(i).h(px(12.)).w(relative(w)))
+                });
+                div().flex().flex_col().gap_3().child(ui::loading("Reading this conversation's history")).children(rows)
+            }
+            None => div().text_color(theme::dim()).child("Nothing to show yet: send a message first."),
             Some(t) => {
                 let current = self.current_session_id();
                 let mut col = div().flex().flex_col().gap_3();
@@ -418,7 +423,7 @@ impl ChatView {
                 col
             }
         };
-        Some(super::pages::page_frame(cx, "branches-page", "Branches", sub, body, |t, cx| t.toggle_branches_page(cx)))
+        Some(super::pages::page_frame(cx, "branches-page", "Branches", String::new(), body, |t, cx| t.toggle_branches_page(cx)))
     }
 
     fn branch_detail(&self, t: &Tree, ix: usize, node: &ccx_history::Node, cx: &mut Context<Self>) -> Div {
@@ -481,7 +486,7 @@ impl ChatView {
                     }))));
                 }
             }
-            _ => d = d.child(div().text_xs().text_color(theme::dim()).child("Reading file state…")),
+            _ => d = d.child(ui::loading("Reading file state").text_xs()),
         }
         match &b.msg {
             Some(Ok(m)) => d = d.child(div().text_color(theme::ok()).child(m.clone())),
@@ -505,9 +510,9 @@ impl ChatView {
                 col = col.child(div().text_xs().text_color(theme::dim()).child(format!("+{} more", only.len() - 10)));
             }
             col.child(div().pt_1().text_xs().text_color(theme::dim()).child("Last answer")).child(div().text_xs().max_h(px(140.)).overflow_hidden().child(match (text, c.loaded) {
-                (Some(x), _) => ccx_log::clip(x, 600),
-                (None, true) => "(no text saved)".to_owned(),
-                (None, false) => "Reading…".to_owned(),
+                (Some(x), _) => div().child(ccx_log::clip(x, 600)),
+                (None, true) => div().child("(no text saved)"),
+                (None, false) => ui::skeleton_lines(&[0.95, 0.85, 0.6]).pt_1(),
             }))
         };
         let common = c.d.common.last().and_then(|&i| t.nodes.get(i)).map(|n| format!("Split after: {} ({} shared turn{})", ccx_log::clip(&n.label, 60), c.d.common.len(), if c.d.common.len() == 1 { "" } else { "s" })).unwrap_or_else(|| "These branches share nothing: they start apart.".to_owned());

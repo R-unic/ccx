@@ -290,7 +290,7 @@ impl ChatView {
                     }))
                     ).child(ui::scrollbar("env", self.scrolls.env.clone())))
                     .children(self.envs_loading.then(|| {
-                        ui::breathing(div().px_2().text_xs().text_color(theme::sidebar_dim()).child("Loading recent folders…"), "env-loading")
+                        div().flex().flex_col().gap_2().px_2().py_1().children([0.7, 0.5, 0.6].into_iter().enumerate().map(|(i, w)| div().flex().items_center().gap_2().child(ui::skeleton(i).size(px(12.))).child(ui::skeleton(i).h(px(10.)).w(relative(w)))))
                     }))
                     .with_animation("env-open", Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()), |el, d| el.opacity(d))
             }))
@@ -387,14 +387,18 @@ impl ChatView {
                     .flex_col()
                     .gap_1()
                     .child(div().flex().items_center().gap_2().px_2().py_1p5().rounded(ui::radius(8.)).bg(theme::panel()).child(ui::glyph("⌕", 16., theme::sidebar_dim())).child(div().flex_1().min_w_0().child(self.search.clone())))
-                    .child(div().flex().items_center().justify_between().px_2().pt_2().text_xs().text_color(theme::sidebar_dim()).child(if searching {
-                        if self.searching { "Searching…".to_owned() } else if self.search_hits.is_empty() { "No matches".to_owned() } else { format!("{} matches, all folders", self.search_hits.len()) }
-                    } else if self.show_archived {
-                        "Archived sessions".to_owned()
-                    } else if shown.is_empty() {
-                        "No saved sessions here".to_owned()
+                    .child(div().flex().items_center().justify_between().px_2().pt_2().text_xs().text_color(theme::sidebar_dim()).child(if searching && self.searching {
+                        ui::loading("Searching").text_color(theme::sidebar_dim())
                     } else {
-                        "Recent sessions".to_owned()
+                        div().child(if searching {
+                            if self.search_hits.is_empty() { "No matches".to_owned() } else { format!("{} matches, all folders", self.search_hits.len()) }
+                        } else if self.show_archived {
+                            "Archived sessions".to_owned()
+                        } else if shown.is_empty() {
+                            "No saved sessions here".to_owned()
+                        } else {
+                            "Recent sessions".to_owned()
+                        })
                     }).children((!searching && (archived_here > 0 || self.show_archived)).then(|| {
                         div()
                             .id("saved-archived-toggle")

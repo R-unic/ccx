@@ -475,7 +475,7 @@ impl ChatView {
                                 .children(self.gsearch.error.clone().map(|e| div().p_3().text_color(theme::danger()).child(e)))
                                 .children((self.gsearch.hits.is_empty() && self.gsearch.error.is_none()).then(|| div().p_3().text_color(theme::dim()).child(if empty_q { "Type to search, or use filters: tool:Bash  file:chat.rs  env:ccx  role:user  kind:tool_use  after:2026-11-01  before:2026-12-01" } else { "No matches." }))),
                         )
-                        .child(div().flex().justify_between().px_4().py_2().border_t_1().border_color(theme::border()).text_xs().text_color(theme::dim()).child(status).child("↑↓ choose  ·  Enter open  ·  Esc close")),
+                        .child(div().flex().justify_between().px_4().py_2().border_t_1().border_color(theme::border()).text_xs().text_color(theme::dim()).child(if self.idx.running { ui::loading(status) } else { div().child(status) }).child("↑↓ choose  ·  Enter open  ·  Esc close")),
                     "search-in",
                     160,
                     6.,

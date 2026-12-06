@@ -196,6 +196,35 @@ impl ChatView {
             .children(rows.is_empty().then(|| div().text_xs().text_color(theme::dim()).child("Nothing in this range.")))
     }
 
+    /// The page's own shape with placeholders for the figures, so nothing jumps when they arrive.
+    fn usage_skeleton(note: &'static str) -> Div {
+        let tiles = ["Total tokens", "New input", "Output", "Cache read", "Cache write", "Cache hit rate"].into_iter().enumerate().map(|(i, caption)| {
+            div()
+                .flex_1()
+                .min_w(px(120.))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .rounded(ui::radius(8.))
+                .bg(theme::surface())
+                .border_1()
+                .border_color(theme::border())
+                .child(div().text_xs().text_color(theme::dim()).child(caption))
+                .child(ui::skeleton(i).h(px(20.)).w(px(64.)))
+        });
+        let bars = (0..30).map(|i| div().flex_1().child(ui::skeleton(i).w_full().h(px(28. + ((i * 37) % 23) as f32 * 4.))));
+        let tables = ["By model", "By environment", "By session"].into_iter().map(|title| Self::usage_panel(title).flex_1().min_w_0().child(ui::skeleton_lines(&[0.9, 0.7, 0.55, 0.4])));
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(ui::loading(note).text_sm())
+            .child(div().flex().flex_wrap().gap_3().children(tiles))
+            .child(Self::usage_panel("Tokens per day").child(div().w_full().h(px(120.)).flex().items_end().gap(px(3.)).border_b_1().border_color(theme::border()).children(bars)))
+            .child(div().flex().gap_6().children(tables))
+    }
+
     /// What ccx saved in the range: output filter and read dedup, both estimates.
     fn usage_savings(d: &UsageData) -> Div {
         let s = &d.saved;
@@ -249,8 +278,9 @@ impl ChatView {
         let colors = [("New input", theme::link()), ("Cache write", theme::accent_2()), ("Cache read", theme::dim().opacity(0.6)), ("Output", theme::accent())];
         let body: AnyElement = match (&u.data, &u.error) {
             (_, Some(e)) => div().p_4().text_color(theme::danger()).child(e.clone()).into_any_element(),
-            (None, _) => div().p_4().text_color(theme::dim()).child(if self.idx.running { "Reading your history for the first time. This runs in the background and can take a minute for large histories." } else { "Loading…" }).into_any_element(),
-            (Some(d), _) if d.total.messages == 0 => div().p_4().text_color(theme::dim()).child(if self.idx.running { "Indexing history…" } else { "No usage recorded in this range. If you expected some, check Settings > Usage > Search index." }).into_any_element(),
+            (None, _) => Self::usage_skeleton(if self.idx.running { "Reading your history for the first time. This runs in the background and can take a minute for large histories." } else { "Adding up your token history" }).into_any_element(),
+            (Some(d), _) if d.total.messages == 0 && (self.idx.running || u.loading) => Self::usage_skeleton(if self.idx.running { "Indexing your history" } else { "Adding up your token history" }).into_any_element(),
+            (Some(d), _) if d.total.messages == 0 => div().p_4().text_color(theme::dim()).child("No usage recorded in this range. If you expected some, check Settings > Usage > Search index.").into_any_element(),
             (Some(d), _) => {
                 let seg_vals = |t: &Totals| [t.input, t.cache_write, if hide { 0 } else { t.cache_read }, t.output];
                 let max = d.days.iter().map(|r| seg_vals(&r.totals).iter().sum::<u64>()).max().unwrap_or(1).max(1);
@@ -373,7 +403,7 @@ impl ChatView {
                                 .child(div().flex().items_center().gap_2().child(seg2).child(seg).child(ui::icon_button("us-close", "✕", false).on_click(cx.listener(|t, _, _, cx| t.toggle_usage(cx))))),
                         )
                         .child(div().id("usage-body").flex_1().min_h_0().overflow_y_scroll().p_5().child(body))
-                        .child(div().flex().justify_between().items_center().px_5().py_2().border_t_1().border_color(theme::border()).text_xs().text_color(theme::dim()).child(status).child(ui::button("us-rebuild", "Rebuild index", ui::Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.index_rebuild(cx))))),
+                        .child(div().flex().justify_between().items_center().px_5().py_2().border_t_1().border_color(theme::border()).text_xs().text_color(theme::dim()).child(if self.idx.running { ui::loading(status) } else { div().child(status) }).child(ui::button("us-rebuild", "Rebuild index", ui::Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.index_rebuild(cx))))),
                     "usage-in",
                     160,
                     6.,

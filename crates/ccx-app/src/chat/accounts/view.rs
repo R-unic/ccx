@@ -162,7 +162,12 @@ impl ChatView {
             card = card.child(div().text_color(theme::danger()).child(ccx_log::clip(e, 160)));
         }
         match &a.list {
-            None if a.error.is_none() => card = card.child(div().text_color(theme::dim()).child("Loading accounts…")),
+            None if a.error.is_none() => {
+                card = card.child(ui::loading("Loading accounts"));
+                for i in 0..2 {
+                    card = card.child(div().flex().flex_col().gap_1p5().child(ui::skeleton(i).h(px(12.)).w(relative(0.6))).child(ui::skeleton(i + 1).h(px(6.)).w_full()).child(ui::skeleton(i + 2).h(px(6.)).w_full()));
+                }
+            }
             None => {}
             Some(l) if l.accounts.is_empty() => card = card.child(div().text_color(theme::dim()).child("No accounts are managed by cswap yet.")),
             Some(l) => {

@@ -213,6 +213,9 @@ impl ChatView {
 
     fn improve_workflows(&self, d: &ImproveData, cx: &mut Context<Self>) -> Div {
         let mut p = panel("Workflows in this folder");
+        if self.improve_ui.loading && self.improve_ui.data.is_none() {
+            return p.child(ui::skeleton_lines(&[0.45, 0.7, 0.35, 0.6]));
+        }
         if d.runs.is_empty() {
             return p.child(empty("No workflows here."));
         }
@@ -259,8 +262,13 @@ impl ChatView {
             tile("In use", accepted.len().to_string(), Some("accepted changes".into()), None),
         ]);
 
-        let trend: Div = if data.sessions.is_empty() {
-            panel("Friction and wasted context per session").child(empty(if self.improve_ui.loading { "Reading this folder's sessions…" } else { "No saved sessions for this folder yet." }))
+        let trend: Div = if self.improve_ui.loading && data.sessions.is_empty() {
+            let bars = (0..30).map(|i| div().flex_1().child(ui::skeleton(i).w_full().h(px(18. + ((i * 29) % 19) as f32 * 4.))));
+            panel("Friction and wasted context per session")
+                .child(ui::loading("Reading this folder's sessions").text_xs())
+                .child(div().w_full().h(px(90.)).flex().items_end().gap(px(3.)).border_b_1().border_color(theme::border()).children(bars))
+        } else if data.sessions.is_empty() {
+            panel("Friction and wasted context per session").child(empty("No saved sessions for this folder yet."))
         } else {
             self.improve_trend(&data, &accepted)
         };

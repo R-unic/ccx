@@ -387,6 +387,23 @@ pub fn breathing<E: IntoElement + Styled + 'static>(el: E, _id: impl Into<Elemen
     el.opacity(pulsating_between(0.45, 1.0)(phase(1600)))
 }
 
+/// A placeholder block for content that is still loading; the caller sizes it. It breathes, and `i` shifts the beat so a
+/// group ripples in order. With animations off it is a still block and asks for no frames.
+pub fn skeleton(i: usize) -> Div {
+    let d = if ANIMATIONS.load(std::sync::atomic::Ordering::Relaxed) { 0.5 - 0.5 * ((phase(1600) - i as f32 * 0.07) * std::f32::consts::TAU).cos() } else { 0.5 };
+    div().flex_none().rounded(radius(4.)).bg(theme::dim().opacity(0.1 + 0.16 * d))
+}
+
+/// Stacked placeholder text lines, one per width (a share of the parent's width).
+pub fn skeleton_lines(widths: &[f32]) -> Div {
+    div().w_full().flex().flex_col().gap_2().children(widths.iter().enumerate().map(|(i, w)| skeleton(i).h(px(10.)).w(relative(*w))))
+}
+
+/// A spinner and what is being waited for.
+pub fn loading(text: impl Into<SharedString>) -> Div {
+    div().flex().items_center().gap_2().text_color(theme::dim()).child(spinner("loading", theme::accent())).child(div().min_w_0().child(text.into()))
+}
+
 /// One-shot entrance: fade in while rising `rise` px. Layout size never changes, so list measurements stay valid.
 pub fn enter<E: IntoElement + Styled + 'static>(el: E, id: impl Into<ElementId>, ms: u64, rise: f32) -> AnimationElement<E> {
     let ms = if ANIMATIONS.load(std::sync::atomic::Ordering::Relaxed) { ms } else { 1 };
