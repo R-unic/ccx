@@ -3,8 +3,9 @@
 //! Goal (see `docs/design/token-saving.md`): a session in ccx should be noticeably faster, cheaper and better than the
 //! same session in plain Claude Code. Most wasted turns come from a few repeatable stumbles: trusting a misleading
 //! exit code, missing output that was cut or elided, and reading the wrong lines after an off-by-one range or an edit
-//! that shifted them. Each rule below targets one of those and costs one sentence. The text is sent with every request
-//! but sits in the cached system prompt, so it costs a few tokens of cache reads per call.
+//! that shifted them. Each rule below targets one of those and costs one sentence; the last rules stop the economy ones
+//! from turning into skimmed docs, unread code and half-done work. The text is sent with every request but sits in the
+//! cached system prompt, so it costs little per call.
 //!
 //! On by default; Settings > Behaviour (`efficiency` in settings.json) turns it off.
 
@@ -18,12 +19,15 @@ file, or a narrower command) instead of guessing what it said.
 - Line ranges: Read's offset is the first line shown and limit is a count, so lines a..b are offset=a, limit=b-a+1. \
 Line numbers shift after an edit above them: re-locate by searching for the text, not by reusing old numbers. When \
 unsure of a range, read 10 lines of margin rather than paying for a second call.
-- Aim each call: search with line numbers before reading, read the needed range of large files, and batch independent \
-calls in one turn.
+- Aim each call: search with line numbers before reading, read the needed range of large code files and logs, and batch \
+independent calls in one turn.
 - Don't poll with sleep: run long commands in the background and wait to be told they finished.
-- Keep output small: filter, limit lines or use quiet flags when only part of it matters.
+- Keep command output small: filter, limit lines or use quiet flags when only part of it matters.
 - An edit that reports success applied; don't re-read the file only to check it.
 - After a failure, read the error and change something before retrying; never repeat an identical failing call.
+- Never economise on instructions: before working, read in full each doc that CLAUDE.md, AGENTS.md or the user points \
+to for this kind of task, unless it is already in context, and follow those rules to the end.
+- Read the code you change, and what uses it, before editing; do not guess at what you have not seen.
 - Saving tokens never means doing less. Finish the whole task: no placeholders, stubs, \"rest unchanged\" elisions or skipped steps, and verify before claiming done.
 ";
 
@@ -42,8 +46,8 @@ mod tests {
     #[test]
     fn prompt_stays_small() {
         assert!(TERSE.len() < 900 && !TERSE.contains('\r'));
-        // It rides along with every API call: keep it under ~300 tokens (about 4 bytes per token).
-        assert!(PROMPT.len() < 1600, "{} bytes", PROMPT.len());
+        // It rides along with every API call: keep it under ~500 tokens (about 4 bytes per token).
+        assert!(PROMPT.len() < 2000, "{} bytes", PROMPT.len());
         assert!(!PROMPT.contains('\r'));
     }
 }

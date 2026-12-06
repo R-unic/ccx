@@ -80,7 +80,8 @@ and settings picked on purpose are not mistakes.
 
 - **Efficiency guide** (`efficiency.rs`, setting `efficiency`, on): a short system-prompt addition about exit codes,
   cut output, line ranges, batching independent calls, not polling with `sleep`, keeping output small and not retrying
-  identical failures. It is under about 450 cached tokens.
+  identical failures. It also limits those savings: read the docs that apply to a task in full and follow them, read
+  code before changing it, and finish the whole task. It is under about 500 cached tokens.
 - **Terse replies** (`terse_output`, off): opt-in because its quality gate did not show a saving on analysis turns.
 - **Attachment hygiene** (`attach.rs`): images are downscaled only past what the API would shrink itself (2576 px or
   3.75 MP), transparency stays PNG, and an over-size image is re-encoded as JPEG before being refused. Files and `@`
