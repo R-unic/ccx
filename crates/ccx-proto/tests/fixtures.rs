@@ -178,3 +178,26 @@ fn background_task_list_follows_the_task() {
     let emptied = evs.iter().position(|p| matches!(&p.event, Event::BackgroundTasks(t) if t.is_empty())).unwrap();
     assert!(emptied > first_result);
 }
+
+#[test]
+fn a_message_from_another_session_is_a_peer_event_after_the_turn_starts() {
+    let evs = load("peer_receive");
+    let started = evs.iter().position(|p| p.event == Event::CommandStarted).expect("command started");
+    let message = evs.iter().position(|p| matches!(p.event, Event::Peer(_))).expect("peer message");
+    let reply = evs.iter().position(|p| matches!(p.event, Event::BlockStart { .. })).expect("reply");
+    assert!(started < message && message < reply);
+    let Event::Peer(peer::Inbound::Message { name, body, from }) = &evs[message].event else { panic!("not a message") };
+    assert_eq!(name, "ccx-spike-replay-a");
+    assert!(body.starts_with("ping from the spike") && !body.contains("cross-session-message"));
+    assert!(from.starts_with("uds:"));
+}
+
+#[test]
+fn a_held_message_carries_its_preview_then_reports_the_drop() {
+    let holds: Vec<_> = load("peer_hold").into_iter().filter_map(|p| if let Event::PeerHold(h) = p.event { Some(h) } else { None }).collect();
+    assert_eq!(holds.len(), 2);
+    assert_eq!((holds[0].state, holds[0].cause.as_str(), holds[0].can_deliver), (peer::HoldState::Held, "explicit-setting", false));
+    assert_eq!(holds[0].from_name, "ccx-demo");
+    assert!(holds[0].whole && holds[0].preview.starts_with("Hold test") && !holds[0].hold_id.is_empty());
+    assert_eq!((holds[1].state, holds[1].outcome.as_str(), &holds[1].hold_id), (peer::HoldState::Dropped, "denied", &holds[0].hold_id));
+}

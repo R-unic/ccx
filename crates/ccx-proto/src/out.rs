@@ -57,6 +57,23 @@ pub fn mcp_toggle(request_id: &str, server: &str, enabled: bool) -> String {
     json!({"type":"control_request","request_id":request_id,"request":{"subtype":"mcp_toggle","serverName":server,"enabled":enabled}}).to_string()
 }
 
+/// Say that this host shows held messages from other sessions to a person: they then carry a preview, and wait for an
+/// answer ([`decide_held_peer_message`]) instead of expiring. Verified against CLI 2.1.337.
+pub fn show_held_messages(request_id: &str) -> String {
+    json!({"type":"control_request","request_id":request_id,"request":{"subtype":"set_peer_delivery","shows_held_messages":true}}).to_string()
+}
+
+/// A person's answer to a held message. Send it only for their own press.
+pub fn decide_held_peer_message(request_id: &str, hold_id: &str, deliver: bool) -> String {
+    let decision = if deliver { "deliver" } else { "drop" };
+    json!({"type":"control_request","request_id":request_id,"request":{"subtype":"decide_held_peer_message","hold_id":hold_id,"decision":decision}}).to_string()
+}
+
+/// Rename the session, which also renames it for other sessions. The CLI saves it as the session's own title.
+pub fn rename_session(request_id: &str, title: &str) -> String {
+    json!({"type":"control_request","request_id":request_id,"request":{"subtype":"rename_session","title":title}}).to_string()
+}
+
 pub fn initialize(request_id: &str) -> String {
     json!({"type":"control_request","request_id":request_id,"request":{"subtype":"initialize"}}).to_string()
 }

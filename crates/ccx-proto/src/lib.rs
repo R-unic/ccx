@@ -6,6 +6,7 @@
 use serde_json::Value;
 
 pub mod out;
+pub mod peer;
 
 /// One parsed stdout line.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,6 +48,14 @@ pub enum Event {
     Assistant(AssistantMessage),
     /// A `user` line: tool results (and the "[Request interrupted by user]" echo).
     User(UserMessage),
+    /// A "user" line the CLI wrote for another session: its message, or a report about it. Only on stdout with
+    /// `--replay-user-messages`.
+    Peer(peer::Inbound),
+    /// `system/peer_message_hold`: a message from another session was parked, released or dropped.
+    PeerHold(peer::PeerHold),
+    /// `command_lifecycle` `started`: the CLI took a queued message into a turn. One the host did not send itself (from
+    /// another session, or Remote Control) starts a turn this way.
+    CommandStarted,
     RateLimit(RateLimit),
     Result(TurnResult),
     ControlRequest(ControlRequest),
@@ -256,7 +265,14 @@ pub fn parse_line(line: &str) -> Result<Option<Parsed>, ParseError> {
         "system" => parse_system(obj),
         "stream_event" => parse_stream_event(obj.get("event").unwrap_or(&Value::Null)),
         "assistant" => parse_assistant(&v["message"]),
-        "user" => parse_user(&v["message"]),
+        "user" => {
+            let flag = |k: &str| v[k].as_bool().unwrap_or(false);
+            match peer::inbound(&v["origin"], &v["message"]["content"], flag("isSynthetic") || flag("isMeta")) {
+                Some(p) => Event::Peer(p),
+                None => parse_user(&v["message"], flag("isReplay")),
+            }
+        }
+        "command_lifecycle" if v["state"] == "started" => Event::CommandStarted,
         "rate_limit_event" => {
             let i = &v["rate_limit_info"];
             let one = |kind: String, w: &Value| RateLimit { status: s(&w["status"]), kind, utilization: w["utilization"].as_f64(), resets_at: w["resetsAt"].as_u64(), ..Default::default() };
@@ -367,6 +383,7 @@ fn parse_system(o: &serde_json::Map<String, Value>) -> Event {
         ),
         "bridge_state" => Event::BridgeState { state: g("state"), detail: o.get("detail").and_then(Value::as_str).filter(|d| !d.is_empty()).map(str::to_owned) },
         "bridge_status" => Event::BridgeStatus { url: g("url") },
+        "peer_message_hold" => peer::hold(&Value::Object(o.clone())).map_or_else(|| Event::Other { kind: "system/peer_message_hold".into() }, Event::PeerHold),
         other => Event::Other { kind: format!("system/{other}") },
     }
 }
@@ -420,7 +437,9 @@ fn parse_assistant(m: &Value) -> Event {
     Event::Assistant(AssistantMessage { id: s(&m["id"]), model: s(&m["model"]), content })
 }
 
-fn parse_user(m: &Value) -> Event {
+/// `replay` is the CLI echoing a message back (`--replay-user-messages`): our own words are already on screen, so of
+/// its text only the interrupt marker counts.
+fn parse_user(m: &Value, replay: bool) -> Event {
     let mut u = UserMessage::default();
     match &m["content"] {
         Value::String(t) => u.text.push(t.clone()),
@@ -439,6 +458,9 @@ fn parse_user(m: &Value) -> Event {
             }
         }
         _ => {}
+    }
+    if replay {
+        u.text.retain(|t| t.starts_with("[Request interrupted by user"));
     }
     Event::User(u)
 }
