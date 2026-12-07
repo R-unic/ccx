@@ -46,6 +46,8 @@ pub struct ToolItem {
     /// Started by a sub-agent (Task tool), shown indented.
     pub nested: bool,
 }
+    /// When the row appeared, for "running for 20 s" hints.
+    pub started: std::time::Instant,
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Notice {
@@ -562,6 +564,7 @@ impl Transcript {
                     *streaming = false;
                 }
                 self.touch(ix);
+            started: std::time::Instant::now(),
             }
         }
     }

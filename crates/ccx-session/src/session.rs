@@ -410,6 +410,12 @@ impl Session {
         self.write_line(&out::interrupt(&self.next_request_id("int")))
     }
 
+    /// Move one running Bash call to the background (V4.2). The call returns its tool result immediately.
+    pub fn background_tool(&self, tool_use_id: &str) -> std::io::Result<()> {
+        ccx_log::info!("pid={} background tool {tool_use_id}", self.pid);
+        self.write_line(&out::background_tasks(&self.next_request_id("bg"), Some(tool_use_id)))
+    }
+
     /// Ask for the slash-command list etc. The answer arrives as `Event::ControlResponse`.
     pub fn initialize(&self) -> std::io::Result<String> {
         let id = self.next_request_id("init");

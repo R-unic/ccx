@@ -325,6 +325,7 @@ impl ChatView {
         let eff = switch("set-eff", self.settings.efficiency, |s| s.efficiency = !s.efficiency, cx);
         let terse = switch("set-terse", self.settings.terse_output, |s| s.terse_output = !s.terse_output, cx);
         let fastchip = switch("set-fastchip", self.settings.fast_chip, |s| s.fast_chip = !s.fast_chip, cx);
+        let bghint = switch("set-bghint", self.settings.bg_hint, |s| s.bg_hint = !s.bg_hint, cx);
         let think = switch("set-think", self.settings.thinking_summaries, |s| s.thinking_summaries = !s.thinking_summaries, cx);
         let s = &self.settings;
         let remembered = s.model.is_some() || s.effort.is_some() || s.ultracode || s.mode != PermissionMode::Default;
@@ -393,6 +394,7 @@ impl ChatView {
             ("Efficiency guidance", "A short guide in Claude's system prompt: trust output over misleading exit codes, fetch cut-off output, get line ranges right. New sessions.", eff),
             ("Terse replies (experimental)", "Asks Claude to skip restating the request, recapping diffs and adding closing summaries. In testing it shortened short replies after edits but not analysis answers. Applies to new sessions.", terse),
             ("Fast mode chip", "A Fast chip in the composer: switch Claude Code's fast mode on or off for this session and see the measured output speed next to it.", fastchip),
+            ("Background button", "Shows Run in background on a command that has run for 20 seconds, so Claude carries on while it finishes. Claude is told where the output file is.", bghint),
             ("Thinking summaries", "Show what Claude thought in the Thought rows (otherwise the API sends no thinking text). New sessions.", think),
             ("Environment variables", "For every session, from \"env\" in settings.json (values not shown). Per-folder variables are in the context panel.", env.into_any_element()),
         ]

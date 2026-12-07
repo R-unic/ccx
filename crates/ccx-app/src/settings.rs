@@ -42,6 +42,8 @@ pub struct Settings {
     pub terse_output: bool,
     /// Show the Fast chip in the composer (fast mode toggle and measured tokens per second, V2.3).
     pub fast_chip: bool,
+    /// Offer "Run in background" on a Bash call that has run for 20 s (V4.2).
+    pub bg_hint: bool,
     /// Ask for thinking summaries (`--thinking-display summarized`) so "Thought" rows have text.
     pub thinking_summaries: bool,
     /// Close button hides the window to the tray instead of quitting (Settings > Window).
@@ -166,7 +168,7 @@ pub const CONTEXT_W: (f32, f32, f32) = (220.0, 280.0, 520.0);
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, ui_font: 14, code_font: 14, density: 1, corner_radius: 100, animations: true, fps: 60, efficiency: true, terse_output: false, fast_chip: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, notify_done: false, auto_update: true, output_filter: true, read_dedup: true, prewarm: true, filter_over_rtk: false, discord_rpc: true, discord_details: false, discord_app_id: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true, commit_trailer: String::new(), auto_retro: vec![] }
+        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, ui_font: 14, code_font: 14, density: 1, corner_radius: 100, animations: true, fps: 60, efficiency: true, terse_output: false, fast_chip: true, bg_hint: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, notify_done: false, auto_update: true, output_filter: true, read_dedup: true, prewarm: true, filter_over_rtk: false, discord_rpc: true, discord_details: false, discord_app_id: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true, commit_trailer: String::new(), auto_retro: vec![] }
     }
 }
 
@@ -212,6 +214,7 @@ impl Settings {
             efficiency: v.get("efficiency").and_then(Value::as_bool).unwrap_or(d.efficiency),
             terse_output: v.get("terse_output").and_then(Value::as_bool).unwrap_or(d.terse_output),
             fast_chip: v.get("fast_chip").and_then(Value::as_bool).unwrap_or(d.fast_chip),
+            bg_hint: v.get("bg_hint").and_then(Value::as_bool).unwrap_or(d.bg_hint),
             thinking_summaries: v.get("thinking_summaries").and_then(Value::as_bool).unwrap_or(d.thinking_summaries),
             close_to_tray: v.get("close_to_tray").and_then(Value::as_bool).unwrap_or(d.close_to_tray),
             minimize_to_tray: v.get("minimize_to_tray").and_then(Value::as_bool).unwrap_or(d.minimize_to_tray),
@@ -246,6 +249,7 @@ impl Settings {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut v = json!({ "version": 1, "theme": self.theme.name(), "sidebar_open": self.sidebar_open, "context_open": self.context_open, "width": self.width.0, "sidebar_w": self.sidebar_w, "context_w": self.context_w, "auto": auto_json(&self.auto), "route_rules": serde_json::to_value(&self.route_rules).unwrap_or(Value::Null), "zoom": self.zoom, "ui_font": self.ui_font, "code_font": self.code_font, "density": DENSITY[self.density.min(2) as usize], "corner_radius": self.corner_radius, "animations": self.animations, "fps": self.fps, "efficiency": self.efficiency, "terse_output": self.terse_output, "fast_chip": self.fast_chip, "thinking_summaries": self.thinking_summaries, "close_to_tray": self.close_to_tray, "minimize_to_tray": self.minimize_to_tray, "notify_done": self.notify_done, "auto_update": self.auto_update, "output_filter": self.output_filter, "read_dedup": self.read_dedup, "filter_over_rtk": self.filter_over_rtk, "discord_rpc": self.discord_rpc, "discord_app_id": self.discord_app_id, "claude_customize": self.claude_customize, "model": self.model, "effort": self.effort, "ultracode": self.ultracode, "mode": self.mode.as_str(), "max_live": self.max_live, "context_limit": self.context_limit, "rc_new_session": self.rc_new_session, "rc_prefix": self.rc_prefix, "index_tool_results": self.index_tool_results, "commit_trailer": self.commit_trailer, "env": self.env.iter().map(|(k, v)| (k.clone(), Value::from(v.as_str()))).collect::<serde_json::Map<String, Value>>() });
         v["discord_details"] = self.discord_details.into();
+        v["bg_hint"] = self.bg_hint.into();
         v["prewarm"] = self.prewarm.into();
         v["auto_retro"] = json!(self.auto_retro);
         serde_json::to_vec_pretty(&v).unwrap_or_default()
@@ -370,7 +374,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_tolerates_junk() {
-        let s = Settings { theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, route_rules: vec![ccx_accounts::Rule { model: "opus".into(), pick: Some(ccx_accounts::Pick::MostWeeklyHeadroom), ..Default::default() }], zoom: 130, ui_font: 16, code_font: 12, density: 2, corner_radius: 50, animations: false, fps: 120, efficiency: false, terse_output: true, fast_chip: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, notify_done: true, auto_update: false, output_filter: false, read_dedup: false, prewarm: false, filter_over_rtk: true, discord_rpc: true, discord_details: true, discord_app_id: "123456789012345678".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false, commit_trailer: "Co-Authored-By: X <x@example.com>".into(), auto_retro: vec!["proj".into()] };
+        let s = Settings { theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, route_rules: vec![ccx_accounts::Rule { model: "opus".into(), pick: Some(ccx_accounts::Pick::MostWeeklyHeadroom), ..Default::default() }], zoom: 130, ui_font: 16, code_font: 12, density: 2, corner_radius: 50, animations: false, fps: 120, efficiency: false, terse_output: true, fast_chip: false, bg_hint: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, notify_done: true, auto_update: false, output_filter: false, read_dedup: false, prewarm: false, filter_over_rtk: true, discord_rpc: true, discord_details: true, discord_app_id: "123456789012345678".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false, commit_trailer: "Co-Authored-By: X <x@example.com>".into(), auto_retro: vec!["proj".into()] };
         assert_eq!(Settings::from_bytes(&s.to_bytes()), s);
         assert_eq!(Settings::from_bytes(b"{ nope"), Settings::default());
         assert_eq!(Settings::from_bytes(br#"{"theme":"neon"}"#), Settings::default());

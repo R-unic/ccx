@@ -484,6 +484,14 @@ impl ChatView {
             ToolStatus::Aborted => ("Stopped", theme::dim()),
         };
         let (glyph, gcolor) = tool_glyph(&t.name);
+    /// V4.2: move a long-running Bash call to the background. The CLI answers the call at once, so the turn goes on.
+    fn background_tool(&mut self, tool_use_id: &str, cx: &mut Context<Self>) {
+        if let Some(s) = self.session.as_ref().filter(|s| s.is_alive()) {
+            let _ = s.background_tool(tool_use_id);
+        }
+        cx.notify();
+    }
+
         let status: AnyElement = match t.status {
             ToolStatus::Running if self.tools_in_flight() => div().flex().flex_none().items_center().gap_1().text_xs().text_color(color).child(ui::spinner(("tool-spin", item_ix), color)).child(label).into_any_element(),
             ToolStatus::AwaitingPermission => div().flex_none().text_xs().text_color(color).child(label).into_any_element(),
@@ -565,7 +573,13 @@ impl ChatView {
         ];
         let cards = starters.into_iter().enumerate().map(|(i, (glyph, title, prompt, color))| {
             ui::enter_staggered(
+        let offer = bg_offer(&t.name, t.status, t.started.elapsed(), self.settings.bg_hint) && self.tools_in_flight();
+        let bg_button = offer.then(|| {
+            let id = t.id.clone();
+            div().pl(px(if framed { 30. } else { 24. })).child(ui::button(("tool-bg", item_ix), "Run in background", ui::Kind::Secondary).on_click(cx.listener(move |this, _, _, cx| this.background_tool(&id, cx))))
+        });
                 div()
+            .children(bg_button)
                     .id(("starter", i))
                     .flex()
                     .flex_col()
@@ -663,4 +677,30 @@ fn mention_runs(text: &str) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
         push(s, text.len(), &mut runs);
     }
     runs
+}
+
+/// V4.2: a Bash or PowerShell call that has been running this long gets a "Run in background" button.
+const BG_OFFER_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
+
+pub(super) fn bg_offer(name: &str, status: ToolStatus, elapsed: std::time::Duration, enabled: bool) -> bool {
+    enabled && status == ToolStatus::Running && matches!(name, "Bash" | "PowerShell") && elapsed >= BG_OFFER_AFTER
+}
+
+#[cfg(test)]
+mod bg_offer_tests {
+    use super::*;
+    use core::prelude::v1::test; // `gpui::*` also exports a `test` macro; the harness attribute must be the std one
+    use std::time::Duration;
+
+    #[test]
+    fn only_a_slow_running_shell_call_with_the_setting_on_is_offered() {
+        let s = Duration::from_secs;
+        assert!(bg_offer("Bash", ToolStatus::Running, s(20), true));
+        assert!(bg_offer("PowerShell", ToolStatus::Running, s(90), true));
+        assert!(!bg_offer("Bash", ToolStatus::Running, s(19), true), "too soon");
+        assert!(!bg_offer("Bash", ToolStatus::Running, s(60), false), "setting off");
+        assert!(!bg_offer("Read", ToolStatus::Running, s(60), true), "not a shell call");
+        assert!(!bg_offer("Bash", ToolStatus::AwaitingPermission, s(60), true), "not started yet");
+        assert!(!bg_offer("Bash", ToolStatus::Done, s(60), true));
+    }
 }

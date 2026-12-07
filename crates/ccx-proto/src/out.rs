@@ -22,6 +22,16 @@ pub fn interrupt(request_id: &str) -> String {
     json!({"type":"control_request","request_id":request_id,"request":{"subtype":"interrupt"}}).to_string()
 }
 
+/// Detach a running Bash call (Ctrl+B): the call returns a normal `tool_result` at once and the command keeps running,
+/// its output going to a file. `None` backgrounds every running call. Verified against the real CLI (V4.2).
+pub fn background_tasks(request_id: &str, tool_use_id: Option<&str>) -> String {
+    let mut request = json!({"subtype":"background_tasks"});
+    if let Some(id) = tool_use_id {
+        request["tool_use_id"] = id.into();
+    }
+    json!({"type":"control_request","request_id":request_id,"request":request}).to_string()
+}
+
 /// Ask the CLI to name the session from `description` (it uses a small model). With `persist` the name is appended to
 /// the session file as an `ai-title` line, like the interactive CLI does. The answer is a `control_response` with
 /// `{"title": "..."}`. In SDK mode the CLI never titles a session on its own; the host has to ask.
@@ -90,6 +100,14 @@ mod tests {
         assert_eq!(c[0]["type"], "image");
         assert_eq!(c[0]["source"], json!({"type":"base64","media_type":"image/png","data":"AAAA"}));
         assert_eq!(c[1], json!({"type":"text","text":"hi"}));
+    }
+
+    #[test]
+    fn background_tasks_names_the_call_or_all_of_them() {
+        let v: Value = serde_json::from_str(&background_tasks("r1", Some("toolu_1"))).unwrap();
+        assert_eq!(v["request"], json!({"subtype":"background_tasks","tool_use_id":"toolu_1"}));
+        let v: Value = serde_json::from_str(&background_tasks("r2", None)).unwrap();
+        assert_eq!(v["request"], json!({"subtype":"background_tasks"}));
     }
 
     #[test]
