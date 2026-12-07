@@ -1,8 +1,9 @@
-//! Context usage breakdown in the context panel: how the window splits into what every session carries (system prompt,
-//! tools, memory, skills), the conversation so far, and what is still free. The CLI reports only the total prompt
-//! size, so the split is an estimate: the smallest prompt seen is the fixed part, the rest is the conversation.
+//! Context usage breakdown in the context panel: every category of the CLI's `/context` report (see
+//! `transcript/usage.rs`). Until the CLI has answered, an estimate from the total prompt size: the smallest prompt
+//! seen is the fixed part, the rest is the conversation.
 
 use super::*;
+use ccx_session::{RowKind, UsageRow};
 
 /// Token split of the context window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,26 +19,27 @@ pub(super) fn breakdown(used: u64, baseline: u64, window: u64) -> Breakdown {
     Breakdown { fixed, messages: used - fixed, free: window - used }
 }
 
+/// Bar and legend colour of a row: fixed for the well-known ids, else cycled by position.
+fn row_color(r: &UsageRow, i: usize) -> Hsla {
+    match (r.kind, r.id.as_str()) {
+        (RowKind::Free, _) => theme::border(),
+        (RowKind::Buffer, _) => theme::dim(),
+        (_, "system_prompt") => theme::accent(),
+        (_, "system_tools") => theme::accent_2(),
+        (_, "memory_files") => theme::danger(),
+        (_, "skills") => theme::warn(),
+        (_, "messages") => theme::ok(),
+        (_, "mcp_tools" | "mcp_instructions") => theme::link(),
+        _ => [theme::accent_2(), theme::link(), theme::warn(), theme::ok(), theme::danger()][i % 5],
+    }
+}
+
 impl ChatView {
-    /// The stacked bar and legend, or nothing before the first reply gives a prompt size.
+    /// The stacked bar and a legend with every category the CLI reports (system prompt, tools, MCP, agents, memory
+    /// files, skills, messages, compaction buffer, free space), like `/context`. Before the CLI has answered, the
+    /// three-part estimate from the prompt size; nothing before the first reply gives one.
     pub(super) fn context_breakdown(&self) -> Option<Div> {
         let t = &self.transcript;
-        let window = self.context_window();
-        if t.context_tokens == 0 || window == 0 {
-            return None;
-        }
-        let b = breakdown(t.context_tokens, t.baseline_context, window);
-        let parts = [("System, tools and memory", b.fixed, theme::accent()), ("Messages", b.messages, theme::ok()), ("Free space", b.free, theme::border())];
-        let seg = |tokens: u64, c: Hsla| div().h_full().flex_none().w(relative(tokens as f32 / window as f32)).bg(c);
-        let legend = parts.iter().map(|(name, tokens, c)| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().size(px(8.)).flex_none().rounded_full().bg(*c))
-                .child(div().flex_1().min_w_0().truncate().text_color(theme::dim()).child(*name))
-                .child(div().flex_none().child(format!("{} · {:.1}%", human(*tokens), *tokens as f32 / window as f32 * 100.0)))
-        });
         let mut detail = Vec::new();
         if let Some(i) = &t.init {
             let n = |count: usize, one: &str| format!("{count} {one}{}", if count == 1 { "" } else { "s" });
@@ -52,14 +54,51 @@ impl ChatView {
                 detail.push(n(i.agents.len(), "agent"));
             }
         }
+        // (name, tokens, colour, inside the window, drawn in the bar: all but the free space, which is the track)
+        let (window, parts, estimated): (u64, Vec<(String, u64, Hsla, bool, bool)>, bool) = match &t.context_usage {
+            Some(u) if u.max > 0 => {
+                let rows = u.rows.iter().enumerate().filter(|(_, r)| r.tokens > 0).map(|(i, r)| (r.name.clone(), r.tokens, row_color(r, i), r.kind != RowKind::Deferred, r.kind == RowKind::Used || r.kind == RowKind::Buffer));
+                // Deferred schemas sit outside the window: after the in-window rows.
+                let (inside, outside): (Vec<_>, Vec<_>) = rows.partition(|r| r.3);
+                (u.max, inside.into_iter().chain(outside).collect(), false)
+            }
+            _ => {
+                let window = self.context_window();
+                if t.context_tokens == 0 || window == 0 {
+                    return None;
+                }
+                let b = breakdown(t.context_tokens, t.baseline_context, window);
+                let parts = vec![
+                    ("System, tools and memory".to_owned(), b.fixed, theme::accent(), true, true),
+                    ("Messages".to_owned(), b.messages, theme::ok(), true, true),
+                    ("Free space".to_owned(), b.free, theme::border(), true, false),
+                ];
+                (window, parts, true)
+            }
+        };
+        let seg = |tokens: u64, c: Hsla| div().h_full().flex_none().w(relative(tokens as f32 / window as f32)).bg(c);
+        let legend = parts.iter().map(|(name, tokens, c, inside, _)| {
+            let dot = div().size(px(8.)).flex_none().rounded_full();
+            let dot = if *inside { dot.bg(*c) } else { dot.border_1().border_color(*c) };
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(dot)
+                .child(div().flex_1().min_w_0().truncate().text_color(theme::dim()).child(name.clone()))
+                .child(div().flex_none().when(!*inside, |d| d.text_color(theme::dim())).child(if *inside { format!("{} · {:.1}%", human(*tokens), *tokens as f32 / window as f32 * 100.0) } else { human(*tokens) }))
+        });
+        // The bar shows everything in the window except the free space, which is the track behind it.
+        let bar: Vec<(u64, Hsla)> = parts.iter().filter(|p| p.4).map(|p| (p.1, p.2)).collect();
+        let note = if estimated { " · split is estimated" } else { "" };
         Some(
             div()
                 .flex()
                 .flex_col()
                 .gap_1p5()
-                .child(div().w_full().h(px(8.)).flex().rounded_full().overflow_hidden().bg(theme::border()).children(parts.iter().take(2).map(|(_, tokens, c)| seg(*tokens, *c))))
+                .child(div().w_full().h(px(8.)).flex().rounded_full().overflow_hidden().bg(theme::border()).children(bar.into_iter().map(|(tokens, c)| seg(tokens, c))))
                 .children(legend)
-                .children((!detail.is_empty()).then(|| div().text_color(theme::dim()).child(format!("Loaded: {} · split is estimated", detail.join(", "))))),
+                .children((!detail.is_empty() || estimated).then(|| div().text_color(theme::dim()).child(format!("Loaded: {}{note}", detail.join(", "))))),
         )
     }
 }

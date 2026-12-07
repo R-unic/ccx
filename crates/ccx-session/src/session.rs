@@ -423,6 +423,12 @@ impl Session {
         Ok(id)
     }
 
+    /// Ask for the `/context` breakdown. The answer arrives as an `Event::ControlResponse` with `categories`, which
+    /// the transcript keeps as `context_usage`.
+    pub fn request_context_usage(&self) -> std::io::Result<()> {
+        self.write_line(&out::get_context_usage(&self.next_request_id("ctx")))
+    }
+
     /// Ask the CLI to generate (and save) the session's name from `description`, normally the first prompt. The answer
     /// arrives as an `Event::ControlResponse` carrying `title`.
     pub fn generate_title(&self, description: &str) -> std::io::Result<()> {

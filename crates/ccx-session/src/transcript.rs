@@ -15,11 +15,13 @@ use std::time::SystemTime;
 mod labels;
 mod limits;
 mod remote;
+mod usage;
 
 pub use labels::{memory_op, memory_title, MemoryOp};
 pub use labels::{background_output, suggestion_mode, suggestions_label, summarize, usable_suggestions};
 pub use limits::{limit_failure, LimitHit};
 pub use remote::RemoteControl;
+pub use usage::{ContextUsage, RowKind, UsageRow};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolStatus {
@@ -141,6 +143,8 @@ pub struct Transcript {
     pub baseline_context: u64,
     /// Context window size from the last `result` (`modelUsage.contextWindow`); 0 until the first turn ends.
     pub context_window: u64,
+    /// The CLI's `/context` breakdown, asked for after each turn (`Session::request_context_usage`); `None` until answered.
+    pub context_usage: Option<ContextUsage>,
     pub status: String,
     /// Background tasks the CLI reports as still running (latest `background_tasks_changed`). They outlive the turn,
     /// so this is the one piece of live state that stays after `result`; cleared when the process ends.
@@ -184,6 +188,7 @@ impl Transcript {
             context_tokens: 0,
             baseline_context: 0,
             context_window: 0,
+            context_usage: None,
             status: String::new(),
             background: Vec::new(),
             task_outputs: HashMap::new(),
@@ -482,6 +487,9 @@ impl Transcript {
             Event::BridgeState { state, detail } => self.remote.bridge_state(state, detail.as_deref()),
             Event::BridgeStatus { url } if !url.is_empty() => self.remote.url = Some(url.clone()),
             Event::ControlResponse { success: true, response, .. } => {
+                if let Some(u) = ContextUsage::from_response(response) {
+                    self.context_usage = Some(u);
+                }
                 if let Some(cmds) = response.get("commands").and_then(Value::as_array) {
                     self.commands = cmds.iter().filter_map(|c| c["name"].as_str().map(str::to_owned)).collect();
                 }

@@ -167,6 +167,21 @@ impl Mock {
                 let r = json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"session_url":url,"connect_url":url,"environment_id":"env_mock","bridge_session_id":"bridge_mock"}}});
                 self.emit(&r.to_string());
             }
+            Some("get_context_usage") => {
+                let row = |id: &str, name: &str, tokens: u64, kind: &str| json!({"id":id,"name":name,"tokens":tokens,"kind":kind});
+                let rows = json!([
+                    row("system_prompt", "System prompt", 2700, "used"),
+                    row("system_tools", "System tools", 7100, "used"),
+                    row("system_tools_deferred", "System tools (deferred)", 16400, "deferred"),
+                    row("memory_files", "Memory files", 900, "used"),
+                    row("skills", "Skills", 6200, "used"),
+                    row("messages", "Messages", 12100, "used"),
+                    row("autocompact_buffer", "Autocompact buffer", 33000, "buffer"),
+                    row("free_space", "Free space", 138000, "free"),
+                ]);
+                let r = json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"categories":rows,"totalTokens":29000,"maxTokens":200000}}});
+                self.emit(&r.to_string());
+            }
             _ => {
                 let r = json!({"type":"control_response","response":{"subtype":"error","request_id":id,"error":"mock: unsupported"}});
                 self.emit(&r.to_string());

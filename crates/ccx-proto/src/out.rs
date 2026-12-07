@@ -39,6 +39,13 @@ pub fn generate_session_title(request_id: &str, description: &str, persist: bool
     json!({"type":"control_request","request_id":request_id,"request":{"subtype":"generate_session_title","description":description,"persist":persist}}).to_string()
 }
 
+/// Ask for the `/context` breakdown (system prompt, tools, memory files, skills, messages, buffer, free space).
+/// `summary` answers from the last response's usage and local estimates; `full` makes a token-count API call per
+/// category. Verified against CLI 2.1.337; the answer is a `control_response` with `categories`.
+pub fn get_context_usage(request_id: &str) -> String {
+    json!({"type":"control_request","request_id":request_id,"request":{"subtype":"get_context_usage","detail":"summary"}}).to_string()
+}
+
 pub fn initialize(request_id: &str) -> String {
     json!({"type":"control_request","request_id":request_id,"request":{"subtype":"initialize"}}).to_string()
 }
