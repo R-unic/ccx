@@ -258,6 +258,7 @@ impl Render for ChatView {
             .children(self.rewind_bar(cx))
             .children(self.edit_bar(cx))
             .children(self.outbox_view(cx))
+            .children(self.pinned_task_card(cx))
             .children(self.menu_view(cx))
             .children(self.pop_view(cx))
             .children(self.account_pop(cx))

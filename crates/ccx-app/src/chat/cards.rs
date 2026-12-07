@@ -1,4 +1,4 @@
-//! The background-tasks card above the composer, the task checklist card in the chat, and the window header.
+//! The background-tasks card above the composer, the task checklist card, and the window header.
 
 use super::*;
 
@@ -76,12 +76,22 @@ impl ChatView {
         )
     }
 
-    /// Re-read the task lists after the transcript changed. A card can sit far above the changed tail, so a changed one
-    /// is re-measured (the row at the top of the view is left alone: splicing it would jump, and it is measured anyway).
+    /// Index of the list pinned above the composer: the newest one, while it is current.
+    pub(super) fn pinned_list(&self) -> Option<usize> {
+        self.task_lists.last().filter(|l| l.pinned()).map(|_| self.task_lists.len() - 1)
+    }
+
+    /// Re-read the task lists after the transcript changed. A card in the chat can sit far above the changed tail, so one
+    /// that changed, appeared or left for the pinned spot is re-measured (the row at the top of the view is left alone:
+    /// splicing it would jump, and it is measured anyway).
     pub(super) fn sync_task_lists(&mut self) {
-        let lists = crate::task_list::Checklist::all(&self.transcript.items);
-        for l in &lists {
-            if self.task_lists.iter().any(|old| old.at == l.at && old.items != l.items) {
+        let was = self.pinned_list().map(|n| self.task_lists[n].at);
+        let old = std::mem::replace(&mut self.task_lists, crate::task_list::Checklist::all(&self.transcript.items));
+        let now = self.pinned_list().map(|n| self.task_lists[n].at);
+        for l in &self.task_lists {
+            let moved = (was == Some(l.at)) != (now == Some(l.at));
+            let changed = now != Some(l.at) && old.iter().any(|o| o.at == l.at && o.items != l.items);
+            if moved || changed {
                 if let Some(&row) = self.starts.get(l.at) {
                     if row < self.list.item_count() && self.list.logical_scroll_top().item_ix != row {
                         self.list.splice(row..row + 1, 1);
@@ -89,13 +99,24 @@ impl ChatView {
                 }
             }
         }
-        self.task_lists = lists;
     }
 
-    /// The task checklist (collapsible), in the chat where Claude started it and updated in place.
+    /// The card of a list that is over, in the chat where Claude started it.
     pub(super) fn task_card(&self, item_ix: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let n = self.task_lists.binary_search_by_key(&item_ix, |l| l.at).ok()?;
+        (self.pinned_list() != Some(n)).then(|| self.checklist(n, false, cx))
+    }
+
+    /// The current list, held above the composer and updated in place.
+    pub(super) fn pinned_task_card(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let card = self.checklist(self.pinned_list()?, true, cx);
+        Some(div().w_full().flex().justify_center().px_6().pt_1().child(div().w_full().max_w(px(self.settings.width.px())).child(card)))
+    }
+
+    /// One collapsible checklist.
+    fn checklist(&self, n: usize, pinned: bool, cx: &mut Context<Self>) -> AnyElement {
         let list = &self.task_lists[n];
+        let item_ix = list.at;
         let (done, total) = (list.done(), list.items.len());
         // Only the newest list can still be worked on.
         let latest = n + 1 == self.task_lists.len();
@@ -130,36 +151,42 @@ impl ChatView {
                 if !this.tasks_collapsed.remove(&item_ix) {
                     this.tasks_collapsed.insert(item_ix);
                 }
-                // Re-measure this row.
-                let r = this.starts[item_ix];
-                this.list.splice(r..r + 1, 1);
+                if pinned {
+                    // The card's height changes the chat's: stay at the bottom if we were there.
+                    if this.list.max_offset_for_scrollbar().height + this.list.scroll_px_offset_for_scrollbar().y <= px(4.) {
+                        this.list.scroll_to(ListOffset { item_ix: usize::MAX, offset_in_item: px(0.) });
+                    }
+                } else {
+                    // Re-measure this row.
+                    let r = this.starts[item_ix];
+                    this.list.splice(r..r + 1, 1);
+                }
                 cx.notify();
             }));
         let body = (!collapsed).then(|| {
-            div().flex().flex_col().gap(px(5.)).px_3().pt_1().pb_2p5().border_t_1().border_color(theme::card_border()).children(list.items.iter().enumerate().map(|(i, (st, text))| {
+            // Pinned, a long list scrolls instead of squeezing the chat.
+            div().id(("task-body", item_ix)).when(pinned, |d| d.max_h(px(200.)).overflow_y_scroll()).flex().flex_col().gap(px(5.)).px_3().pt_1().pb_2p5().border_t_1().border_color(theme::card_border()).children(list.items.iter().enumerate().map(|(i, (st, text))| {
                 let (mark, text_el): (AnyElement, Div) = match st.as_str() {
                     "completed" => (div().w(px(14.)).flex_none().child(ui::glyph("✓", 13., theme::ok())).into_any_element(), div().text_color(theme::dim()).line_through().child(text.clone())),
                     "in_progress" if running => (div().w(px(14.)).flex_none().child(ui::spinner(("task-item-spin", item_ix * 1000 + i), theme::accent())).into_any_element(), div().font_weight(FontWeight::MEDIUM).child(text.clone())),
                     "in_progress" => (div().w(px(14.)).flex_none().child(ui::glyph("◐", 13., theme::accent())).into_any_element(), div().font_weight(FontWeight::MEDIUM).child(text.clone())),
                     _ => (div().w(px(14.)).flex_none().child(ui::glyph("○", 13., theme::dim())).into_any_element(), div().text_color(theme::text()).child(text.clone())),
                 };
-                div().flex().items_start().gap_2().text_sm().child(mark).child(text_el.flex_1().min_w_0())
+                div().flex().flex_none().items_start().gap_2().text_sm().child(mark).child(text_el.flex_1().min_w_0())
             }))
         });
-        Some(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .rounded(ui::radius(12.))
-                .overflow_hidden()
-                .bg(theme::card_bg())
-                .border_1()
-                .border_color(theme::accent().opacity(if running { 0.35 } else { 0.15 }))
-                .child(head)
-                .children(body)
-                .into_any_element(),
-        )
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .rounded(ui::radius(12.))
+            .overflow_hidden()
+            .bg(theme::card_bg())
+            .border_1()
+            .border_color(theme::accent().opacity(if running { 0.35 } else { 0.15 }))
+            .child(head)
+            .children(body)
+            .into_any_element()
     }
 
     /// What the session is doing right now, for the top bar while busy.

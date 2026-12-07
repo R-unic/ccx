@@ -1,4 +1,4 @@
-//! Claude's task list: turning it on, and reading it back for the checklist cards in the chat.
+//! Claude's task list: turning it on, and reading it back for its checklist cards.
 //!
 //! The non-interactive CLI ccx drives only offers the task tools when they are named in `--allowedTools` (verified on
 //! CLI 2.1.337; they only edit Claude's own list). They then load on demand and Claude did not reach for them
@@ -23,12 +23,14 @@ pub fn enable(cfg: &mut SessionConfig) {
 /// One task list as the transcript left it.
 #[derive(Clone, Default, PartialEq)]
 pub struct Checklist {
-    /// Item index of the call that started the list: its card sits there in the chat.
+    /// Item index of the call that started the list: its card sits there once it is no longer pinned.
     pub at: usize,
     /// (status, text shown). In-progress items show their `activeForm`.
     pub items: Vec<(String, String)>,
     /// The turn was stopped and Claude has not touched the list since.
     pub cancelled: bool,
+    /// The user has sent a message since the list last changed.
+    pub answered: bool,
 }
 
 #[derive(Default)]
@@ -37,6 +39,7 @@ struct Draft {
     // (id, status, subject, activeForm)
     tasks: Vec<(String, String, String, Option<String>)>,
     cancelled: bool,
+    answered: bool,
 }
 
 impl Checklist {
@@ -58,8 +61,14 @@ impl Checklist {
                 Item::Notice(Notice::Info(s)) => s == "Interrupted",
                 // Saved sessions keep the stop as the CLI wrote it, not as a notice.
                 Item::User { text } => {
-                    new_request = true;
-                    text.starts_with("[Request interrupted by user")
+                    let stop = text.starts_with("[Request interrupted by user");
+                    if !stop {
+                        new_request = true;
+                        if let Some(l) = lists.last_mut() {
+                            l.answered = true;
+                        }
+                    }
+                    stop
                 }
                 _ => false,
             };
@@ -122,12 +131,13 @@ impl Checklist {
                 }
             }
             list.cancelled = false;
+            list.answered = false;
             new_request = false;
         }
         lists
             .into_iter()
             .filter(|l| !l.tasks.is_empty())
-            .map(|l| Self { at: l.at, cancelled: l.cancelled, items: l.tasks.into_iter().map(|(_, st, sub, af)| if st == "in_progress" { (st, af.unwrap_or(sub)) } else { (st, sub) }).collect() })
+            .map(|l| Self { at: l.at, cancelled: l.cancelled, answered: l.answered, items: l.tasks.into_iter().map(|(_, st, sub, af)| if st == "in_progress" { (st, af.unwrap_or(sub)) } else { (st, sub) }).collect() })
             .collect()
     }
 
@@ -138,6 +148,11 @@ impl Checklist {
     /// There is open work that has not been cancelled.
     pub fn open(&self) -> bool {
         !self.cancelled && self.done() < self.items.len()
+    }
+
+    /// The newest list stays above the composer while it has open work, and after that until the next message.
+    pub fn pinned(&self) -> bool {
+        self.open() || !self.answered
     }
 }
 
@@ -219,6 +234,24 @@ mod tests {
         create(&mut t, "b");
         let all = Checklist::all(&t.items);
         assert_eq!(all.iter().map(|l| (l.at, l.done(), l.items.len())).collect::<Vec<_>>(), [(1, 1, 1), (4, 0, 1)]);
+    }
+
+    #[test]
+    fn a_list_stays_pinned_until_it_is_over_and_answered() {
+        let mut t = Transcript::new(None);
+        t.push_user("one");
+        create(&mut t, "a");
+        t.push_user("also this");
+        assert!(Checklist::read(&t.items).pinned(), "open work survives a message");
+        set(&mut t, "1", "completed");
+        assert!(Checklist::read(&t.items).pinned(), "just finished");
+        t.push_user("two");
+        assert!(!Checklist::read(&t.items).pinned());
+        create(&mut t, "b");
+        t.push_user("[Request interrupted by user]");
+        assert!(Checklist::read(&t.items).pinned(), "the stop itself is not a message");
+        t.push_user("never mind");
+        assert!(!Checklist::read(&t.items).pinned());
     }
 
     #[test]

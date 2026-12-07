@@ -24,7 +24,7 @@ impl ChatView {
             },
             _ => None,
         };
-        // A task list card shows even when the call that started it is folded into a collapsed run.
+        // A finished task list card shows even when the call that started it is folded into a collapsed run.
         let hidden = self.tool_hidden(item_ix);
         let tasks = self.task_card(item_ix, cx);
         if hidden && tasks.is_none() {
