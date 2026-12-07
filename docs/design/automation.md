@@ -13,8 +13,9 @@ a pending permission, a user stop or a spawn failure; Resume continues it. Resto
 
 ## W2. Drafts
 
-`ccx_history::Drafts`, `drafts.json`. Each session, and each folder's unsent new session, keeps its draft; switching or
-quitting never loses typed text. Pasted images are not written to disk. Saved sessions with a draft show a pencil, and
+`ccx_history::Drafts`, `drafts.json`. Each session keeps its own draft, including unsent new sessions (several in
+one folder stay separate); switching or quitting never loses typed text. Pasted images are not written to disk. Saved
+sessions with a draft show a pencil, and
 Up on an empty message box walks back through sent prompts.
 
 ## W3. Tray and window
