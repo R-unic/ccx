@@ -7,6 +7,16 @@ fn feed(t: &mut Transcript, line: &str) {
 }
 
 #[test]
+fn an_auto_compact_leaves_a_visible_notice() {
+    let mut t = Transcript::new(None);
+    feed(&mut t, r#"{"type":"system","subtype":"status","status":"compacting"}"#);
+    assert_eq!(t.status, "compacting");
+    feed(&mut t, r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":167000}}"#);
+    assert!(t.status.is_empty());
+    assert!(matches!(t.items.last(), Some(Item::Notice(Notice::Info(s))) if s.contains("auto-compacted") && s.contains("167k")));
+}
+
+#[test]
 fn background_output_path_is_read_from_the_tool_result() {
     let t = r"Command running in background with ID: b911i4y5s. Output is being written to: C:\Temp\claude\x\tasks\b911i4y5s.output. You will be notified when it completes.";
     assert_eq!(background_output(t), Some(("b911i4y5s".into(), r"C:\Temp\claude\x\tasks\b911i4y5s.output".into())));

@@ -22,6 +22,9 @@ pub enum Event {
     Init(InitInfo),
     Status(String),
     PostTurnSummary { category: String, detail: String },
+    /// `system/compact_boundary`: the conversation was compacted (`auto` when the context filled, `manual` for /compact);
+    /// `pre_tokens` is the context size before.
+    CompactBoundary { trigger: String, pre_tokens: u64 },
     TaskSummary(String),
     /// `system/background_tasks_changed`: the full list of background tasks still running (Bash with
     /// `run_in_background`, background agents). Sent on every change, including after the turn ended; empty when none.
@@ -331,6 +334,13 @@ fn parse_system(o: &serde_json::Map<String, Value>) -> Event {
         }),
         "status" => Event::Status(g("status")),
         "post_turn_summary" => Event::PostTurnSummary { category: g("status_category"), detail: g("status_detail") },
+        "compact_boundary" => {
+            let m = o.get("compact_metadata");
+            Event::CompactBoundary {
+                trigger: m.and_then(|m| m["trigger"].as_str()).unwrap_or("auto").to_owned(),
+                pre_tokens: m.and_then(|m| m["pre_tokens"].as_u64()).unwrap_or(0),
+            }
+        }
         "task_summary" => Event::TaskSummary(g("detail")),
         "background_tasks_changed" => Event::BackgroundTasks(
             o.get("tasks")

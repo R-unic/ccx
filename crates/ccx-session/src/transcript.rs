@@ -16,6 +16,7 @@ mod labels;
 mod limits;
 mod remote;
 
+pub use labels::{memory_op, memory_title, MemoryOp};
 pub use labels::{background_output, suggestion_mode, suggestions_label, summarize, usable_suggestions};
 pub use limits::{limit_failure, LimitHit};
 pub use remote::RemoteControl;
@@ -45,9 +46,9 @@ pub struct ToolItem {
     pub expanded: bool,
     /// Started by a sub-agent (Task tool), shown indented.
     pub nested: bool,
-}
     /// When the row appeared, for "running for 20 s" hints.
     pub started: std::time::Instant,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Notice {
@@ -135,6 +136,9 @@ pub struct Transcript {
     rejected: Option<RateLimit>,
     /// Prompt tokens of the latest API call (how full the context window is); 0 until the first reply starts.
     pub context_tokens: u64,
+    /// The smallest non-zero prompt size seen: what the session carries before any conversation (system prompt, tools,
+    /// memory files, skills). 0 until the first reply starts.
+    pub baseline_context: u64,
     /// Context window size from the last `result` (`modelUsage.contextWindow`); 0 until the first turn ends.
     pub context_window: u64,
     pub status: String,
@@ -178,6 +182,7 @@ impl Transcript {
             limit_hit: None,
             rejected: None,
             context_tokens: 0,
+            baseline_context: 0,
             context_window: 0,
             status: String::new(),
             background: Vec::new(),
@@ -329,6 +334,14 @@ impl Transcript {
                 self.init = Some(i.clone())
             }
             Event::Status(s) => self.status = s.clone(),
+            Event::CompactBoundary { trigger, pre_tokens } => {
+                if self.status == "compacting" {
+                    self.status.clear();
+                }
+                let what = if trigger == "manual" { "Conversation compacted" } else { "Context auto-compacted" };
+                let was = if *pre_tokens > 0 { format!(" (was {}k tokens)", pre_tokens / 1000) } else { String::new() };
+                self.push(Item::Notice(Notice::Info(format!("{what}{was}. Older messages were summarized to free up room."))));
+            }
             Event::BackgroundTasks(t) => {
                 ccx_log::info!("background tasks running={}", t.len());
                 self.background = t.clone();
@@ -345,6 +358,7 @@ impl Transcript {
             Event::MessageStart { message_id, context_tokens, .. } => {
                 if *context_tokens > 0 {
                     self.context_tokens = *context_tokens;
+                    self.baseline_context = if self.baseline_context == 0 { *context_tokens } else { self.baseline_context.min(*context_tokens) };
                 }
                 self.blocks.clear();
                 self.streamed.insert(message_id.clone());
@@ -550,6 +564,7 @@ impl Transcript {
             images: Vec::new(),
             expanded: false,
             nested,
+            started: std::time::Instant::now(),
         }));
         self.tools.insert(id.to_owned(), ix);
         ix
@@ -564,7 +579,6 @@ impl Transcript {
                     *streaming = false;
                 }
                 self.touch(ix);
-            started: std::time::Instant::now(),
             }
         }
     }

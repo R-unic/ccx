@@ -2,6 +2,66 @@
 
 use serde_json::Value;
 
+/// What a tool call does to Claude's auto-memory (files under `.claude/**/memory/`), for a visible "Memory saved" row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryOp {
+    Saved,
+    Updated,
+    Deleted,
+}
+
+impl MemoryOp {
+    /// Row title, in the past tense once the call is done.
+    pub fn label(self, index: bool) -> &'static str {
+        match (self, index) {
+            (Self::Saved, true) => "Memory index saved",
+            (Self::Updated, true) => "Memory index updated",
+            (Self::Deleted, true) => "Memory index deleted",
+            (Self::Saved, false) => "Memory saved",
+            (Self::Updated, false) => "Memory updated",
+            (Self::Deleted, false) => "Memory deleted",
+        }
+    }
+}
+
+fn in_memory_dir(path: &str) -> bool {
+    let p = path.replace('\\', "/").to_lowercase();
+    p.contains("/.claude/") && p.contains("/memory/")
+}
+
+/// Classify a tool call as a memory write: Write/Edit/MultiEdit on a memory file, or a Bash `rm`/`del` of one.
+/// Returns the operation and the memory file's path (or the command for deletes).
+pub fn memory_op(name: &str, input: Option<&Value>) -> Option<(MemoryOp, String)> {
+    let v = input?;
+    match name {
+        "Write" | "Edit" | "MultiEdit" => {
+            let path = v.get("file_path").and_then(Value::as_str).filter(|p| in_memory_dir(p))?;
+            Some((if name == "Write" { MemoryOp::Saved } else { MemoryOp::Updated }, path.to_owned()))
+        }
+        "Bash" | "PowerShell" => {
+            let c = v.get("command").and_then(Value::as_str)?;
+            let first = c.split_whitespace().next()?.to_lowercase();
+            let removes = matches!(first.as_str(), "rm" | "del" | "remove-item" | "ri" | "erase");
+            (removes && in_memory_dir(c)).then(|| (MemoryOp::Deleted, c.to_owned()))
+        }
+        _ => None,
+    }
+}
+
+/// Short name of a memory file for the row ("commit-after-tests" for `.../commit-after-tests.md`); deletes show the command.
+pub fn memory_title(op: MemoryOp, target: &str) -> (bool, String) {
+    if op == MemoryOp::Deleted {
+        let f = target.split_whitespace().last().unwrap_or(target).trim_matches(['"', '\'']);
+        return (f.to_lowercase().ends_with("memory.md"), stem(f));
+    }
+    (target.to_lowercase().ends_with("memory.md"), stem(target))
+}
+
+fn stem(p: &str) -> String {
+    let f = p.rsplit(['/', '\\']).next().unwrap_or(p);
+    f.strip_suffix(".md").unwrap_or(f).to_owned()
+}
+
 /// One-line description of a tool call for the collapsed row.
 pub fn summarize(name: &str, input: Option<&Value>) -> String {
     let Some(v) = input else { return String::new() };
@@ -85,4 +145,25 @@ pub fn background_output(text: &str) -> Option<(String, String)> {
     };
     let path = path.trim();
     (!id.is_empty() && !path.is_empty()).then(|| (id, path.to_owned()))
+}
+
+#[cfg(test)]
+mod memory_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn memory_files_are_recognised() {
+        let w = json!({"file_path": r"C:\Users\a\.claude\projects\p\memory\foo-bar.md"});
+        let (op, t) = memory_op("Write", Some(&w)).unwrap();
+        assert_eq!(op, MemoryOp::Saved);
+        assert_eq!(memory_title(op, &t), (false, "foo-bar".into()));
+        let e = json!({"file_path": "/h/.claude/projects/p/memory/MEMORY.md"});
+        let (op, t) = memory_op("Edit", Some(&e)).unwrap();
+        assert_eq!((op, memory_title(op, &t).0), (MemoryOp::Updated, true));
+        let d = json!({"command": "rm /h/.claude/projects/p/memory/old.md"});
+        let (op, t) = memory_op("Bash", Some(&d)).unwrap();
+        assert_eq!((op, memory_title(op, &t).1.as_str()), (MemoryOp::Deleted, "old"));
+        assert!(memory_op("Write", Some(&json!({"file_path": "/src/memory/x.rs"}))).is_none());
+    }
 }
