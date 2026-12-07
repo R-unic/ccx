@@ -345,8 +345,7 @@ impl ChatView {
                 // Opening a session loads only its last entries; a hit further back needs the whole file.
                 if found.is_none() {
                     if let Some(path) = session_path.filter(|_| t.session.is_none() && t.turns == 0) {
-                        let w = t.waker.clone();
-                        t.transcript = Transcript::new(Some(Highlighter::spawn(move || w.wake())));
+                        t.transcript = Transcript::new(Some(t.waker.highlighter(t.uid)));
                         load_history_into_max(&mut t.transcript, &path, FULL_HISTORY);
                         t.live_from = t.transcript.items.len();
                         t.snap.clear();

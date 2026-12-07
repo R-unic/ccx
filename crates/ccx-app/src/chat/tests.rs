@@ -980,3 +980,17 @@ fn search_overlay_and_token_history(cx: &mut TestAppContext) {
     wait(cx, &view, &|v| !v.usage.loading);
     assert!(view.read_with(cx, |v, _| v.usage.data.as_ref().unwrap().days.len() <= 8), "shows the range picked last");
 }
+
+/// A parked session's highlight results wake the UI no faster than its events do (M9.2).
+#[test]
+fn parked_highlight_results_are_rate_limited() {
+    let (tx, rx) = async_channel::unbounded();
+    let started = Instant::now();
+    let waker = Arc::new(Waker::new(tx));
+    waker.visible.store(1, Ordering::Relaxed);
+    let mut md = ccx_md::IncrementalMd::new(Some(waker.highlighter(2)));
+    md.push("```rust\nfn main() {}\n```\n\ntail");
+    md.refresh();
+    rx.recv_blocking().expect("highlight never woke the UI");
+    assert!(started.elapsed() >= BG_WAKE_GAP, "woke after {:?}", started.elapsed());
+}

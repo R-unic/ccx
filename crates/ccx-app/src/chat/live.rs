@@ -19,8 +19,7 @@ impl ChatView {
     pub(super) fn blank_live(&mut self, cwd: PathBuf) -> LiveSession {
         let uid = self.next_uid;
         self.next_uid += 1;
-        let w = self.waker.clone();
-        let transcript = Transcript::new(Some(Highlighter::spawn(move || w.wake())));
+        let transcript = Transcript::new(Some(self.waker.highlighter(uid)));
         let w = self.waker.clone();
         let list = ListState::new(0, ListAlignment::Top, px(800.));
         list.set_scroll_handler(|_, window, _| window.refresh());

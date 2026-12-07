@@ -367,7 +367,8 @@ impl ChatView {
         // Stop the old process and ignore anything it still has queued.
         self.session = None;
         let w = self.waker.clone();
-        self.queue = EventQueue::new(move || w.wake());
+        let uid = self.uid;
+        self.queue = EventQueue::new(move || w.wake_for(uid));
         self.transcript.truncate_items(ix);
         self.user_anchors.retain(|k, _| *k < ix);
         self.user_images.retain(|k, _| *k < ix);

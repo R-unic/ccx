@@ -89,8 +89,7 @@ impl ChatView {
                     return;
                 }
                 this.history_seen.insert(id, len);
-                let w = this.waker.clone();
-                this.transcript = Transcript::new(Some(Highlighter::spawn(move || w.wake())));
+                this.transcript = Transcript::new(Some(this.waker.highlighter(this.uid)));
                 load_history_into(&mut this.transcript, &path);
                 this.live_from = this.transcript.items.len();
                 this.snap.clear();

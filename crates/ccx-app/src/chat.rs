@@ -105,6 +105,12 @@ impl Waker {
             });
         }
     }
+
+    /// A highlighter for session `uid`'s transcript. Its results wake the UI under the same limit as its events.
+    fn highlighter(self: &Arc<Self>, uid: u64) -> Highlighter {
+        let w = self.clone();
+        Highlighter::spawn(move || w.wake_for(uid))
+    }
 }
 
 /// (label, value for `--model`). Full names pin a version; the bare aliases follow the newest one.
@@ -772,8 +778,7 @@ impl ChatView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>, opts: Arc<Options>) -> Self {
         let (tx, rx) = async_channel::unbounded();
         let waker = Arc::new(Waker::new(tx));
-        let w2 = waker.clone();
-        let highlighter = Highlighter::spawn(move || w2.wake());
+        let highlighter = waker.highlighter(0);
         let w3 = waker.clone();
         crate::updates::set_waker(move || w3.wake());
         let w3 = waker.clone();
