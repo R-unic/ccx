@@ -96,8 +96,8 @@ impl ChatView {
             self.hot.requested = false;
             self.rebuild(cx);
         }
-        // A finished build waits for every turn to end before the window restarts.
-        if let Some(took) = self.hot.built.filter(|_| !self.hot.building && !self.turn_running()) {
+        // A finished build restarts as soon as nothing the hand-over cannot carry (see `restart_blocked`) is pending.
+        if let Some(took) = self.hot.built.filter(|_| !self.hot.building && !self.restart_blocked()) {
             self.hot.built = None;
             self.relaunch_now(took, cx);
         }
@@ -137,7 +137,8 @@ impl ChatView {
         cx.notify();
     }
 
-    /// The user clicked "Rebuild" on Claude's request: it starts at once and restarts after every running turn.
+    /// The user clicked "Rebuild" on Claude's request: it starts at once and restarts as soon as it is built, running
+    /// turns included.
     pub(super) fn approve_rebuild(&mut self, cx: &mut Context<Self>) {
         self.hot.awaiting = false;
         self.hot.requested = true;
@@ -151,7 +152,7 @@ impl ChatView {
             return None;
         }
         let scrim = if theme::mode() == theme::Mode::Dark { hsla(0., 0., 0., 0.5) } else { hsla(0., 0., 0., 0.22) };
-        let busy = if self.turn_running() { " A turn is still running; it builds now and the restart waits for it to finish." } else { "" };
+        let busy = if self.restart_blocked() { " A permission request or queued message is pending; it builds now and the restart waits for it." } else { "" };
         Some(
             div()
                 .id("rebuild-scrim")
@@ -183,7 +184,7 @@ impl ChatView {
                         .shadow(theme::elevation(3))
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("Rebuild ccx?"))
-                        .child(div().text_color(theme::dim()).child(format!("Claude asked to rebuild ccx from its source and restart it. If the build succeeds, this window closes and the new build takes over your sessions, which keep running; if it fails, nothing changes.{busy}")))
+                        .child(div().text_color(theme::dim()).child(format!("Claude asked to rebuild ccx from its source and restart it. If the build succeeds, this window closes and the new build takes over your sessions, which keep running, even mid-turn; if it fails, nothing changes.{busy}")))
                         .child(
                             div()
                                 .flex()
@@ -236,7 +237,7 @@ impl ChatView {
         self.hot.cancel = Default::default();
         let cancel = self.hot.cancel.clone();
         self.hot.stamp = hot::source_stamp(&root);
-        self.toast_rebuild_keys(Notice::Info("Building ccx… This window keeps working, and restarts only once every running turn has finished.".into()), "to cancel");
+        self.toast_rebuild_keys(Notice::Info("Building ccx… This window keeps working; running turns carry on in the new build.".into()), "to cancel");
         cx.notify();
         cx.spawn(async move |this, cx| {
             let t0 = std::time::Instant::now();
@@ -254,9 +255,9 @@ impl ChatView {
             return cx.notify();
         }
         match r {
-            Ok(()) if self.turn_running() => {
+            Ok(()) if self.restart_blocked() => {
                 self.hot.built = Some(took);
-                self.toast_rebuild_keys(Notice::Info(format!("Built in {secs}s. ccx restarts into the new build when every running turn has finished.")), "to cancel");
+                self.toast_rebuild_keys(Notice::Info(format!("Built in {secs}s. ccx restarts into the new build once the pending permission requests and queued messages are dealt with.")), "to cancel");
             }
             Ok(()) => self.relaunch_now(took, cx),
             Err(errors) => {

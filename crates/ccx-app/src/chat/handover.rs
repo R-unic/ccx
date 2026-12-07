@@ -13,25 +13,28 @@ pub(super) struct Moving {
 }
 
 impl ChatView {
-    /// A turn is running somewhere, so the restart waits. Background tasks do not hold it up: they live through it.
-    pub(super) fn turn_running(&self) -> bool {
+    /// Something the hand-over cannot carry is in flight, so the restart waits: a permission request (only this build
+    /// can answer it), attachments being prepared, or queued messages due to go out when a turn ends. Running turns and
+    /// background tasks do not hold it up: the new build takes over their processes mid-turn.
+    pub(super) fn restart_blocked(&self) -> bool {
+        let queue_due = |turn_active: bool, o: &outbox::Outbox| turn_active && !o.items.is_empty() && o.paused.is_none() && o.hold_until.is_none();
         // A parked session left while attachments were being prepared keeps `preparing` for good (the message is
-        // dropped), so it must not count.
-        self.busy()
-            || self.turn_active
-            || self.preparing
+        // dropped), so only the visible session's counts.
+        self.preparing
             || !self.transcript.permissions.is_empty()
-            || self.parked.iter().any(|p| p.session.as_ref().is_some_and(|s| s.is_busy()) || (p.turn_active && !p.preparing) || !p.transcript.permissions.is_empty())
+            || queue_due(self.turn_active, &self.outbox)
+            || self.parked.iter().any(|p| !p.transcript.permissions.is_empty() || queue_due(p.turn_active, &p.outbox))
     }
 
-    /// Start the new exe, hand it the running processes and the other sessions' ids, and quit. Only called when no turn
-    /// is running. If the new exe does not take over, this one carries on with every session.
+    /// Start the new exe, hand it the running processes (mid-turn ones included) and the other sessions' ids, and
+    /// quit. Only called when nothing [blocks the restart](Self::restart_blocked). If the new exe does not take over,
+    /// this one carries on with every session.
     pub(super) fn relaunch_now(&mut self, took: Duration, cx: &mut Context<Self>) {
         let secs = took.as_secs();
         self.pump_session();
         self.pump_parked();
         let moving = self.detach_sessions();
-        if self.turn_running() {
+        if self.restart_blocked() {
             // Something arrived while the readers were stopping (a permission request): wait for it.
             self.readopt(moving);
             self.hot.built = Some(took);
@@ -76,9 +79,16 @@ impl ChatView {
         if !self.session.as_ref().is_some_and(|s| s.is_alive()) {
             return None;
         }
-        let process = self.session.take()?.detach()?;
-        // What the readers queued before they stopped belongs to the state that travels.
+        let session = self.session.take()?;
+        let busy = session.is_busy();
+        let process = session.detach()?;
+        // What the readers queued before they stopped belongs to the state that travels. With no session `busy()`
+        // reads false, so a running turn would look finished: `preparing` holds it open while the queue drains (a
+        // result already queued has cleared `busy`, so that turn still ends).
+        let preparing = self.preparing;
+        self.preparing |= busy;
         self.pump_apply();
+        self.preparing = preparing;
         let state = hot::LiveState {
             front,
             cwd: self.cwd.clone(),
@@ -89,6 +99,8 @@ impl ChatView {
             mode: self.mode,
             resume: self.resume.clone(),
             turns: self.turns,
+            turn_active: self.turn_active,
+            turn_age: self.turn_started.map(|t| t.elapsed().as_millis() as u64),
             new_slot: self.outbox.new_slot,
             unread: self.unread,
             old_account: self.accounts.old_account(self.uid),
@@ -131,6 +143,9 @@ impl ChatView {
             live.mode = state.mode;
             live.resume = state.resume;
             live.turns = state.turns;
+            // A turn still running carries on here: it ends (and its queue moves on) when the process reports its result.
+            live.turn_active = state.turn_active;
+            live.turn_started = state.turn_age.and_then(|ms| Instant::now().checked_sub(Duration::from_millis(ms)));
             live.unread = state.unread;
             live.outbox.new_slot = state.new_slot;
             live.outbox.prewarm_seen = true;
@@ -162,8 +177,13 @@ mod tests {
     use gpui::{TestAppContext, VisualTestContext};
 
     fn opts() -> Arc<Options> {
+        opts_env(vec![])
+    }
+
+    fn opts_env(mut env: Vec<(std::ffi::OsString, std::ffi::OsString)>) -> Arc<Options> {
         let exe = crate::test_mock::exe("mock-claude");
-        Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![("MOCK_CLAUDE_SCENARIO".into(), "simple".into())], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None })
+        env.push(("MOCK_CLAUDE_SCENARIO".into(), "simple".into()));
+        Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env, model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None })
     }
 
     fn wait(view: &Entity<ChatView>, cx: &mut VisualTestContext, what: &str, done: impl Fn(&ChatView) -> bool) {
@@ -232,6 +252,32 @@ mod tests {
             v.submit("two".into(), cx);
         });
         wait(&new, cx2, "turn in the new view", |v| idle_after(v, 2));
+        new.read_with(cx2, |v, _| assert_eq!(v.session.as_ref().unwrap().pid(), pid));
+    }
+
+    /// A rebuild no longer waits for a running turn: it is handed over mid-turn and ends in the new build.
+    #[gpui::test]
+    fn running_turn_is_handed_over_and_ends_in_the_new_build(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let slow = || opts_env(vec![("MOCK_CLAUDE_DELAY_MS".into(), "150".into())]);
+        let (old, cx1) = cx.add_window_view(|window, cx| ChatView::new(window, cx, slow()));
+        old.update(cx1, |v, cx| {
+            v.submit("one".into(), cx);
+        });
+        wait(&old, cx1, "turn under way", |v| v.busy() && v.transcript.init.is_some());
+        let (pid, moving) = old.update(cx1, |v, _| {
+            assert!(!v.restart_blocked(), "a running turn alone does not hold the restart");
+            (v.session.as_ref().unwrap().pid(), v.detach_sessions())
+        });
+        assert!(moving[0].state.turn_active && moving[0].state.turn_age.is_some(), "the turn travels as running");
+        let sessions: Vec<_> = moving.into_iter().map(|m| (m.state, m.process)).collect();
+
+        let (new, cx2) = cx.add_window_view(|window, cx| ChatView::new(window, cx, slow()));
+        new.update(cx2, |v, cx| {
+            assert!(v.adopt_sessions(sessions, cx));
+            assert!(v.turn_active && v.turn_started.is_some());
+        });
+        wait(&new, cx2, "the turn ends in the new view", |v| idle_after(v, 1) && v.transcript.last_result.is_some());
         new.read_with(cx2, |v, _| assert_eq!(v.session.as_ref().unwrap().pid(), pid));
     }
 }

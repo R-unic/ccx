@@ -400,6 +400,10 @@ pub struct LiveState {
     pub mode: PermissionMode,
     pub resume: Option<String>,
     pub turns: u64,
+    /// A turn was running when the process was handed over.
+    pub turn_active: bool,
+    /// Milliseconds since that turn started (an `Instant` means nothing in another process).
+    pub turn_age: Option<u64>,
     pub new_slot: u32,
     pub unread: bool,
     /// The account it still runs under, when ccx has switched since it started.
