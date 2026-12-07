@@ -10,7 +10,7 @@ use serde_json::Value;
 const TOOLS: [&str; 4] = ["TaskCreate", "TaskGet", "TaskList", "TaskUpdate"];
 
 const PROMPT: &str = "# Task list (from the ccx app)
-For work with three or more steps, keep a task list with TaskCreate and TaskUpdate (load them first if deferred): the user follows progress from it. Call TaskUpdate for every task: in_progress when you start it, completed the moment it is done (before the next task, never batched at the end). Complete or delete every task before your final reply.
+For work with three or more steps, keep a task list with TaskCreate and TaskUpdate (load them first if deferred): the user follows progress from it. Create tasks in the order you will do them, with no umbrella task, and do them in that order, one in_progress at a time unless truly parallel. Mark each in_progress when you start it and completed the moment it is done, never batched at the end. Complete or delete every task before your final reply.
 ";
 
 /// Adds the task list to a session about to start, keeping what it already allows and appends.
@@ -25,7 +25,9 @@ pub fn enable(cfg: &mut SessionConfig) {
 pub struct Checklist {
     /// Item index of the call that started the list: its card sits there once it is no longer pinned.
     pub at: usize,
-    /// (status, text shown). In-progress items show their `activeForm`.
+    /// (status, text shown), in the order the work happened: completed tasks in the order they finished, then the
+    /// in-progress ones in the order they started, then the pending ones as created. In-progress items show their
+    /// `activeForm`.
     pub items: Vec<(String, String)>,
     /// The turn was stopped and Claude has not touched the list since.
     pub cancelled: bool,
@@ -36,8 +38,8 @@ pub struct Checklist {
 #[derive(Default)]
 struct Draft {
     at: usize,
-    // (id, status, subject, activeForm)
-    tasks: Vec<(String, String, String, Option<String>)>,
+    // (id, status, subject, activeForm, item index of the last status change)
+    tasks: Vec<(String, String, String, Option<String>, usize)>,
     cancelled: bool,
     answered: bool,
 }
@@ -103,7 +105,7 @@ impl Checklist {
                     let Some(a) = inp.get("todos").and_then(Value::as_array) else { continue };
                     list.tasks = a
                         .iter()
-                        .filter_map(|t| Some((String::new(), t.get("status")?.as_str()?.to_owned(), t.get("content")?.as_str()?.to_owned(), t.get("activeForm").and_then(Value::as_str).map(str::to_owned))))
+                        .filter_map(|t| Some((String::new(), t.get("status")?.as_str()?.to_owned(), t.get("content")?.as_str()?.to_owned(), t.get("activeForm").and_then(Value::as_str).map(str::to_owned), 0)))
                         .collect();
                 }
                 "TaskCreate" => {
@@ -111,15 +113,16 @@ impl Checklist {
                     // The result reads "Task #3 created successfully: ..."; fall back to counting.
                     let id = t.result.as_deref().and_then(|r| r.split('#').nth(1)).map(|r| r.chars().take_while(char::is_ascii_digit).collect::<String>()).filter(|d| !d.is_empty()).unwrap_or_else(|| next.to_string());
                     next = id.parse::<u32>().map_or(next, |n| n + 1);
-                    list.tasks.push((id, "pending".into(), subject, s("activeForm")));
+                    list.tasks.push((id, "pending".into(), subject, s("activeForm"), ix));
                 }
                 _ => {
                     let Some(id) = s("taskId") else { continue };
                     if s("status").as_deref() == Some("deleted") {
                         list.tasks.retain(|e| e.0 != id);
                     } else if let Some(e) = list.tasks.iter_mut().find(|e| e.0 == id) {
-                        if let Some(st) = s("status") {
+                        if let Some(st) = s("status").filter(|st| *st != e.1) {
                             e.1 = st;
+                            e.4 = ix;
                         }
                         if let Some(sub) = s("subject") {
                             e.2 = sub;
@@ -137,7 +140,15 @@ impl Checklist {
         lists
             .into_iter()
             .filter(|l| !l.tasks.is_empty())
-            .map(|l| Self { at: l.at, cancelled: l.cancelled, answered: l.answered, items: l.tasks.into_iter().map(|(_, st, sub, af)| if st == "in_progress" { (st, af.unwrap_or(sub)) } else { (st, sub) }).collect() })
+            .map(|mut l| {
+                // Stable: pending tasks keep their creation order, as do TodoWrite lists (no history to sort by).
+                l.tasks.sort_by_key(|e| match e.1.as_str() {
+                    "completed" => (0, e.4),
+                    "in_progress" => (1, e.4),
+                    _ => (2, 0),
+                });
+                Self { at: l.at, cancelled: l.cancelled, answered: l.answered, items: l.tasks.into_iter().map(|(_, st, sub, af, _)| if st == "in_progress" { (st, af.unwrap_or(sub)) } else { (st, sub) }).collect() }
+            })
             .collect()
     }
 
@@ -171,7 +182,7 @@ mod tests {
         assert_eq!(c.allowed_tools, ["Read", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate"]);
         assert_eq!(c.append_system_prompt, Some(format!("base\n{PROMPT}")));
         // It rides along with every API call (cached).
-        assert!(PROMPT.len() < 450 && !PROMPT.contains('\r'));
+        assert!(PROMPT.len() < 500 && !PROMPT.contains('\r'));
     }
 
     fn call(t: &mut Transcript, name: &str, input: Value, failed: bool) {
@@ -252,6 +263,24 @@ mod tests {
         assert!(Checklist::read(&t.items).pinned(), "the stop itself is not a message");
         t.push_user("never mind");
         assert!(!Checklist::read(&t.items).pinned());
+    }
+
+    #[test]
+    fn tasks_show_in_the_order_the_work_happened() {
+        let mut t = Transcript::new(None);
+        for s in ["a", "b", "c", "d", "e"] {
+            create(&mut t, s);
+        }
+        set(&mut t, "1", "completed");
+        set(&mut t, "5", "in_progress");
+        set(&mut t, "4", "completed");
+        set(&mut t, "2", "in_progress");
+        // Re-sending the same status does not move a task.
+        set(&mut t, "5", "in_progress");
+        let order = |t: &Transcript| Checklist::read(&t.items).items.into_iter().map(|(s, n)| format!("{n}:{s}")).collect::<Vec<_>>();
+        assert_eq!(order(&t), ["a:completed", "d:completed", "e:in_progress", "b:in_progress", "c:pending"]);
+        set(&mut t, "2", "completed");
+        assert_eq!(order(&t), ["a:completed", "d:completed", "b:completed", "e:in_progress", "c:pending"]);
     }
 
     #[test]
