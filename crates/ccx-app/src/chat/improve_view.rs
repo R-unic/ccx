@@ -151,12 +151,12 @@ impl ChatView {
                     if cfg!(test) {
                         return ImproveData::default();
                     }
-                    let want = ccx_history::canonical(&folder);
+                    let want = ccx_history::project_of(&folder);
                     let mut sessions: Vec<Point> = ccx_history::LocalBackend::default_dir()
                         .map(|d| ccx_history::scan_dir(&d))
                         .unwrap_or_default()
                         .into_iter()
-                        .filter(|s| s.env.id == want)
+                        .filter(|s| ccx_history::project_of(&s.env.id) == want)
                         .take(TREND_SESSIONS)
                         .map(|s| {
                             let g = signals::from_file(&s.path);
@@ -182,7 +182,7 @@ impl ChatView {
                         .map(|n| {
                             let recs: Vec<RunRecord> = root
                                 .as_deref()
-                                .map(|r| RunRecord::list(r, &n).into_iter().filter(|x| ccx_history::canonical(&x.env) == want).take(RUNS_PER_WORKFLOW).collect())
+                                .map(|r| RunRecord::list(r, &n).into_iter().filter(|x| ccx_history::project_of(&x.env) == want).take(RUNS_PER_WORKFLOW).collect())
                                 .unwrap_or_default();
                             (n, RunStats::of(&recs))
                         })

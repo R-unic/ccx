@@ -151,3 +151,24 @@ fn temp_folders_and_worktrees_are_not_environments() {
         assert!(is_ephemeral(wt.path()));
     }
 }
+
+#[test]
+fn worktrees_belong_to_their_main_checkout() {
+    let d = tempfile::tempdir().unwrap();
+    let main = d.path().join("repo");
+    std::fs::create_dir_all(main.join(".git").join("worktrees").join("w2")).unwrap();
+    let want = ccx_history::canonical(&main);
+    assert_eq!(ccx_history::project_of(&main), want);
+    // Under `.claude/worktrees`, even once removed; a subfolder keeps its place.
+    let gone = main.join(".claude").join("worktrees").join("w1");
+    assert_eq!(ccx_history::project_of(&gone), want);
+    assert_eq!(ccx_history::project_of(&gone.join("sub")), want.join("sub"));
+    // A linked worktree elsewhere.
+    let other = d.path().join("w2");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join(".git"), format!("gitdir: {}\n", main.join(".git/worktrees/w2").display())).unwrap();
+    assert_eq!(ccx_history::project_of(&other), want);
+    // A submodule is its own project.
+    std::fs::write(other.join(".git"), "gitdir: ../repo/.git/modules/w2\n").unwrap();
+    assert_eq!(ccx_history::project_of(&other), ccx_history::canonical(&other));
+}

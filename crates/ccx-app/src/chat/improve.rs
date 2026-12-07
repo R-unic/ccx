@@ -63,8 +63,14 @@ impl Improve {
     }
 }
 
+/// Whether two folders are the same project (a git worktree is part of its main checkout).
 pub(super) fn same_folder(a: &Path, b: &Path) -> bool {
-    ccx_history::canonical(a) == ccx_history::canonical(b)
+    ccx_history::project_of(a) == ccx_history::project_of(b)
+}
+
+/// The `auto_retro` settings entry for a folder: its project's path.
+fn auto_retro_key(folder: &Path) -> String {
+    ccx_history::project_of(folder).to_string_lossy().into_owned()
 }
 
 impl ChatView {
@@ -198,14 +204,14 @@ impl ChatView {
     }
 
     pub(super) fn auto_retro_enabled(&self, folder: &Path) -> bool {
-        let key = ccx_history::canonical(folder).to_string_lossy().into_owned();
-        self.settings.auto_retro.contains(&key)
+        let key = auto_retro_key(folder);
+        self.settings.auto_retro.iter().any(|f| auto_retro_key(Path::new(f)) == key)
     }
 
     pub(super) fn toggle_auto_retro(&mut self, folder: &Path) {
-        let key = ccx_history::canonical(folder).to_string_lossy().into_owned();
-        if let Some(i) = self.settings.auto_retro.iter().position(|f| *f == key) {
-            self.settings.auto_retro.remove(i);
+        let key = auto_retro_key(folder);
+        if self.auto_retro_enabled(folder) {
+            self.settings.auto_retro.retain(|f| auto_retro_key(Path::new(f)) != key);
         } else {
             self.settings.auto_retro.push(key);
         }
@@ -220,7 +226,7 @@ impl ChatView {
             return;
         }
         let now = Instant::now();
-        let key = ccx_history::canonical(&folder);
+        let key = ccx_history::project_of(&folder);
         if self.improve.auto_last.get(&key).is_some_and(|t| now.duration_since(*t) < AUTO_RETRO_GAP) {
             return;
         }

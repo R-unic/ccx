@@ -67,6 +67,26 @@ pub fn canonical(p: &Path) -> PathBuf {
     }
 }
 
+/// The project a folder belongs to: a git worktree maps to its main checkout (same subfolder), anything else to
+/// itself. A `.claude\worktrees` folder maps by its path alone, so it still does after the worktree is removed.
+pub fn project_of(p: &Path) -> PathBuf {
+    let parts: Vec<_> = p.components().collect();
+    let is = |i: usize, name: &str| parts[i].as_os_str().eq_ignore_ascii_case(name);
+    if let Some(i) = (0..parts.len().saturating_sub(2)).find(|&i| is(i, ".claude") && is(i + 1, "worktrees")) {
+        let mut out = canonical(&parts[..i].iter().collect::<PathBuf>());
+        out.extend(&parts[i + 3..]);
+        return out;
+    }
+    // Any other linked worktree: its `.git` file reads `gitdir: <main>/.git/worktrees/<name>`.
+    let main = std::fs::read_to_string(p.join(".git")).ok().and_then(|s| {
+        let gitdir = p.join(s.trim().strip_prefix("gitdir:")?.trim());
+        let worktrees = gitdir.parent().filter(|d| d.file_name().is_some_and(|n| n == "worktrees"))?;
+        let dot_git = worktrees.parent().filter(|d| d.file_name().is_some_and(|n| n == ".git"))?;
+        dot_git.parent().map(Path::to_path_buf)
+    });
+    canonical(main.as_deref().unwrap_or(p))
+}
+
 /// Where sessions live. Only [`LocalBackend`] exists now; the trait is the seam for remote hosts later.
 pub trait Backend: Send + Sync {
     /// Every environment that has at least one session, most recently used first.

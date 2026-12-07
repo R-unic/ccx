@@ -11,6 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use ccx_history::project_of;
 use serde::{Deserialize, Serialize};
 
 use crate::retro::{allow_rule_ok, workflow_proposal, Draft, ProposalKind};
@@ -24,7 +25,7 @@ pub const METRIC_SESSIONS: usize = 10;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Proposal {
     pub id: u64,
-    /// The project folder the proposal is for.
+    /// The project folder the proposal is for (never a git worktree of it, see [`project_of`]).
     pub folder: PathBuf,
     pub session_id: String,
     pub created_unix_ms: u64,
@@ -93,15 +94,20 @@ impl Inbox {
         Some(PathBuf::from(std::env::var_os("APPDATA")?).join("ccx").join("backups"))
     }
 
-    /// Missing = empty; a corrupt file is moved aside to `.json.bad` and loading starts empty.
+    /// Missing = empty; a corrupt file is moved aside to `.json.bad` and loading starts empty. Proposals filed under a
+    /// git worktree by earlier versions are moved to its project.
     pub fn load(path: &Path) -> Inbox {
-        match std::fs::read(path) {
+        let mut inbox: Inbox = match std::fs::read(path) {
             Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|_| {
                 let _ = std::fs::rename(path, path.with_extension("json.bad"));
                 Inbox::default()
             }),
             Err(_) => Inbox::default(),
+        };
+        for p in &mut inbox.items {
+            p.folder = project_of(&p.folder);
         }
+        inbox
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
@@ -130,6 +136,7 @@ impl Inbox {
         if !signals.session_id.is_empty() {
             self.reviewed.insert(signals.session_id.clone(), signals.counts.clone());
         }
+        let folder = project_of(folder);
         let base = now_ms() * 100;
         let mut added = 0;
         for (n, d) in drafts.into_iter().enumerate() {
@@ -153,7 +160,7 @@ impl Inbox {
                 .collect();
             self.items.push(Proposal {
                 id: base + n as u64,
-                folder: folder.to_path_buf(),
+                folder: folder.clone(),
                 session_id: signals.session_id.clone(),
                 created_unix_ms: now_ms(),
                 kind: d.kind,
@@ -169,6 +176,7 @@ impl Inbox {
 
     /// (text, reason) of rejected proposals for `folder`, for the next retro's prompt.
     pub fn rejected_for(&self, folder: &Path) -> Vec<(String, String)> {
+        let folder = project_of(folder);
         self.items
             .iter()
             .filter(|p| p.folder == folder)
@@ -181,6 +189,7 @@ impl Inbox {
     }
 
     pub fn accepted_for(&self, folder: &Path) -> Vec<String> {
+        let folder = project_of(folder);
         self.items.iter().filter(|p| p.folder == folder && matches!(p.status, Status::Accepted { .. })).map(|p| p.text.clone()).collect()
     }
 
@@ -562,6 +571,26 @@ check = \"cargo clippy\"
         // Revert still finds the edited, multi-line text.
         inbox.revert(md).unwrap();
         assert!(!d.path().join("CLAUDE.md").exists() || !std::fs::read_to_string(d.path().join("CLAUDE.md")).unwrap().contains("rtk"));
+    }
+
+    #[test]
+    fn worktree_proposals_are_filed_under_the_project() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = ccx_history::canonical(d.path());
+        let wt = repo.join(".claude").join("worktrees").join("w1");
+        let mut inbox = Inbox::default();
+        inbox.add_from_retro(&wt, &signals(), &[], vec![draft(ProposalKind::ClaudeMd, "Use rtk.")]);
+        assert_eq!(inbox.items[0].folder, repo);
+        assert_eq!(inbox.add_from_retro(&repo, &signals(), &[], vec![draft(ProposalKind::ClaudeMd, "Use rtk.")]), 0);
+        // One saved under the worktree by an earlier version moves on load, and Accept writes to the project.
+        inbox.items[0].folder = wt.clone();
+        let path = d.path().join("improvements.json");
+        inbox.save(&path).unwrap();
+        let mut inbox = Inbox::load(&path);
+        assert_eq!(inbox.items[0].folder, repo);
+        let id = inbox.items[0].id;
+        assert_eq!(inbox.accept(id, None, &d.path().join("bk"), None).unwrap(), Some(repo.join("CLAUDE.md")));
+        assert_eq!(inbox.accepted_for(&wt), vec!["Use rtk.".to_owned()]);
     }
 
     #[test]

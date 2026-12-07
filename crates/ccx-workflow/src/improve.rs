@@ -18,12 +18,29 @@ pub struct RetroReport {
     pub cost_usd: f64,
 }
 
-/// The newest `n` session files next to `session_file` (same project folder in the CLI's history), newest first.
+/// What the CLI's history folder name has between a project and one of its `.claude/worktrees`.
+const WORKTREE_MARK: &str = "--claude-worktrees-";
+
+/// `dir` (a project folder in the CLI's history) with those of the same project's other worktrees, the main one too.
+fn project_history_dirs(dir: &Path) -> Vec<PathBuf> {
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let own = name(dir);
+    let project = own.split(WORKTREE_MARK).next().unwrap_or_default();
+    let prefix = format!("{project}{WORKTREE_MARK}");
+    let others = dir.parent().and_then(|root| std::fs::read_dir(root).ok()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| {
+        let n = name(p);
+        n != own && (n == project || n.starts_with(&prefix))
+    });
+    std::iter::once(dir.to_path_buf()).chain(others).collect()
+}
+
+/// The newest `n` session files of the same project as `session_file` (worktrees included), newest first.
 pub fn sibling_sessions(session_file: &Path, n: usize) -> Vec<PathBuf> {
     let Some(dir) = session_file.parent() else { return Vec::new() };
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut v: Vec<(std::time::SystemTime, PathBuf)> = rd
-        .flatten()
+    let mut v: Vec<(std::time::SystemTime, PathBuf)> = project_history_dirs(dir)
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flat_map(|rd| rd.flatten())
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
         .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p)))
@@ -57,10 +74,11 @@ pub fn friction_since(session_file: &Path, since_unix_ms: u64) -> Option<(f32, u
     mean_friction(&s).map(|m| (m, s.len()))
 }
 
-/// Run a retro on `session_file` (a `<id>.jsonl` from the CLI's history) for project `folder`, and add its proposals
-/// to the inbox at `inbox_path`. The inbox is re-read just before writing, so a long retro does not overwrite
+/// Run a retro on `session_file` (a `<id>.jsonl` from the CLI's history) for project `folder` (a worktree counts as its
+/// project), and add its proposals to the inbox at `inbox_path`. The inbox is re-read just before writing, so a long retro does not overwrite
 /// decisions made meanwhile.
 pub fn retro_session(session_file: &Path, folder: &Path, inbox_path: &Path, run: &RetroRun) -> Result<RetroReport, String> {
+    let folder = &ccx_history::project_of(folder);
     let sig = signals::from_file(session_file);
     if sig.evidence.is_empty() {
         // Still a retro of this session: record it so one is not suggested afterwards.
@@ -104,6 +122,20 @@ mod tests {
     use super::*;
     use crate::retro::RetroRun;
     use std::time::Duration;
+
+    #[test]
+    fn sibling_sessions_include_the_projects_worktrees() {
+        let d = tempfile::tempdir().unwrap();
+        for (dir, file) in [("C--repo", "a"), ("C--repo--claude-worktrees-w1", "b"), ("C--repo--claude-worktrees-w2", "c"), ("C--repo-other", "x")] {
+            std::fs::create_dir_all(d.path().join(dir)).unwrap();
+            std::fs::write(d.path().join(dir).join(format!("{file}.jsonl")), "").unwrap();
+        }
+        for start in ["C--repo/a.jsonl", "C--repo--claude-worktrees-w1/b.jsonl"] {
+            let mut got: Vec<String> = sibling_sessions(&d.path().join(start), 10).iter().map(|p| p.file_stem().unwrap().to_string_lossy().into_owned()).collect();
+            got.sort();
+            assert_eq!(got, ["a", "b", "c"], "{start}");
+        }
+    }
 
     #[test]
     fn friction_since_needs_enough_newer_sessions() {
