@@ -2,6 +2,19 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.13.1] - 2026-12-07
+
+### Fixes
+
+- ui: Drop the trailing ellipses that made button labels such as Commit look cut off (`79b1559`)
+- ui: Expand tool input and output past the first lines, including on permission cards (`a80dd87`)
+- ui: Show hook commands, permission rules, CLAUDE.md paths and branch details in full (`b753a43`)
+- ui: Show the full text of a cut-off line when hovering it (`b303041`)
+- ui: Search every settings page, not only the selected one (`0eb0c99`)
+- ui: Stop reporting a crash when ccx stops a session process itself, such as on turning Worktree on (`d754ad9`)
+- ui: Keep the Worktree button on new chats that are pre-warmed (`b4970de`)
+- ui: Wrap long settings values left-aligned and show the legal notices as readable text (`d8bc203`)
+
 ## [0.13.0] - 2026-12-07
 
 ### Fixes
