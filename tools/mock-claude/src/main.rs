@@ -248,6 +248,7 @@ impl Mock {
             "ask" => self.run_ask(),
             "plan" => self.run_plan(),
             "limit" => self.run_limit(),
+            "wrapup" => self.run_wrapup(),
             "error" => self.run_error(),
             other => self.replay_plain(other),
         }
@@ -512,6 +513,16 @@ async fn health() -> &'static str { \"ok\" }
         self.emit(&json!({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","utilization":1.0,"resetsAt":at,
             "unifiedWindows":{"five_hour":{"utilization":1.0,"resetsAt":at,"status":"rejected"},"seven_day":{"utilization":0.62,"resetsAt":now + 4 * 86_400,"status":"allowed"}}},"session_id":self.session_id}).to_string());
         self.reply_and_finish("You've hit your session limit · resets soon", true);
+    }
+
+    /// A turn that runs out of the 5-hour limit and is allowed to wrap up: `rateLimitGraceActive`, then a normal reply.
+    /// Synthetic: shaped after the event schema in the CLI 2.1.337 bundle, not recorded from a real limit.
+    fn run_wrapup(&mut self) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let at = now + 3600;
+        self.emit(&json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","utilization":1.0,"resetsAt":at,"rateLimitGraceActive":true,
+            "unifiedWindows":{"five_hour":{"utilization":1.0,"resetsAt":at,"status":"rejected"},"seven_day":{"utilization":0.62,"resetsAt":now + 4 * 86_400,"status":"allowed"}}},"session_id":self.session_id}).to_string());
+        self.reply_and_finish("I've saved the work so far. Still to do: run the tests.", false);
     }
 
     /// Stream the recorded head of the interrupt fixture, then wait for an interrupt request.

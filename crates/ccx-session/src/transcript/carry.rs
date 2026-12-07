@@ -1,7 +1,7 @@
 //! What a transcript knows about its running process that the session's history file does not say. It travels with
 //! the process when another ccx build takes it over.
 
-use super::{ContextUsage, RemoteControl, Speed, Transcript};
+use super::{ContextUsage, Grace, RemoteControl, Speed, Transcript};
 use ccx_proto::{BackgroundTask, InitInfo, NamedItem, RateLimit, TurnResult};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 pub struct Carried {
     init: Option<InitInfo>,
     rate_limits: HashMap<String, RateLimit>,
+    grace: Option<Grace>,
     last_result: Option<TurnResult>,
     ledger: ccx_usage::SessionLedger,
     /// Seconds since `last_result` arrived (an `Instant` means nothing in another process).
@@ -47,6 +48,7 @@ impl Transcript {
         Carried {
             init: self.init.clone(),
             rate_limits: self.rate_limits.clone(),
+            grace: self.grace.clone(),
             last_result: self.last_result.clone(),
             ledger: self.ledger.clone(),
             result_age: self.last_result_at.map(|at| at.elapsed().as_secs()),
@@ -70,6 +72,7 @@ impl Transcript {
     pub fn restore(&mut self, c: Carried) {
         self.init = c.init;
         self.rate_limits = c.rate_limits;
+        self.grace = c.grace;
         self.last_result = c.last_result;
         self.ledger = c.ledger;
         self.last_result_at = c.result_age.and_then(|s| Instant::now().checked_sub(Duration::from_secs(s)));

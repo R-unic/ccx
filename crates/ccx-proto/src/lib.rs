@@ -161,6 +161,12 @@ pub struct RateLimit {
     /// Every window the CLI reported (`rate_limit_info.unifiedWindows`, CLI 2.1.3xx). The top-level fields above only
     /// cover one window, so the 5-hour figure is often only here. Falls back to the top-level window when absent.
     pub windows: Vec<RateLimit>,
+    /// `rateLimitGraceActive`: a limit is reached and the CLI is letting Claude wrap up past it. Absent means no.
+    #[serde(default)]
+    pub grace: bool,
+    /// `overageStatus` (`allowed`, `allowed_warning`, `rejected`): whether usage credits can take over. Empty if unsaid.
+    #[serde(default)]
+    pub overage_status: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
@@ -253,8 +259,10 @@ pub fn parse_line(line: &str) -> Result<Option<Parsed>, ParseError> {
         "user" => parse_user(&v["message"]),
         "rate_limit_event" => {
             let i = &v["rate_limit_info"];
-            let one = |kind: String, w: &Value| RateLimit { status: s(&w["status"]), kind, utilization: w["utilization"].as_f64(), resets_at: w["resetsAt"].as_u64(), windows: vec![] };
+            let one = |kind: String, w: &Value| RateLimit { status: s(&w["status"]), kind, utilization: w["utilization"].as_f64(), resets_at: w["resetsAt"].as_u64(), ..Default::default() };
             let mut r = one(s(&i["rateLimitType"]), i);
+            r.grace = i["rateLimitGraceActive"].as_bool().unwrap_or(false);
+            r.overage_status = s(&i["overageStatus"]);
             r.windows = match i["unifiedWindows"].as_object() {
                 Some(m) if !m.is_empty() => m.iter().map(|(k, w)| one(k.clone(), w)).collect(),
                 _ if !r.kind.is_empty() => vec![RateLimit { windows: vec![], ..r.clone() }],

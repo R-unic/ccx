@@ -74,6 +74,32 @@ fn a_rejected_window_marks_the_turn_as_limited() {
 }
 
 #[test]
+fn a_wrap_up_past_the_limit_is_marked_once_and_cleared() {
+    let mut t = Transcript::new(None);
+    t.push_user("hi");
+    let grace = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","resetsAt":1800000000,"rateLimitGraceActive":true,"unifiedWindows":{"five_hour":{"utilization":1.02,"resetsAt":1800000000,"status":"rejected"},"seven_day":{"utilization":0.4,"resetsAt":1900000000,"status":"allowed"}}}}"#;
+    feed(&mut t, grace);
+    feed(&mut t, grace);
+    assert_eq!(t.grace, Some(Grace { kind: "five_hour".into(), resets_at: Some(1_800_000_000), credits: false }));
+    let marks = t.items.iter().filter(|i| matches!(i, Item::Notice(Notice::Warn(s)) if s.contains("5-hour limit") && s.contains("wrapping up"))).count();
+    assert_eq!(marks, 1, "repeated events add one row");
+    feed(&mut t, r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s"}"#);
+    assert!(t.grace.is_some() && t.limit_hit.is_none(), "the wrap-up turn succeeds and the window is still used up");
+    t.process_stopped();
+    assert!(t.grace.is_some(), "an idle exit does not give the usage back");
+    feed(&mut t, r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"five_hour","utilization":0.01,"resetsAt":1900000000}}"#);
+    assert_eq!(t.grace, None);
+}
+
+#[test]
+fn a_wrap_up_with_usage_credits_says_so() {
+    let mut t = Transcript::new(None);
+    feed(&mut t, r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day","resetsAt":5,"overageStatus":"allowed","rateLimitGraceActive":true}}"#);
+    assert!(t.grace.as_ref().is_some_and(|g| g.credits && g.kind == "seven_day" && g.resets_at == Some(5)));
+    assert!(matches!(t.items.last(), Some(Item::Notice(Notice::Warn(s))) if s.contains("weekly limit") && s.contains("usage credits")));
+}
+
+#[test]
 fn limit_text_alone_is_enough_and_other_errors_are_not_limits() {
     let r = |text: &str| TurnResult { is_error: true, result: Some(text.into()), ..Default::default() };
     let none = HashMap::new();

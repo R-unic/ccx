@@ -1,4 +1,4 @@
-//! Turns that failed on a plan usage limit.
+//! Plan usage limits: turns that failed on one, and the wrap-up the CLI allows past one.
 
 use ccx_proto::{RateLimit, TurnResult};
 use std::collections::HashMap;
@@ -17,13 +17,55 @@ pub struct LimitHit {
 impl LimitHit {
     /// "5-hour limit", "weekly limit", ... for headings.
     pub fn label(&self) -> String {
-        match self.kind.as_str() {
-            "five_hour" => "5-hour limit".into(),
-            "seven_day" => "weekly limit".into(),
-            "" => "usage limit".into(),
-            k if k.starts_with("seven_day_") => format!("weekly {} limit", title_case(&k["seven_day_".len()..])),
-            k => format!("{} limit", k.replace('_', " ")),
+        window_label(&self.kind)
+    }
+}
+
+fn window_label(kind: &str) -> String {
+    match kind {
+        "five_hour" => "5-hour limit".into(),
+        "seven_day" => "weekly limit".into(),
+        "" => "usage limit".into(),
+        k if k.starts_with("seven_day_") => format!("weekly {} limit", title_case(&k["seven_day_".len()..])),
+        k => format!("{} limit", k.replace('_', " ")),
+    }
+}
+
+/// A plan limit is reached but the CLI is still serving requests so Claude can finish or checkpoint its work.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Grace {
+    /// The window that ran out (`five_hour`, `seven_day`); empty when the event does not say.
+    pub kind: String,
+    /// Unix seconds when that window resets, when known.
+    pub resets_at: Option<u64>,
+    /// Usage credits take over after the wrap-up.
+    pub credits: bool,
+}
+
+impl Grace {
+    /// The wrap-up a `rate_limit_event` reports, if it reports one (CLI 2.1.337 `rateLimitGraceActive`).
+    pub fn from_event(r: &RateLimit) -> Option<Grace> {
+        if !r.grace {
+            return None;
         }
+        // The flag names no window: take the used-up one that resets last, else the event's own.
+        let spent = r.windows.iter().filter(|w| w.status == "rejected" || w.utilization.is_some_and(|u| u >= 1.0)).max_by_key(|w| w.resets_at);
+        let (kind, resets_at) = match spent {
+            Some(w) => (w.kind.clone(), w.resets_at),
+            None if r.kind == "overage" => (String::new(), None),
+            None => (r.kind.clone(), r.resets_at),
+        };
+        Some(Grace { kind, resets_at, credits: matches!(r.overage_status.as_str(), "allowed" | "allowed_warning") })
+    }
+
+    pub fn label(&self) -> String {
+        window_label(&self.kind)
+    }
+
+    /// The row left in the conversation where the wrap-up began.
+    pub(super) fn notice(&self) -> String {
+        let then = if self.credits { "a short included wrap-up, then usage credits" } else { "from here it is working past the limit" };
+        format!("You've reached your {}. Claude is wrapping up: {then}.", self.label())
     }
 }
 

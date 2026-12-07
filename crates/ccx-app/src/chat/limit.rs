@@ -1,5 +1,6 @@
 //! A turn that fails on a plan usage limit: a modal that says which limit and when it resets, always offering to
-//! continue automatically at the reset, and a slim banner above the composer while it waits.
+//! continue automatically at the reset, and a slim banner above the composer while it waits. Before that, the CLI may let
+//! Claude wrap up past the limit; [`ChatView::grace_banner`] says so while it lasts.
 //!
 //! Rule kept from M5 ("a failed-on-limit turn is never resent automatically"): nothing is sent unless the user picks
 //! auto-continue for *this* limit hit. Then ccx sends "Continue" once the window has reset (plus a short grace). If that
@@ -8,7 +9,7 @@
 
 use super::accounts::{countdown, epoch, when};
 use super::*;
-use ccx_session::transcript::LimitHit;
+use ccx_session::transcript::{Grace, LimitHit};
 
 /// Wait this long after the reported reset before continuing (window edges are not exact).
 const GRACE_SECS: u64 = 30;
@@ -17,6 +18,21 @@ const RETRY_SECS: u64 = 15 * 60;
 /// Automatic continues per armed limit before giving up and showing the modal again.
 pub(super) const MAX_ATTEMPTS: u32 = 4;
 pub(super) const CONTINUE_TEXT: &str = "Continue";
+
+/// The wrap-up banner's line. `reset` is the formatted reset time, when known.
+fn grace_text(g: &Grace, busy: bool, reset: Option<String>) -> String {
+    let label = g.label();
+    let line = match (busy, g.credits) {
+        (true, false) => format!("Past your {label}  ·  Claude is wrapping up"),
+        (true, true) => format!("Past your {label}  ·  wrapping up, then usage credits"),
+        (false, false) => format!("You've reached your {label}  ·  Claude was wrapping up past it"),
+        (false, true) => format!("You've reached your {label}  ·  more work uses usage credits"),
+    };
+    match reset {
+        Some(r) => format!("{line}  ·  resets {r}"),
+        None => line,
+    }
+}
 
 pub(super) struct LimitState {
     pub hit: LimitHit,
@@ -275,6 +291,41 @@ impl ChatView {
             .into_any_element()
     }
 
+    /// Slim card above the composer while Claude is allowed to run past a used-up limit, mid-turn included.
+    pub(super) fn grace_banner(&self) -> Option<impl IntoElement> {
+        let g = self.transcript.grace.as_ref()?;
+        let now = epoch(SystemTime::now());
+        let busy = self.busy();
+        // Once a turn is refused the limit card and banner take over.
+        if g.resets_at.is_some_and(|r| r <= now) || (!busy && self.limit.is_some()) {
+            return None;
+        }
+        let text = grace_text(g, busy, g.resets_at.map(|r| when(r, now)));
+        let color = theme::warn();
+        Some(
+            div().w_full().flex().justify_center().px_6().pb_2().child(ui::enter(
+                div()
+                    .w_full()
+                    .max_w(px(self.settings.width.px()))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_1p5()
+                    .rounded(ui::radius(12.))
+                    .bg(theme::panel())
+                    .border_1()
+                    .border_color(color.opacity(0.45))
+                    .shadow(theme::elevation(1))
+                    .child(div().flex_none().child(ui::glyph("◔", 14., color)))
+                    .child(div().flex_1().min_w_0().truncate().text_sm().child(ui::ellipsis(text))),
+                "grace-bar",
+                260,
+                8.,
+            )),
+        )
+    }
+
     /// Slim card above the composer while a limit is pending and the modal is closed: the countdown when armed, else
     /// the same auto-continue offer.
     pub(super) fn limit_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -354,6 +405,13 @@ mod tests {
 
     fn st(resets_at: Option<u64>) -> LimitState {
         LimitState { hit: LimitHit { kind: "five_hour".into(), resets_at, message: String::new() }, turn: 1, since: 1_000, modal: true, auto: false, attempts: 0 }
+    }
+
+    #[test]
+    fn the_wrap_up_line_says_what_happens_next() {
+        let g = |credits| Grace { kind: "five_hour".into(), resets_at: None, credits };
+        assert_eq!(grace_text(&g(false), true, Some("3pm".into())), "Past your 5-hour limit  ·  Claude is wrapping up  ·  resets 3pm");
+        assert!(grace_text(&g(true), false, None).ends_with("more work uses usage credits"));
     }
 
     #[test]

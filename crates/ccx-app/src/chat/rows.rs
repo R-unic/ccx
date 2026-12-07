@@ -217,6 +217,7 @@ impl ChatView {
             Item::Notice(n) => {
                 let (t, c, glyph) = match n {
                     Notice::Info(t) => (t.clone(), theme::dim(), "ℹ"),
+                    Notice::Warn(t) => (t.clone(), theme::warn(), "◔"),
                     Notice::Error(t) => (t.clone(), theme::danger(), "⚠"),
                 };
                 // Left-aligned with the reply text and tool cards, with a slim accent bar instead of a centered pill.

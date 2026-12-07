@@ -21,7 +21,7 @@ mod usage;
 pub use carry::Carried;
 pub use labels::{memory_op, memory_title, MemoryOp};
 pub use labels::{background_output, suggestion_mode, suggestions_label, summarize, usable_suggestions};
-pub use limits::{limit_failure, LimitHit};
+pub use limits::{limit_failure, Grace, LimitHit};
 pub use remote::RemoteControl;
 pub use usage::{ContextUsage, RowKind, UsageRow};
 
@@ -59,6 +59,8 @@ pub struct ToolItem {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Notice {
     Info(String),
+    /// Worth noticing, but nothing failed.
+    Warn(String),
     Error(String),
 }
 
@@ -138,6 +140,9 @@ pub struct Transcript {
     pub speed: Speed,
     /// The last turn failed on a plan usage limit (see [`LimitHit`]); cleared when the next turn is sent.
     pub limit_hit: Option<LimitHit>,
+    /// A limit is reached and Claude is wrapping up past it, as of the latest `rate_limit_event` (see [`Grace`]). It
+    /// outlives the process: the window stays used up until it resets or a later event drops the flag.
+    pub grace: Option<Grace>,
     /// A window the CLI reported as `rejected` during the current turn.
     rejected: Option<RateLimit>,
     /// Prompt tokens of the latest API call (how full the context window is); 0 until the first reply starts.
@@ -194,6 +199,7 @@ impl Transcript {
             last_result_at: None,
             speed: Speed::default(),
             limit_hit: None,
+            grace: None,
             rejected: None,
             context_tokens: 0,
             baseline_context: 0,
@@ -378,6 +384,12 @@ impl Transcript {
                 if let Some(w) = r.windows.iter().find(|w| w.status == "rejected").or((r.status == "rejected").then_some(r)) {
                     self.rejected = Some(w.clone());
                 }
+                let grace = Grace::from_event(r);
+                if let (None, Some(g)) = (&self.grace, &grace) {
+                    ccx_log::info!("usage limit wrap-up started kind={} resets_at={:?} credits={}", g.kind, g.resets_at, g.credits);
+                    self.push(Item::Notice(Notice::Warn(g.notice())));
+                }
+                self.grace = grace;
             }
             Event::MessageStart { message_id, context_tokens, .. } => {
                 if *context_tokens > 0 {

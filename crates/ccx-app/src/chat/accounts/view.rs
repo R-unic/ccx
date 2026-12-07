@@ -75,6 +75,7 @@ impl ChatView {
         ccx_log::info!("accounts: restarting session uid={} under the new account", self.uid);
         self.accounts.needs_restart.remove(&self.uid);
         self.stop_session(); // the next message respawns with --resume
+        self.transcript.grace = None; // it was the previous account's limit
         self.transcript.push_notice(Notice::Info("The account changed. This session restarts on your next message and keeps its history.".into()));
     }
 

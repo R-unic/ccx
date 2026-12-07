@@ -98,6 +98,7 @@ impl ChatView {
             let rebuild = t.key == Some(REBUILD_TOAST);
             let (glyph, color, text, title) = match &t.notice {
                 Notice::Info(s) => (if rebuild { "↻" } else { "ℹ" }, theme::accent(), s, rebuild.then_some("Rebuild")),
+                Notice::Warn(s) => ("⚠", theme::warn(), s, None),
                 Notice::Error(s) => ("⚠", theme::danger(), s, Some(if rebuild { "Rebuild failed" } else { "Error" })),
             };
             let copy = matches!(t.notice, Notice::Error(_)).then(|| {
