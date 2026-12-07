@@ -291,3 +291,14 @@ Notes:
 - 5 CLI children at 210–270 MB working set each (~1.2 GB). This supports the plan to exit idle `claude` processes.
 - This is **not** a like-for-like benchmark. The proper side-by-side, with an identical 2,000-message session, cold start
   and scroll tests, is done in M6, above.
+
+## Settings > Permissions and Extensions on open (2026-12-07)
+
+Release build, `--mock`, with a copy of a real `index.db` (57,282 tool calls, 19 MB of arguments, in 30 days) and a
+project with 38 rules. Timed by logging the gap between settings renders, with the page preselected by a temporary patch.
+
+- Permissions, before: one **6.0 s** gap, from matching every rule against every call on the UI thread (repeated every
+  minute while the page stayed open).
+- Permissions, after moving the matching to a worker thread: no stall. The process still used about 6.5 CPU seconds in
+  the 12 s after opening, so the "unused" markers arrive a few seconds late.
+- Extensions: no stall, in the project folder or the home folder.
