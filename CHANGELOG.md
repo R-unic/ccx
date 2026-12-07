@@ -2,6 +2,18 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.13.0] - 2026-12-07
+
+### Fixes
+
+- ui: Centre the icons on home suggestion cards and task list rows with their text (`5eef2c7`)
+- tasks: List tasks in the order they were worked and ask Claude to work them in order (`f3ebbcc`)
+
+### Other changes
+
+- settings: Turn read-dedup off by default (`aa00326`)
+- remote: Run the new-session hook only in sessions with Remote Control on (`2210f0b`)
+
 ## [0.12.0] - 2026-12-07
 
 ### Features
