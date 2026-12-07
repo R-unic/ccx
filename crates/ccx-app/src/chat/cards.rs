@@ -172,7 +172,17 @@ impl ChatView {
                     "in_progress" => (div().w(px(14.)).flex_none().child(ui::glyph("◐", 13., theme::accent())).into_any_element(), div().font_weight(FontWeight::MEDIUM).child(text.clone())),
                     _ => (div().w(px(14.)).flex_none().child(ui::glyph("○", 13., theme::dim())).into_any_element(), div().text_color(theme::text()).child(text.clone())),
                 };
-                div().flex().flex_none().items_start().gap_2().text_sm().child(mark).child(text_el.flex_1().min_w_0())
+                // The mark's box is one text line tall and centres the mark, so it lines up with the first line when the text wraps.
+                let line = rems(1.25);
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_start()
+                    .gap_2()
+                    .text_sm()
+                    .line_height(line)
+                    .child(div().flex_none().h(line).flex().items_center().child(mark))
+                    .child(text_el.flex_1().min_w_0())
             }))
         });
         div()

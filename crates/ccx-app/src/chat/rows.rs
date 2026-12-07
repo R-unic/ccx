@@ -630,14 +630,15 @@ impl ChatView {
                     .active(|s| s.opacity(0.8))
                     .min_w_0()
                     // The title takes the row's remaining width so it wraps inside the card instead of being clipped
-                    // by its own single-line measurement; the glyph never shrinks.
+                    // by its own single-line measurement; the glyph never shrinks. The glyph's box is one title line tall
+                    // and centres the icon, so it lines up with the first line of the title even when the title wraps.
                     .child(
                         div()
                             .w_full()
                             .flex()
                             .items_start()
                             .gap_2()
-                            .child(div().flex_none().child(ui::glyph(glyph, 16., color)))
+                            .child(div().flex_none().h(rems(1.35)).flex().items_center().child(ui::glyph(glyph, 16., color)))
                             .child(div().flex_1().min_w_0().line_height(rems(1.35)).font_weight(FontWeight::SEMIBOLD).child(title)),
                     )
                     .child(div().pl_5().text_xs().line_height(rems(1.2)).text_color(theme::dim()).child(prompt))
