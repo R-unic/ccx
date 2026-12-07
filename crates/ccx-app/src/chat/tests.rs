@@ -38,6 +38,19 @@ fn slash_menu_opens_navigates_and_accepts(cx: &mut TestAppContext) {
     assert_eq!(composer.read_with(cx, |c, _| c.text().to_owned()), "/security-review ");
     assert!(view.read_with(cx, |v, _| v.menu.is_none()), "a finished token closes the menu");
     assert!(!composer.read_with(cx, |c, _| c.menu_open));
+
+    // Every match is listed, not a preview, and the list scrolls to follow the highlight, wrap-around included.
+    view.update(cx, |v, _| v.transcript.commands = (0..40).map(|i| format!("cmd{i:02}")).collect());
+    composer.update(cx, |c, cx| c.apply_edit("/cmd", 4, cx));
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |v, _| v.menu.as_ref().map(|m| m.items.len())), Some(40));
+    view.update(cx, |v, cx| v.menu_key(crate::composer::MenuKey::Up, cx));
+    cx.run_until_parked();
+    let scroll = view.read_with(cx, |v, _| v.scrolls.menu.0.borrow().base_handle.clone());
+    assert!(scroll.offset().y < px(0.), "wrapping up to the last row scrolls down to it");
+    view.update(cx, |v, cx| v.menu_key(crate::composer::MenuKey::Down, cx));
+    cx.run_until_parked();
+    assert_eq!(scroll.offset().y, px(0.), "wrapping down to the first row scrolls back to the top");
 }
 
 /// The settings modal opens and closes, its search box takes text, and the model popover applies a choice.

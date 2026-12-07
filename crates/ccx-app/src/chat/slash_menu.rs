@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// Rows the `/` and `@` menu shows at once; the rest are reached by scrolling.
+const VISIBLE_ROWS: f32 = 8.;
+/// Fixed row height in rems: the virtualised list lays every row out at the height of the first.
+const ROW_REMS: f32 = 2.;
+
 impl ChatView {
     /// Index `root` off the UI thread; the result is dropped if the shared index has since moved to another directory.
     pub(super) fn index_files_for(files: &Arc<std::sync::Mutex<(PathBuf, Vec<String>)>>, root: PathBuf) {
@@ -45,10 +50,10 @@ impl ChatView {
                         &self.transcript.commands
                     };
                     let mine: Vec<String> = crate::prompts::for_env(&self.prompts, &self.cwd).iter().map(|p| p.name.clone()).collect();
-                    let mut v: Vec<String> = menu::rank(&t.query, mine.iter(), 5).into_iter().cloned().collect();
+                    let mut v: Vec<String> = menu::rank(&t.query, mine.iter()).into_iter().cloned().collect();
                     n_prompts = v.len();
                     // A command with the same name as a prompt stays reachable: the prompt row is the library's.
-                    v.extend(menu::rank(&t.query, cmds, 8 - n_prompts).into_iter().filter(|c| !v.contains(c)).cloned().collect::<Vec<_>>());
+                    v.extend(menu::rank(&t.query, cmds).into_iter().filter(|c| !v.contains(c)).cloned().collect::<Vec<_>>());
                     v
                 }
                 menu::Kind::File => {
@@ -60,14 +65,18 @@ impl ChatView {
                         Self::index_files_for(&self.files, self.cwd.clone());
                     }
                     match self.files.lock() {
-                        Ok(f) => menu::rank(&t.query, f.1.iter(), 8).into_iter().cloned().collect(),
+                        Ok(f) => menu::rank(&t.query, f.1.iter()).into_iter().cloned().collect(),
                         Err(_) => vec![],
                     }
                 }
             };
             (!items.is_empty()).then(|| {
-                // Keep the highlighted row when the same trigger is refined.
-                let sel = self.menu.as_ref().filter(|m| m.trigger.start == t.start && m.trigger.kind == t.kind).map_or(0, |m| m.sel.min(items.len() - 1));
+                // The highlight and scroll position hold while the query does; a new query starts at its best match.
+                let kept = self.menu.as_ref().filter(|m| m.trigger == t).map(|m| m.sel.min(items.len() - 1));
+                if kept.is_none() {
+                    self.scrolls.menu.scroll_to_item(0, ScrollStrategy::Top);
+                }
+                let sel = kept.unwrap_or(0);
                 MenuState { trigger: t, items, sel, n_prompts }
             })
         });
@@ -82,14 +91,14 @@ impl ChatView {
     pub(super) fn menu_key(&mut self, k: crate::composer::MenuKey, cx: &mut Context<Self>) {
         use crate::composer::MenuKey::*;
         let Some(m) = self.menu.as_mut() else { return };
+        let old = m.sel;
         match k {
             Up => m.sel = (m.sel + m.items.len() - 1) % m.items.len(),
             Down => m.sel = (m.sel + 1) % m.items.len(),
-            Accept => {
-                let ix = m.sel;
-                return self.accept_menu(ix, cx);
-            }
+            Accept => return self.accept_menu(old, cx),
         }
+        // Scroll only as far as needed to keep the highlight in view, wrap-around included.
+        self.scrolls.menu.scroll_to_item(m.sel, if m.sel > old { ScrollStrategy::Bottom } else { ScrollStrategy::Top });
         cx.notify();
     }
 
@@ -109,43 +118,55 @@ impl ChatView {
         self.refresh_menu(cx);
     }
 
+    fn menu_row(&self, i: usize, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let m = self.menu.as_ref()?;
+        let it = m.items.get(i)?;
+        let slash = m.trigger.kind == menu::Kind::Slash;
+        let on = i == m.sel;
+        let is_prompt = slash && i < m.n_prompts;
+        let desc = if is_prompt { self.prompts.iter().find(|p| &p.name == it).map(|p| p.description.clone()).filter(|d| !d.is_empty()) } else { None };
+        let label = if is_prompt { format!("★ {it}") } else if slash { format!("/{it}") } else { it.clone() };
+        let row = div()
+            .id(("menu", i))
+            .size_full()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .rounded(ui::radius(8.))
+            .cursor_pointer()
+            .when(on, |d| d.bg(theme::accent_bg()).text_color(theme::accent()))
+            .when(!on, |d| d.text_color(theme::text()))
+            .active(|s| s.opacity(0.7))
+            .child(div().flex_1().min_w_0().truncate().when(!slash, |d| d.font_family(ui::MONO).text_xs()).child(if is_prompt { ui::spaced_glyph(&label, 12., if on { theme::accent() } else { theme::text() }) } else { ui::ellipsis(label).into_any_element() }))
+            .children(desc.map(|d| div().flex_none().max_w(px(260.)).truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(d))))
+            .children(on.then(|| ui::glyph("↵", 12., theme::dim())))
+            // The highlight follows the mouse as well as the arrow keys.
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if *hovered {
+                    if let Some(m) = this.menu.as_mut() {
+                        if m.sel != i {
+                            m.sel = i;
+                            cx.notify();
+                        }
+                    }
+                }
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| this.accept_menu(i, cx)));
+        Some(div().w_full().h(rems(ROW_REMS)).py(px(1.)).child(row))
+    }
+
     pub(super) fn menu_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let m = self.menu.as_ref()?;
         let slash = m.trigger.kind == menu::Kind::Slash;
         let (title, kind) = if slash { (if m.n_prompts > 0 { "Prompts and commands" } else { "Commands" }, "menu-slash") } else { ("Files", "menu-file") };
-        let rows = m.items.iter().enumerate().map(|(i, it)| {
-            let on = i == m.sel;
-            let is_prompt = slash && i < m.n_prompts;
-            let desc = if is_prompt { self.prompts.iter().find(|p| &p.name == it).map(|p| p.description.clone()).filter(|d| !d.is_empty()) } else { None };
-            let label = if is_prompt { format!("★ {it}") } else if slash { format!("/{it}") } else { it.clone() };
-            div()
-                .id(("menu", i))
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_2()
-                .py(px(5.))
-                .rounded(ui::radius(8.))
-                .cursor_pointer()
-                .when(on, |d| d.bg(theme::accent_bg()).text_color(theme::accent()))
-                .when(!on, |d| d.text_color(theme::text()))
-                .active(|s| s.opacity(0.7))
-                .child(div().flex_1().min_w_0().truncate().when(!slash, |d| d.font_family(ui::MONO).text_xs()).child(if is_prompt { ui::spaced_glyph(&label, 12., if on { theme::accent() } else { theme::text() }) } else { ui::ellipsis(label).into_any_element() }))
-                .children(desc.map(|d| div().flex_none().max_w(px(260.)).truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(d))))
-                .children(on.then(|| ui::glyph("↵", 12., theme::dim())))
-                // The highlight follows the mouse as well as the arrow keys.
-                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                    if *hovered {
-                        if let Some(m) = this.menu.as_mut() {
-                            if m.sel != i {
-                                m.sel = i;
-                                cx.notify();
-                            }
-                        }
-                    }
-                }))
-                .on_click(cx.listener(move |this, _, _, cx| this.accept_menu(i, cx)))
-        });
+        // Virtualised: the file list can run to thousands of rows.
+        let rows = uniform_list("menu-rows", m.items.len(), cx.processor(|this, range: std::ops::Range<usize>, _, cx| range.filter_map(|i| this.menu_row(i, cx)).collect::<Vec<_>>()))
+            .track_scroll(self.scrolls.menu.clone())
+            .with_sizing_behavior(ListSizingBehavior::Infer)
+            .w_full()
+            .max_h(rems(ROW_REMS * VISIBLE_ROWS));
+        let bar = ui::scrollbar("menu", self.scrolls.menu.0.borrow().base_handle.clone());
         Some(
             div().w_full().flex().justify_center().px_6().pb_1().child(
                 div()
@@ -169,7 +190,7 @@ impl ChatView {
                             .pb_1()
                             .child(ui::label(title)),
                     )
-                    .children(rows)
+                    .child(div().relative().child(rows).child(bar))
                     .with_animation(kind, Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()), |el, d| el.opacity(d).relative().top(px((1.0 - d) * 6.0))),
             ),
         )

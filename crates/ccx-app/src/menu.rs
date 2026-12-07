@@ -63,11 +63,11 @@ pub fn fuzzy(query: &str, cand: &str) -> Option<i32> {
     (qi == q.len()).then(|| score - (c.len() as i32) / 4 + if c.starts_with(&q) { 40 } else { 0 })
 }
 
-/// Best `limit` candidates for `query`, best first (ties keep input order).
-pub fn rank<'a>(query: &str, cands: impl IntoIterator<Item = &'a String>, limit: usize) -> Vec<&'a String> {
+/// Every candidate matching `query`, best first (ties keep input order).
+pub fn rank<'a>(query: &str, cands: impl IntoIterator<Item = &'a String>) -> Vec<&'a String> {
     let mut v: Vec<(i32, usize, &String)> = cands.into_iter().enumerate().filter_map(|(i, c)| fuzzy(query, c).map(|s| (s, i, c))).collect();
     v.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    v.into_iter().take(limit).map(|x| x.2).collect()
+    v.into_iter().map(|x| x.2).collect()
 }
 
 /// Text and cursor after choosing `choice` for `t`. Slash gives `/cmd `, a file gives `@path ` (quoted when it has spaces).
@@ -170,13 +170,13 @@ mod tests {
     #[test]
     fn ranks_prefix_and_word_starts_first() {
         let c: Vec<String> = ["review", "security-review", "init", "code-review"].iter().map(|s| s.to_string()).collect();
-        let r = rank("rev", &c, 8);
+        let r = rank("rev", &c);
         assert_eq!(r[0], "review");
         assert!(r.contains(&&"code-review".to_string()) && !r.contains(&&"init".to_string()));
-        assert_eq!(rank("", &c, 2).len(), 2);
+        assert_eq!(rank("", &c).len(), c.len(), "an empty query lists everything");
         assert!(fuzzy("zzz", "review").is_none());
         let files: Vec<String> = ["docs/readme.md", "src/main.rs", "src/menu.rs"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(rank("main", &files, 1)[0], "src/main.rs");
+        assert_eq!(rank("main", &files)[0], "src/main.rs");
     }
 
     #[test]

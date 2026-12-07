@@ -757,6 +757,7 @@ struct Scrolls {
     pop: ScrollHandle,
     context: ScrollHandle,
     settings: ScrollHandle,
+    menu: UniformListScrollHandle,
 }
 
 /// Anything a stopped process would cut off: a pending permission, a background task, or a tool call still running.

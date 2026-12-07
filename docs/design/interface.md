@@ -13,7 +13,8 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
   ("Read 4 files, ran 2 searches"), thinking is one collapsed "Thought" row, edits end in an Edited-files card with
   Undo, and a Jump to latest pill appears when scrolled up.
 - **Composer:** one card with attach and send, a status row below with model, effort, permission-mode and context
-  chips that open popovers, `/` command menu and `@` file mentions.
+  chips that open popovers, `/` command menu and `@` file mentions. Both menus list every match, best first, in a
+  scrolling list of eight rows (wheel, scrollbar or arrow keys).
 - **Context panel** (Ctrl+Shift+B): environment, plan usage, context, outputs, changes, git, branches, processes,
   workflows and improvements. The context section also lists every category of the CLI's `/context` report (system
   prompt, system and MCP tools, agents, memory files, skills, messages, compaction buffer, free space, and deferred
