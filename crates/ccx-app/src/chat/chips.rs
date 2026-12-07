@@ -120,25 +120,28 @@ impl ChatView {
     /// The Worktree toggle. Offered for a session that has not started yet, in a git repository; afterwards it only
     /// shows whether this session was started in a worktree.
     pub(super) fn worktree_chip(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let fresh = self.session.is_none() && self.turns == 0 && self.resume.is_none() && self.transcript.items.is_empty();
+        let fresh = self.worktree_choosable();
         if !in_git_repo(&self.cwd) || (!fresh && !self.worktree) {
             return None;
         }
         let tip = if fresh { "Run this session in its own git worktree (.claude/worktrees). Applies when the first message is sent." } else { "This session runs in its own git worktree" };
         let chip = self.chip("chip-worktree", "⎇", if self.worktree { theme::accent() } else { theme::dim() }, if self.worktree { "Worktree on".into() } else { "Worktree".into() }, self.worktree, fresh).tooltip(ui::tip(tip));
-        Some(if fresh {
-            chip.on_click(cx.listener(|this, _, _, cx| {
-                this.worktree = !this.worktree;
-                // A warm process was started for the other choice: drop it, and warm again when the worktree is off.
-                if this.turns == 0 && this.session.take().is_some() {
-                    this.outbox.prewarm_seen = false;
-                }
-                ccx_log::info!("worktree toggle -> {}", this.worktree);
-                cx.notify();
-            }))
-        } else {
-            chip
-        })
+        Some(if fresh { chip.on_click(cx.listener(|this, _, _, cx| this.toggle_worktree(cx))) } else { chip })
+    }
+
+    /// Nothing has been sent or loaded, so the worktree choice can still change. A pre-warmed idle process does not
+    /// count as started.
+    fn worktree_choosable(&self) -> bool {
+        self.turns == 0 && self.resume.is_none() && !self.preparing && self.transcript.items.is_empty()
+    }
+
+    fn toggle_worktree(&mut self, cx: &mut Context<Self>) {
+        self.worktree = !self.worktree;
+        // A warm process was started for the other choice: drop it, and warm again when the worktree is off.
+        self.session = None;
+        self.outbox.prewarm_seen = false;
+        ccx_log::info!("worktree toggle -> {}", self.worktree);
+        cx.notify();
     }
 
     /// The open model / effort / mode popover, shown just above the composer.
@@ -283,5 +286,37 @@ impl ChatView {
                 ),
             )),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::*;
+    use core::prelude::v1::test;
+    use gpui::TestAppContext;
+
+    /// The Worktree chip stays on a new chat whose idle process is already running, and can be switched both ways.
+    #[gpui::test]
+    fn worktree_chip_survives_prewarm(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let exe = crate::test_mock::exe("mock-claude");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let opts = Arc::new(Options { claude: exe, cwd: dir.path().to_path_buf(), env: vec![("MOCK_CLAUDE_SCENARIO".into(), "simple".into())], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+        view.update(cx, |v, cx| {
+            v.settings.prewarm = true;
+            v.outbox.prewarm_seen = false;
+            v.prewarm();
+            assert!(v.session.is_some());
+            assert!(v.worktree_chip(cx).is_some());
+            v.toggle_worktree(cx);
+            v.prewarm();
+            assert!(v.worktree && v.session.is_none(), "a worktree chat is not pre-warmed");
+            assert!(v.worktree_chip(cx).is_some());
+            v.toggle_worktree(cx);
+            v.prewarm();
+            assert!(!v.worktree && v.session.is_some(), "warm again once the worktree is off");
+        });
     }
 }
