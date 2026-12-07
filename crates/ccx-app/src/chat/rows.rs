@@ -126,6 +126,7 @@ impl ChatView {
                     .child(actions)
                     .into_any_element()
             }
+            Item::Peer { name, text } => self.peer_row(ix, item_ix, name, text, cx),
             Item::Text { md, nested, .. } => {
                 let nested = *nested;
                 let c = md.committed().len();
@@ -259,7 +260,7 @@ impl ChatView {
         let byline = block_ix == 0
             && !nested
             && item_ix > 0
-            && matches!(self.transcript.items[item_ix - 1], Item::User { .. })
+            && matches!(self.transcript.items[item_ix - 1], Item::User { .. } | Item::Peer { .. })
             && matches!(item, Item::Text { .. } | Item::Thinking { .. } | Item::Tool(_));
         let stamp = (block_ix == 0 && !nested && !matches!(item, Item::Tool(_) | Item::Edited { .. }))
             .then(|| self.transcript.times.get(item_ix).map(|t| ccx_log::local_hm(*t)))
@@ -602,6 +603,67 @@ impl ChatView {
             .children(detail.map(|d| div().pl(px(if framed { 30. } else { 24. })).text_xs().text_color(theme::danger()).truncate().child(ui::ellipsis(d))))
             .children(body)
             .children(strip)
+            .into_any_element()
+    }
+
+    /// A message from another session: on Claude's side of the column and labelled with its sender, so it can never
+    /// pass for something the person typed.
+    fn peer_row(&self, ix: usize, item_ix: usize, name: &str, text: &str, cx: &mut Context<Self>) -> AnyElement {
+        let group = format!("peer-{item_ix}");
+        let copied = self.copied.is_some_and(|(i, t)| i == item_ix && t.elapsed() < Duration::from_millis(1500));
+        let body = SharedString::from(text.to_owned());
+        let to_copy = body.clone();
+        let copy = div()
+            .id(("copy-peer", item_ix))
+            .flex_none()
+            .px_2()
+            .rounded(ui::radius(6.))
+            .text_xs()
+            .text_color(if copied { theme::ok() } else { theme::dim() })
+            .cursor_pointer()
+            .invisible()
+            .group_hover(group.clone(), |s| s.visible())
+            .when(copied, |d| d.visible())
+            .hover(|s| s.bg(theme::hover_bg()))
+            .child(if copied { "✓ Copied" } else { "⧉ Copy" })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(to_copy.to_string()));
+                this.copied = Some((item_ix, Instant::now()));
+                cx.notify();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_millis(1600)).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }));
+        div()
+            .group(group)
+            .w_full()
+            .pt_2()
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .px_3()
+                    .py_2()
+                    .rounded(ui::radius(10.))
+                    .bg(theme::panel())
+                    .border_l_2()
+                    .border_color(theme::accent())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_xs()
+                            .child(ui::glyph("✉", 13., theme::accent()))
+                            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(ui::ellipsis(format!("From session “{name}”"))))
+                            .child(copy),
+                    )
+                    .child(div().text_color(theme::chat_text()).child(select::text((ix, 0), StyledText::new(body.clone()), body))),
+            )
             .into_any_element()
     }
 

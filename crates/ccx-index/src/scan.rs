@@ -114,6 +114,15 @@ fn extract(v: &Value, tools: &mut HashMap<String, String>, opt: Options) -> (Vec
     let ty = v.get("type").and_then(Value::as_str).unwrap_or("");
     let mut rows = Vec::new();
     let mut usage = None;
+    // Another session's message is indexed as its words alone, without the CLI's wrapper around them.
+    if let Some(m) = ccx_history::peer_entry(v) {
+        let text = match m {
+            ccx_proto::peer::Inbound::Message { body, .. } => body,
+            ccx_proto::peer::Inbound::Notice { text, .. } => text,
+        };
+        rows.push(Row { arg: String::new(), text: cap(&text, 16 * 1024), tool: String::new(), files: String::new(), role: "user", kind: "peer", uuid });
+        return (rows, usage);
+    }
     if ty != "user" && ty != "assistant" {
         return (rows, usage);
     }

@@ -896,6 +896,7 @@ dependencies = [
 name = "ccx-history"
 version = "0.14.0"
 dependencies = [
+ "ccx-proto",
  "serde",
  "serde_json",
  "tempfile",
@@ -906,6 +907,7 @@ name = "ccx-index"
 version = "0.14.0"
 dependencies = [
  "ccx-history",
+ "ccx-proto",
  "rusqlite",
  "serde_json",
  "tempfile",

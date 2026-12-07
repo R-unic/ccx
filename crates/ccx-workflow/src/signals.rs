@@ -153,6 +153,8 @@ pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignal
                 }
                 last_assistant = t.clone();
             }
+            // Another session's words are neither the person's nor a tool call of this one.
+            HistoryEntry::Peer(_) => {}
             HistoryEntry::Message(Role::User, t) => {
                 if is_interrupt(t) {
                     s.add(Kind::Interrupt, t, &last_assistant);

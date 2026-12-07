@@ -380,6 +380,8 @@ impl ChatView {
         let has = |hay: &str| needle.is_none_or(|n| hay.to_lowercase().contains(n));
         self.transcript.items.iter().position(|it| match (it, kind) {
             (Item::User { text }, "user") => has(text),
+            // Rows indexed before peer messages had a kind of their own are "user" ones.
+            (Item::Peer { text, .. }, "peer" | "user") => has(text),
             (Item::Text { md, .. }, "assistant") => has(&format!("{:?}", md.committed())),
             (Item::Tool(t), "tool_use") => t.name == tool && has(&format!("{} {:?}", t.summary, t.input)),
             (Item::Tool(t), "tool_result") => t.name == tool && has(t.result.as_deref().unwrap_or("")),

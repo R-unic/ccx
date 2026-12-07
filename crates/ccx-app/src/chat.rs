@@ -731,6 +731,7 @@ fn load_history_into_max(t: &mut Transcript, path: &std::path::Path, max: usize)
         match e {
             ccx_history::HistoryEntry::Message(ccx_history::Role::User, text) => t.push_user(&text),
             ccx_history::HistoryEntry::Message(ccx_history::Role::Assistant, text) => t.push_history_text(&text),
+            ccx_history::HistoryEntry::Peer(m) => t.push_peer(&m),
             ccx_history::HistoryEntry::Tool { id, name, input, result, is_error } => t.push_history_tool(&id, &name, input, result, is_error),
         }
     }
@@ -1237,7 +1238,8 @@ fn tool_glyph(name: &str) -> (&'static str, Hsla) {
         "Grep" | "Glob" | "ToolSearch" => "⌕",
         "WebSearch" | "WebFetch" => "◎",
         "Task" | "Agent" => "✦",
-        "TodoWrite" => "☰",
+        "TodoWrite" | "ListAgents" => "☰",
+        "SendMessage" => "✉",
         _ => "◆",
     };
     (g, theme::dim())

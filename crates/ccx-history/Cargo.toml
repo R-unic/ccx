@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+ccx-proto.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

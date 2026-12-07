@@ -224,6 +224,14 @@ pub fn input_body(key: &str, name: &str, input: Option<&Value>, preview: Option<
             }
             d.into_any_element()
         }
+        // The CLI repeats the message under several keys; show it once, in full.
+        "SendMessage" if str_field(v, "message").is_some() => {
+            let mut d = div().w_full().flex().flex_col().gap_1();
+            if let Some(to) = str_field(v, "to") {
+                d = d.child(note(format!("to {to}")));
+            }
+            d.child(code_block(str_field(v, "message").unwrap_or("").to_owned())).into_any_element()
+        }
         "Task" | "Agent" if str_field(v, "prompt").is_some() => {
             let head = [str_field(v, "subagent_type"), str_field(v, "description")].into_iter().flatten().collect::<Vec<_>>().join(": ");
             let mut d = div().w_full().flex().flex_col().gap_1();

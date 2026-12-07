@@ -29,6 +29,7 @@ pub struct Carried {
     title_requested: bool,
     remote: RemoteControl,
     mcp_status: Option<Vec<NamedItem>>,
+    held: Vec<ccx_proto::peer::PeerHold>,
 }
 
 impl Carried {
@@ -64,6 +65,7 @@ impl Transcript {
             title_requested: self.title_requested,
             remote: self.remote.clone(),
             mcp_status: self.mcp_status.clone(),
+            held: self.held.clone(),
         }
     }
 
@@ -88,5 +90,6 @@ impl Transcript {
         self.title_requested = c.title_requested;
         self.remote = c.remote;
         self.mcp_status = c.mcp_status;
+        self.held = c.held;
     }
 }

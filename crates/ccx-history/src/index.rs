@@ -1,4 +1,5 @@
 use crate::Environment;
+use ccx_proto::peer::{self, Inbound};
 use serde_json::Value;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
@@ -314,10 +315,16 @@ fn search_one(s: &SessionInfo, needle: &str, cancel: &AtomicBool) -> Option<Sear
             continue;
         }
         let Ok(v) = serde_json::from_slice::<Value>(&buf) else { continue };
-        if !matches!(v.get("type").and_then(Value::as_str), Some("user" | "assistant")) {
+        let peer = peer_entry(&v);
+        if peer.is_none() && !matches!(v.get("type").and_then(Value::as_str), Some("user" | "assistant")) {
             continue;
         }
-        if let Some(text) = message_text(&v) {
+        let text = match peer {
+            Some(Inbound::Message { body, .. }) => Some(body),
+            Some(Inbound::Notice { text, .. }) => Some(text),
+            None => message_text(&v),
+        };
+        if let Some(text) = text {
             if let Some(pos) = text.to_lowercase().find(needle) {
                 return Some(SearchHit { session: s.clone(), snippet: snippet(&text, pos, needle.len()) });
             }
@@ -413,7 +420,22 @@ pub fn load_messages(path: &Path, max: usize) -> Vec<(Role, String)> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum HistoryEntry {
     Message(Role, String),
+    /// A message from another session, or the CLI's report about one.
+    Peer(Inbound),
     Tool { id: String, name: String, input: Value, result: Option<String>, is_error: bool },
+}
+
+/// What another session put into this one, as a saved line records it: its own "user" turn when the session was idle,
+/// a `queued_command` attachment when it arrived during a turn.
+pub fn peer_entry(v: &Value) -> Option<Inbound> {
+    if v["isSidechain"] == true {
+        return None;
+    }
+    match v["type"].as_str()? {
+        "user" => peer::inbound(&v["origin"], &v["message"]["content"], v["isMeta"] == true),
+        "attachment" if v["attachment"]["type"] == "queued_command" => peer::inbound(&v["attachment"]["origin"], &v["attachment"]["prompt"], true),
+        _ => None,
+    }
 }
 
 /// Like [`load_messages`] but keeps tool calls (with their results) in order, so a reopened session shows what Claude did.
@@ -430,11 +452,17 @@ pub fn load_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
     };
     for line in BufReader::new(f).lines().map_while(Result::ok) {
         let is_user = line.contains("\"type\":\"user\"");
-        if !is_user && !line.contains("\"type\":\"assistant\"") {
+        let queued = line.contains("\"queued_command\"");
+        if !is_user && !queued && !line.contains("\"type\":\"assistant\"") {
             continue;
         }
         let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
-        if is_meta(&v) {
+        if let Some(m) = peer_entry(&v) {
+            push(&mut out, HistoryEntry::Peer(m));
+            continue;
+        }
+        // Any other attachment is not part of the conversation, whatever its text mentions.
+        if is_meta(&v) || v["type"] == "attachment" {
             continue;
         }
         let blocks = v.get("message").and_then(|m| m.get("content")).and_then(Value::as_array);
@@ -545,6 +573,19 @@ pub fn pending_tasks(path: &Path) -> Vec<PendingTask> {
 #[cfg(test)]
 mod load_tests {
     use super::*;
+
+    #[test]
+    fn messages_from_other_sessions_come_back_from_a_saved_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        let origin = r#""origin":{"kind":"peer","from":"uds:x","name":"Other","body":"BODY"}"#;
+        let idle = format!(r#"{{"type":"user","isMeta":true,{},"message":{{"role":"user","content":"wrapped"}}}}"#, origin.replace("BODY", "while idle"));
+        let busy = format!(r#"{{"type":"attachment","attachment":{{"type":"queued_command","prompt":"wrapped",{}}}}}"#, origin.replace("BODY", "mid turn"));
+        let other = r#"{"type":"attachment","attachment":{"type":"deferred_tools_record","note":"queued_command"}}"#;
+        std::fs::write(&path, format!("{idle}\n{other}\n{busy}\n")).unwrap();
+        let said = |body: &str| HistoryEntry::Peer(Inbound::Message { from: "uds:x".into(), name: "Other".into(), body: body.into() });
+        assert_eq!(load_history(&path, 10), vec![said("while idle"), said("mid turn")]);
+    }
 
     #[test]
     fn pending_tasks_are_started_minus_notified() {

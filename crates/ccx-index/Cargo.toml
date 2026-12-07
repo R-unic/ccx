@@ -8,6 +8,7 @@ publish.workspace = true
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde_json.workspace = true
 ccx-history.workspace = true
+ccx-proto.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

@@ -73,6 +73,15 @@ pub fn summarize(name: &str, input: Option<&Value>) -> String {
         "WebFetch" => pick(&["url"]),
         "WebSearch" => pick(&["query"]),
         "Task" | "Agent" => pick(&["description"]),
+        "SendMessage" => pick(&["to"]).map(|to| {
+            // A reply goes to the sender's pipe address, which means nothing to a person.
+            let to = if to.starts_with("uds:") { "the sender".to_owned() } else { to };
+            match v.get("message").and_then(Value::as_str).and_then(|m| m.trim().lines().next()) {
+                Some(first) => format!("to {to}: {first}"),
+                None => format!("to {to}: tell me when it is idle"),
+            }
+        }),
+        "ListAgents" => Some("other sessions and agents".to_owned()),
         _ => None,
     }
     .or_else(|| v.as_object().and_then(|o| o.values().find_map(|x| x.as_str().map(str::to_owned))))

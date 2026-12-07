@@ -6,6 +6,7 @@
 
 use crate::session::SessionEvent;
 use ccx_md::{Highlighter, IncrementalMd};
+use ccx_proto::peer::PeerHold;
 use ccx_proto::{BackgroundTask, BlockStart, ContentBlock, ControlKind, Event, InitInfo, NamedItem, RateLimit, ResultImage, TurnResult};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -15,6 +16,7 @@ use std::time::SystemTime;
 mod carry;
 mod labels;
 mod limits;
+mod peers;
 mod remote;
 mod usage;
 
@@ -66,6 +68,8 @@ pub enum Notice {
 
 pub enum Item {
     User { text: String },
+    /// What another Claude session sent: never to be mistaken for the person's own words.
+    Peer { name: String, text: String },
     Text { md: IncrementalMd, streaming: bool, nested: bool },
     Thinking { text: String },
     Tool(ToolItem),
@@ -130,6 +134,10 @@ pub struct Transcript {
     pub times: Vec<SystemTime>,
     pub init: Option<InitInfo>,
     pub permissions: Vec<PendingPermission>,
+    /// Messages from other sessions the CLI parked until the person decides. The model has not seen them.
+    pub held: Vec<PeerHold>,
+    /// Ids of the peer messages already shown, so a repeated echo adds no second row.
+    peer_seen: HashSet<String>,
     pub rate_limits: HashMap<String, RateLimit>,
     pub last_result: Option<TurnResult>,
     /// Usage of every turn this transcript saw (the token ledger, per session).
@@ -193,6 +201,8 @@ impl Transcript {
             times: Vec::new(),
             init: None,
             permissions: Vec::new(),
+            held: Vec::new(),
+            peer_seen: HashSet::new(),
             rate_limits: HashMap::new(),
             last_result: None,
             ledger: ccx_usage::SessionLedger::default(),
@@ -325,6 +335,11 @@ impl Transcript {
                 if p.parent_tool_use_id.is_some() {
                     return self.apply_sub(&p.event);
                 }
+                if let (Event::Peer(_), Some(id)) = (&p.event, &p.uuid) {
+                    if !self.peer_seen.insert(id.clone()) {
+                        return;
+                    }
+                }
                 self.apply_proto(&p.event)
             }
             SessionEvent::BadLine { .. } => self.bad_lines += 1,
@@ -353,6 +368,7 @@ impl Transcript {
         self.close_open_blocks();
         self.abort_running_tools();
         self.permissions.clear();
+        self.held.clear(); // a held message dies with the process that parked it
         self.background.clear(); // the process tree is gone, and its tasks with it
         self.remote.process_ended();
     }
@@ -372,6 +388,8 @@ impl Transcript {
                 let was = if *pre_tokens > 0 { format!(" (was {}k tokens)", pre_tokens / 1000) } else { String::new() };
                 self.push(Item::Notice(Notice::Info(format!("{what}{was}. Older messages were summarized to free up room."))));
             }
+            Event::Peer(m) => self.push_peer(m),
+            Event::PeerHold(h) => self.apply_hold(h),
             Event::BackgroundTasks(t) => {
                 ccx_log::info!("background tasks running={}", t.len());
                 self.background = t.clone();

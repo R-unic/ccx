@@ -83,7 +83,7 @@ fn attribute(tag: &str, name: &str) -> Option<String> {
     Some(tag[from..from + tag[from..].find('"')?].to_owned())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum HoldState {
     /// Parked: the model has not seen it.
     Held,
@@ -94,7 +94,7 @@ pub enum HoldState {
 }
 
 /// `system/peer_message_hold`: a message this session's inbound policy parked, and how that ended.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PeerHold {
     pub state: HoldState,
     /// What a decision refers to; the same on every frame of one message. Empty where it cannot be answered.
