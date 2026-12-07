@@ -2,6 +2,17 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.10.0] - 2026-12-07
+
+### Features
+
+- queue: One cancel button that returns the queued message to the message box (`ed22adc`)
+
+### Fixes
+
+- remote: Keep sessions with Remote Control on running while idle (`a6300e4`)
+- ui: Keep long text inside its box, with an ellipsis where it is one line (`ac8a7ba`)
+
 ## [0.9.0] - 2026-12-07
 
 ### Features
