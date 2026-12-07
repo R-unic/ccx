@@ -19,6 +19,14 @@ pub(super) fn breakdown(used: u64, baseline: u64, window: u64) -> Breakdown {
     Breakdown { fixed, messages: used - fixed, free: window - used }
 }
 
+/// (name, tokens, colour, inside the window, drawn in the bar: all but the free space, which is the track)
+type Part = (String, u64, Hsla, bool, bool);
+
+/// Largest share of the window first. Deferred schemas sit outside it: after the in-window rows, largest first.
+fn sort_by_share(parts: &mut [Part]) {
+    parts.sort_by_key(|p| (!p.3, std::cmp::Reverse(p.1)));
+}
+
 /// Bar and legend colour of a row: fixed for the well-known ids, else cycled by position.
 fn row_color(r: &UsageRow, i: usize) -> Hsla {
     match (r.kind, r.id.as_str()) {
@@ -54,13 +62,10 @@ impl ChatView {
                 detail.push(n(i.agents.len(), "agent"));
             }
         }
-        // (name, tokens, colour, inside the window, drawn in the bar: all but the free space, which is the track)
-        let (window, parts, estimated): (u64, Vec<(String, u64, Hsla, bool, bool)>, bool) = match &t.context_usage {
+        let (window, mut parts, estimated): (u64, Vec<Part>, bool) = match &t.context_usage {
             Some(u) if u.max > 0 => {
                 let rows = u.rows.iter().enumerate().filter(|(_, r)| r.tokens > 0).map(|(i, r)| (r.name.clone(), r.tokens, row_color(r, i), r.kind != RowKind::Deferred, r.kind == RowKind::Used || r.kind == RowKind::Buffer));
-                // Deferred schemas sit outside the window: after the in-window rows.
-                let (inside, outside): (Vec<_>, Vec<_>) = rows.partition(|r| r.3);
-                (u.max, inside.into_iter().chain(outside).collect(), false)
+                (u.max, rows.collect(), false)
             }
             _ => {
                 let window = self.context_window();
@@ -76,6 +81,7 @@ impl ChatView {
                 (window, parts, true)
             }
         };
+        sort_by_share(&mut parts);
         let seg = |tokens: u64, c: Hsla| div().h_full().flex_none().w(relative(tokens as f32 / window as f32)).bg(c);
         let legend = parts.iter().map(|(name, tokens, c, inside, _)| {
             let dot = div().size(px(8.)).flex_none().rounded_full();
@@ -107,6 +113,14 @@ impl ChatView {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn rows_are_sorted_by_share_with_deferred_last() {
+        let part = |name: &str, tokens, inside| (name.to_owned(), tokens, Hsla::default(), inside, inside);
+        let mut parts = vec![part("a", 1, true), part("deferred", 50, false), part("b", 9, true), part("c", 3, true)];
+        sort_by_share(&mut parts);
+        assert_eq!(parts.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["b", "c", "a", "deferred"]);
+    }
 
     #[test]
     fn splits_sum_to_the_window() {

@@ -18,7 +18,8 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
   workflows and improvements. The context section also lists every category of the CLI's `/context` report (system
   prompt, system and MCP tools, agents, memory files, skills, messages, compaction buffer, free space, and deferred
   tools outside the window), asked for with `get_context_usage` at process start and after each turn. Until the CLI
-  answers it shows an estimate: system, tools and memory (the smallest prompt seen), messages and free space.
+  answers it shows an estimate: system, tools and memory (the smallest prompt seen), messages and free space. Rows and
+  bar segments are sorted largest share first; deferred tools come last.
   Compaction, manual or automatic, leaves a notice in the chat.
 
 ## Visual rules
