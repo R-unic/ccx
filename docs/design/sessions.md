@@ -9,6 +9,9 @@ Leaving a session parks it instead of killing it. The per-session fields are a `
   it, and Stop applies only to the visible session.
 - Sidebar rows show status (needs permission, working, idle, stopped), with a "N need permission" line and folder
   badges. Closing a busy or waiting session takes a second press.
+- Moving to another folder closes a new session with nothing sent (stopping its prewarmed process) instead of parking
+  it. Its text and attached files stay as that folder's draft; pasted images are not kept. A session with Remote Control
+  on is parked as usual, as is one left for another session in the same folder.
 - Opening a saved session that is already live switches to it.
 - Two live sessions in one folder get a warning (no locking). Worktree sessions are the real isolation.
 - Live sessions are not persisted. After quitting and starting ccx again they show as saved sessions.
