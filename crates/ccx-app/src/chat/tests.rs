@@ -838,30 +838,35 @@ fn plan_feedback_keeps_planning(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert!(v.plan.is_none() && v.mode == mode));
 }
 
-/// A turn refused by a usage limit opens the modal and sends nothing by itself; once the user picks auto-continue
-/// and the reset has passed, "Continue" goes out once, and a turn that then succeeds clears the state.
+/// A turn refused by a usage limit opens the modal with auto-continue already ticked. Unticked, nothing is sent even
+/// after the reset; ticked, "Continue" goes out once, and a turn that then succeeds clears the state.
 #[gpui::test]
-fn usage_limit_offers_auto_continue(cx: &mut TestAppContext) {
+fn usage_limit_auto_continues_unless_unticked(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("limit,simple", Some("do the thing"))));
     wait_for(&view, cx, "limit hit", |v| v.limit.is_some() && !v.busy());
     view.read_with(cx, |v, _| {
         let l = v.limit.as_ref().unwrap();
-        assert!(l.modal && !l.auto, "the modal offers, nothing is armed");
+        assert!(l.modal && l.auto, "the modal opens with the box ticked");
         assert_eq!(l.hit.kind, "five_hour");
         assert!(l.hit.resets_at.is_some());
     });
-    for _ in 0..5 {
-        view.update(cx, |v, cx| v.pump(cx));
-    }
-    view.read_with(cx, |v, _| assert_eq!(v.turns, 1, "not armed: nothing is resent"));
     view.update(cx, |v, cx| {
-        v.limit_arm(true, cx);
+        v.limit_arm(false, cx);
+        assert!(v.limit.as_ref().unwrap().modal, "unticking leaves the card open");
         // Pretend the window reset a while ago.
         let l = v.limit.as_mut().unwrap();
         l.since -= 600;
         l.hit.resets_at = Some(accounts::epoch(SystemTime::now()) - 300);
     });
+    for _ in 0..5 {
+        view.update(cx, |v, cx| {
+            v.pump(cx);
+            v.limit_tick(cx);
+        });
+    }
+    view.read_with(cx, |v, _| assert_eq!(v.turns, 1, "unticked: nothing is resent"));
+    view.update(cx, |v, cx| v.limit_arm(true, cx));
     wait_for(&view, cx, "auto-continue turn", |v| v.turns == 2 && !v.busy() && v.transcript.last_result.as_ref().is_some_and(|r| !r.is_error));
     view.read_with(cx, |v, _| {
         assert!(v.transcript.items.iter().any(|i| matches!(i, Item::User { text } if text == limit::CONTINUE_TEXT)));
@@ -869,7 +874,7 @@ fn usage_limit_offers_auto_continue(cx: &mut TestAppContext) {
     });
 }
 
-/// A turn that wraps up past the limit holds the queue and offers to continue without a modal. Continuing at the reset
+/// A turn that wraps up past the limit holds the queue and arms auto-continue without a modal. Continuing at the reset
 /// sends "Continue", and the held message follows once that turn ends cleanly.
 #[gpui::test]
 fn a_wrap_up_holds_the_queue_until_the_continue(cx: &mut TestAppContext) {
@@ -882,12 +887,11 @@ fn a_wrap_up_holds_the_queue_until_the_continue(cx: &mut TestAppContext) {
     wait_for(&view, cx, "queue held", |v| v.limit.is_some() && v.outbox.paused.is_some() && !v.busy());
     view.read_with(cx, |v, _| {
         let l = v.limit.as_ref().unwrap();
-        assert!(l.hit.wrapped_up && !l.modal && !l.auto, "offered, not armed, no modal");
+        assert!(l.hit.wrapped_up && !l.modal && l.auto, "armed, no modal");
         assert_eq!(v.outbox.paused, Some(outbox::WRAPPED_PAUSE));
         assert_eq!(v.turns, 1);
     });
-    view.update(cx, |v, cx| {
-        v.limit_arm(true, cx);
+    view.update(cx, |v, _| {
         // Pretend the window reset a while ago.
         let l = v.limit.as_mut().unwrap();
         l.since -= 600;

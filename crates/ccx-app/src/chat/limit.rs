@@ -1,12 +1,11 @@
-//! A turn that fails on a plan usage limit: a modal that says which limit and when it resets, always offering to
-//! continue automatically at the reset, and a slim banner above the composer while it waits. Before that, the CLI may let
-//! Claude wrap up past the limit; [`ChatView::grace_banner`] says so while it lasts. A turn that ends that way
-//! succeeded but may have left work, so it holds the queue and gets the banner (no modal) with "Continue at reset".
+//! A turn that fails on a plan usage limit: a modal that says which limit and when it resets, with a checkbox to
+//! continue automatically at the reset, and a slim banner with the same checkbox above the composer while it waits.
+//! Before that, the CLI may let Claude wrap up past the limit; [`ChatView::grace_banner`] says so while it lasts. A turn
+//! that ends that way succeeded but may have left work, so it holds the queue and gets the banner (no modal).
 //!
-//! Rule kept from M5 ("a failed-on-limit turn is never resent automatically"): nothing is sent unless the user picks
-//! auto-continue for *this* limit hit. Then ccx sends "Continue" once the window has reset (plus a short grace). If that
-//! attempt hits a limit again (say the weekly one), it stays armed for the new reset, up to [`MAX_ATTEMPTS`] tries.
-//! Picking it is per session and per hit; it is never remembered across runs.
+//! The checkbox starts ticked for every new hit: ccx sends "Continue" once the window has reset (plus a short grace)
+//! unless the user unticks it. If that attempt hits a limit again (say the weekly one), it stays ticked for the new
+//! reset, up to [`MAX_ATTEMPTS`] tries. Unticking is per session and per hit; it is never remembered across runs.
 
 use super::accounts::{countdown, epoch, when};
 use super::*;
@@ -19,6 +18,7 @@ const RETRY_SECS: u64 = 15 * 60;
 /// Automatic continues per armed limit before giving up and showing the modal again.
 pub(super) const MAX_ATTEMPTS: u32 = 4;
 pub(super) const CONTINUE_TEXT: &str = "Continue";
+const CHECKBOX_LABEL: &str = "Continue at reset";
 
 /// The wrap-up banner's line. `reset` is the formatted reset time, when known.
 fn grace_text(g: &Grace, busy: bool, reset: Option<String>) -> String {
@@ -42,7 +42,7 @@ pub(super) struct LimitState {
     /// Unix seconds when the hit was seen.
     pub since: u64,
     pub modal: bool,
-    /// The user asked to continue automatically at the reset.
+    /// Continue automatically at the reset (the checkbox).
     pub auto: bool,
     pub attempts: u32,
 }
@@ -78,10 +78,11 @@ impl ChatView {
         match (&self.transcript.limit_hit, &mut self.limit) {
             (Some(_), Some(st)) if st.turn == self.turns => {}
             (Some(hit), prev) => {
-                // An auto-continue that hit a limit again stays armed (no new modal) until it has tried enough.
+                // Armed until it has tried enough. A hit while already armed opens no new modal.
                 let attempts = prev.as_ref().map_or(0, |p| p.attempts);
-                let auto = prev.as_ref().is_some_and(|p| p.auto) && attempts < MAX_ATTEMPTS;
-                *prev = Some(LimitState { hit: hit.clone(), turn: self.turns, since: epoch(SystemTime::now()), modal: !auto && !hit.wrapped_up, auto, attempts });
+                let auto = attempts < MAX_ATTEMPTS;
+                let waiting = auto && prev.as_ref().is_some_and(|p| p.auto);
+                *prev = Some(LimitState { hit: hit.clone(), turn: self.turns, since: epoch(SystemTime::now()), modal: !waiting && !hit.wrapped_up, auto, attempts });
                 self.limit_remeasure();
             }
             (None, Some(st)) if self.turns > st.turn => {
@@ -140,7 +141,6 @@ impl ChatView {
     pub(super) fn limit_arm(&mut self, on: bool, cx: &mut Context<Self>) {
         if let Some(st) = self.limit.as_mut() {
             st.auto = on;
-            st.modal = false;
             ccx_log::info!("auto-continue {} uid={}", if on { "armed" } else { "cancelled" }, self.uid);
         }
         self.limit_remeasure();
@@ -190,16 +190,16 @@ impl ChatView {
         let title = format!("You've hit your {label}");
         let reset_line = match resets {
             Some(r) if r > now => format!("Resets {}  ·  in {}", when(r, now), countdown(r - now)),
-            Some(_) => "The window has reset. You can continue now.".to_owned(),
+            Some(_) => "The window has reset.".to_owned(),
             None => "The reset time wasn't reported. ccx can retry every 15 minutes.".to_owned(),
         };
         // The reset time, not the fire time: the short grace after it is an internal detail.
         let auto_label = match resets {
             Some(r) if r > now => format!("Continue automatically at {}", when(r, now)),
-            Some(_) => "Continue now".to_owned(),
+            Some(_) => "Continue automatically".to_owned(),
             None => "Keep retrying automatically".to_owned(),
         };
-        let reset_passed = resets.is_some_and(|r| r <= now);
+        let auto = st.auto;
         let accounts = self.accounts.account_count();
         let five = self.accounts.limit(accounts::FIVE_HOUR);
         let week = self.accounts.limit(accounts::SEVEN_DAY);
@@ -252,7 +252,7 @@ impl ChatView {
                                         .child(div().text_color(theme::dim()).child(reset_line))
                                         .children(message.map(|m| div().text_xs().text_color(theme::dim()).child(m))),
                                 )
-                                .child(ui::icon_button("limit-close", "✕", false).tooltip(ui::tip("Not now  ·  Esc")).on_click(cx.listener(|this, _, _, cx| this.limit_close(cx)))),
+                                .child(ui::icon_button("limit-close", "✕", false).tooltip(ui::tip("Close  ·  Esc")).on_click(cx.listener(|this, _, _, cx| this.limit_close(cx)))),
                         )
                         .children(meters)
                         .child(
@@ -269,16 +269,9 @@ impl ChatView {
                                     div()
                                         .text_xs()
                                         .text_color(theme::dim())
-                                        .child("ccx sends \u{201c}Continue\u{201d} in this conversation once the limit resets, so Claude picks up where it stopped. It only happens because you choose it here, and you can cancel any time before then."),
+                                        .child("ccx sends \u{201c}Continue\u{201d} in this conversation once the limit resets, so Claude picks up where it stopped. Untick the box any time before then to stop it."),
                                 )
-                                .child(ui::button("limit-auto", auto_label, Kind::Primary).w_full().on_click(cx.listener(move |this, _, _, cx| {
-                                    if reset_passed {
-                                        this.limit_close(cx);
-                                        this.submit(CONTINUE_TEXT.into(), cx);
-                                    } else {
-                                        this.limit_arm(true, cx);
-                                    }
-                                }))),
+                                .child(ui::checkbox("limit-auto", auto_label, auto).on_click(cx.listener(move |this, _, _, cx| this.limit_arm(!auto, cx)))),
                         )
                         .child(
                             div()
@@ -294,7 +287,7 @@ impl ChatView {
                                     }))
                                 }))
                                 .child(div().flex_1())
-                                .child(ui::button("limit-later", "Not now", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| this.limit_close(cx)))),
+                                .child(ui::button("limit-later", "Close", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| this.limit_close(cx)))),
                         ),
                     ElementId::Name(format!("limit-in-{}", st.turn).into()),
                     280,
@@ -339,7 +332,7 @@ impl ChatView {
     }
 
     /// Slim card above the composer while a limit is pending and the modal is closed: the countdown when armed, else
-    /// the same auto-continue offer.
+    /// when it resets, with the same checkbox.
     pub(super) fn limit_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let st = self.limit.as_ref().filter(|l| !l.modal || self.limit_row().is_none())?;
         if self.busy() {
@@ -363,41 +356,37 @@ impl ChatView {
                 None => format!("{head} {label}"),
             }, theme::warn())
         };
-        let passed = st.resets_at(fallback).is_some_and(|r| r <= now);
-        let mut buttons = div().flex().flex_none().items_center().gap_1p5();
-        if st.auto {
-            buttons = buttons
-                .child(ui::button("limit-now", "Continue now", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| this.limit_continue(cx))))
-                .child(ui::button("limit-cancel", "Cancel", Kind::Secondary).on_click(cx.listener(|this, _, _, cx| this.limit_arm(false, cx))));
-        } else if st.hit.wrapped_up {
-            let label = if passed { "Continue now" } else { "Continue at reset" };
-            buttons = buttons.child(ui::button("limit-arm", label, Kind::Primary).on_click(cx.listener(move |this, _, _, cx| {
-                if passed {
-                    this.limit_continue(cx);
-                } else {
-                    this.limit_arm(true, cx);
+        let auto = st.auto;
+        // A wrap-up has no error row, so there is no card to go back to.
+        let details = (!st.hit.wrapped_up).then(|| {
+            ui::button("limit-details", "Details", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| {
+                if let Some(l) = this.limit.as_mut() {
+                    l.modal = true;
                 }
-            })));
-        } else {
-            buttons = buttons
-                .child(ui::button("limit-details", "Details", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(l) = this.limit.as_mut() {
-                        l.modal = true;
-                    }
-                    this.limit_remeasure();
-                    if let Some(r) = this.limit_row() {
-                        this.list.scroll_to_reveal_item(this.starts[r]);
-                    }
-                    cx.notify();
-                })))
-                .child(ui::button("limit-arm", "Auto-continue at reset", Kind::Primary).on_click(cx.listener(|this, _, _, cx| this.limit_arm(true, cx))));
-        }
+                this.limit_remeasure();
+                if let Some(r) = this.limit_row() {
+                    this.list.scroll_to_reveal_item(this.starts[r]);
+                }
+                cx.notify();
+            }))
+        });
+        // Pushed right, and onto a second line when the column is too narrow to leave the text readable.
+        let buttons = div()
+            .flex()
+            .flex_none()
+            .ml_auto()
+            .items_center()
+            .gap_1p5()
+            .children(details)
+            .child(ui::button("limit-now", "Continue now", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| this.limit_continue(cx))))
+            .child(ui::checkbox("limit-arm", CHECKBOX_LABEL, auto).on_click(cx.listener(move |this, _, _, cx| this.limit_arm(!auto, cx))));
         Some(
             div().w_full().flex().justify_center().px_6().pb_2().child(ui::enter(
                 div()
                     .w_full()
                     .max_w(px(self.settings.width.px()))
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
                     .pl_3()
@@ -409,7 +398,7 @@ impl ChatView {
                     .border_color(color.opacity(0.45))
                     .shadow(theme::elevation(1))
                     .child(div().flex_none().text_color(color).child(if st.auto { ui::spinner("limit-spin", color).into_any_element() } else { ui::glyph("◔", 14., color) }))
-                    .child(div().flex_1().min_w_0().truncate().text_sm().child(ui::ellipsis(text)))
+                    .child(div().flex_1().min_w(px(240.)).truncate().text_sm().child(ui::ellipsis(text)))
                     .child(buttons),
                 ElementId::Name(format!("limit-bar-{}", st.turn).into()),
                 260,

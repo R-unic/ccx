@@ -548,6 +548,39 @@ pub fn toggle(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
         .child(div().size(px(14.)).rounded_full().bg(if on { theme::on_accent() } else { theme::dim() }))
 }
 
+/// The square of a checkbox, ticked or not. The caller owns the state and the click.
+pub fn check_box(on: bool) -> Div {
+    div()
+        .flex_none()
+        .size(px(16.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(radius(4.))
+        .border_1()
+        .when(on, |d| d.bg(theme::accent()).border_color(theme::accent()).child(glyph("✓", 11., theme::on_accent())))
+        .when(!on, |d| d.border_color(theme::dim().opacity(0.6)))
+}
+
+/// A checkbox with its label; the whole row is the target. Attach `on_click` to flip it.
+pub fn checkbox(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .px_1p5()
+        .py_1()
+        .rounded(radius(6.))
+        .cursor_pointer()
+        .text_sm()
+        .hover(|s| s.bg(theme::hover_bg()))
+        .active(|s| s.opacity(0.7))
+        .child(check_box(on))
+        .child(label.into())
+}
+
 /// Segmented control: `options` are (id, label, selected); `stretch` fills the width. Clicks go to `on_select(index)`.
 pub fn segmented<F>(options: Vec<(&'static str, &'static str, bool)>, stretch: bool, on_select: F) -> Div
 where

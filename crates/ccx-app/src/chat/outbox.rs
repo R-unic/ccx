@@ -74,7 +74,7 @@ fn to_draft(q: &Queued) -> QueuedDraft {
     QueuedDraft { text: q.text.clone(), files, lost_images }
 }
 
-/// The queue's pause after a wrap-up. Continuing from the limit banner lifts it (`ChatView::limit_continue`).
+/// The queue's pause after a wrap-up. Continuing after the limit lifts it (`ChatView::limit_continue`).
 pub(super) const WRAPPED_PAUSE: &str = "Claude wrapped up past your usage limit";
 
 /// Why the queue must not send after this turn, if anything.
