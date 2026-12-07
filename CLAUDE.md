@@ -22,6 +22,7 @@ Read [docs/handoff.md](docs/handoff.md) before changing code; never break its "H
   - Files hold only your changes: `git add <paths>`, `git commit -- <paths>`.
   - Only some hunks (`git add -p` is interactive, so unusable): `git apply --cached <patch>`, then plain `git commit` once `git diff --cached` shows only yours (`git commit -- <paths>` would take the whole file).
 - Commit on the current branch; never switch branches in the shared checkout.
+- When a worktree's work is complete, merge it back into `master` in the main checkout.
 - Before ending a turn run `git status --short`. Leave none of your files modified or untracked; name in your final message anything you can't commit (failing tests, unfinished work).
 - Push once 5+ commits are unpushed (`git rev-list --count @{u}..HEAD`; no upstream: count against `origin/<branch>`); below 5, only if the owner asks. First `git pull --no-rebase --no-edit` (the remote often has release-bot `chore(release)` commits local `master` lacks), then plain `git push`. If the pull refuses or conflicts, or the push is rejected, report it; never rebase, stash or force.
 - Before committing a fixture, replace emails (`<email>`), account names, user names in paths and tokens.
