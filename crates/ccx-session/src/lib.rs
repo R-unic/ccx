@@ -7,7 +7,7 @@ pub mod transcript;
 pub use session::{Detached, EventQueue, Exported, PermissionMode, Session, SessionConfig, SessionEvent};
 pub use timing::{TurnClock, TurnTimes};
 pub use transcript::{memory_op, memory_title, MemoryOp};
-pub use transcript::{ContextUsage, RowKind, UsageRow};
+pub use transcript::{Carried, ContextUsage, RowKind, UsageRow};
 pub use transcript::{Item, Notice, PendingPermission, RemoteControl, Splice, ToolItem, ToolStatus, Transcript};
 
 /// The token-ledger record of one turn's `result`.

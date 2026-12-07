@@ -55,7 +55,7 @@ pub enum Event {
     Other { kind: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct InitInfo {
     pub session_id: String,
     pub cwd: String,
@@ -78,7 +78,7 @@ pub struct InitInfo {
 }
 
 /// An MCP server (`status`, `source`) or a plugin (`source`; `status` empty) listed by `system/init`.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct NamedItem {
     pub name: String,
     pub status: String,
@@ -86,7 +86,7 @@ pub struct NamedItem {
 }
 
 /// One running background task, as listed by `background_tasks_changed`.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct BackgroundTask {
     pub task_id: String,
     /// `local_bash`, `local_agent`, ...
@@ -150,7 +150,7 @@ pub const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
 /// Tool results can be megabytes (file reads). The transcript keeps a bounded copy.
 pub const MAX_RESULT_TEXT: usize = 16 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct RateLimit {
     pub status: String,
     /// The window this event is about (`five_hour`, `seven_day`, ...): the one nearest its limit, not every window.
@@ -163,7 +163,7 @@ pub struct RateLimit {
     pub windows: Vec<RateLimit>,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct TurnResult {
     /// `success` or `error_during_execution`, ...
     pub subtype: String,

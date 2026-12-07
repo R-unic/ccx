@@ -587,6 +587,7 @@ mod rows;
 mod slash_menu;
 mod prompt_lib;
 mod live;
+mod handover;
 mod history;
 mod hot_reload;
 mod git_view;
@@ -1174,13 +1175,16 @@ impl ChatView {
             }
         }
         this.init_shell(window, cx);
-        this.load_draft(cx);
+        let adopted = if cfg!(test) { Vec::new() } else { hot::take_adopted() };
+        if !this.adopt_sessions(adopted, cx) {
+            this.load_draft(cx);
+        }
         if let Some(id) = this.opts.resume_session.clone() {
             this.restore_session(id, cx);
-            if !cfg!(test) {
-                for (id, cwd) in hot::parked_from_args() {
-                    this.restore_parked(id, cwd, cx);
-                }
+        }
+        if !cfg!(test) {
+            for (id, cwd) in hot::parked_from_args() {
+                this.restore_parked(id, cwd, cx);
             }
         }
         this

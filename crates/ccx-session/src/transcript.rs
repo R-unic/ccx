@@ -12,11 +12,13 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::time::SystemTime;
 
+mod carry;
 mod labels;
 mod limits;
 mod remote;
 mod usage;
 
+pub use carry::Carried;
 pub use labels::{memory_op, memory_title, MemoryOp};
 pub use labels::{background_output, suggestion_mode, suggestions_label, summarize, usable_suggestions};
 pub use limits::{limit_failure, LimitHit};
@@ -92,7 +94,7 @@ pub struct Splice {
 
 /// Output tokens per second of API time, kept per mode so the fast-mode chip can show the gain. Replies under
 /// [`Speed::MIN_TOKENS`] are skipped: they are dominated by time to first token, not generation speed.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Speed {
     pub standard: Option<f64>,
     pub fast: Option<f64>,

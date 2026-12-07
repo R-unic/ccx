@@ -96,8 +96,8 @@ impl ChatView {
             self.hot.requested = false;
             self.rebuild(cx);
         }
-        // A finished build waits for every turn and background task to end before the window restarts.
-        if let Some(took) = self.hot.built.filter(|_| !self.hot.building && !self.any_busy()) {
+        // A finished build waits for every turn to end before the window restarts.
+        if let Some(took) = self.hot.built.filter(|_| !self.hot.building && !self.turn_running()) {
             self.hot.built = None;
             self.relaunch_now(took, cx);
         }
@@ -137,7 +137,7 @@ impl ChatView {
         cx.notify();
     }
 
-    /// The user clicked "Rebuild" on Claude's request: it starts once every turn and background task has finished.
+    /// The user clicked "Rebuild" on Claude's request: it starts at once and restarts after every running turn.
     pub(super) fn approve_rebuild(&mut self, cx: &mut Context<Self>) {
         self.hot.awaiting = false;
         self.hot.requested = true;
@@ -151,7 +151,7 @@ impl ChatView {
             return None;
         }
         let scrim = if theme::mode() == theme::Mode::Dark { hsla(0., 0., 0., 0.5) } else { hsla(0., 0., 0., 0.22) };
-        let busy = if self.any_busy() { " A turn or background task is still running; it builds now and the restart waits for it to finish." } else { "" };
+        let busy = if self.turn_running() { " A turn is still running; it builds now and the restart waits for it to finish." } else { "" };
         Some(
             div()
                 .id("rebuild-scrim")
@@ -183,7 +183,7 @@ impl ChatView {
                         .shadow(theme::elevation(3))
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("Rebuild ccx?"))
-                        .child(div().text_color(theme::dim()).child(format!("Claude asked to rebuild ccx from its source and restart it. If the build succeeds, this window closes and the new build resumes your sessions; if it fails, nothing changes.{busy}")))
+                        .child(div().text_color(theme::dim()).child(format!("Claude asked to rebuild ccx from its source and restart it. If the build succeeds, this window closes and the new build takes over your sessions, which keep running; if it fails, nothing changes.{busy}")))
                         .child(
                             div()
                                 .flex()
@@ -223,7 +223,7 @@ impl ChatView {
         true
     }
 
-    /// Build in the background; on success start the new exe resuming this session and quit, on failure keep running.
+    /// Build in the background; on success start the new exe, hand it the sessions and quit, on failure keep running.
     pub(super) fn rebuild(&mut self, cx: &mut Context<Self>) {
         if self.hot.building {
             return;
@@ -254,9 +254,9 @@ impl ChatView {
             return cx.notify();
         }
         match r {
-            Ok(()) if self.any_busy() => {
+            Ok(()) if self.turn_running() => {
                 self.hot.built = Some(took);
-                self.toast_rebuild_keys(Notice::Info(format!("Built in {secs}s. ccx restarts into the new build when every running turn and background task has finished.")), "to cancel");
+                self.toast_rebuild_keys(Notice::Info(format!("Built in {secs}s. ccx restarts into the new build when every running turn has finished.")), "to cancel");
             }
             Ok(()) => self.relaunch_now(took, cx),
             Err(errors) => {
@@ -276,22 +276,6 @@ impl ChatView {
             }
         }
         cx.notify();
-    }
-
-    /// Start the new exe, resuming this session and the parked ones, and quit. Only called when nothing is running.
-    fn relaunch_now(&mut self, took: Duration, cx: &mut Context<Self>) {
-        let secs = took.as_secs();
-        let parked = self.parked.iter().filter_map(|p| p.session_id().map(|id| (id, p.cwd.clone()))).collect();
-        let h = hot::Handoff { cwd: self.cwd.clone(), session: self.current_session_id(), bounds: self.hot.bounds, parked };
-        match hot::relaunch(&h) {
-            Ok(()) => cx.quit(),
-            Err(e) => self.toast_rebuild(Notice::Error(format!("Built in {secs}s, but the new build did not start: {e}. This window is still the old build; the new exe is in place, so starting ccx again will use it."))),
-        }
-    }
-
-    /// A turn or a background task is running in this session or in a parked one: quitting now would kill it.
-    pub(super) fn any_busy(&self) -> bool {
-        self.busy() || !self.transcript.background.is_empty() || self.parked.iter().any(|p| p.session.as_ref().is_some_and(|s| s.is_busy()) || !p.transcript.background.is_empty())
     }
 
     /// After a relaunch: bring back a session that was parked, idle, with its text; the next message `--resume`s it.

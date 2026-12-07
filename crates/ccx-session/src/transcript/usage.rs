@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 /// What a row is, the CLI's own classification (`kind`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RowKind {
     /// Occupies the window.
     Used,
@@ -15,7 +15,7 @@ pub enum RowKind {
     Deferred,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UsageRow {
     /// Stable id (`system_prompt`, `system_tools`, `mcp_tools`, `custom_agents`, `memory_files`, `skills`,
     /// `messages`, `autocompact_buffer`, `free_space`, ...); empty on a CLI that predates ids.
@@ -26,7 +26,7 @@ pub struct UsageRow {
 }
 
 /// The whole breakdown.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct ContextUsage {
     pub rows: Vec<UsageRow>,
     /// Tokens in use.

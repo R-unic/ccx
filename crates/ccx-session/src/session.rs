@@ -63,6 +63,7 @@ impl PermissionMode {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SessionConfig {
     pub program: PathBuf,
     pub cwd: PathBuf,
@@ -99,6 +100,13 @@ pub struct SessionConfig {
     /// `--allowedTools`: tools (and patterns such as `Bash(cargo test:*)`) pre-approved for this process. Workflows
     /// (W5) pass theirs here; nothing else is pre-approved and no skip-permissions flag exists.
     pub allowed_tools: Vec<String>,
+}
+
+impl Default for SessionConfig {
+    /// Only for reading a config handed over by another build, which may not have every field.
+    fn default() -> Self {
+        SessionConfig::new(PathBuf::new(), PathBuf::new())
+    }
 }
 
 impl SessionConfig {

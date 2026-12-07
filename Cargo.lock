@@ -839,6 +839,7 @@ dependencies = [
  "gpui",
  "image",
  "raw-window-handle",
+ "serde",
  "serde_json",
  "tempfile",
  "unicode-segmentation",
@@ -972,6 +973,7 @@ dependencies = [
 name = "ccx-usage"
 version = "0.9.0"
 dependencies = [
+ "serde",
  "serde_json",
  "tempfile",
 ]

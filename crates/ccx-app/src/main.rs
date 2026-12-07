@@ -111,6 +111,7 @@ fn parse_args(started: Instant) -> Options {
             "--load" => o.load_rows = val("--load").parse().unwrap_or_else(|_| usage_exit("--load needs a number")),
             "--hot" => o.hot = true,
             "--new-instance" | "--single-instance" => {} // read in `main` (single-instance hand-off)
+            hot::ADOPT_FLAG => {}                       // read in `main` (live sessions on stdin)
             "--resume-session" => o.resume_session = Some(val("--resume-session")),
             "--park-session" => {
                 val("--park-session"); // read by `hot::parked_from_args`
@@ -212,8 +213,12 @@ fn main() {
     // One ccx per Windows session: a second launch hands its arguments to the running one (which shows its window)
     // and exits. A relaunch after a rebuild waits for the old process to let go instead. Mock runs are exempt (tests
     // and screenshot runs start several at once) unless `--single-instance` asks for it.
-    let relaunch = args.iter().any(|a| a == "--bounds" || a == "--resume-session");
     let has = |f: &str| args.iter().any(|a| a == f);
+    let relaunch = has("--bounds") || has("--resume-session") || has(hot::ADOPT_FLAG);
+    // Before waiting for the old process: it waits for us to take its sessions over.
+    if has(hot::ADOPT_FLAG) {
+        hot::receive();
+    }
     let slot = if has("--mock") { "ccx-single-instance-mock" } else { "ccx-single-instance" };
     let _instance = if has("--new-instance") || (has("--mock") && !has("--single-instance")) {
         None

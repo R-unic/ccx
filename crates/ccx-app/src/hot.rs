@@ -1,17 +1,22 @@
 ﻿//! Rebuild and relaunch: let Claude edit ccx's own source from inside ccx, then swap in the new build.
 //!
 //! GPUI is native code, so there is no true hot-swap. The loop is: build in the background (the old window keeps
-//! running), and only if the build succeeded start the new exe with `--resume-session` and quit. A failed build leaves
-//! the running app untouched and hands the compiler errors back to the caller.
+//! running), and only if the build succeeded start the new exe and quit. A failed build leaves the running app
+//! untouched and hands the compiler errors back to the caller.
+//!
+//! Live `claude` processes are not restarted: their handles are duplicated into the new exe, which receives them with
+//! their state on stdin and writes an acknowledgement file. Only then does the old process let go of them. Sessions
+//! without a process are passed as arguments and `--resume`d on their next message.
 //!
 //! Windows will not let the linker overwrite a running exe, but it does let a running exe be renamed. So before a build
 //! the running exe (and its hard-linked twin in `deps/`) is renamed aside, and renamed back if the build fails.
 
+use ccx_session::{Carried, Detached, Exported, PermissionMode};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
-use std::time::SystemTime;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DETACHED_PROCESS: u32 = 0x0000_0008;
@@ -354,7 +359,7 @@ pub fn relaunch_args(own: impl Iterator<Item = String>, h: &Handoff) -> Vec<Stri
     while let Some(a) = own.next() {
         if REPLACED.contains(&a.as_str()) {
             own.next();
-        } else {
+        } else if a != ADOPT_FLAG {
             out.push(a);
         }
     }
@@ -375,18 +380,126 @@ pub fn relaunch_args(own: impl Iterator<Item = String>, h: &Handoff) -> Vec<Stri
     out
 }
 
-/// Start the freshly built exe, detached, so it outlives this process.
-pub fn relaunch(h: &Handoff) -> Result<(), String> {
+/// Tells the new exe to read live sessions from stdin.
+pub const ADOPT_FLAG: &str = "--adopt";
+
+/// How long the new exe gets to take over the sessions before the old one gives up and keeps them.
+const ADOPT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The app's side of a handed-over session (the process side is `ccx_session::Detached`).
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct LiveState {
+    /// The session on screen.
+    pub front: bool,
+    pub cwd: PathBuf,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub ultracode: bool,
+    pub fast: Option<bool>,
+    pub mode: PermissionMode,
+    pub resume: Option<String>,
+    pub turns: u64,
+    pub new_slot: u32,
+    pub unread: bool,
+    /// The account it still runs under, when ccx has switched since it started.
+    pub old_account: Option<u32>,
+    pub transcript: Carried,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Packet {
+    /// The new exe creates this file once it holds the processes.
+    ack: PathBuf,
+    sessions: Vec<(LiveState, Exported)>,
+}
+
+static ADOPTED: Mutex<Vec<(LiveState, Detached)>> = Mutex::new(Vec::new());
+
+/// Call in the new exe before anything waits on the old one. Reads the sessions from stdin, takes them over and
+/// acknowledges. Exits if that fails, so the old process keeps them.
+pub fn receive() {
+    let taken = (|| -> Result<usize, String> {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).map_err(|e| e.to_string())?;
+        let packet: Packet = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+        // SAFETY: the parent exported these into this process and sends them once.
+        let sessions: Vec<_> = packet.sessions.into_iter().map(|(state, e)| (state, unsafe { Detached::import(e) })).collect();
+        let n = sessions.len();
+        *ADOPTED.lock().unwrap() = sessions;
+        std::fs::write(&packet.ack, b"ok").map_err(|e| e.to_string())?;
+        Ok(n)
+    })();
+    match taken {
+        Ok(n) => ccx_log::info!("took over {n} live session(s) from the previous build"),
+        Err(e) => {
+            ccx_log::error!("could not take over the live sessions: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// The sessions [`receive`] took over, once.
+pub fn take_adopted() -> Vec<(LiveState, Detached)> {
+    std::mem::take(&mut *ADOPTED.lock().unwrap())
+}
+
+/// Start the freshly built exe, detached, so it outlives this process, and hand it the live processes. On success the
+/// caller must `release` them and quit; on failure they are still the caller's.
+pub fn relaunch(h: &Handoff, sessions: Vec<(LiveState, &Detached)>) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     let exe = exe().ok_or("exe path unknown")?;
-    let args = relaunch_args(std::env::args().skip(1), h);
-    Command::new(exe)
-        .args(args)
-        .stdin(Stdio::null())
-        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("could not start {}: {e}", exe.display()))
+    let mut args = relaunch_args(std::env::args().skip(1), h);
+    if !sessions.is_empty() {
+        args.push(ADOPT_FLAG.into());
+    }
+    let mut cmd = Command::new(exe);
+    cmd.args(args).creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    if sessions.is_empty() {
+        cmd.stdin(Stdio::null());
+    } else {
+        // Nothing reads the new process's output once we are gone, so it must not be a pipe to us.
+        cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("could not start {}: {e}", exe.display()))?;
+    if sessions.is_empty() {
+        return Ok(());
+    }
+    let ack = std::env::temp_dir().join(format!("ccx-adopt-{}.ack", std::process::id()));
+    let _ = std::fs::remove_file(&ack);
+    let sent = send_sessions(&mut child, &ack, sessions);
+    let _ = std::fs::remove_file(&ack);
+    if sent.is_err() {
+        // It must not keep copies of the handles, or the processes would outlive a later quit.
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    sent.map_err(|e| format!("the new build could not take over the running sessions: {e}"))
+}
+
+fn send_sessions(child: &mut Child, ack: &Path, sessions: Vec<(LiveState, &Detached)>) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::windows::io::AsRawHandle;
+    let target = child.as_raw_handle();
+    let sessions = sessions.into_iter().map(|(state, d)| d.export(target).map(|e| (state, e))).collect::<std::io::Result<Vec<_>>>().map_err(|e| e.to_string())?;
+    let mut line = serde_json::to_vec(&Packet { ack: ack.to_path_buf(), sessions }).map_err(|e| e.to_string())?;
+    line.push(b'\n');
+    let mut stdin = child.stdin.take().ok_or("no stdin")?;
+    // On a thread: a new exe that never reads must not block us past the timeout.
+    std::thread::spawn(move || {
+        let _ = stdin.write_all(&line);
+    });
+    let end = Instant::now() + ADOPT_TIMEOUT;
+    while !ack.is_file() {
+        if let Ok(Some(st)) = child.try_wait() {
+            return Err(format!("it exited ({st})"));
+        }
+        if Instant::now() > end {
+            return Err("it did not answer".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
 }
 
 /// The message that sends a failed build back to Claude.
@@ -405,7 +518,7 @@ mod tests {
 
     #[test]
     fn relaunch_args_replace_handoff_flags_and_keep_the_rest() {
-        let own = ["--mock", "--cwd", "C:/old", "--resume-session", "x", "--park-session", "p@C:/p", "--scenario", "a,b", "--auto-prompt", "hi", "--hot"].map(String::from);
+        let own = ["--mock", "--cwd", "C:/old", "--resume-session", "x", "--park-session", "p@C:/p", "--scenario", "a,b", "--auto-prompt", "hi", "--adopt", "--hot"].map(String::from);
         let h = Handoff { cwd: "C:/new".into(), session: Some("abc".into()), bounds: Some([1.0, 2.0, 800.0, 600.0]), parked: vec![("q1".into(), "C:/q".into()), ("q2".into(), "D:/r".into())] };
         assert_eq!(
             relaunch_args(own.into_iter(), &h),

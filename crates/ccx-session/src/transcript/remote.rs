@@ -4,7 +4,7 @@ use serde_json::Value;
 
 /// Remote Control state of one session. `wanted` is the user's choice and outlives the process: a respawned process
 /// (account switch, model change, idle exit) is asked to turn it back on.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RemoteControl {
     pub wanted: bool,
     /// Request id of the `remote_control` request awaiting its answer.

@@ -413,6 +413,16 @@ impl AccountsState {
         self.needs_restart.contains_key(&uid)
     }
 
+    /// The account `uid`'s process still runs under, if not the active one.
+    pub(super) fn old_account(&self, uid: u64) -> Option<u32> {
+        self.needs_restart.get(&uid).copied()
+    }
+
+    /// A process taken over from the previous build that was still waiting to restart under the new account.
+    pub(super) fn set_old_account(&mut self, uid: u64, account: u32) {
+        self.needs_restart.insert(uid, account);
+    }
+
     /// Accounts cswap manages (0 until the first list arrives).
     pub(super) fn account_count(&self) -> usize {
         self.list.as_ref().map_or(0, |l| l.accounts.len())

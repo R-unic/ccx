@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 /// Usage of one turn, from the CLI's `result` line. Verified on recorded fixtures: `usage` and `total_cost_usd`
 /// cover that turn only, not the whole process (a second turn's cost is below what its cache reads alone cost).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct TurnUsage {
     /// Fresh (uncached) input tokens.
     pub input: u64,
@@ -53,7 +53,7 @@ impl TurnUsage {
 }
 
 /// The turns of one session process, in order.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SessionLedger {
     pub turns: Vec<TurnUsage>,
 }
