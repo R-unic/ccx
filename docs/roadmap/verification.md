@@ -20,8 +20,3 @@
 - Extensions inventory (X6) against what `claude` itself reports.
 - Whether the CLI clears old tool results (read-dedup assumes a 240,000-character horizon).
 - Read-dedup hook audit: too few fires for a verdict (200 needed).
-
-## Needs eyes (screenshot review)
-
-Light theme, narrow window with a collapsed sidebar, saved-session sidebar, Improvements view, and a Task Manager
-screenshot showing the process grouping.

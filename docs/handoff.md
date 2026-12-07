@@ -103,7 +103,7 @@ Details in [findings/measurements.md](findings/measurements.md).
 |---|---|---|
 | M1 | Environment check, protocol findings, architecture, GPUI prototype | done |
 | M2 | Single-session streaming chat | done |
-| M2.5 | UI pass: theme tokens, sidebar, composer, menus, settings | built; polish open |
+| M2.5 | UI pass: theme tokens, sidebar, composer, menus, settings | done |
 | M3 | Permission cards, tool cards, diffs, attachments, checkpoints, rewind | done |
 | M4 | Environments, session history, search, rename, idle exit | done, owner review pending |
 | M4b | Several live sessions | done |
