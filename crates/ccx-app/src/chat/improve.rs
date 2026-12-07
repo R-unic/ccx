@@ -23,6 +23,8 @@ pub(super) struct Improve {
     pub(super) running: HashSet<String>,
     /// A permission rule waiting for its second click.
     pub(super) confirm: Option<u64>,
+    /// Session whose "Retro suggested" chip was clicked and is asking before it runs.
+    pub(super) retro_confirm: Option<String>,
     /// The proposal being edited and its editor (Enter saves, Cancel drops the change).
     editing: Option<(u64, Entity<Composer>)>,
     /// The proposal being rejected and its one-line reason box (Enter or Reject confirms; an empty reason is fine).
@@ -143,9 +145,10 @@ impl ChatView {
         let tip = match &hint {
             _ if running => "A retro of this session is running".to_owned(),
             Some(h) if busy => format!("Friction in this session: {h}. Run a retro once this turn ends."),
-            Some(h) => format!("Friction in this session: {h}. Click to run a retro (one short claude run, capped at ${RETRO_BUDGET_USD:.2}); proposals wait for your review."),
+            Some(h) => format!("Friction in this session: {h}. Click to run a retro; it asks first (one short claude run, capped at ${RETRO_BUDGET_USD:.2}); proposals wait for your review."),
             None => String::new(),
         };
+        let armed = !running && !busy && self.improve.retro_confirm.as_deref() == Some(id.as_str());
         let chip = div()
             .id("chip-retro")
             .flex()
@@ -157,13 +160,32 @@ impl ChatView {
             .rounded(ui::radius(8.))
             .text_xs()
             .text_color(theme::warn())
-            .child(ui::glyph("↻", 13., theme::warn()))
-            .child(if running { "Retro running…" } else { "Retro suggested" })
-            .tooltip(ui::tip_owned(tip));
+            .child(ui::glyph("↻", 13., theme::warn()));
+        if armed {
+            let run_id = id.clone();
+            let action = |label: &'static str, key: &'static str| {
+                div().id(key).px_1p5().rounded(ui::radius(6.)).cursor_pointer().hover(|s| s.bg(theme::surface())).active(|s| s.opacity(0.7)).child(label)
+            };
+            return Some(
+                chip.child(format!("Run a retro? (≤${RETRO_BUDGET_USD:.2})"))
+                    .child(action("Run", "chip-retro-yes").font_weight(FontWeight::SEMIBOLD).on_click(cx.listener(move |this, _, _, cx| {
+                        this.improve.retro_confirm = None;
+                        this.run_retro(run_id.clone(), cx);
+                    })))
+                    .child(action("Cancel", "chip-retro-no").text_color(theme::dim()).on_click(cx.listener(|this, _, _, cx| {
+                        this.improve.retro_confirm = None;
+                        cx.notify();
+                    }))),
+            );
+        }
+        let chip = chip.child(if running { "Retro running…" } else { "Retro suggested" }).tooltip(ui::tip_owned(tip));
         Some(if running || busy {
             chip.opacity(0.5)
         } else {
-            chip.cursor_pointer().hover(|s| s.bg(theme::surface())).active(|s| s.opacity(0.7)).on_click(cx.listener(move |this, _, _, cx| this.run_retro(id.clone(), cx)))
+            chip.cursor_pointer().hover(|s| s.bg(theme::surface())).active(|s| s.opacity(0.7)).on_click(cx.listener(move |this, _, _, cx| {
+                this.improve.retro_confirm = Some(id.clone());
+                cx.notify();
+            }))
         })
     }
 
@@ -445,15 +467,29 @@ impl ChatView {
             },
             _ => String::new(),
         };
-        div()
+        let open = self.improve_ui.expanded.contains(&id);
+        let head = div()
             .flex()
             .items_center()
             .justify_between()
             .gap_2()
-            .child(div().min_w_0().flex().flex_col().child(div().truncate().child(p.text.lines().next().unwrap_or("").to_owned())).child(div().text_color(theme::dim()).child(format!("{}, accepted{baseline}", kind_label(p.kind)))))
+            .child(
+                div()
+                    .id(("imp-acc", id as usize))
+                    .cursor_pointer()
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .items_start()
+                    .gap_1()
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_proposal_expanded(id, cx)))
+                    .child(div().text_color(theme::dim()).child(if open { "▾" } else { "▸" }))
+                    .child(div().min_w_0().flex_1().flex().flex_col().child(div().when(!open, |d| d.truncate()).child(if open { p.text.clone() } else { p.text.lines().next().unwrap_or("").to_owned() })).child(div().text_color(theme::dim()).child(format!("{}, accepted{baseline}", kind_label(p.kind))))),
+            )
             .when(p.kind != ProposalKind::Note, |d| {
                 d.child(ui::button(("imp-revert", id as usize), "Revert", Kind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.revert_proposal(id, cx))))
-            })
+            });
+        div().flex().flex_col().gap_1().child(head).when(open, |d| d.child(super::improve_view::proposal_detail(p)))
     }
 
     /// Improvements card in the context panel: a short summary and the way into the Self-improvement view, where

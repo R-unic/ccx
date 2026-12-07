@@ -59,6 +59,8 @@ pub(super) struct ImproveUi {
     pub open: bool,
     pub data: Option<ImproveData>,
     pub loading: bool,
+    /// Accepted / rejected proposals (by id) whose full text, reason and evidence are showing.
+    pub expanded: std::collections::HashSet<u64>,
 }
 
 /// Index of the first session written at or after `at_ms`: where a change accepted then starts to count.
@@ -85,6 +87,23 @@ fn tile(caption: &str, value: String, sub: Option<String>, accent: Option<Hsla>)
         .child(div().text_xs().text_color(theme::dim()).child(caption.to_owned()))
         .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).text_color(accent.unwrap_or_else(theme::text)).child(value))
         .children(sub.map(|s| div().text_xs().text_color(theme::dim()).child(s)))
+}
+
+/// Why a proposal was made and the evidence it cited, shown when its row is expanded.
+pub(super) fn proposal_detail(p: &Proposal) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .ml_4()
+        .p_2()
+        .rounded(ui::radius(8.))
+        .bg(theme::panel())
+        .border_1()
+        .border_color(theme::border())
+        .text_xs()
+        .child(div().child(p.why.clone()))
+        .children(p.evidence.iter().take(5).map(|e| div().text_color(theme::dim()).child(format!("“{}”", e.excerpt))))
 }
 
 fn empty(text: &str) -> Div {
@@ -242,6 +261,13 @@ impl ChatView {
         p.child(empty("Runs that end stuck leave a note and show up in the next run's prompt ({{past_runs}})."))
     }
 
+    pub(super) fn toggle_proposal_expanded(&mut self, id: u64, cx: &mut Context<Self>) {
+        if !self.improve_ui.expanded.remove(&id) {
+            self.improve_ui.expanded.insert(id);
+        }
+        cx.notify();
+    }
+
     pub(super) fn improve_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if !self.improve_ui.open {
             return None;
@@ -319,18 +345,34 @@ impl ChatView {
             rejected = rejected.child(empty("Nothing yet. What you reject is passed to later retros so it is not proposed again."));
         }
         for p in dropped.iter().take(SHOWN_REJECTED) {
+            let id = p.id;
+            let open = self.improve_ui.expanded.contains(&id);
             let how = match &p.status {
                 PStatus::Rejected { reason } if !reason.is_empty() => format!("rejected: {reason}"),
                 PStatus::Rejected { .. } => "rejected".to_owned(),
                 _ => "accepted, then reverted".to_owned(),
             };
-            rejected = rejected.child(div().flex().flex_col().child(div().truncate().child(p.text.lines().next().unwrap_or("").to_owned())).child(div().text_xs().text_color(theme::dim()).child(format!("{}, {how}", kind_label(p.kind)))));
+            let head = div()
+                .id(("imp-drop", id as usize))
+                .cursor_pointer()
+                .flex()
+                .items_start()
+                .gap_1()
+                .on_click(cx.listener(move |t, _, _, cx| t.toggle_proposal_expanded(id, cx)))
+                .child(div().text_color(theme::dim()).child(if open { "▾" } else { "▸" }))
+                .child(div().min_w_0().flex_1().flex().flex_col().child(div().when(!open, |d| d.truncate()).child(if open { p.text.clone() } else { p.text.lines().next().unwrap_or("").to_owned() })).child(div().text_xs().text_color(theme::dim()).child(format!("{}, {how}", kind_label(p.kind)))));
+            rejected = rejected.child(div().flex().flex_col().gap_1().child(head).when(open, |d| d.child(proposal_detail(p))));
+        }
+        if dropped.len() > SHOWN_REJECTED {
+            rejected = rejected.child(div().text_xs().text_color(theme::dim()).child(format!("{} older not shown.", dropped.len() - SHOWN_REJECTED)));
         }
 
+        let about = div().text_sm().text_color(theme::dim()).child("Retros read your saved sessions for friction (corrections, denials, repeated failures) and wasted context (huge outputs, repeated reads, re-fetches), then propose small changes: a CLAUDE.md rule, a permission to allow, or a workflow. You review each one; accepted changes show whether friction fell afterwards and can be reverted, and rejected ones are fed to later retros so they are not proposed again. Click an accepted or rejected item to see its full text and evidence.");
         let body = div()
             .flex()
             .flex_col()
             .gap_4()
+            .child(about)
             .child(tiles)
             .child(trend)
             .child(review)
