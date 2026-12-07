@@ -10,6 +10,7 @@
 | [accounts.md](accounts.md) | X8: sessions on different accounts at once, planned |
 | [multi-session.md](multi-session.md) | Session messaging and shared checkouts, planned |
 | [quality.md](quality.md) | Q-series: parked after measurement |
+| [../design/telemetry.md](../design/telemetry.md) | T-series: optional, off-by-default telemetry with a first-start prompt, planned |
 
 ## Suggested order
 

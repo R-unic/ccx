@@ -20,6 +20,7 @@ into `target-shot\` the first time. `shots\` is gitignored.
 | File | Covers |
 |---|---|
 | [design/token-saving.md](design/token-saving.md) | Output filter, token ledger, tips, efficiency guide |
+| [design/telemetry.md](design/telemetry.md) | Plan: optional telemetry, off by default, asked once on first start (not built) |
 | [design/interface.md](design/interface.md) | Layout, visual rules, rewind, brand mark |
 | [design/sessions.md](design/sessions.md) | Several live sessions, idle exit, background efficiency, accounts, Remote Control, WSL |
 | [design/automation.md](design/automation.md) | Queue, drafts, tray, workflows, retro loop (W1 to W6) |
