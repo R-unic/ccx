@@ -309,6 +309,12 @@ impl ChatView {
         if !matches!(self.transcript.items.get(ix), Some(Item::Tool(_) | Item::Thinking { .. })) {
             return false;
         }
+        // Memory saves stay visible inside a collapsed run.
+        if let Some(Item::Tool(t)) = self.transcript.items.get(ix) {
+            if ccx_session::memory_op(&t.name, t.input.as_ref()).is_some() {
+                return false;
+            }
+        }
         let items = &self.transcript.items;
         let in_run = |i: usize| matches!(items.get(i), Some(Item::Tool(_) | Item::Thinking { .. }));
         let mut s = ix;
@@ -335,12 +341,16 @@ impl ChatView {
         if a != ix || b == a {
             return None;
         }
-        let (mut reads, mut searches, mut cmds, mut edits, mut other) = (0, 0, 0, 0, 0);
+        let (mut reads, mut searches, mut cmds, mut edits, mut other, mut memories) = (0, 0, 0, 0, 0, 0);
         let (mut live, mut failed) = (false, 0);
         for it in &self.transcript.items[a..=b] {
             let Item::Tool(t) = it else { continue };
             live |= matches!(t.status, ToolStatus::Running) && self.tools_in_flight();
             failed += usize::from(t.status == ToolStatus::Error);
+            if ccx_session::memory_op(&t.name, t.input.as_ref()).is_some() {
+                memories += 1;
+                continue;
+            }
             match t.name.as_str() {
                 "Read" => reads += 1,
                 "Grep" | "Glob" | "WebSearch" | "ToolSearch" => searches += 1,
@@ -356,6 +366,7 @@ impl ChatView {
         if searches > 0 { parts.push(format!("{search} {}", plural(searches, "search", "searches"))); }
         if cmds > 0 { parts.push(format!("{run} {}", plural(cmds, "command", "commands"))); }
         if edits > 0 { parts.push(format!("{edit} {}", plural(edits, "edit", "edits"))); }
+        if memories > 0 { parts.push(format!("{} {}", if live { "updating" } else { "updated" }, plural(memories, "memory", "memories"))); }
         if other > 0 { parts.push(format!("{used} {}", plural(other, "other tool", "other tools"))); }
         if failed > 0 { parts.push(format!("{} failed", plural(failed, "tool", "tools"))); }
         let mut text = parts.join(", ");
@@ -473,6 +484,14 @@ impl ChatView {
         self.busy() || self.session.as_ref().is_some_and(|s| s.is_alive())
     }
 
+    /// V4.2: move a long-running Bash call to the background. The CLI answers the call at once, so the turn goes on.
+    fn background_tool(&mut self, tool_use_id: &str, cx: &mut Context<Self>) {
+        if let Some(s) = self.session.as_ref().filter(|s| s.is_alive()) {
+            let _ = s.background_tool(tool_use_id);
+        }
+        cx.notify();
+    }
+
     pub(super) fn tool_row(&self, item_ix: usize, t: &ToolItem, preview: Option<&EditPreview>, cx: &mut Context<Self>) -> AnyElement {
         let (label, color) = match t.status {
             ToolStatus::Running => ("Running", theme::accent()),
@@ -483,15 +502,15 @@ impl ChatView {
             ToolStatus::Error => ("Error", theme::danger()),
             ToolStatus::Aborted => ("Stopped", theme::dim()),
         };
-        let (glyph, gcolor) = tool_glyph(&t.name);
-    /// V4.2: move a long-running Bash call to the background. The CLI answers the call at once, so the turn goes on.
-    fn background_tool(&mut self, tool_use_id: &str, cx: &mut Context<Self>) {
-        if let Some(s) = self.session.as_ref().filter(|s| s.is_alive()) {
-            let _ = s.background_tool(tool_use_id);
+        let (mut glyph, mut gcolor) = tool_glyph(&t.name);
+        // Memory writes get their own accent row ("Memory saved  commit-after-tests") so they never go unnoticed.
+        let memory = ccx_session::memory_op(&t.name, t.input.as_ref()).map(|(op, target)| {
+            let (index, title) = ccx_session::memory_title(op, &target);
+            (op.label(index), title)
+        });
+        if memory.is_some() {
+            (glyph, gcolor) = ("✦", theme::accent());
         }
-        cx.notify();
-    }
-
         let status: AnyElement = match t.status {
             ToolStatus::Running if self.tools_in_flight() => div().flex().flex_none().items_center().gap_1().text_xs().text_color(color).child(ui::spinner(("tool-spin", item_ix), color)).child(label).into_any_element(),
             ToolStatus::AwaitingPermission => div().flex_none().text_xs().text_color(color).child(label).into_any_element(),
@@ -509,8 +528,8 @@ impl ChatView {
             .gap_2()
             .cursor_pointer()
             .child(div().w(px(if framed { 22. } else { 16. })).flex_none().flex().justify_center().child(ui::glyph(glyph, 14., gcolor)))
-            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).when(!framed, |d| d.text_color(theme::text())).child(t.name.clone()))
-            .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::dim()).font_family(ui::MONO).child(t.summary.clone()))
+            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).when(!framed, |d| d.text_color(if memory.is_some() { theme::accent() } else { theme::text() })).child(memory.as_ref().map_or_else(|| t.name.clone(), |m| m.0.to_owned())))
+            .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::dim()).font_family(ui::MONO).child(memory.as_ref().map_or_else(|| t.summary.clone(), |m| m.1.clone())))
             .children(preview.map(|p| tool_card::counts(&p.diff)))
             .child(status)
             .child(div().flex_none().w(px(10.)).child(ui::glyph(if t.expanded { "▾" } else { "▸" }, 10., theme::dim())))
@@ -554,7 +573,21 @@ impl ChatView {
                     div().flex().gap_1p5().child(div().flex_none().max_w(px(280.)).truncate().text_color(theme::dim()).child(q)).child(div().flex_1().min_w_0().text_color(theme::text()).font_weight(FontWeight::SEMIBOLD).child(a))
                 }))
             });
+        let offer = bg_offer(&t.name, t.status, t.started.elapsed(), self.settings.bg_hint) && self.tools_in_flight();
+        let bg_button = offer.then(|| {
+            let id = t.id.clone();
+            // A flex row keeps the button at its content width instead of stretching across the card.
+            div().pl(px(if framed { 30. } else { 24. })).flex().child(
+                ui::button(("tool-bg", item_ix), "Run in background", ui::Kind::Secondary)
+                    .px_2()
+                    .py(px(1.))
+                    .rounded(ui::radius(6.))
+                    .text_xs()
+                    .on_click(cx.listener(move |this, _, _, cx| this.background_tool(&id, cx))),
+            )
+        });
         card.child(header)
+            .children(bg_button)
             .children(answers)
             .children(detail.map(|d| div().pl(px(if framed { 30. } else { 24. })).text_xs().text_color(theme::danger()).truncate().child(d)))
             .children(body)
@@ -573,13 +606,7 @@ impl ChatView {
         ];
         let cards = starters.into_iter().enumerate().map(|(i, (glyph, title, prompt, color))| {
             ui::enter_staggered(
-        let offer = bg_offer(&t.name, t.status, t.started.elapsed(), self.settings.bg_hint) && self.tools_in_flight();
-        let bg_button = offer.then(|| {
-            let id = t.id.clone();
-            div().pl(px(if framed { 30. } else { 24. })).child(ui::button(("tool-bg", item_ix), "Run in background", ui::Kind::Secondary).on_click(cx.listener(move |this, _, _, cx| this.background_tool(&id, cx))))
-        });
                 div()
-            .children(bg_button)
                     .id(("starter", i))
                     .flex()
                     .flex_col()

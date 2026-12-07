@@ -147,6 +147,9 @@ impl ChatView {
         if !self.transcript.permissions.is_empty() {
             return "Waiting for approval".into();
         }
+        if self.transcript.status == "compacting" {
+            return "Compacting context".into();
+        }
         match self.transcript.items.last() {
             Some(Item::Thinking { .. }) => "Thinking".into(),
             Some(Item::Tool(t)) if t.status == ToolStatus::Running => format!("Running {}", t.name),

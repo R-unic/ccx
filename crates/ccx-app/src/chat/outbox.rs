@@ -526,6 +526,7 @@ mod tests {
     fn new_session_drafts_are_kept_per_folder(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts("simple")));
+        view.update(cx, |v, _| v.max_live = 8); // pre-warmed processes must not hit the cap and ask first
         let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let composer = view.read_with(cx, |v, _| v.composer.clone());
         view.update(cx, |v, cx| v.new_session(a.path().to_path_buf(), cx));

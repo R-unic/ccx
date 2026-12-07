@@ -35,7 +35,7 @@ impl ChatView {
 
     pub(super) fn live_status(&self, uid: u64) -> Option<LiveStatus> {
         if uid == self.uid {
-            return Some(LiveStatus::of(&self.transcript, &self.session));
+            return Some(LiveStatus::of(&self.transcript, &self.session, self.turn_active));
         }
         self.parked.iter().find(|p| p.uid == uid).map(|p| p.status())
     }

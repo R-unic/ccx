@@ -12,9 +12,13 @@ impl ChatView {
         if self.session.as_ref().is_some_and(|s| s.is_alive()) {
             return true;
         }
-        if !self.make_room() {
-            self.toast(Notice::Error(format!("{} sessions are already running and none is idle. Wait for one to finish or close it, then try again.", self.max_live)));
-            return false;
+        match self.make_room() {
+            Room::Ready => {}
+            Room::Asked => return false,
+            Room::Full => {
+                self.toast(Notice::Error(format!("{} sessions are already running and none is idle. Wait for one to finish or close it, then try again.", self.max_live)));
+                return false;
+            }
         }
         // Resuming a session another app is writing to would put two processes on one transcript: warn once, then allow.
         if let Some(id) = self.resume.clone() {

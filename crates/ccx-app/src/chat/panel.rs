@@ -54,6 +54,7 @@ impl ChatView {
                 let used = self.transcript.context_tokens;
                 div().flex().flex_col().gap_1().child(bar("Context window", f)).child(div().text_color(theme::dim()).child(format!("{} of {} tokens", human(used), human(self.context_window()))))
             }))
+            .children(self.context_breakdown())
             // The active account's 5-hour and weekly limits, side by side, updated live from any running session.
             .child(self.plan_usage())
             .child(row("Model", format!("{} · {}", self.transcript.init.as_ref().map_or("not started".into(), |i| crate::cli_defaults::model_name(&i.model)), self.effective_effort().0.map_or("default".into(), |e| effort_name(&e)))))

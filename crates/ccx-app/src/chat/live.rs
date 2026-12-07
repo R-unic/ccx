@@ -160,7 +160,7 @@ impl ChatView {
 
     /// Close a live session (its process tree is killed). Busy or permission-waiting ones need a second press.
     pub(super) fn close_live(&mut self, uid: u64, cx: &mut Context<Self>) {
-        let status = if uid == self.uid { Some(LiveStatus::of(&self.transcript, &self.session)) } else { self.parked.iter().find(|p| p.uid == uid).map(|p| p.status()) };
+        let status = if uid == self.uid { Some(LiveStatus::of(&self.transcript, &self.session, self.turn_active)) } else { self.parked.iter().find(|p| p.uid == uid).map(|p| p.status()) };
         let Some(status) = status else { return };
         if matches!(status, LiveStatus::Working | LiveStatus::NeedsPermission | LiveStatus::Background) && self.confirm_close != Some(uid) {
             self.confirm_close = Some(uid);
@@ -208,7 +208,7 @@ impl ChatView {
     /// Status and unread flag of the live session that has saved-session id `id`, if any.
     pub(super) fn live_by_session_id(&self, id: &str) -> Option<(LiveStatus, bool)> {
         if self.current_session_id().as_deref() == Some(id) {
-            return Some((LiveStatus::of(&self.transcript, &self.session), false));
+            return Some((LiveStatus::of(&self.transcript, &self.session, self.turn_active), false));
         }
         self.parked.iter().find(|p| p.session_id().as_deref() == Some(id)).map(|p| (p.status(), p.unread))
     }
@@ -217,7 +217,7 @@ impl ChatView {
     pub(super) fn live_rows(&self) -> Vec<(u64, LiveStatus, String, PathBuf)> {
         let title_of = |t: &Transcript, id: Option<String>| self.title_for(t, id);
         let mut rows: Vec<_> = self.parked.iter().map(|p| (p.uid, p.status(), title_of(&p.transcript, p.session_id()), p.cwd.clone())).collect();
-        rows.push((self.uid, LiveStatus::of(&self.transcript, &self.session), title_of(&self.transcript, self.current_session_id()), self.cwd.clone()));
+        rows.push((self.uid, LiveStatus::of(&self.transcript, &self.session, self.turn_active), title_of(&self.transcript, self.current_session_id()), self.cwd.clone()));
         rows.sort_by_key(|r| r.0);
         rows
     }
@@ -242,23 +242,31 @@ impl ChatView {
 
     /// Most urgent status among the live sessions of `folder` that have a process (for the folder picker badge).
     pub(super) fn folder_status(&self, folder: &PathBuf) -> Option<LiveStatus> {
-        let cur = (self.cwd == *folder).then(|| LiveStatus::of(&self.transcript, &self.session));
+        let cur = (self.cwd == *folder).then(|| LiveStatus::of(&self.transcript, &self.session, self.turn_active));
         cur.into_iter().chain(self.parked.iter().filter(|p| p.cwd == *folder).map(|p| p.status())).filter(|s| *s != LiveStatus::Stopped).min()
     }
 
-    /// Make room for one more process: stop the least recently active idle parked session until under the cap.
-    /// `false` when the cap is reached and every other process is working or waiting for a permission.
-    pub(super) fn make_room(&mut self) -> bool {
+    /// Make room for one more process under the cap. Stopping another session is never silent: the first attempt only
+    /// names the session that would be stopped (`Asked`) and the user sends again to confirm. `Full` when the cap is
+    /// reached and every other process is working or waiting for a permission.
+    pub(super) fn make_room(&mut self) -> Room {
         loop {
             let alive = self.parked.iter().filter(|p| p.alive()).count();
             if alive < self.max_live {
-                return true;
+                self.evict_warned = None;
+                return Room::Ready;
             }
-            let victim = self.parked.iter_mut().filter(|p| p.stoppable()).min_by_key(|p| p.last_active);
-            match victim {
-                Some(p) => p.session = None, // Drop kills the process; the transcript stays and resumes later
-                None => return false,
+            let Some(i) = self.parked.iter().enumerate().filter(|(_, p)| p.stoppable()).min_by_key(|(_, p)| p.last_active).map(|(i, _)| i) else {
+                return Room::Full;
+            };
+            let uid = self.parked[i].uid;
+            if self.evict_warned != Some(uid) {
+                self.evict_warned = Some(uid);
+                let name = self.title_for(&self.parked[i].transcript, self.parked[i].session_id());
+                self.toast(Notice::Info(format!("{} sessions are running. Sending stops the idle session \"{name}\" to make room (its history is kept and resumes when you open it). Send again to continue.", self.max_live)));
+                return Room::Asked;
             }
+            self.parked[i].session = None; // Drop kills the process; the transcript stays and resumes later
         }
     }
 

@@ -123,6 +123,12 @@ fn tool_runs_get_one_caption(cx: &mut TestAppContext) {
         for (i, n) in ["Read", "Read", "Grep", "Bash"].iter().enumerate() {
             v.transcript.apply_tool_for_test(&format!("t{i}"), n);
         }
+        // The mock process is alive, so a tool still Running would read "Reading": settle them first.
+        for it in v.transcript.items.iter_mut() {
+            if let Item::Tool(t) = it {
+                t.status = ToolStatus::Done;
+            }
+        }
         assert_eq!(v.run_summary(1).map(|r| r.0), Some("Read 2 files, ran 1 search, ran 1 command".to_owned()));
         assert_eq!(v.run_summary(2), None);
         assert_eq!(v.run_summary(0), None);
@@ -311,6 +317,14 @@ fn idle_exit_rule() {
     assert!(!idle_exit_due(false, false, false, false, h, h), "already gone");
 }
 
+/// A session without a process is never "Working", even if a turn flag is left over.
+#[test]
+fn status_needs_a_process_to_be_working() {
+    let t = Transcript::new(None);
+    assert_eq!(LiveStatus::of(&t, &None, true), LiveStatus::Stopped);
+    assert_eq!(LiveStatus::of(&t, &None, false), LiveStatus::Stopped);
+}
+
 /// With the mock: after a finished turn and a long idle the process is stopped, and the next message respawns it.
 #[gpui::test]
 fn idle_process_is_stopped_and_respawned(cx: &mut TestAppContext) {
@@ -478,7 +492,17 @@ fn live_cap_stops_idle_sessions_only(cx: &mut TestAppContext) {
         if n > 0 {
             view.update(cx, |v, cx| v.new_session(folder(name), cx));
         }
-        view.update(cx, |v, cx| v.submit(format!("hi {name}"), cx));
+        view.update(cx, |v, cx| v.send_typed(format!("hi {name}"), cx));
+        if n == 2 {
+            // At the cap the first send only names the session it would stop; nothing is stopped yet.
+            view.read_with(cx, |v, cx| {
+                assert!(v.session.is_none(), "nothing started before the user agreed");
+                assert!(v.parked.iter().all(|p| p.alive()), "no session was stopped silently");
+                assert_eq!(v.composer.read(cx).text(), "hi c", "the prompt is back in the box");
+                assert!(v.toasts.list.iter().any(|t| matches!(&t.notice, Notice::Info(s) if s.contains("Send again"))));
+            });
+            view.update(cx, |v, cx| v.send_typed("hi c".into(), cx));
+        }
         wait_for(&view, cx, "turn", |v| v.turns == 1 && !v.turn_active && !v.busy());
         std::thread::sleep(Duration::from_millis(5));
     }

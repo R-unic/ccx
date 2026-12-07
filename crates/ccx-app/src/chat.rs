@@ -202,7 +202,7 @@ enum Decision {
 
 const DENY_DEFAULT: &str = "The user denied this tool use.";
 /// Space under the last transcript row, so the conversation never ends flush against the composer.
-const TAIL_PAD: f32 = 56.;
+const TAIL_PAD: f32 = 96.;
 /// Left and right padding of transcript rows; the left one holds the message times.
 const STAMP_GUTTER: f32 = 52.;
 
@@ -323,6 +323,8 @@ pub struct ChatView {
     all_sessions: Option<Arc<Vec<ccx_history::SessionInfo>>>,
     /// Session id the user was already warned about (another app is writing to it); a second send goes ahead.
     elsewhere_warned: Option<String>,
+    /// Uid of the idle session the user was told would be stopped to make room; a second send confirms.
+    evict_warned: Option<u64>,
     /// Last time the CLI process did or was asked to do something (idle-exit clock).
     last_active: Instant,
     unread: bool,
@@ -580,6 +582,7 @@ mod sidebar;
 mod chips;
 mod tips_view;
 mod ledger_view;
+mod context_view;
 mod cards;
 mod panel;
 mod settings_view;
@@ -628,10 +631,12 @@ impl LiveStatus {
             LiveStatus::Stopped => theme::dim(),
         }
     }
-    fn of(transcript: &Transcript, session: &Option<Session>) -> Self {
+    /// `turn_active` stays true from submit until the UI has applied the turn's last event, so it covers the window
+    /// where the process already cleared `busy` (on `result`) but the transcript has not caught up: no false "Idle".
+    fn of(transcript: &Transcript, session: &Option<Session>, turn_active: bool) -> Self {
         if !transcript.permissions.is_empty() {
             LiveStatus::NeedsPermission
-        } else if session.as_ref().is_some_and(|s| s.is_busy()) {
+        } else if session.as_ref().is_some_and(|s| s.is_busy() || (turn_active && s.is_alive())) {
             LiveStatus::Working
         } else if session.as_ref().is_some_and(|s| s.is_alive()) {
             // A tool card still running counts too: the CLI's background-task list can lag or miss a command.
@@ -644,7 +649,7 @@ impl LiveStatus {
 
 impl LiveSession {
     fn status(&self) -> LiveStatus {
-        LiveStatus::of(&self.transcript, &self.session)
+        LiveStatus::of(&self.transcript, &self.session, self.turn_active)
     }
     fn alive(&self) -> bool {
         self.session.as_ref().is_some_and(|s| s.is_alive())
@@ -670,6 +675,14 @@ impl LiveSession {
     fn stoppable(&self) -> bool {
         self.alive() && self.status() == LiveStatus::Idle && !has_running_work(&self.transcript)
     }
+}
+
+/// Outcome of making room for one more process under the session cap.
+enum Room {
+    Ready,
+    /// Another session would have to be stopped: the user was told which, and must send again to confirm.
+    Asked,
+    Full,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1093,6 +1106,7 @@ impl ChatView {
             search_hits: Vec::new(),
             all_sessions: None,
             elsewhere_warned: None,
+            evict_warned: None,
             last_active: Instant::now(),
             unread: false,
             tips_key: None,
