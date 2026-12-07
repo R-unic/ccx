@@ -64,6 +64,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `loud_alerts` | bool | true | Notifications | While a session waits for you: flash the taskbar button until you return, and put a dot on the tray icon |
 | `auto_update` | bool | true | About | `claude update` and `cswap upgrade` in the background every 12 h, plus new ccx releases from GitHub for installed copies ([releases](releases.md)) |
 | `model`, `effort`, `ultracode`, `mode` | strings, bool, `default` / `acceptEdits` / `plan` / `auto` | CLI default | Code, and the composer chips | What every new session starts with. A composer pick replaces that one default. `--model` / `--mode` override for one launch. Changing them in Settings also updates the session on screen if nothing was sent in it. No skip-permissions mode is ever accepted |
+| `idle_exit_mins` | 0 to 1440 (UI: 0, 5, 10, 15, 30, 60) | 15 | Code | Minutes a quiet `claude` process is kept before it is stopped (resumed with `--resume` on the next message); 0 = never. Applies at once. Never stops a session that is busy, waiting on a permission, running a background task or has Remote Control on. `--idle-exit` overrides it for one run |
 | `max_live` | 1 to 8 | 4 | Code | Most `claude` processes alive at once; the least recently used idle one is stopped after a confirming second send. `CCX_MAX_LIVE` overrides |
 | `context_limit` | 100000, 200000, 400000, 600000, or null | null (model's own) | Code | Caps the context window and the meter; applies to new sessions |
 | `efficiency` | bool | true | Code | Short efficiency guide appended to Claude's system prompt (`efficiency.rs`); new sessions |
@@ -194,7 +195,7 @@ ccx [--cwd DIR] [--claude PATH] [--env KEY=VALUE]... [--model haiku|sonnet|opus]
 
 `--mock` runs `mock-claude` and `mock-cswap` (no tokens, no real account). `--hot` enables rebuild-and-relaunch.
 A relaunch adds `--adopt` itself (running sessions arrive on stdin); do not pass it by hand.
-`--idle-exit` defaults to 600 s (0 = never) and skips sessions with Remote Control on. The full list with comments is the header of `crates/ccx-app/src/main.rs`.
+`--idle-exit SECS` overrides Settings > Code (`idle_exit_mins`, default 15 min) for that run (0 = never); changing the setting while running replaces it and skips sessions with Remote Control on. The full list with comments is the header of `crates/ccx-app/src/main.rs`.
 `ccx speed-report [DIR]` prints where time went: from past transcripts (`DIR`, default `~/.claude/projects`), then from the
 turns ccx timed itself.
 `ccx.exe` also has hidden subcommands that `claude` calls: `hook ...` (the Bash and new-session hooks) and `filter`.

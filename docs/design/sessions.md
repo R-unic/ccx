@@ -25,7 +25,7 @@ Leaving a session parks it instead of killing it. The per-session fields are a `
 **Resource limits.** `max_live` processes (default 4, 1 to 8); starting another stops the least recently active idle
 one, and refuses when every other is busy or waiting. The stop is never silent: the first send only names the session
 that would be stopped (its history is kept) and a second send confirms. Sessions with Remote Control on are picked
-last. Idle exit applies per session (default 600 s, `--idle-exit`), but never to one with Remote Control on, because a
+last. Idle exit applies per session (Settings > Code, Never or 5 to 60 min, default 15; `--idle-exit` overrides it), but never to one with Remote Control on, because a
 phone can only reach a running process.
 
 **Sleep.** While ccx runs, window shown or in the tray, it asks Windows not to sleep the PC
