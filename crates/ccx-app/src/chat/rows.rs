@@ -340,8 +340,8 @@ impl ChatView {
         ix <= last
     }
 
-    /// Summary of a run of tool calls: "Read 4 files, ran 2 commands, 1 tool failed", in the present tense with a
-    /// spinner while a call is still running; the flags are (still running, any failed). None unless `ix` is the
+    /// Summary of a run of tool calls: "Read 4 files, ran 2 commands, 1 tool failed"; a kind with a call still
+    /// running reads in the present tense ("Read 4 files, running 1 command…") and the header shows a spinner; the flags are (still running, any failed). None unless `ix` is the
     /// first tool of a run of two or more.
     pub(super) fn run_summary(&self, ix: usize) -> Option<(String, bool, bool)> {
         if !matches!(self.transcript.items.get(ix), Some(Item::Tool(_))) {
@@ -351,33 +351,43 @@ impl ChatView {
         if a != ix || b == a {
             return None;
         }
-        let (mut reads, mut searches, mut cmds, mut edits, mut other, mut memories) = (0, 0, 0, 0, 0, 0);
+        // Per kind: (present verb, past verb, noun, plural noun, count, a call of this kind still running).
+        let mut kinds = [
+            ("reading", "read", "file", "files", 0, false),
+            ("running", "ran", "search", "searches", 0, false),
+            ("running", "ran", "command", "commands", 0, false),
+            ("making", "made", "edit", "edits", 0, false),
+            ("updating", "updated", "memory", "memories", 0, false),
+            ("using", "used", "other tool", "other tools", 0, false),
+        ];
+        let in_flight = self.tools_in_flight();
         let (mut live, mut failed) = (false, 0);
         for it in &self.transcript.items[a..=b] {
             let Item::Tool(t) = it else { continue };
-            live |= matches!(t.status, ToolStatus::Running) && self.tools_in_flight();
+            let running = t.status == ToolStatus::Running && in_flight;
+            live |= running;
             failed += usize::from(t.status == ToolStatus::Error);
-            if ccx_session::memory_op(&t.name, t.input.as_ref()).is_some() {
-                memories += 1;
-                continue;
-            }
-            match t.name.as_str() {
-                "Read" => reads += 1,
-                "Grep" | "Glob" | "WebSearch" | "ToolSearch" => searches += 1,
-                "Bash" | "PowerShell" => cmds += 1,
-                "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => edits += 1,
-                _ => other += 1,
-            }
+            let k = if ccx_session::memory_op(&t.name, t.input.as_ref()).is_some() {
+                4
+            } else {
+                match t.name.as_str() {
+                    "Read" => 0,
+                    "Grep" | "Glob" | "WebSearch" | "ToolSearch" => 1,
+                    "Bash" | "PowerShell" => 2,
+                    "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => 3,
+                    _ => 5,
+                }
+            };
+            kinds[k].4 += 1;
+            kinds[k].5 |= running;
         }
         let plural = |c: usize, one: &str, many: &str| format!("{c} {}", if c == 1 { one } else { many });
-        let (read, search, run, edit, used) = if live { ("Reading", "running", "running", "making", "using") } else { ("Read", "ran", "ran", "made", "used") };
-        let mut parts = Vec::new();
-        if reads > 0 { parts.push(format!("{read} {}", plural(reads, "file", "files"))); }
-        if searches > 0 { parts.push(format!("{search} {}", plural(searches, "search", "searches"))); }
-        if cmds > 0 { parts.push(format!("{run} {}", plural(cmds, "command", "commands"))); }
-        if edits > 0 { parts.push(format!("{edit} {}", plural(edits, "edit", "edits"))); }
-        if memories > 0 { parts.push(format!("{} {}", if live { "updating" } else { "updated" }, plural(memories, "memory", "memories"))); }
-        if other > 0 { parts.push(format!("{used} {}", plural(other, "other tool", "other tools"))); }
+        // Only kinds with a call still running read in the present tense; the rest are done.
+        let mut parts: Vec<String> = kinds
+            .iter()
+            .filter(|k| k.4 > 0)
+            .map(|&(now, past, one, many, c, running)| format!("{} {}", if running { now } else { past }, plural(c, one, many)))
+            .collect();
         if failed > 0 { parts.push(format!("{} failed", plural(failed, "tool", "tools"))); }
         let mut text = parts.join(", ");
         if let Some(c) = text.get(..1) { text = c.to_uppercase() + &text[1..]; }

@@ -146,6 +146,12 @@ fn tool_runs_get_one_caption(cx: &mut TestAppContext) {
             }
         }
         assert_eq!(v.run_summary(1).map(|r| r.0), Some("Read 2 files, ran 1 search, ran 1 command".to_owned()));
+        // Only the kind with a call still running reads in the present tense.
+        let Item::Tool(t) = &mut v.transcript.items[4] else { panic!("tool expected") };
+        t.status = ToolStatus::Running;
+        assert_eq!(v.run_summary(1).map(|r| (r.0, r.1)), Some(("Read 2 files, ran 1 search, running 1 command…".to_owned(), true)));
+        let Item::Tool(t) = &mut v.transcript.items[4] else { panic!("tool expected") };
+        t.status = ToolStatus::Done;
         assert_eq!(v.run_summary(2), None);
         assert_eq!(v.run_summary(0), None);
         // Runs start collapsed: every tool row but the first (which carries the header) is hidden.
