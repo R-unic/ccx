@@ -98,12 +98,6 @@ impl SessionSignals {
             || self.count(Kind::FilterRecovery) >= 2
     }
 
-    /// Only what happened after the counts in `earlier` (those at the last retro); evidence is dropped.
-    pub fn since(&self, earlier: &HashMap<Kind, u32>) -> SessionSignals {
-        let counts = self.counts.iter().map(|(k, n)| (*k, n.saturating_sub(earlier.get(k).copied().unwrap_or(0)))).collect();
-        SessionSignals { session_id: self.session_id.clone(), counts, ..Default::default() }
-    }
-
     /// The signals present, in words, for the "retro suggested" hint ("2 corrections, 3 denied tool calls").
     pub fn summary(&self) -> String {
         const WORDS: [(Kind, &str, &str); 9] = [
@@ -447,21 +441,6 @@ mod tests {
         assert_eq!((first.excerpt.as_str(), first.context.as_str()), ("Bash rtk proxy git diff", "Bash git diff"));
         assert!(s.worth_a_retro());
         assert_eq!(s.waste(), 3);
-    }
-
-    #[test]
-    fn since_a_retro_only_new_friction_counts() {
-        let mut h = vec![user("build"), asst("done"), user("no, wrong"), user("actually, stop")];
-        let before = from_history("s", &h);
-        assert!(before.worth_a_retro());
-        assert_eq!(before.summary(), "2 corrections");
-        assert!(!before.since(&before.counts).worth_a_retro());
-        h.push(user("[Request interrupted by user]"));
-        let one_more = from_history("s", &h).since(&before.counts);
-        assert_eq!(one_more.summary(), "1 interrupt");
-        assert!(!one_more.worth_a_retro());
-        h.push(user("don't do that"));
-        assert!(from_history("s", &h).since(&before.counts).worth_a_retro());
     }
 
     #[test]

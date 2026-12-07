@@ -63,7 +63,7 @@ pub struct Inbox {
     pub version: u32,
     #[serde(default)]
     pub items: Vec<Proposal>,
-    /// Session id -> its signal counts at its last retro, so a retro is only suggested again for new friction.
+    /// Session id -> its signal counts at its retro. A session listed here is never suggested another one.
     #[serde(default)]
     pub reviewed: HashMap<String, HashMap<Kind, u32>>,
 }
@@ -116,6 +116,12 @@ impl Inbox {
 
     pub fn get(&self, id: u64) -> Option<&Proposal> {
         self.items.iter().find(|p| p.id == id)
+    }
+
+    /// Whether a retro has already run on this session. Proposals are checked too, for inboxes written before
+    /// `reviewed` existed.
+    pub fn was_reviewed(&self, session_id: &str) -> bool {
+        self.reviewed.contains_key(session_id) || self.items.iter().any(|p| p.session_id == session_id)
     }
 
     /// Add a retro's proposals and note the session as reviewed. Ones already in the inbox for this folder (same kind and text, any status) are
@@ -402,10 +408,15 @@ mod tests {
         let mut ib = Inbox::default();
         ib.add_from_retro(d.path(), &s, &[], Vec::new());
         ib.save(&path).unwrap();
-        assert_eq!(Inbox::load(&path).reviewed.get("s1"), Some(&s.counts));
+        assert!(Inbox::load(&path).was_reviewed("s1"));
+        assert!(!Inbox::load(&path).was_reviewed("s2"));
         // A file written before this field existed still loads.
         std::fs::write(&path, r#"{"version":1,"items":[]}"#).unwrap();
-        assert!(Inbox::load(&path).reviewed.is_empty());
+        assert!(!Inbox::load(&path).was_reviewed("s1"));
+        // Its proposals still show that the session had a retro.
+        ib.add_from_retro(d.path(), &s, &[], vec![draft(ProposalKind::Note, "n")]);
+        ib.reviewed.clear();
+        assert!(ib.was_reviewed("s1"));
     }
     use crate::signals::Kind;
 

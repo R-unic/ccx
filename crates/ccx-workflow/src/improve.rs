@@ -63,6 +63,10 @@ pub fn friction_since(session_file: &Path, since_unix_ms: u64) -> Option<(f32, u
 pub fn retro_session(session_file: &Path, folder: &Path, inbox_path: &Path, run: &RetroRun) -> Result<RetroReport, String> {
     let sig = signals::from_file(session_file);
     if sig.evidence.is_empty() {
+        // Still a retro of this session: record it so one is not suggested afterwards.
+        let mut inbox = Inbox::load(inbox_path);
+        inbox.add_from_retro(folder, &sig, &[], Vec::new());
+        inbox.save(inbox_path).map_err(|e| format!("could not save the inbox: {e}"))?;
         return Ok(RetroReport { signals: sig, added: 0, cost_usd: 0.0 });
     }
     let siblings: Vec<Vec<String>> = sibling_sessions(session_file, SIBLINGS).iter().map(|p| signals::user_turns(p)).collect();

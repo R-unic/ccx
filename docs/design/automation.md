@@ -79,7 +79,7 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    call had to fetch (`recovery`: an unfiltered re-run, a saved full output opened, a refused read done anyway) counts
    as waste.
 2. **Retro** (`retro`): one capped `claude -p` run on sonnet with no tools and no saved session, answering a JSON
-   schema (`fixtures/claude/retro_json_schema.json`). A session with enough friction suggests one (and again only for friction since its last retro, kept in `improvements.json`). Clicking the "Retro suggested" chip asks "Run a retro?" first (Run or Cancel). Run it from the session menu, or automatically per folder
+   schema (`fixtures/claude/retro_json_schema.json`). A session with enough friction suggests one, until a retro has run on it (recorded in `improvements.json`): after that it is never suggested again and gets no automatic one, though the session menu can still run one. Clicking the "Retro suggested" chip asks "Run a retro?" first (Run or Cancel). Run it from the session menu, or automatically per folder
    (`auto_retro`, off by default, only when the signals justify it, at most hourly).
 3. **Inbox** (`improvements.json`): kinds are CLAUDE.md line, permission allow rule, note, and workflow file. Each
    shows its evidence with Accept, Edit, Reject (with a reason fed to later retros) and Revert. Accepted and rejected proposals expand to show why they were made and their evidence (older rejected ones are counted, not listed). Targets are backed up

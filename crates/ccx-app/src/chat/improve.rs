@@ -34,14 +34,20 @@ pub(super) struct Improve {
     after: std::cell::RefCell<HashMap<u64, (Instant, Option<(f32, usize)>)>>,
     /// When an automatic retro last started per folder (the spacing rule).
     auto_last: HashMap<PathBuf, Instant>,
-    /// Signals of the session on screen, scored off the UI thread; keyed by (session id, time of its last result).
-    friction: crate::lazy::Lazy<(String, Option<Instant>), ccx_workflow::signals::SessionSignals>,
+    /// Signals of the session on screen and whether the inbox on disk says it had a retro, read off the UI thread;
+    /// keyed by (session id, time of its last result).
+    friction: crate::lazy::Lazy<(String, Option<Instant>), (SessionSignals, bool)>,
 }
 
-/// What the "retro suggested" chip says, or `None` while there is not enough (new) friction to pay for a retro.
-fn retro_hint(now: &SessionSignals, reviewed: Option<&HashMap<ccx_workflow::signals::Kind, u32>>) -> Option<String> {
-    let fresh = reviewed.map_or_else(|| now.clone(), |r| now.since(r));
-    fresh.worth_a_retro().then(|| fresh.summary())
+/// What the "retro suggested" chip says, or `None` if the session already had a retro or has too little friction to
+/// pay for one.
+fn retro_hint(signals: &SessionSignals, reviewed: bool) -> Option<String> {
+    (!reviewed && signals.worth_a_retro()).then(|| signals.summary())
+}
+
+/// Whether the inbox on disk records a retro of this session (another ccx window may have run it). Reads a file.
+fn reviewed_on_disk(id: &str) -> bool {
+    Inbox::default_path().is_some_and(|p| Inbox::load(&p).was_reviewed(id))
 }
 
 impl Improve {
@@ -132,13 +138,14 @@ impl ChatView {
         let key = (id.clone(), self.transcript.last_result_at);
         let w = self.waker.clone();
         let file_of = id.clone();
-        let signals = self.improve.friction.get(&key, Duration::from_secs(60), move || w.wake(), move || {
+        let scored = self.improve.friction.get(&key, Duration::from_secs(60), move || w.wake(), move || {
             let file = ccx_history::LocalBackend::default_dir().and_then(|d| ccx_history::session_path(&d, &file_of));
+            let reviewed = reviewed_on_disk(&file_of);
             // No history yet: empty signals under this id, so another session's value is not shown for it.
-            file.map_or_else(|| SessionSignals { session_id: file_of, ..Default::default() }, |f| ccx_workflow::signals::from_file(&f))
+            (file.map_or_else(|| SessionSignals { session_id: file_of, ..Default::default() }, |f| ccx_workflow::signals::from_file(&f)), reviewed)
         });
         // The value may still be the previous session's while this one is being scored.
-        let hint = signals.filter(|s| s.session_id == id).and_then(|s| retro_hint(&s, self.improve.inbox.reviewed.get(&id)));
+        let hint = scored.filter(|(s, _)| s.session_id == id).and_then(|(s, on_disk)| retro_hint(&s, on_disk || self.improve.inbox.was_reviewed(&id)));
         if hint.is_none() && !running {
             return None;
         }
@@ -205,8 +212,8 @@ impl ChatView {
         self.settings.save();
     }
 
-    /// A session just closed in a folder that opted in: if its saved history shows enough friction, run a retro in the
-    /// background (one short claude run, capped). Quiet otherwise; proposals only reach the inbox, nothing is applied.
+    /// A session just closed in a folder that opted in: if it never had a retro and its saved history shows enough
+    /// friction, run one in the background (one short claude run, capped). Quiet otherwise; proposals only reach the inbox, nothing is applied.
     /// At most one automatic retro per folder per [`AUTO_RETRO_GAP`], so a busy day cannot run up the cost.
     pub(super) fn auto_retro_on_end(&mut self, id: String, folder: PathBuf, cx: &mut Context<Self>) {
         if cfg!(test) || !self.auto_retro_enabled(&folder) || self.improve.running.contains(&id) {
@@ -223,11 +230,12 @@ impl ChatView {
         let run = RetroRun { program: self.opts.claude.clone(), model: RETRO_MODEL.into(), max_budget_usd: RETRO_BUDGET_USD, timeout: RETRO_TIMEOUT, cwd: std::env::temp_dir().join("ccx-retro") };
         self.improve.auto_last.insert(key, now);
         self.improve.running.insert(id.clone());
+        let session = id.clone();
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
                 .spawn(async move {
-                    if !ccx_workflow::signals::from_file(&file).worth_a_retro() {
+                    if reviewed_on_disk(&session) || !ccx_workflow::signals::from_file(&file).worth_a_retro() {
                         return Ok(None);
                     }
                     ccx_workflow::improve::retro_session(&file, &folder, &inbox_path, &run).map(|r| Some((r, Inbox::load(&inbox_path))))
@@ -548,12 +556,13 @@ mod tests {
     use ccx_workflow::signals::SessionSignals;
 
     #[test]
-    fn retro_hint_needs_enough_new_friction() {
+    fn retro_hint_needs_friction_and_no_earlier_retro() {
         let mut s = SessionSignals::default();
-        assert_eq!(super::retro_hint(&s, None), None);
+        assert_eq!(super::retro_hint(&s, false), None);
         s.counts.insert(ccx_workflow::signals::Kind::Denial, 3);
-        assert_eq!(super::retro_hint(&s, None).as_deref(), Some("3 denied tool calls"));
-        assert_eq!(super::retro_hint(&s, Some(&s.counts)), None, "already reviewed");
+        assert_eq!(super::retro_hint(&s, false).as_deref(), Some("3 denied tool calls"));
+        s.counts.insert(ccx_workflow::signals::Kind::Denial, 30);
+        assert_eq!(super::retro_hint(&s, true), None, "new friction does not bring the suggestion back");
     }
 
     /// Usage guidance reaches the tip list, and Dismiss hides exactly that tip (the cold-cache rule, driven by the
