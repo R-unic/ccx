@@ -1,4 +1,4 @@
-//! Tips shown above the composer, and the session handoff they offer.
+//! Usage tips shown in the context panel, and the session handoff they offer.
 
 use super::*;
 
@@ -78,9 +78,6 @@ impl ChatView {
                 }
             }
         }
-        if self.current_tips(cx).is_empty() {
-            self.tips_open = None;
-        }
         cx.notify();
     }
 
@@ -145,8 +142,18 @@ impl ChatView {
         cx.notify();
     }
 
-    /// The list opened from the tips chip: every tip in full, each with Dismiss.
-    pub(super) fn tips_popover(&self, pos: Point<Pixels>, tips: &[crate::tips::Tip], cx: &mut Context<Self>) -> impl IntoElement {
+    /// Open the context panel at its usage tips (the badge on the composer's context chip).
+    pub(super) fn show_tips(&mut self, cx: &mut Context<Self>) {
+        self.collapsed_cards.remove("Usage tips");
+        self.scrolls.context.set_offset(Point::default());
+        if !self.settings.context_open {
+            self.toggle_context(cx);
+        }
+        cx.notify();
+    }
+
+    /// The context panel's tip list: every tip in full, each with its actions and Dismiss.
+    pub(super) fn tip_rows(&self, tips: &[crate::tips::Tip], cx: &mut Context<Self>) -> Vec<Div> {
         let rows = tips.iter().enumerate().map(|(i, t)| {
             let key = t.key.clone();
             let rewind = t.key.strip_prefix(crate::tips::FAILED_RUN_KEY).and_then(|id| self.failed_run_rewind(id)).filter(|_| !self.busy());
@@ -156,68 +163,32 @@ impl ChatView {
                 .gap_1()
                 .p_2()
                 .rounded(ui::radius(8.))
-                .bg(theme::panel())
+                .bg(theme::surface())
+                .border_1()
+                .border_color(theme::border())
                 .child(div().flex().gap_1p5().child(div().flex_none().child(ui::glyph(if t.warn { "⚠" } else { "💡" }, 14., if t.warn { theme::warn() } else { theme::dim() }))).child(div().flex_1().min_w_0().child(t.text.clone())))
                 .child(
-                    div().flex().justify_end().gap_1().children((!self.busy() && (t.key.starts_with("context:") || t.key.starts_with("cache-cold:"))).then(|| {
+                    div().flex().flex_wrap().justify_end().gap_1().children((!self.busy() && (t.key.starts_with("context:") || t.key.starts_with("cache-cold:"))).then(|| {
                         ui::button(("tip-handoff", i), "Hand off (experimental)", Kind::Ghost)
                             .text_xs()
                             .tooltip(ui::tip("Starts a new session with a summary built from this one's records (task, files, todos, last failure) in the message box to edit. This session stays as it is in the sidebar."))
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                cx.stop_propagation();
-                                this.tips_open = None;
-                                this.handoff(w, cx);
-                            }))
+                            .on_click(cx.listener(move |this, _, w, cx| this.handoff(w, cx)))
                     })).children(self.tip_action(&t.key).map(|(label, tip, act)| {
-                        ui::button(("tip-act", i), label, Kind::Primary).text_xs().tooltip(ui::tip(tip)).on_click(cx.listener(move |this, _, w, cx| {
-                            cx.stop_propagation();
-                            this.tips_open = None;
-                            this.run_tip_action(act, w, cx);
-                        }))
+                        ui::button(("tip-act", i), label, Kind::Primary).text_xs().tooltip(ui::tip(tip)).on_click(cx.listener(move |this, _, w, cx| this.run_tip_action(act, w, cx)))
                     })).children(rewind.map(|(anchor, text)| {
                         ui::button(("tip-rewind", i), "Rewind and add note", Kind::Primary)
                             .text_xs()
                             .tooltip(ui::tip("Opens the message that started this turn with a note on what failed. Edit it, then Save and resend: the failed calls leave the context."))
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                cx.stop_propagation();
-                                this.tips_open = None;
-                                this.open_edit(&anchor, &text, w, cx);
-                            }))
+                            .on_click(cx.listener(move |this, _, w, cx| this.open_edit(&anchor, &text, w, cx)))
                     })).child(
                         ui::button(("tip-dismiss", i), "Dismiss", Kind::Ghost)
                             .text_xs()
                             .tooltip(ui::tip("Hide this tip; it comes back only for something new"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.dismiss_tip(key.clone(), cx);
-                            })),
+                            .on_click(cx.listener(move |this, _, _, cx| this.dismiss_tip(key.clone(), cx))),
                     ),
                 )
         });
-        let card = div()
-            .id("tips-popover")
-            .occlude()
-            .w(px(380.))
-            .max_h(px(420.))
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_1p5()
-            .p_2()
-            .rounded(ui::radius(12.))
-            .bg(theme::surface())
-            .border_1()
-            .border_color(theme::border())
-            .shadow(theme::elevation(2))
-            .text_xs()
-            .child(div().px_1().text_color(theme::dim()).child("Ways to save usage and time in this session"))
-            .children(rows)
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.tips_open = None;
-                this.tips_closed_at = Some(Instant::now());
-                cx.notify();
-            }));
-        deferred(anchored().position(pos).snap_to_window_with_margin(px(8.)).child(card)).with_priority(2)
+        rows.collect()
     }
 }
 

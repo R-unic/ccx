@@ -556,7 +556,7 @@ mod tests {
         assert_eq!(super::retro_hint(&s, Some(&s.counts)), None, "already reviewed");
     }
 
-    /// Usage guidance reaches the tips chip, and Dismiss hides exactly that tip (the cold-cache rule, driven by the
+    /// Usage guidance reaches the tip list, and Dismiss hides exactly that tip (the cold-cache rule, driven by the
     /// time of the last result and the context size).
     #[gpui::test]
     fn cold_cache_tip_shows_and_dismisses(cx: &mut TestAppContext) {
@@ -575,6 +575,11 @@ mod tests {
             // The next turn makes a new key, so the tip can come back after another idle spell.
             v.turns += 1;
             assert!(v.current_tips(cx).iter().any(|t| t.key.starts_with("cache-cold")));
+            // The context chip's badge opens the panel with the tips card unfolded.
+            v.settings.context_open = false;
+            v.collapsed_cards.insert("Usage tips");
+            v.show_tips(cx);
+            assert!(v.settings.context_open && !v.collapsed_cards.contains("Usage tips"));
         });
     }
 

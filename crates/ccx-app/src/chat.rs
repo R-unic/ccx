@@ -342,10 +342,6 @@ pub struct ChatView {
     tips_disk: crate::lazy::Lazy<(PathBuf, u64), Vec<crate::tips::Tip>>,
     /// Dismissed tip keys (persisted, see `tips::dismissed_path`).
     tips_dismissed: Vec<String>,
-    /// The tips list is open (clicked the chip), at this window position.
-    tips_open: Option<Point<Pixels>>,
-    /// When a click outside closed the list: a click on the chip itself also counts as "outside", and must not reopen it.
-    tips_closed_at: Option<Instant>,
     settings: crate::settings::Settings,
     transcript: Transcript,
     list: ListState,
@@ -1125,8 +1121,6 @@ impl ChatView {
             tips_static: Vec::new(),
             tips_disk: Default::default(),
             tips_dismissed: if cfg!(test) { Vec::new() } else { crate::tips::dismissed_path().map(|p| crate::tips::load_dismissed(&p)).unwrap_or_default() },
-            tips_open: None,
-            tips_closed_at: None,
             uid: 0,
             next_uid: 1,
             parked: Vec::new(),

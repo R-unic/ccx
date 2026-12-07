@@ -1,8 +1,8 @@
-//! Right context panel: Environment, Context, Outputs and Changes.
+//! Right context panel: Usage tips, Environment, Context, Outputs and Changes.
 
 use super::*;
 
-const FOLDABLE: [&str; 9] = ["Environment", "Context", "Accounts", "Git", "Branches", "Changes", "Improvements", "Workflows", "Processes"];
+const FOLDABLE: [&str; 10] = ["Usage tips", "Environment", "Context", "Accounts", "Git", "Branches", "Changes", "Improvements", "Workflows", "Processes"];
 
 impl ChatView {
     fn toggle_card(&mut self, key: &'static str, cx: &mut Context<Self>) {
@@ -19,7 +19,7 @@ impl ChatView {
     }
 
     /// Right panel: Environment (project, path) and Context (model, plan usage, last turn), Outputs and Changes.
-    pub(super) fn context_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn context_panel(&self, tips: &[crate::tips::Tip], cx: &mut Context<Self>) -> impl IntoElement {
         // Every card folds to its header on click; a folded card is clipped to that one line.
         let me = cx.entity();
         let card = |t: &str| {
@@ -78,6 +78,8 @@ impl ChatView {
                     .flex_col()
                     .gap_4()
                     .p_4()
+                    // First, so the chip's tip badge lands on them without scrolling.
+                    .children((!tips.is_empty()).then(|| card("Usage tips").children(self.tip_rows(tips, cx))))
                     .child(
                         card("Environment")
                             // Wraps rather than truncating: the whole folder path matters here.

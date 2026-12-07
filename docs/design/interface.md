@@ -15,7 +15,7 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
 - **Composer:** one card with attach and send, a status row below with model, effort, permission-mode and context
   chips that open popovers, `/` command menu and `@` file mentions. Both menus list every match, best first, in a
   scrolling list of eight rows (wheel, scrollbar or arrow keys).
-- **Context panel** (Ctrl+Shift+B): environment, plan usage, context, outputs, changes, git, branches, processes,
+- **Context panel** (Ctrl+Shift+B): usage tips (when there are any, see [token-saving.md](token-saving.md#4-tips)), environment, plan usage, context, outputs, changes, git, branches, processes,
   workflows and improvements. The context section also lists every category of the CLI's `/context` report (system
   prompt, system and MCP tools, agents, memory files, skills, messages, compaction buffer, free space, and deferred
   tools outside the window), asked for with `get_context_usage` at process start and after each turn. Until the CLI

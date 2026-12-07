@@ -94,7 +94,16 @@ impl Render for ChatView {
         };
         let ctx_frac = self.context_fraction();
         let plan = self.plan_usage_short();
-        let ctx_meter = (ctx_frac.is_some() || plan.is_some()).then(|| {
+        self.refresh_tips();
+        let tips = self.current_tips(cx);
+        let tip_count = tips.len();
+        // The notification for tips waiting in the context panel.
+        let tip_badge = (tip_count > 0).then(|| {
+            let warn = tips.iter().any(|t| t.warn);
+            let color = if warn { theme::warn() } else { theme::accent() };
+            div().flex().items_center().gap_1().px_1p5().rounded_full().bg(color.opacity(0.15)).text_color(color).child(ui::glyph(if warn { "⚠" } else { "💡" }, 12., color)).child(if tip_count == 1 { "1 tip".to_owned() } else { format!("{tip_count} tips") })
+        });
+        let ctx_meter = (ctx_frac.is_some() || plan.is_some() || tip_count > 0).then(|| {
             let tint = |high: bool, warn: bool| if high { theme::danger() } else if warn { theme::warn() } else { theme::dim() };
             div()
                 .id("ctx-chip")
@@ -108,47 +117,22 @@ impl Render for ChatView {
                 .cursor_pointer()
                 .text_xs()
                 .hover(|s| s.bg(theme::surface()))
-                .tooltip(ui::tip("Context window used, and the account's 5-hour and weekly plan limits  ·  opens the panel"))
+                .tooltip(ui::tip(if tip_count > 0 { "Usage tips are waiting in the context panel  ·  opens them" } else { "Context window used, and the account's 5-hour and weekly plan limits  ·  opens the panel" }))
                 .children(ctx_frac.map(|f| {
                     div().flex().items_center().gap_1p5().text_color(tint(f > 0.9, f > 0.7)).child(div().w(px(36.)).child(ui::bar(f, 4.))).child(format!("{:.0}%", f * 100.0))
                 }))
                 .children(ctx_frac.and(plan.as_ref()).map(|_| div().text_color(theme::border()).child("|")))
                 .children(plan.map(|(s, worst)| div().text_color(tint(worst >= 90.0, worst >= 75.0)).child(s)))
-                .on_click(cx.listener(|this, _, _, cx| if !this.settings.context_open { this.toggle_context(cx) }))
+                .children(tip_badge)
+                .on_click(cx.listener(move |this, _, _, cx| if tip_count > 0 {
+                    this.show_tips(cx)
+                } else if !this.settings.context_open {
+                    this.toggle_context(cx)
+                }))
         });
 
-        self.refresh_tips();
-        let tips = self.current_tips(cx);
-        let tips_chip = (!tips.is_empty()).then(|| {
-            let warn = tips.iter().any(|t| t.warn);
-            let color = if warn { theme::warn() } else { theme::dim() };
-            let text = tips.iter().map(|t| format!("• {}", t.text)).collect::<Vec<_>>().join("\n") + "\n\nClick to dismiss tips one by one.";
-            let popover = self.tips_open.map(|pos| self.tips_popover(pos, &tips, cx));
-            div()
-                .id("tips-chip")
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
-                    let just_closed = this.tips_closed_at.is_some_and(|t| t.elapsed() < Duration::from_millis(200));
-                    this.tips_open = if this.tips_open.is_some() || just_closed { None } else { Some(e.position) };
-                    cx.notify();
-                }))
-                .children(popover)
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_1()
-                .px_2()
-                .py(px(3.))
-                .rounded(ui::radius(8.))
-                .text_xs()
-                .text_color(color)
-                .hover(|s| s.bg(theme::surface()))
-                .when(self.tips_open.is_none(), |d| d.tooltip(ui::tip_owned(text)))
-                .child(ui::glyph(if warn { "⚠" } else { "💡" }, 14., color))
-                .child(if tips.len() == 1 { "1 tip".to_owned() } else { format!("{} tips", tips.len()) })
-        });
         let sidebar = self.settings.sidebar_open.then(|| self.sidebar(cx));
-        let context = self.settings.context_open.then(|| self.context_panel(cx));
+        let context = self.settings.context_open.then(|| self.context_panel(&tips, cx));
         div()
             .size_full()
             .relative()
@@ -291,7 +275,6 @@ impl Render for ChatView {
                                 .gap_1()
                                 .child(self.glyph_button_fx("attach", ui::icon_button_plain("attach", "+", false).text_base().tooltip(ui::tip("Attach files  ·  or drop / paste")).on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))), false, cx))
                                 .child(self.status_chips(cx))
-                                .children(tips_chip)
                                 .children(ctx_meter)
                                 .child(action_button)
                                 .child(self.glyph_button_fx(

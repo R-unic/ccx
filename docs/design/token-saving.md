@@ -66,8 +66,9 @@ Context card shows session tokens, cache hits, session cost and the filter's sav
 
 ## 4. Tips
 
-Rules in `crates/ccx-app/src/tips.rs`, shown from the composer-row chip, each with a Dismiss that sticks per rule and
-subject (`dismissed-tips.json`).
+Rules in `crates/ccx-app/src/tips.rs`, listed in a "Usage tips" card at the top of the context panel, each with a Dismiss that
+sticks per rule and subject (`dismissed-tips.json`). While any are waiting, the context chip below the composer carries
+a badge with their count (warning-coloured if one is a warning); clicking it opens the panel at the card.
 
 A tip is for user error only. Claude's habits are fixed by ccx (the efficiency guide, read-dedup, the output filter),
 and settings picked on purpose are not mistakes.
