@@ -2,6 +2,24 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.11.0] - 2026-12-07
+
+### Features
+
+- chat: Show usage tips in the context panel, with a badge on the context chip (`96baa0f`)
+- rebuild: Keep running sessions alive across a ccx rebuild (`4c267f8`)
+- composer: Scroll through every command and file in the / and @ menus (`d88594b`)
+- chat: Sort the context breakdown by share of the window (`04f4b37`)
+
+### Fixes
+
+- composer: Select words on double click and lines on triple click (`5e52dfe`)
+- transcript: Stop repeating a streamed reply as a red error when the turn is flagged failed (`3bf8b3c`)
+
+### Other changes
+
+- session: Let a live claude process be handed to another ccx process (`66cf89a`)
+
 ## [0.10.0] - 2026-12-07
 
 ### Features
