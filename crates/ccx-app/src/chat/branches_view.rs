@@ -406,7 +406,7 @@ impl ChatView {
                                     .hover(|s| s.bg(theme::hover_bg()))
                                     .on_click(cx.listener(move |t, _, _, cx| t.branch_pick(ix, cx)))
                                     .child(div().w(px(12.)).flex_none().child(ui::glyph(mark, 8., if node.current { theme::accent() } else { theme::dim() })))
-                                    .child(div().flex_1().min_w_0().truncate().text_color(if node.current { theme::text() } else { theme::dim() }).child(node.label.clone()))
+                                    .child(div().flex_1().min_w_0().truncate().text_color(if node.current { theme::text() } else { theme::dim() }).child(ui::ellipsis(node.label.clone())))
                                     .children((foreign || name.is_some()).then(|| div().flex_none().text_xs().text_color(theme::dim()).child(name.unwrap_or_else(|| node.session.chars().take(6).collect::<String>()))))
                                     .children(branch_point.then(|| div().flex_none().text_color(theme::warn()).child("⑂"))),
                             );
@@ -474,7 +474,7 @@ impl ChatView {
                 let changed_by_other = f.differ.iter().filter(|(_, c)| *c).count();
                 d = d.child(div().text_xs().text_color(theme::warn()).child(format!("{} of {} files differ from this branch's last state.{}", f.differ.len(), f.total, if changed_by_other > 0 { format!(" {changed_by_other} were changed by something else since and will be skipped.") } else { String::new() })));
                 if b.restore_ask {
-                    d = d.child(div().flex().flex_col().text_xs().font_family(ui::MONO).text_color(theme::dim()).children(f.differ.iter().take(12).map(|(p, c)| div().truncate().child(format!("{} {}", if *c { "skip " } else { "write" }, p.display())))));
+                    d = d.child(div().flex().flex_col().text_xs().font_family(ui::MONO).text_color(theme::dim()).children(f.differ.iter().take(12).map(|(p, c)| div().truncate().child(ui::ellipsis(format!("{} {}", if *c { "skip " } else { "write" }, p.display()))))));
                     d = d.child(div().flex().gap_2().child(ui::button("bp-restore-go", "Restore these files", Kind::Danger).text_xs().on_click(cx.listener(|t, _, _, cx| t.branch_restore(cx)))).child(ui::button("bp-restore-no", "Cancel", Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| {
                         t.branches.restore_ask = false;
                         cx.notify();
@@ -504,7 +504,7 @@ impl ChatView {
                 col = col.child(div().text_xs().text_color(theme::dim()).child("Nothing of its own: it ends where they split."));
             }
             for &i in only.iter().take(10) {
-                col = col.child(div().text_xs().truncate().child(format!("› {}", t.nodes[i].label)));
+                col = col.child(div().text_xs().truncate().child(ui::ellipsis(format!("› {}", t.nodes[i].label))));
             }
             if only.len() > 10 {
                 col = col.child(div().text_xs().text_color(theme::dim()).child(format!("+{} more", only.len() - 10)));
@@ -529,7 +529,7 @@ impl ChatView {
                             FileCmp::OnlyA => "only A  ",
                             FileCmp::OnlyB => "only B  ",
                         };
-                        div().truncate().child(format!("{tag}{}", p.display()))
+                        div().truncate().child(ui::ellipsis(format!("{tag}{}", p.display())))
                     })));
                 }
                 None => out = out.child(div().text_xs().text_color(theme::dim()).child(c.files_note.clone())),
@@ -580,7 +580,7 @@ impl ChatView {
                             .when(can_open, |d| d.cursor_pointer().hover(|s| s.bg(theme::accent_bg())))
                             .tooltip(ui::tip_owned(tip))
                             .child(div().w(px(12.)).flex_none().child(ui::glyph(mark, 8., if node.current { theme::accent() } else { theme::dim() })))
-                            .child(div().flex_1().min_w_0().truncate().child(node.label.clone()))
+                            .child(div().flex_1().min_w_0().truncate().child(ui::ellipsis(node.label.clone())))
                             .children(branch_point.then(|| div().flex_none().text_color(theme::warn()).child("⑂")))
                             .when(can_open, |d| {
                                 d.on_click(cx.listener(move |this, _, _, cx| {

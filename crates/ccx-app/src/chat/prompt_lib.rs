@@ -140,8 +140,8 @@ impl ChatView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(p.name.clone()))
-                            .children((!meta.is_empty()).then(|| div().text_xs().text_color(theme::dim()).truncate().child(meta))),
+                            .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(ui::ellipsis(p.name.clone())))
+                            .children((!meta.is_empty()).then(|| div().text_xs().text_color(theme::dim()).truncate().child(ui::ellipsis(meta)))),
                     )
                     .child(ui::button(("prompts-use", i), "Insert", ui::Kind::Secondary).text_xs().on_click(cx.listener(move |this, _, _, cx| this.insert_prompt_at_cursor(&n_use, cx))))
                     .child(ui::button(("prompts-export", i), "Export as command", ui::Kind::Ghost).text_xs().on_click(cx.listener(move |this, _, _, cx| this.export_prompt(&p_export, cx)))),

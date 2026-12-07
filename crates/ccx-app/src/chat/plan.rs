@@ -187,7 +187,7 @@ impl ChatView {
                                     .flex()
                                     .flex_col()
                                     .child(div().font_weight(FontWeight::SEMIBOLD).child("Claude's plan is ready"))
-                                    .child(div().text_xs().text_color(theme::dim()).truncate().child(subtitle)),
+                                    .child(div().text_xs().text_color(theme::dim()).truncate().child(ui::ellipsis(subtitle))),
                             )
                             .children((more > 0).then(|| div().flex_none().px_2().rounded_full().bg(theme::surface()).text_xs().text_color(theme::dim()).child(format!("+{more} more waiting")))),
                     )

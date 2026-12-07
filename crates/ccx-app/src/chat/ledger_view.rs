@@ -76,7 +76,7 @@ pub(super) fn ledger_lines(ledger: &ccx_usage::SessionLedger, filter_status: &st
 
 impl ChatView {
     pub(super) fn ledger_rows(&self) -> Vec<AnyElement> {
-        let row = |k: &str, v: String| div().flex().items_baseline().justify_between().gap_2().child(div().flex_none().text_color(theme::dim()).child(k.to_owned())).child(div().min_w_0().truncate().child(v));
+        let row = |k: &str, v: String| div().flex().items_baseline().justify_between().gap_2().child(div().flex_none().text_color(theme::dim()).child(k.to_owned())).child(div().min_w_0().truncate().child(ui::ellipsis(v)));
         let lines = ledger_lines(&self.transcript.ledger, crate::filter_cmd::status(&self.settings), &filter_summary_24h());
         let dedup = read_dedup_24h();
         let mut rows: Vec<AnyElement> = lines.into_iter().map(|(k, v)| row(k, v).into_any_element()).collect();

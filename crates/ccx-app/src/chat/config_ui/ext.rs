@@ -317,7 +317,7 @@ impl ChatView {
                         .gap_1p5()
                         .items_center()
                         .child(badge(m.scope.name()))
-                        .child(div().flex_1().min_w_0().truncate().text_xs().font_family(ui::MONO).child(m.path.display().to_string()))
+                        .child(div().flex_1().min_w_0().truncate().text_xs().font_family(ui::MONO).child(ui::ellipsis(m.path.display().to_string())))
                         .child(div().flex_none().text_xs().text_color(theme::dim()).child(format!("{} · ~{} tokens", settings_pages::fmt_bytes(m.bytes), m.tokens)))
                         .child(ui::button(("md-edit", i), "edit", Kind::Ghost).text_xs().on_click(cx.listener(move |t, _, w, cx| t.edit_md(path.clone(), w, cx)))),
                 );
@@ -366,7 +366,7 @@ impl ChatView {
                         .gap_1p5()
                         .items_center()
                         .child(badge(s.scope.name()))
-                        .child(div().flex_1().min_w_0().truncate().text_xs().child(format!("{} · {}", s.name, s.description)))
+                        .child(div().flex_1().min_w_0().truncate().text_xs().child(ui::ellipsis(format!("{} · {}", s.name, s.description))))
                         .child(div().flex_none().text_xs().text_color(theme::dim()).child(format!("~{} tokens", s.tokens)))
                         .child(ui::button(("skill-open", i), "open", Kind::Ghost).text_xs().on_click(cx.listener(move |_, _, _, _| Self::reveal(&dir)))),
                 )
@@ -383,7 +383,7 @@ impl ChatView {
                     .items_center()
                     .child(badge(h.scope.name()))
                     .child(div().flex_none().text_xs().child(if h.matcher.is_empty() { h.event.clone() } else { format!("{} · {}", h.event, h.matcher) }))
-                    .child(div().flex_1().min_w_0().truncate().text_xs().font_family(ui::MONO).text_color(theme::dim()).child(h.command.clone()))
+                    .child(div().flex_1().min_w_0().truncate().text_xs().font_family(ui::MONO).text_color(theme::dim()).child(ui::ellipsis(h.command.clone())))
                     .child(ui::button(("hook-test", i), "test", Kind::Ghost).text_xs().tooltip(ui::tip("Run this command once with a made-up payload")).on_click(cx.listener(move |t, _, _, cx| t.test_hook(&test, cx))))
                     .child(ui::icon_button(("hook-del", i), "×", false).tooltip(ui::tip("Remove this hook from its settings file (a backup is kept)")).on_click(cx.listener(move |t, _, _, cx| t.delete_hook(&del, cx))))
             }))

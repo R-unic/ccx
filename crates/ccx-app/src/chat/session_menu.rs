@@ -223,7 +223,7 @@ impl ChatView {
             .border_1()
             .border_color(theme::border())
             .shadow(theme::elevation(2))
-            .child(div().flex_none().px_2().pb_1().truncate().text_xs().text_color(theme::dim()).child(m.title.clone()))
+            .child(div().flex_none().px_2().pb_1().truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(m.title.clone())))
             .children(items)
             .on_mouse_down_out(cx.listener(|this, e: &MouseDownEvent, _, cx| {
                 // A right click on another row reopens the menu there; any other click elsewhere closes it.

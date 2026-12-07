@@ -307,7 +307,7 @@ impl ChatView {
             .items_center()
             .gap_2()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(if n == 1 { "1 queued message".to_owned() } else { format!("{n} queued messages") }))
-            .child(div().flex_1().text_xs().text_color(if paused.is_some() { theme::warn() } else { theme::dim() }).child(match paused {
+            .child(div().flex_1().min_w_0().text_xs().text_color(if paused.is_some() { theme::warn() } else { theme::dim() }).child(match paused {
                 Some(r) => match self.outbox.hold_until {
                     Some(t) => format!("Paused: {r}, sends in {}.", countdown(t.saturating_sub(epoch(SystemTime::now())))),
                     None => format!("Paused: {r}."),
@@ -325,7 +325,7 @@ impl ChatView {
                 .gap_1()
                 .py(px(2.))
                 .child(div().w(px(18.)).flex_none().text_xs().text_color(theme::dim()).child(format!("{}.", i + 1)))
-                .child(div().flex_1().min_w_0().truncate().child(format!("{first}{extra}")))
+                .child(div().flex_1().min_w_0().truncate().child(ui::ellipsis(format!("{first}{extra}"))))
                 .child(ui::icon_button(("queue-up", i), "↑", false).tooltip(ui::tip("Move up")).on_click(cx.listener(move |this, _, _, cx| this.move_queued_up(i, cx))))
                 .child(ui::icon_button(("queue-edit", i), "✎", false).tooltip(ui::tip("Edit (back into the message box)")).on_click(cx.listener(move |this, _, _, cx| this.edit_queued(i, cx))))
                 .child(ui::icon_button(("queue-now", i), "➤", false).tooltip(ui::tip("Send now (stops the current turn)")).on_click(cx.listener(move |this, _, _, cx| this.send_now(i, cx))))

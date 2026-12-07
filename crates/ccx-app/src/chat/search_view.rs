@@ -410,7 +410,7 @@ impl ChatView {
             let in_session = self.gsearch.hits.iter().filter(|x| x.session == h.session).count();
             let when_s = if h.ts > 0 { ccx_index::day_string(h.ts) } else { String::new() };
             div().w_full().flex().flex_col().children(first_of_session.then(|| {
-                div().px_3().pt_2().pb_0p5().flex().gap_2().text_xs().text_color(theme::dim()).child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(h.env_name.clone())).child(format!("{in_session} match{}", if in_session == 1 { "" } else { "es" })).child(when_s)
+                div().px_3().pt_2().pb_0p5().flex().gap_2().text_xs().text_color(theme::dim()).child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(ui::ellipsis(h.env_name.clone()))).child(format!("{in_session} match{}", if in_session == 1 { "" } else { "es" })).child(when_s)
             })).child(
             div()
                 .id(("hit", i))

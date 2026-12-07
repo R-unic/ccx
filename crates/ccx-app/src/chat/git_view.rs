@@ -346,11 +346,11 @@ impl ChatView {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(div().min_w_0().truncate().text_base().font_weight(FontWeight::SEMIBOLD).child(name))
+                                .child(div().min_w_0().truncate().text_base().font_weight(FontWeight::SEMIBOLD).child(ui::ellipsis(name)))
                                 .children((s.ahead > 0).then(|| pages::chip(format!("↑ {}", s.ahead), theme::accent())))
                                 .children((s.behind > 0).then(|| pages::chip(format!("↓ {}", s.behind), theme::warn()))),
                         )
-                        .child(div().truncate().text_xs().text_color(theme::dim()).child(tracking)),
+                        .child(div().truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(tracking))),
                 )
                 .children(push),
         );
@@ -436,8 +436,8 @@ impl ChatView {
                         .when(!on, |d| d.border_color(theme::dim().opacity(0.6))),
                 )
                 .child(div().flex_none().w(px(24.)).flex().justify_center().rounded(ui::radius(4.)).bg(tint.opacity(0.14)).font_family(ui::MONO).text_xs().text_color(tint).child(code))
-                .child(div().min_w_0().truncate().child(file.to_owned()))
-                .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::dim()).child(dir.to_owned()))
+                .child(div().min_w_0().truncate().child(ui::ellipsis(file.to_owned())))
+                .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(dir.to_owned())))
                 .children(mine.then(|| pages::chip("Claude", theme::accent())))
         });
         pages::card()

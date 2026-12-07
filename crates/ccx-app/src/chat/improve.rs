@@ -2,6 +2,7 @@
 //! and the Improvements card in the context panel (Accept / Reject / Revert). The work lives in `ccx_workflow`
 //! (`signals`, `retro`, `inbox`, `improve`); this file only starts it off the UI thread and shows the inbox.
 
+use super::improve_view::{proposal_detail, proposal_title};
 use super::*;
 use std::path::Path;
 use ccx_workflow::inbox::{Inbox, Proposal, Status as PStatus};
@@ -407,7 +408,7 @@ impl ChatView {
             ProposalKind::Workflow => "Add workflow",
             ProposalKind::Note => "Got it",
         };
-        let evidence = p.evidence.iter().take(3).map(|e| div().text_color(theme::dim()).truncate().child(format!("“{}”", e.excerpt)));
+        let evidence = p.evidence.iter().take(3).map(|e| div().text_color(theme::dim()).child(format!("“{}”", e.excerpt)));
         div()
             .flex()
             .flex_col()
@@ -484,12 +485,12 @@ impl ChatView {
                     .gap_1()
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_proposal_expanded(id, cx)))
                     .child(div().text_color(theme::dim()).child(if open { "▾" } else { "▸" }))
-                    .child(div().min_w_0().flex_1().flex().flex_col().child(div().when(!open, |d| d.truncate()).child(if open { p.text.clone() } else { p.text.lines().next().unwrap_or("").to_owned() })).child(div().text_color(theme::dim()).child(format!("{}, accepted{baseline}", kind_label(p.kind))))),
+                    .child(div().min_w_0().flex_1().flex().flex_col().child(proposal_title(p, open)).child(div().text_color(theme::dim()).child(format!("{}, accepted{baseline}", kind_label(p.kind))))),
             )
             .when(p.kind != ProposalKind::Note, |d| {
                 d.child(ui::button(("imp-revert", id as usize), "Revert", Kind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.revert_proposal(id, cx))))
             });
-        div().flex().flex_col().gap_1().child(head).when(open, |d| d.child(super::improve_view::proposal_detail(p)))
+        div().flex().flex_col().gap_1().child(head).when(open, |d| d.child(proposal_detail(p)))
     }
 
     /// Improvements card in the context panel: a short summary and the way into the Self-improvement view, where

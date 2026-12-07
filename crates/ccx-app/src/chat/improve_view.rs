@@ -89,6 +89,15 @@ fn tile(caption: &str, value: String, sub: Option<String>, accent: Option<Hsla>)
         .children(sub.map(|s| div().text_xs().text_color(theme::dim()).child(s)))
 }
 
+/// A proposal's text in a list row: its first line until the row is opened.
+pub(super) fn proposal_title(p: &Proposal, open: bool) -> Div {
+    if open {
+        div().child(p.text.clone())
+    } else {
+        div().truncate().child(ui::ellipsis(p.text.lines().next().unwrap_or("").to_owned()))
+    }
+}
+
 /// Why a proposal was made and the evidence it cited, shown when its row is expanded.
 pub(super) fn proposal_detail(p: &Proposal) -> Div {
     div()
@@ -228,7 +237,7 @@ impl ChatView {
             }
         });
         panel("Friction and wasted context per session")
-            .child(div().flex().gap_3().text_xs().children([("Friction (corrections, denials, repeated failures)", theme::danger()), ("Waste (huge outputs, repeated reads, re-fetches)", theme::warn()), ("▲ change accepted", theme::ok())].map(|(t, c)| div().flex().items_center().gap_1().child(div().size(px(8.)).rounded(ui::radius(4.)).bg(c)).child(t))))
+            .child(div().flex().flex_wrap().gap_3().text_xs().children([("Friction (corrections, denials, repeated failures)", theme::danger()), ("Waste (huge outputs, repeated reads, re-fetches)", theme::warn()), ("▲ change accepted", theme::ok())].map(|(t, c)| div().flex().items_center().gap_1().child(div().size(px(8.)).rounded(ui::radius(4.)).bg(c)).child(t))))
             .child(div().w_full().h(px(h)).flex().items_end().gap(px(if n > 30 { 1. } else { 3. })).border_b_1().border_color(theme::border()).children(bars))
             .child(div().w_full().flex().gap(px(if n > 30 { 1. } else { 3. })).children(markers))
             .child(div().flex().justify_between().text_xs().text_color(theme::dim()).child("older").child("newer"))
@@ -254,7 +263,7 @@ impl ChatView {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(div().flex_1().min_w_0().flex().flex_col().child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(name.clone())).child(div().text_xs().text_color(if st.check_failed > 0 { theme::warn() } else { theme::dim() }).child(stats)))
+                    .child(div().flex_1().min_w_0().flex().flex_col().child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(ui::ellipsis(name.clone()))).child(div().text_xs().text_color(if st.check_failed > 0 { theme::warn() } else { theme::dim() }).child(stats)))
                     .child(ui::button(("imp-wf-run", i), "Run", Kind::Ghost).on_click(cx.listener(move |t, _, _, cx| t.start_workflow(&n, cx)))),
             );
         }
@@ -360,7 +369,7 @@ impl ChatView {
                 .gap_1()
                 .on_click(cx.listener(move |t, _, _, cx| t.toggle_proposal_expanded(id, cx)))
                 .child(div().text_color(theme::dim()).child(if open { "▾" } else { "▸" }))
-                .child(div().min_w_0().flex_1().flex().flex_col().child(div().when(!open, |d| d.truncate()).child(if open { p.text.clone() } else { p.text.lines().next().unwrap_or("").to_owned() })).child(div().text_xs().text_color(theme::dim()).child(format!("{}, {how}", kind_label(p.kind)))));
+                .child(div().min_w_0().flex_1().flex().flex_col().child(proposal_title(p, open)).child(div().text_xs().text_color(theme::dim()).child(format!("{}, {how}", kind_label(p.kind)))));
             rejected = rejected.child(div().flex().flex_col().gap_1().child(head).when(open, |d| d.child(proposal_detail(p))));
         }
         if dropped.len() > SHOWN_REJECTED {
@@ -418,7 +427,7 @@ impl ChatView {
                                 .py_3()
                                 .border_b_1()
                                 .border_color(theme::border())
-                                .child(div().flex().items_baseline().gap_2().child(div().text_base().font_weight(FontWeight::SEMIBOLD).child("Self-improvement")).child(div().text_xs().text_color(theme::dim()).child(folder)))
+                                .child(div().min_w_0().flex().items_baseline().gap_2().child(div().flex_none().text_base().font_weight(FontWeight::SEMIBOLD).child("Self-improvement")).child(div().min_w_0().truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(folder))))
                                 .child(ui::icon_button("imp-close", "✕", false).on_click(cx.listener(|t, _, _, cx| t.toggle_improve(cx)))),
                         )
                         .child(div().id("improve-body").flex_1().min_h_0().overflow_y_scroll().p_5().child(body))

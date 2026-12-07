@@ -130,8 +130,8 @@ impl ChatView {
                 .when(on, |d| d.bg(theme::accent_bg()).text_color(theme::accent()))
                 .when(!on, |d| d.text_color(theme::text()))
                 .active(|s| s.opacity(0.7))
-                .child(div().flex_1().min_w_0().truncate().when(!slash, |d| d.font_family(ui::MONO).text_xs()).child(if is_prompt { ui::spaced_glyph(&label, 12., if on { theme::accent() } else { theme::text() }) } else { label.into_any_element() }))
-                .children(desc.map(|d| div().flex_none().max_w(px(260.)).truncate().text_xs().text_color(theme::dim()).child(d)))
+                .child(div().flex_1().min_w_0().truncate().when(!slash, |d| d.font_family(ui::MONO).text_xs()).child(if is_prompt { ui::spaced_glyph(&label, 12., if on { theme::accent() } else { theme::text() }) } else { ui::ellipsis(label).into_any_element() }))
+                .children(desc.map(|d| div().flex_none().max_w(px(260.)).truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(d))))
                 .children(on.then(|| ui::glyph("↵", 12., theme::dim())))
                 // The highlight follows the mouse as well as the arrow keys.
                 .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {

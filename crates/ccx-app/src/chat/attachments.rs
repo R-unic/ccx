@@ -44,7 +44,7 @@ impl ChatView {
                     .border_color(theme::border())
                     .text_xs()
                     .child(ui::glyph_tile(glyph, color, 18.))
-                    .child(div().max_w(px(220.)).truncate().child(p.name()))
+                    .child(div().max_w(px(220.)).truncate().child(ui::ellipsis(p.name())))
                     .child(
                         div()
                             .id(("rm-attach", i))

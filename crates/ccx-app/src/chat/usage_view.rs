@@ -199,7 +199,7 @@ impl ChatView {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(div().flex().justify_between().gap_2().text_xs().child(div().min_w_0().truncate().child(if n.is_empty() { "unknown".to_owned() } else { n })).child(div().flex_none().font_family(ui::MONO).text_color(theme::dim()).child(fmt_n(t.all()))))
+                    .child(div().flex().justify_between().gap_2().text_xs().child(div().min_w_0().truncate().child(ui::ellipsis(if n.is_empty() { "unknown".to_owned() } else { n }))).child(div().flex_none().font_family(ui::MONO).text_color(theme::dim()).child(fmt_n(t.all()))))
                     .child(div().w_full().h(px(4.)).rounded_full().bg(theme::border()).child(div().h_full().w(relative(frac.clamp(0.02, 1.0))).rounded_full().bg(theme::accent())))
             }))
             .children(rows.is_empty().then(|| div().text_xs().text_color(theme::dim()).child("Nothing in this range.")))
@@ -251,7 +251,7 @@ impl ChatView {
             )
             .children((!top.is_empty()).then(|| {
                 div().flex().flex_col().gap_1().text_xs().children(top.into_iter().take(4).map(|(name, runs, saved, tok)| {
-                    div().flex().justify_between().gap_2().child(div().min_w_0().truncate().child(format!("{name}  ·  {runs} run{}", if runs == 1 { "" } else { "s" }))).child(div().flex_none().font_family(ui::MONO).text_color(theme::dim()).child(format!("{} · ≈{} tok", bytes(saved), fmt_n(tok))))
+                    div().flex().justify_between().gap_2().child(div().min_w_0().truncate().child(ui::ellipsis(format!("{name}  ·  {runs} run{}", if runs == 1 { "" } else { "s" })))).child(div().flex_none().font_family(ui::MONO).text_color(theme::dim()).child(format!("{} · ≈{} tok", bytes(saved), fmt_n(tok))))
                 }))
             }))
             .child(div().text_xs().text_color(theme::dim()).child(if none { "Nothing saved in this range yet. Savings are recorded as the output filter and read dedup run." } else { "Bytes and counts are exact, from ccx's own ledger. Tokens are estimated from bytes (about 3 to 3.5 bytes per token for terminal and code output) and are not part of the exact token counts above." }))
@@ -353,7 +353,7 @@ impl ChatView {
                                     .tooltip(ui::tip("Open this session"))
                                     .on_click(cx.listener(move |t, _, _, cx| t.usage_open_turn(&tr2, cx)))
                                     .child(div().w(px(70.)).flex_none().text_color(theme::dim()).child(ccx_index::day_string(tr.ts)))
-                                    .child(div().flex_1().min_w_0().truncate().child(format!("{}  ·  {}", tr.env_name, tr.model)))
+                                    .child(div().flex_1().min_w_0().truncate().child(ui::ellipsis(format!("{}  ·  {}", tr.env_name, tr.model))))
                                     .child(div().flex_none().font_family(ui::MONO).child(format!("{} total  ·  {} new  ·  {} out", fmt_n(tr.totals.all()), fmt_n(tr.totals.input + tr.totals.cache_write), fmt_n(tr.totals.output))))
                             })),
                     )

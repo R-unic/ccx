@@ -165,7 +165,7 @@ fn clip_lines(s: &str, max: usize) -> String {
 /// tools, the formatted input for everything else (the generic JSON card for unknown tools).
 pub fn input_body(key: &str, name: &str, input: Option<&Value>, preview: Option<&EditPreview>) -> AnyElement {
     if let Some(p) = preview {
-        return div().w_full().flex().flex_col().gap_1().child(div().flex().gap_2().text_xs().child(div().font_family(mono()).text_color(theme::tool_text()).child(p.path.clone())).child(counts(&p.diff))).child(diff_view(key, p)).into_any_element();
+        return div().w_full().flex().flex_col().gap_1().child(div().flex().gap_2().text_xs().child(div().min_w_0().font_family(mono()).text_color(theme::tool_text()).child(p.path.clone())).child(counts(&p.diff))).child(diff_view(key, p)).into_any_element();
     }
     let Some(v) = input else { return div().text_xs().text_color(theme::tool_text()).child("Waiting for input…").into_any_element() };
     match name {

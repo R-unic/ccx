@@ -85,7 +85,7 @@ impl ChatView {
                 .items_center()
                 .gap_2()
                 .child(dot)
-                .child(div().flex_1().min_w_0().truncate().text_color(theme::dim()).child(name.clone()))
+                .child(div().flex_1().min_w_0().truncate().text_color(theme::dim()).child(ui::ellipsis(name.clone())))
                 .child(div().flex_none().when(!*inside, |d| d.text_color(theme::dim())).child(if *inside { format!("{} · {:.1}%", human(*tokens), *tokens as f32 / window as f32 * 100.0) } else { human(*tokens) }))
         });
         // The bar shows everything in the window except the free space, which is the track behind it.

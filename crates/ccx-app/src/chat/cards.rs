@@ -29,7 +29,7 @@ impl ChatView {
             .text_color(theme::dim())
             .child(div().w(px(12.)).flex_none().child(ui::glyph("◉", 12., theme::accent())))
             .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(format!("{n} background task{}", if n == 1 { "" } else { "s" })))
-            .child(div().flex_1().min_w_0().truncate().child(if self.busy() { "" } else { "running after the turn ended" }));
+            .child(div().flex_1().min_w_0().truncate().child(ui::ellipsis(if self.busy() { "" } else { "running after the turn ended" })));
         let rows = tasks.iter().take(SHOWN).map(|t| {
             let id = t.task_id.clone();
             div()
@@ -45,11 +45,11 @@ impl ChatView {
                 .on_click(cx.listener(move |this, _, _, cx| this.open_bg_output(&id, cx)))
                 .child(div().w(px(12.)).flex_none())
                 .child(div().flex_none().text_xs().text_color(theme::dim()).font_family(ui::MONO).child(bg_output::kind_label(&t.task_type)))
-                .child(div().flex_1().min_w_0().truncate().child({
+                .child(div().flex_1().min_w_0().truncate().child(ui::ellipsis({
                     // First line only: a multi-line command would otherwise stretch the row past one line.
                     let first = t.description.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
                     if first.is_empty() { t.task_id.clone() } else { first.to_string() }
-                }))
+                })))
                 .child(div().flex_none().text_xs().text_color(theme::dim()).child("view ›"))
         });
         let more = (n > SHOWN).then(|| div().pl(px(20.)).text_xs().text_color(theme::dim()).child(format!("and {} more", n - SHOWN)));
@@ -144,7 +144,7 @@ impl ChatView {
             .py(px(7.))
             .cursor_pointer()
             .child(if running { ui::spinner(("task-spin", item_ix), theme::accent()).into_any_element() } else { div().w(px(12.)).flex_none().child(ui::glyph(mark, 12., color)).into_any_element() })
-            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(if waiting { theme::warn() } else { theme::text() }).child(label))
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(if waiting { theme::warn() } else { theme::text() }).child(ui::ellipsis(label)))
             .child(div().flex_none().text_xs().text_color(theme::dim()).child(format!("{done} of {total} done")))
             .child(div().flex_none().w(px(10.)).text_xs().text_color(theme::dim()).child(ui::glyph(if collapsed { "▸" } else { "▾" }, 10., theme::dim())))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -230,7 +230,7 @@ impl ChatView {
                             .gap_2()
                             .min_w_0()
                             .children((!self.settings.sidebar_open).then(|| ui::icon_button("hdr-sidebar", "☰", false).tooltip(ui::tip("Show sidebar  ·  Ctrl+B")).on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))))
-                            .child(div().pl_1().truncate().font_weight(FontWeight::SEMIBOLD).child(title))
+                            .child(div().pl_1().truncate().font_weight(FontWeight::SEMIBOLD).child(ui::ellipsis(title)))
                             .children(self.branch_chip(cx))
                             .when(!self.settings.sidebar_open, |d| d.child(
                                 div()
@@ -356,7 +356,7 @@ impl ChatView {
                         .items_center()
                         .gap_2()
                         .child(div().text_color(gcolor).child(glyph))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Allow {}?", p.tool_name)))
+                        .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).child(format!("Allow {}?", p.tool_name)))
                         .children((more > 0).then(|| div().px_2().rounded_full().bg(theme::surface()).text_xs().text_color(theme::dim()).child(format!("+{more} more waiting"))))
                         .child(div().flex_1()),
                 )

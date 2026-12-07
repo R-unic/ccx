@@ -273,29 +273,81 @@ pub fn kbd(label: &'static str) -> Div {
         .child(label)
 }
 
-/// Cuts `text` to `width` (real pixels) with a trailing "…" using the UI face at `size`. gpui's own `truncate()` ellipsis
-/// is skipped when the text is first measured before its parent has a width (it caches that size), so rows whose
-/// width is known up front ellipsize themselves.
-pub fn ellipsize(cx: &App, text: &str, size: Pixels, width: Pixels) -> SharedString {
-    // Callers run per list row per frame (the sidebar has one per saved session), and measuring text is the costly
-    // part, so remember results; the answer only changes with the text, size or width.
-    thread_local! {
-        static CACHE: std::cell::RefCell<std::collections::HashMap<(String, u32, u32), SharedString>> = Default::default();
+/// One line of text that ends in "…" when it does not fit. Use it as the child of any box that must stay on one line,
+/// instead of gpui's `truncate()`: that keeps the first measurement, taken before the width is known, so the text is
+/// just cut off at the box edge. This cuts at paint time, from the final width. The font and colour come from the
+/// surrounding element; newlines show as spaces.
+pub fn ellipsis(text: impl Into<SharedString>) -> Ellipsis {
+    let text: SharedString = text.into();
+    Ellipsis(if text.contains(['\n', '\r']) { text.replace(['\n', '\r'], " ").into() } else { text })
+}
+
+pub struct Ellipsis(SharedString);
+
+fn shape(text: SharedString, window: &mut Window) -> ShapedLine {
+    let style = window.text_style();
+    let size = style.font_size.to_pixels(window.rem_size());
+    let run = style.to_run(text.len());
+    window.text_system().shape_line(text, size, &[run], None)
+}
+
+/// The start of `text` that, followed by "…", fits in `width`.
+fn cut_to(text: &str, line: &ShapedLine, mark: Pixels, width: Pixels) -> SharedString {
+    let end = line.index_for_x((width - mark).max(Pixels::ZERO)).unwrap_or(text.len());
+    format!("{}…", text[..end].trim_end()).into()
+}
+
+impl IntoElement for Ellipsis {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
     }
-    let key = (text.to_owned(), f32::from(size).to_bits(), f32::from(width).to_bits());
-    if let Some(hit) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
-        return hit;
+}
+
+impl Element for Ellipsis {
+    type RequestLayoutState = ();
+    type PrepaintState = Option<ShapedLine>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
     }
-    let font = Font { family: SANS.into(), features: FontFeatures::default(), fallbacks: None, weight: FontWeight::NORMAL, style: FontStyle::Normal };
-    let out = cx.text_system().line_wrapper(font, size).truncate_line(text.to_owned().into(), width, "…", &mut Vec::new());
-    CACHE.with(|c| {
-        let mut c = c.borrow_mut();
-        if c.len() >= 4096 {
-            c.clear();
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, _: &mut App) -> (LayoutId, ()) {
+        let style = window.text_style();
+        let height = style.line_height.to_pixels(style.font_size, window.rem_size()).round();
+        let full = shape(self.0.clone(), window).width.ceil();
+        let id = window.request_measured_layout(Style::default(), move |known, available, _, _| {
+            // Like gpui's own one-line text, the minimum is the full width: the box around it is what lets it shrink.
+            // (Reporting zero here collapsed content-sized values to nothing.)
+            let width = known.width.unwrap_or(match available.width {
+                AvailableSpace::Definite(x) => full.min(x),
+                AvailableSpace::MinContent | AvailableSpace::MaxContent => full,
+            });
+            size(width, height)
+        });
+        (id, ())
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, _: &mut App) -> Option<ShapedLine> {
+        let line = shape(self.0.clone(), window);
+        // A pixel of slack: layout snaps boxes to whole pixels.
+        if line.width <= bounds.size.width + gpui::px(1.) {
+            return Some(line);
         }
-        c.insert(key, out.clone());
-    });
-    out
+        let mark = shape("…".into(), window).width;
+        Some(shape(cut_to(&self.0, &line, mark, bounds.size.width), window))
+    }
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), line: &mut Option<ShapedLine>, window: &mut Window, cx: &mut App) {
+        if let Some(line) = line {
+            // A failed glyph raster is not worth more than a missing label for one frame.
+            let _ = line.paint(bounds.origin, bounds.size.height, window, cx);
+        }
+    }
 }
 
 /// Upper-case section label.

@@ -38,7 +38,7 @@ impl ChatView {
             let c = div().flex().flex_col().gap_2().pb_4().border_b_1().border_color(theme::border()).child(head);
             if folded { c.max_h(px(22.)).pb_0().overflow_hidden() } else { c }
         };
-        let row = |k: &str, v: String| div().flex().items_baseline().justify_between().gap_2().child(div().flex_none().text_color(theme::dim()).child(k.to_owned())).child(div().min_w_0().truncate().child(v));
+        let row = |k: &str, v: String| div().flex().items_baseline().justify_between().gap_2().child(div().flex_none().text_color(theme::dim()).child(k.to_owned())).child(div().min_w_0().truncate().child(ui::ellipsis(v)));
         let bar = |label: &str, frac: f32| {
             let f = frac.clamp(0.0, 1.0);
             div()
@@ -80,7 +80,7 @@ impl ChatView {
                     .p_4()
                     .child(
                         card("Environment")
-                            // Wraps rather than truncating: `truncate()` here collapsed the name to just "…".
+                            // Wraps rather than truncating: the whole folder path matters here.
                             .child(div().w_full().min_w_0().text_sm().font_weight(FontWeight::SEMIBOLD).child(env))
                             .child(div().w_full().min_w_0().text_color(theme::dim()).child(self.cwd.display().to_string()))
                             .child(self.env_vars_row(cx))
@@ -119,8 +119,6 @@ impl ChatView {
 
     /// The changed files, each searchable across sessions (folded into the Changes card).
     fn changed_file_list(&self, files: &[(PathBuf, usize, usize)], cx: &mut Context<Self>) -> Div {
-        // Cut by hand: `truncate()` here collapsed both lines to just "…". The panel minus its padding and border.
-        let width = px(self.settings.context_w - 34.0);
         let rows = files.iter().take(8).enumerate().map(|(i, (p, _, _))| {
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let rel = p.strip_prefix(&self.cwd).map(|r| r.display().to_string()).unwrap_or_else(|_| p.display().to_string());
@@ -135,8 +133,8 @@ impl ChatView {
                 .hover(|s| s.bg(theme::surface()))
                 .tooltip(ui::tip("Search every session that used this file"))
                 .on_click(cx.listener(move |t, _, w, cx| t.toggle_search(Some(&q), w, cx)))
-                .child(div().child(ui::ellipsize(cx, &name, px(12.), width)))
-                .child(div().text_color(theme::dim()).child(ui::ellipsize(cx, &rel, px(12.), width)))
+                .child(div().truncate().child(ui::ellipsis(name)))
+                .child(div().truncate().text_color(theme::dim()).child(ui::ellipsis(rel)))
         });
         div()
             .flex()

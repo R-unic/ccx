@@ -241,7 +241,7 @@ impl ChatView {
             .border_color(theme::border())
             .child(div().w(px(12.)).flex_none().child(ui::glyph(if running { "◉" } else { "○" }, 12., if running { theme::accent() } else { theme::dim() })))
             .children((!v.kind.is_empty()).then(|| div().flex_none().text_xs().text_color(theme::dim()).font_family(ui::MONO).child(v.kind.clone())))
-            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(title))
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(ui::ellipsis(title)))
             .child(div().flex_none().text_xs().text_color(theme::dim()).child(meta))
             .children(v.path.clone().map(|p| {
                 ui::icon_button("bg-out-open", "↗", false).tooltip(ui::tip("Open the output file")).on_click(cx.listener(move |_, _, _, cx| cx.open_with_system(&p)))

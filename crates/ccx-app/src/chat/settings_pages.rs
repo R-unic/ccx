@@ -289,7 +289,7 @@ impl ChatView {
                     "failed" | "error" => theme::danger(),
                     _ => theme::dim(),
                 };
-                div().flex().items_center().gap_1p5().max_w_full().child(div().truncate().child(m.name.clone())).child(div().flex_none().text_color(color).child(if m.status.is_empty() { "?".to_owned() } else { m.status.clone() }))
+                div().flex().items_center().gap_1p5().max_w_full().child(div().truncate().child(ui::ellipsis(m.name.clone()))).child(div().flex_none().text_color(color).child(if m.status.is_empty() { "?".to_owned() } else { m.status.clone() }))
             }))
             .children(i.mcp_servers.is_empty().then(|| div().child(none())));
         let mcp_tools = i.tools.iter().filter(|t| t.starts_with("mcp__")).count();

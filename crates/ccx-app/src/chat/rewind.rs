@@ -244,7 +244,7 @@ impl ChatView {
                             .tooltip(ui::tip(if open { "Hide changes" } else { "Show changes" }))
                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_edit_diff(&anchor, i, item_ix, cx)))
                             .child(div().w(px(10.)).flex_none().child(ui::glyph(if open { "▾" } else { "▸" }, 10., theme::dim())))
-                            .child(div().flex_1().min_w_0().truncate().font_family(ui::MONO).text_color(if open { theme::text() } else { theme::dim() }).child(name(p)))
+                            .child(div().flex_1().min_w_0().truncate().font_family(ui::MONO).text_color(if open { theme::text() } else { theme::dim() }).child(ui::ellipsis(name(p))))
                             .child(div().w(px(34.)).text_right().font_family(ui::MONO).text_color(theme::ok()).child(format!("+{a}")))
                             .child(div().w(px(34.)).text_right().font_family(ui::MONO).text_color(theme::danger()).child(format!("−{r}"))),
                     )

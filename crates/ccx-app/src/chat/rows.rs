@@ -172,7 +172,7 @@ impl ChatView {
                             .rounded(ui::radius(8.))
                             .when(!empty, |d| d.cursor_pointer().hover(|s| s.bg(theme::hover_bg()).text_color(theme::text())))
                             .child(label)
-                            .children((live && !open).then(|| div().flex_1().min_w_0().truncate().italic().child(tail.replace('\n', " "))))
+                            .children((live && !open).then(|| div().flex_1().min_w_0().truncate().italic().child(ui::ellipsis(tail.replace('\n', " ")))))
                             .children((!empty).then(|| div().flex_none().w(px(10.)).child(ui::glyph(if open { "▾" } else { "▸" }, 10., theme::dim()))))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if empty {
@@ -408,7 +408,7 @@ impl ChatView {
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::hover_bg()).text_color(theme::text()))
                 .child(lead)
-                .child(div().flex_1().min_w_0().truncate().child(text))
+                .child(div().flex_1().min_w_0().truncate().child(ui::ellipsis(text)))
                 .child(div().flex_none().w(px(10.)).child(ui::glyph(if collapsed { "▸" } else { "▾" }, 10., theme::dim())))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !this.runs_open.remove(&ix) {
@@ -537,7 +537,7 @@ impl ChatView {
             .cursor_pointer()
             .child(div().w(px(if framed { 22. } else { 16. })).flex_none().flex().justify_center().child(ui::glyph(glyph, 14., gcolor)))
             .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).when(!framed, |d| d.text_color(if memory.is_some() { theme::accent() } else { theme::text() })).child(memory.as_ref().map_or_else(|| t.name.clone(), |m| m.0.to_owned())))
-            .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::dim()).font_family(ui::MONO).child(memory.as_ref().map_or_else(|| t.summary.clone(), |m| m.1.clone())))
+            .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::dim()).font_family(ui::MONO).child(ui::ellipsis(memory.as_ref().map_or_else(|| t.summary.clone(), |m| m.1.clone()))))
             .children(preview.map(|p| tool_card::counts(&p.diff)))
             .child(status)
             .child(div().flex_none().w(px(10.)).child(ui::glyph(if t.expanded { "▾" } else { "▸" }, 10., theme::dim())))
@@ -578,7 +578,7 @@ impl ChatView {
             .filter(|a| !a.is_empty())
             .map(|a| {
                 div().pl(px(24.)).flex().flex_col().gap_0p5().text_xs().children(a.into_iter().map(|(q, a)| {
-                    div().flex().gap_1p5().child(div().flex_none().max_w(px(280.)).truncate().text_color(theme::dim()).child(q)).child(div().flex_1().min_w_0().text_color(theme::text()).font_weight(FontWeight::SEMIBOLD).child(a))
+                    div().flex().gap_1p5().child(div().flex_none().max_w(px(280.)).truncate().text_color(theme::dim()).child(ui::ellipsis(q))).child(div().flex_1().min_w_0().text_color(theme::text()).font_weight(FontWeight::SEMIBOLD).child(a))
                 }))
             });
         // Only on an opened call, so a collapsed one stays a single slim line.
@@ -598,7 +598,7 @@ impl ChatView {
         card.child(header)
             .children(bg_button)
             .children(answers)
-            .children(detail.map(|d| div().pl(px(if framed { 30. } else { 24. })).text_xs().text_color(theme::danger()).truncate().child(d)))
+            .children(detail.map(|d| div().pl(px(if framed { 30. } else { 24. })).text_xs().text_color(theme::danger()).truncate().child(ui::ellipsis(d))))
             .children(body)
             .children(strip)
             .into_any_element()

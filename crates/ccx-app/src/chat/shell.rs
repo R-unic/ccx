@@ -432,7 +432,7 @@ impl ChatView {
                         .items_baseline()
                         .justify_between()
                         .gap_2()
-                        .child(div().min_w_0().truncate().child(r.title.clone()))
+                        .child(div().min_w_0().truncate().child(ui::ellipsis(r.title.clone())))
                         .child(div().flex_none().text_color(theme::dim()).child(format!("pid {} · {} proc · {}", r.pid, r.count, mb(r.bytes))))
                 }))
                 .child(div().text_color(theme::dim()).child(format!("Total {} (private bytes). These are child processes of ccx.exe in Task Manager.", mb(total)))),

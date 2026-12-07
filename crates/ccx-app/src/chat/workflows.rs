@@ -541,7 +541,7 @@ impl ChatView {
                 .border_1()
                 .border_color(theme::border())
                 .bg(theme::panel())
-                .child(div().flex().items_center().gap_2().child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(name.clone())).child(run));
+                .child(div().flex().items_center().gap_2().child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(ui::ellipsis(name.clone()))).child(run));
             row = row.child(div().text_color(theme::dim()).child(match &d.wf.description {
                 Some(t) => format!("{t}  ·  {}", trigger_label(&d.wf)),
                 None => trigger_label(&d.wf),
@@ -583,7 +583,7 @@ impl ChatView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().flex().gap_2().child(div().flex_1().min_w_0().truncate().child(wf.name.clone())).child(div().flex_none().text_color(theme::dim()).child(format!("{} turn{} · ${:.2}", rec.turns, if rec.turns == 1 { "" } else { "s" }, rec.cost_usd))))
+                    .child(div().flex().gap_2().child(div().flex_1().min_w_0().truncate().child(ui::ellipsis(wf.name.clone()))).child(div().flex_none().text_color(theme::dim()).child(format!("{} turn{} · ${:.2}", rec.turns, if rec.turns == 1 { "" } else { "s" }, rec.cost_usd))))
                     .child(div().text_color(if j.paused.is_some() && j.done.is_none() { theme::warn() } else { theme::dim() }).child(status))
                     .child(actions),
             );

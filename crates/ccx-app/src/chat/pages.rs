@@ -42,7 +42,7 @@ pub(super) fn page_frame(cx: &mut Context<ChatView>, id: &'static str, title: &s
                         .py_3()
                         .border_b_1()
                         .border_color(theme::border())
-                        .child(div().flex().items_baseline().gap_2().child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(title.to_owned())).child(div().text_xs().text_color(theme::dim()).child(sub)))
+                        .child(div().min_w_0().flex().items_baseline().gap_2().child(div().flex_none().text_base().font_weight(FontWeight::SEMIBOLD).child(title.to_owned())).child(div().min_w_0().truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(sub))))
                         .child(ui::icon_button(SharedString::from(format!("{id}-close")), "✕", false).on_click(cx.listener(move |t, _, _, cx| close(t, cx)))),
                 )
                 .child(div().id(SharedString::from(format!("{id}-body"))).flex_1().min_h_0().overflow_y_scroll().p_5().text_sm().child(body)),

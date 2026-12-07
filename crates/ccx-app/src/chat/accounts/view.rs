@@ -105,7 +105,7 @@ impl ChatView {
                         .flex()
                         .justify_between()
                         .gap_1()
-                        .child(div().min_w_0().truncate().text_color(theme::dim()).child(label))
+                        .child(div().min_w_0().truncate().text_color(theme::dim()).child(ui::ellipsis(label)))
                         .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(c).child(pct.map_or("–".into(), |p| format!("{p:.0}%")))),
                 )
                 .child(ui::bar(pct.map_or(0.0, |p| (p / 100.0) as f32), 6.))
@@ -129,7 +129,7 @@ impl ChatView {
                     .justify_between()
                     .gap_2()
                     .child(div().text_color(theme::dim()).child("Plan usage"))
-                    .child(div().min_w_0().truncate().text_color(if oldest > ccx_accounts::STALE_AFTER_SECS { theme::warn() } else { theme::dim() }).child(format!("{who}{source}"))),
+                    .child(div().min_w_0().truncate().text_color(if oldest > ccx_accounts::STALE_AFTER_SECS { theme::warn() } else { theme::dim() }).child(ui::ellipsis(format!("{who}{source}")))),
             )
             .child(div().flex().gap_3().child(col("5-hour", five)).child(col("Weekly", week)))
     }
@@ -258,7 +258,7 @@ impl ChatView {
                             .child(div().text_base().font_weight(FontWeight::SEMIBOLD).text_color(color).child(format!("{pct:.0}%"))),
                     )
                     .child(ui::bar((pct / 100.0) as f32, 6.))
-                    .child(div().truncate().text_xs().text_color(theme::dim()).child(left))
+                    .child(div().truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(left)))
             })
         };
         // cswap reports the subscription's status but no renewal or end date, so only a non-active state is worth a word.
@@ -300,8 +300,8 @@ impl ChatView {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(acc.email.clone()))
-                    .child(div().truncate().text_xs().text_color(theme::dim()).child(format!("#{n}{}{}", if acc.plan.is_empty() { "" } else { " · " }, acc.plan))),
+                    .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(ui::ellipsis(acc.email.clone())))
+                    .child(div().truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(format!("#{n}{}{}", if acc.plan.is_empty() { "" } else { " · " }, acc.plan)))),
             )
             .children(best.then(|| pages::chip("Best next", theme::accent())))
             .child(if acc.active {

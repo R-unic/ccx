@@ -61,7 +61,7 @@ impl ChatView {
                             .text_color(theme::accent())
                             .cursor_pointer()
                             .hover(|s| s.underline())
-                            .child(url)
+                            .child(ui::ellipsis(url))
                             .on_click(move |_, _, cx| cx.open_url(&open)),
                     )
                     .child(ui::button("remote-copy", "⧉", ui::Kind::Ghost).text_xs().tooltip(ui::tip("Copy link")).on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))))

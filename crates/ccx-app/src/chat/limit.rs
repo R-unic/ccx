@@ -337,7 +337,7 @@ impl ChatView {
                     .border_color(color.opacity(0.45))
                     .shadow(theme::elevation(1))
                     .child(div().flex_none().text_color(color).child(if st.auto { ui::spinner("limit-spin", color).into_any_element() } else { ui::glyph("◔", 14., color) }))
-                    .child(div().flex_1().min_w_0().truncate().text_sm().child(text))
+                    .child(div().flex_1().min_w_0().truncate().text_sm().child(ui::ellipsis(text)))
                     .child(buttons),
                 ElementId::Name(format!("limit-bar-{}", st.turn).into()),
                 260,
