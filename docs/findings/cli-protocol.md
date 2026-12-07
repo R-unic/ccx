@@ -149,9 +149,8 @@ Step 0 probe (real CLI 2.1.336, `-p` stream-json, inline `--settings` hook, no p
 - Answering `{"decision":"block","reason":"..."}` stops the prompt: no model call (`num_turns` 0, zero usage) and the
   CLI emits `system/informational` with `prompt_submit_outcome {kind: blocked_by_hook, prompt_kept: false, reason}`.
 - `session_id` in the hook input equals the `system/init` session id, which is how ccx finds the parent session.
-- **Still unverified (needs a real phone/claude.ai RC session):** that the hook fires for prompts typed in an RC client and
-  that the `reason` text is shown there. If the reason is not shown remotely, the fallback in the plan stands (push the
-  URL as a notice). Test: turn the setting on, start a session with Remote Control, send `ccx new hello` from the phone.
+- **Verified from a phone (2026-12-07, owner's report):** `ccx new` sent from a Remote Control client works end to end:
+  the hook fires for prompts typed there and the new session is started.
 
 ## Hooks do not fire on failed Edit validation (CLI 2.1.337)
 

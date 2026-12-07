@@ -109,7 +109,7 @@ Details in [findings/measurements.md](findings/measurements.md).
 | M4b | Several live sessions | done |
 | M5 | Accounts, auto-switch, usage-limit modal | built; real auto-switch event unverified |
 | M6 | Performance pass, comparison report, installer | mostly done; idle CPU, switch and fps open |
-| M7 | Start a new session from a Remote Control prompt | built; needs a phone test |
+| M7 | Start a new session from a Remote Control prompt | done, verified from a phone |
 | M8 | [Side terminal](roadmap/terminal.md): Claude can read and write it; one click runs a command and sends the output | planned |
 | M9 | [Parallel sessions](roadmap/parallel-sessions.md): several sessions in flight do not slow each other or the window down | M9.1 and M9.2 built, rest planned |
 | M10 | [Smaller contexts, checked results](roadmap/context-and-quality.md): fewer tokens per task and more tasks right the first time | M10.1 built but not measured, rest planned |
