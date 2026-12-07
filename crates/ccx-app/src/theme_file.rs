@@ -35,7 +35,7 @@ const LOW_CONTRAST: &str = "allow_low_contrast";
 const LOCKED: [&str; 3] = ["ok", "warn", "danger"];
 
 const NAMES: [(&str, u32); 19] = [
-    ("pink", 0xec6fa8),
+    ("pink", 0xf7a8c9),
     ("hot pink", 0xff2d95),
     ("hotpink", 0xff2d95),
     ("coral", 0xf47c6c),
@@ -63,7 +63,7 @@ pub const PRESETS: [(&str, u32); 16] = [
     ("Red", 0xe0605e),
     ("Rose", 0xf06680),
     ("Hot pink", 0xff2d95),
-    ("Pink", 0xec6fa8),
+    ("Pink", 0xf7a8c9),
     ("Magenta", 0xd05fc8),
     ("Purple", 0x9b7be0),
     ("Indigo", 0x7c86f0),
@@ -497,7 +497,7 @@ mod tests {
     fn colours_parse() {
         assert_eq!(parse_color("#ff0080"), Some(0xff0080));
         assert_eq!(parse_color("f08"), Some(0xff0088));
-        assert_eq!(parse_color("Pink"), Some(0xec6fa8));
+        assert_eq!(parse_color("Pink"), Some(0xf7a8c9));
         assert_eq!(parse_color("#12345"), None);
         assert_eq!(parse_color("zzz"), None);
     }
@@ -545,7 +545,7 @@ mod tests {
     fn chat_text_can_be_set_alone() {
         let (c, _, _) = resolve_text(r##"{"chat_text":"pink"}"##).unwrap();
         let [d, l] = c.unwrap();
-        assert_eq!(theme::role_value(&d, 0), 0xec6fa8);
+        assert_eq!(theme::role_value(&d, 0), 0xf7a8c9);
         assert_eq!(d.text, DARK.text);
         assert_eq!(theme::role_value(&d, 1), DARK.text);
         check(&d, "chat pink dark");
