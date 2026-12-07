@@ -31,6 +31,21 @@ pub fn is_foreground(hwnd: isize) -> bool {
     is_drawn(hwnd) && unsafe { GetForegroundWindow() } as isize == hwnd
 }
 
+/// Flash the taskbar button until the window is brought to the front. A window hidden to the tray has no button, so
+/// nothing happens there (the tray badge covers it).
+pub fn flash(hwnd: isize) {
+    flash_with(hwnd, FLASHW_TRAY | FLASHW_TIMERNOFG);
+}
+
+pub fn stop_flash(hwnd: isize) {
+    flash_with(hwnd, FLASHW_STOP);
+}
+
+fn flash_with(hwnd: isize, flags: FLASHWINFO_FLAGS) {
+    let info = FLASHWINFO { cbSize: std::mem::size_of::<FLASHWINFO>() as u32, hwnd: hwnd as HWND, dwFlags: flags, uCount: u32::MAX, dwTimeout: 0 };
+    unsafe { FlashWindowEx(&info) };
+}
+
 static OLD_PROC: AtomicIsize = AtomicIsize::new(0);
 static MINIMIZE_TO_TRAY: AtomicBool = AtomicBool::new(false);
 

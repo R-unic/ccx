@@ -212,6 +212,7 @@ impl ChatView {
         vec![
             ("Notify when Claude finishes", "A notification when a turn ends while you are elsewhere (window hidden or in the background).", self.notify_done_control(cx)),
             ("Permission requests", "Always notify when a session waits for your OK, so a background turn never stalls unseen.", Self::info(vec!["Always on".into()])),
+            ("Louder alerts", "While a session waits for you, flash the taskbar button until you return and put a dot on the tray icon.", self.loud_alerts_control(cx)),
             ("Updates", "A notification when claude, cswap or ccx was updated in the background (Settings > About).", Self::info(vec![if self.settings.auto_update { "On with auto-update" } else { "Auto-update is off" }.into()])),
             ("Test", "Shows a notification from the tray icon. Windows Focus Assist can hide them.", test.into_any_element()),
         ]

@@ -23,6 +23,7 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+mod badge;
 pub mod files;
 pub mod window;
 
@@ -56,6 +57,8 @@ const ID_QUIT: usize = 4;
 struct Shared {
     tip: String,
     waiting: usize,
+    /// Draw the dot on the icon while `waiting` is not zero.
+    badge: bool,
     balloon: Option<(String, String)>,
 }
 
@@ -66,6 +69,8 @@ struct ThreadState {
     on_event: Callback,
     taskbar_created: u32,
     icon: HICON,
+    /// `icon` with the dot; null if it could not be drawn.
+    badged: HICON,
 }
 
 /// The tray icon. Dropping it removes the icon and ends its thread.
@@ -109,7 +114,7 @@ impl Tray {
             if icon.is_null() {
                 icon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
             }
-            let state = Box::new(ThreadState { shared: sh, on_event: Box::new(on_event), taskbar_created: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), icon });
+            let state = Box::new(ThreadState { shared: sh, on_event: Box::new(on_event), taskbar_created: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), icon, badged: badge::badged(icon) });
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(state) as isize);
             add_icon(hwnd);
             let _ = tx.send(Ok(hwnd as isize));
@@ -130,6 +135,18 @@ impl Tray {
             changed = s.tip != tip || s.waiting != waiting;
             s.tip = tip.to_owned();
             s.waiting = waiting;
+        }
+        if changed {
+            self.post_update();
+        }
+    }
+
+    /// Whether the icon carries a dot while sessions are waiting.
+    pub fn set_badge(&self, on: bool) {
+        let mut changed = false;
+        if let Ok(mut s) = self.shared.lock() {
+            changed = s.badge != on;
+            s.badge = on;
         }
         if changed {
             self.post_update();
@@ -176,21 +193,31 @@ unsafe fn add_icon(hwnd: HWND) {
     let mut d = icon_data(hwnd);
     d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     d.uCallbackMessage = WM_TRAY;
-    d.hIcon = st.icon;
-    copy_into(&mut d.szTip, &st.shared.lock().map(|s| s.tip.clone()).unwrap_or_default());
+    let (tip, dot) = st.shared.lock().map(|s| (s.tip.clone(), s.badge && s.waiting > 0)).unwrap_or_default();
+    d.hIcon = current_icon(st, dot);
+    copy_into(&mut d.szTip, &tip);
     Shell_NotifyIconW(NIM_ADD, &d);
     d.Anonymous.uVersion = NOTIFYICON_VERSION;
     Shell_NotifyIconW(NIM_SETVERSION, &d);
 }
 
+fn current_icon(st: &ThreadState, dot: bool) -> HICON {
+    if dot && !st.badged.is_null() {
+        st.badged
+    } else {
+        st.icon
+    }
+}
+
 unsafe fn update_icon(hwnd: HWND) {
     let Some(st) = state(hwnd) else { return };
-    let (tip, balloon) = match st.shared.lock() {
-        Ok(mut s) => (s.tip.clone(), s.balloon.take()),
+    let (tip, dot, balloon) = match st.shared.lock() {
+        Ok(mut s) => (s.tip.clone(), s.badge && s.waiting > 0, s.balloon.take()),
         Err(_) => return,
     };
     let mut d = icon_data(hwnd);
-    d.uFlags = NIF_TIP;
+    d.uFlags = NIF_TIP | NIF_ICON;
+    d.hIcon = current_icon(st, dot);
     copy_into(&mut d.szTip, &tip);
     if let Some((title, body)) = balloon {
         d.uFlags |= NIF_INFO;
@@ -271,7 +298,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             Shell_NotifyIconW(NIM_DELETE, &d);
             let p = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) as *mut ThreadState;
             if !p.is_null() {
-                drop(Box::from_raw(p));
+                let st = Box::from_raw(p);
+                if !st.badged.is_null() {
+                    DestroyIcon(st.badged);
+                }
             }
             DestroyWindow(hwnd);
             PostQuitMessage(0);
@@ -372,6 +402,8 @@ mod tests {
         })
         .expect("tray");
         t.set_status("ccx test: idle", 0);
+        t.set_badge(true);
+        t.set_status("ccx test: waiting", 1);
         drop(t);
         let t = Tray::start(1, "ccx test 2", |_| {}).expect("second tray");
         drop(t);

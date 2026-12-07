@@ -53,7 +53,10 @@ impl ChatView {
         match Tray::start(1, "ccx", move |e| {
             let _ = tx.try_send(e);
         }) {
-            Ok(t) => self.shell.tray = Some(t),
+            Ok(t) => {
+                t.set_badge(self.settings.loud_alerts);
+                self.shell.tray = Some(t);
+            }
             Err(e) => ccx_log::warn!("tray icon unavailable: {e}"),
         }
         cx.spawn(async move |this, cx| {
@@ -226,6 +229,13 @@ impl ChatView {
             return;
         }
         let looking = self.shell.hwnd.is_some_and(win::is_foreground);
+        if let Some(h) = self.shell.hwnd {
+            match flash_change(&self.shell.waiting, &waiting, looking, self.settings.loud_alerts) {
+                Some(true) => win::flash(h),
+                Some(false) => win::stop_flash(h),
+                None => {}
+            }
+        }
         if let Some(tray) = &self.shell.tray {
             let tip = match (waiting.len(), working.len()) {
                 (0, 0) => "ccx".to_owned(),
@@ -287,6 +297,12 @@ impl ChatView {
     pub(super) fn set_window_setting(&mut self, f: impl FnOnce(&mut crate::settings::Settings), cx: &mut Context<Self>) {
         f(&mut self.settings);
         win::set_minimize_to_tray(self.settings.minimize_to_tray);
+        if let Some(tray) = &self.shell.tray {
+            tray.set_badge(self.settings.loud_alerts);
+        }
+        if let Some(h) = self.shell.hwnd.filter(|_| !self.settings.loud_alerts) {
+            win::stop_flash(h);
+        }
         self.settings.save();
         cx.notify();
     }
@@ -325,6 +341,12 @@ impl ChatView {
     pub(super) fn notify_done_control(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.notify_done;
         ui::toggle("set-done", on).on_click(cx.listener(|t, _, _, cx| t.set_window_setting(|s| s.notify_done = !s.notify_done, cx))).into_any_element()
+    }
+
+    /// Settings > Notifications: the taskbar flash and tray badge switch.
+    pub(super) fn loud_alerts_control(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.loud_alerts;
+        ui::toggle("set-loud", on).on_click(cx.listener(|t, _, _, cx| t.set_window_setting(|s| s.loud_alerts = !s.loud_alerts, cx))).into_any_element()
     }
 
     /// A balloon from the tray icon, to check that notifications reach the user. `false` without a tray (tests, or
@@ -415,5 +437,32 @@ impl ChatView {
                 }))
                 .child(div().text_color(theme::dim()).child(format!("Total {} (private bytes). These are child processes of ccx.exe in Task Manager.", mb(total)))),
         )
+    }
+}
+
+/// What the taskbar button should do when the set of waiting sessions changes: start flashing (a session newly waits
+/// while the user is elsewhere), stop (nothing waits any more, e.g. answered from a phone), or leave it.
+fn flash_change(before: &HashSet<u64>, now: &HashSet<u64>, looking: bool, on: bool) -> Option<bool> {
+    if now.is_empty() {
+        return (!before.is_empty()).then_some(false);
+    }
+    (on && !looking && now.difference(before).next().is_some()).then_some(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn flashes_only_for_new_waits_the_user_cannot_see() {
+        let set = |v: &[u64]| v.iter().copied().collect::<HashSet<u64>>();
+        assert_eq!(flash_change(&set(&[]), &set(&[1]), false, true), Some(true));
+        assert_eq!(flash_change(&set(&[1]), &set(&[1, 2]), false, true), Some(true));
+        assert_eq!(flash_change(&set(&[]), &set(&[1]), true, true), None);
+        assert_eq!(flash_change(&set(&[]), &set(&[1]), false, false), None);
+        assert_eq!(flash_change(&set(&[1, 2]), &set(&[1]), false, true), None);
+        assert_eq!(flash_change(&set(&[1]), &set(&[]), false, true), Some(false));
+        assert_eq!(flash_change(&set(&[]), &set(&[]), false, true), None);
     }
 }

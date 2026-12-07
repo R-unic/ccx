@@ -38,7 +38,8 @@ against a real long command, so its time saved is unmeasured).
 
 ### 4. Human wait
 
-- **V1.1 Louder alerts** for blocked sessions (taskbar flash, tray badge), beyond the existing notification.
+- **V1.1 check:** louder alerts are built (taskbar flash and tray badge, Settings > Notifications); compare permission wait
+  once V0.3 can measure it.
 - **V1.2 Allow-rule suggestions** from calls approved 10 or more times with no denial. Always a click, never automatic,
   never with shell metacharacters.
 - **V1.3 Batch review** of several permissions at once.
