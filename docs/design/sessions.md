@@ -14,7 +14,8 @@ Leaving a session parks it instead of killing it. The per-session fields are a `
 - Live sessions are not persisted. After a restart they show as saved sessions.
 
 **Resource limits.** `max_live` processes (default 4, 1 to 8); starting another stops the least recently active idle
-one, and refuses when every other is busy or waiting. Idle exit applies per session (default 600 s, `--idle-exit`).
+one, and refuses when every other is busy or waiting. The stop is never silent: the first send only names the session
+that would be stopped (its history is kept) and a second send confirms. Idle exit applies per session (default 600 s, `--idle-exit`).
 
 ## Background efficiency
 

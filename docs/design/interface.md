@@ -15,7 +15,8 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
 - **Composer:** one card with attach and send, a status row below with model, effort, permission-mode and context
   chips that open popovers, `/` command menu and `@` file mentions.
 - **Context panel** (Ctrl+Shift+B): environment, plan usage, context, outputs, changes, git, branches, processes,
-  workflows and improvements.
+  workflows and improvements. The context section also splits the window into system, tools and memory (the smallest
+  prompt seen, so an estimate), messages and free space. Compaction, manual or automatic, leaves a notice in the chat.
 
 ## Visual rules
 

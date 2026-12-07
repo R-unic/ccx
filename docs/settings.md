@@ -62,7 +62,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `notify_done` | bool | false | Notifications | Notify when a turn ends while you are elsewhere. Permission requests always notify |
 | `auto_update` | bool | true | About | `claude update` and `cswap upgrade` in the background every 12 h, plus new ccx releases from GitHub for installed copies ([releases](releases.md)) |
 | `model`, `effort`, `ultracode`, `mode` | strings, bool, `default` / `acceptEdits` / `plan` / `auto` | CLI default | the composer chips | Defaults for every new session. `--model` / `--mode` override. No skip-permissions mode is ever accepted |
-| `max_live` | 1 to 8 | 4 | Code | Most `claude` processes alive at once; the least recently used idle one is stopped. `CCX_MAX_LIVE` overrides |
+| `max_live` | 1 to 8 | 4 | Code | Most `claude` processes alive at once; the least recently used idle one is stopped after a confirming second send. `CCX_MAX_LIVE` overrides |
 | `context_limit` | 100000, 200000, 400000, 600000, or null | null (model's own) | Code | Caps the context window and the meter; applies to new sessions |
 | `efficiency` | bool | true | Code | Short efficiency guide appended to Claude's system prompt (`efficiency.rs`); new sessions |
 | `terse_output` | bool | false | Code | Ask Claude for shorter replies (no restating or recapping); new sessions |
@@ -103,7 +103,9 @@ without switching.
 | Extensions | CLAUDE.md files, skills, hooks and project MCP servers with load-cost estimates, editors and "Apply and restart session" (X6) |
 | Code | New-session defaults, live session limit, context cap, efficiency guide, thinking summaries, env var names |
 | Help | Shortcuts and feature overview |
-| About | Claude Code version, auto-update, paths of the settings file and log |
+| About | Claude Code version, auto-update, paths of the settings file and log, legal notices (same as the README) |
+
+Each page header has a Docs button that opens the matching section of this file on GitHub.
 
 The box at the top searches across pages.
 
