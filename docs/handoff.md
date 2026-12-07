@@ -111,7 +111,7 @@ Details in [findings/measurements.md](findings/measurements.md).
 | M6 | Performance pass, comparison report, installer | mostly done; idle CPU, switch and fps open |
 | M7 | Start a new session from a Remote Control prompt | built; needs a phone test |
 | M8 | [Side terminal](roadmap/terminal.md): Claude can read and write it; one click runs a command and sends the output | planned |
-| M9 | [Parallel sessions](roadmap/parallel-sessions.md): several sessions in flight do not slow each other or the window down | planned |
+| M9 | [Parallel sessions](roadmap/parallel-sessions.md): several sessions in flight do not slow each other or the window down | M9.1 built, rest planned |
 
 Feature work after the milestones (X, W, Q, V series) is described in `design/`, and what is left in `roadmap/`.
 

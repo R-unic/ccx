@@ -23,7 +23,8 @@ that would be stopped (its history is kept) and a second send confirms. Idle exi
   work is paid once on switching back.
 - Wakes from parked sessions are coalesced to at most one per 150 ms, so a background permission can show up to 150 ms
   late. The visible session wakes at once.
-- Parked `claude` processes run in the background priority class.
+- Every `claude` process tree runs at normal priority, parked or not, so leaving a session does not slow its work. The
+  ccx process itself runs above normal to keep the window responsive; its children do not inherit that.
 - The animation ticker does not redraw while the window is unfocused or minimised.
 
 These have not been profiled: see [../roadmap/performance.md](../roadmap/performance.md#multi-session-cpu-and-ram).
