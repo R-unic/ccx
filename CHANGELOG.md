@@ -2,6 +2,18 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.16.0] - 2026-12-07
+
+### Features
+
+- sessions: Name sessions after their titles, answer held messages and run turns other sessions start (`42bdb29`)
+- accounts: Remove a stored account from the Accounts page, after a confirmation (`89854b0`)
+
+### Fixes
+
+- sessions: Never end a turn before its result is read (`006c759`)
+- chat: Use the present tense only for tool kinds still running in a run summary (`fa623af`)
+
 ## [0.15.0] - 2026-12-07
 
 ### Features
