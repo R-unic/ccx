@@ -60,6 +60,10 @@ environment variables are in `state.json`. Renames are ccx's own; CLI `custom-ti
 - **Usage-limit modal** (`chat/limit.rs`): which limit, reset countdown, switch option, and opt-in auto-continue.
   Nothing is resent unless the user picks it for that hit; then "Continue" is sent 30 s after the reset (or every
   15 min if no reset time is known), at most 4 times.
+- **Wrap-up past a limit**: while the CLI lets Claude run past a used-up limit (`rateLimitGraceActive`), a warning row
+  marks where it began and a banner above the composer says so, mid-turn included, with the reset time and whether usage
+  credits take over. The banner goes at the reset, on an account switch, or when a later event drops the flag; a refused
+  turn replaces it with the limit modal.
 - Account tagging, pre-flight warnings, routing and forecasts are X8 and X10 in [features.md](features.md).
 
 ## New session from Remote Control (M7, experimental)

@@ -130,6 +130,12 @@ latest earlier turn; rewinding to before the first message starts a brand-new se
   limit reached|<epoch>") and the stream's `rate_limit_event` window has `status: "rejected"` with `resetsAt`.
   `transcript::limit_failure` accepts either signal. **Not recorded from a real limit hit** (the `limit` mock scenario
   is synthetic); record one, scrubbed, the next time a real limit is hit.
+- **Wrap-up past a limit** (2026-12-07, read from the CLI 2.1.337 bundle, not recorded from a real run): when a limit is
+  reached the server can grant a grace window. The CLI then tells the model to "finish or checkpoint" (a hidden meta
+  message) and sets `rate_limit_info.rateLimitGraceActive: true` on `rate_limit_event`; the field is omitted otherwise.
+  `overageStatus` `allowed`/`allowed_warning` alongside it means usage credits take over afterwards. The flag names no
+  window, so ccx takes the used-up one from `unifiedWindows`. Since the requests are still served, ccx expects such a turn to end as a success rather than a limit
+  failure (inferred, not observed).
 
 ## Worktree sessions
 
