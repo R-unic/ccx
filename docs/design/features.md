@@ -61,7 +61,10 @@ card writes the narrowest exact rule to `settings.local.json`.
 Settings > Extensions: CLAUDE.md files with `@import` resolution and size, skills, hooks and project MCP servers with
 load-cost estimates; CLAUDE.md editor, skill template, hook editor with dry run, MCP add and remove through
 `claude mcp`, "Apply and restart session". `~/.claude.json` is never opened, and secret values are never shown. The
-Plugins page is read-only, from `system/init`.
+Plugins page shows what `system/init` listed, plus every MCP server with a Disconnect or Connect button. These send
+`mcp_toggle` to the live process, then `mcp_status` and `get_context_usage`, so the list and the context panel update
+at once with no restart and no turn. Claude Code saves the choice for the folder. Other live sessions keep their
+servers until they restart. The unused-MCP tip points here.
 
 ## X7. Branches
 

@@ -101,7 +101,7 @@ without switching.
 | Usage | Plan limits (5 h and weekly), context window fill, last turn cost, messages sent, live sessions |
 | Notifications | Turn-finished notification, test button |
 | Privacy | What is stored and its size, open data folder, clear old logs, telemetry as reported by Claude Code |
-| Plugins | Read-only: plugins, MCP servers, skills, agents, tools, slash commands, output style, from `system/init` |
+| Plugins | Plugins, skills, agents, tools, slash commands, output style from `system/init`; MCP servers with Disconnect / Connect (saved by Claude Code for the folder) |
 | Permissions | Rule list across user, project and local scope, shadowed and redundant badges, hygiene warnings, add, delete, move, "Test a call" (X5) |
 | Extensions | CLAUDE.md files, skills, hooks and project MCP servers with load-cost estimates, editors and "Apply and restart session" (X6) |
 | Code | New-session defaults (model, effort, Ultracode, mode), live session limit, context cap, efficiency guide, thinking summaries, env var names |

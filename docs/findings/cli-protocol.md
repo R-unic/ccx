@@ -170,6 +170,21 @@ per call of measured miss cost.
 
 - **S-V1 (detach a running Bash call): yes.** Control request `{"subtype":"background_tasks","tool_use_id":"..."}` (omit the id for Ctrl+B on everything) answers `{"backgrounded":true}`; the Bash call then returns a normal `tool_result` ("Command was manually backgrounded by user with ID ... output is written to <path>") within 0.2 s and the turn ended 2.4 s later. The tool result contract is intact, so V4.2 is feasible with no workaround. Tested with `tail -f` on a file in the session folder.
 
+## Disconnecting MCP servers (CLI 2.1.337, 2026-12-07)
+
+- **`mcp_toggle` disconnects or reconnects a server on the live process.** The request is
+  `{"subtype":"mcp_toggle","serverName":"<name>","enabled":false}`, and success has no body. `mcp_status` answers
+  `{"mcpServers":[{"name","status","config","transport","scope","source","tools"...}]}`. Status is `connected`, and
+  `disabled` after a toggle off, with `tools` gone. An unknown name gives `{"subtype":"error","error":"Server not found: <name>"}`.
+- **The choice persists.** A new process in the same folder started with the server `disabled`, and it was
+  `connected` again after `enabled: true`.
+- **Requests are answered in order.** Toggle off, status, toggle on and status sent back to back came back in that
+  order, each status already showing the change before it.
+- How it was measured: a throwaway Python stdio MCP server added with `claude mcp add --scope user`, run with an
+  empty `CLAUDE_CONFIG_DIR` and all `ANTHROPIC*`/`CLAUDE*` variables removed. Only control requests were sent, so
+  there was no login and no turn. Fixture: `fixtures/mcp_toggle.jsonl`. Not yet checked on claude.ai connectors,
+  which need a logged-in account.
+
 ## cswap (1.4.0)
 
 - `cswap list --json` and `cswap status --json` (`schemaVersion: 1`) give, per account: `number`, `email`, `active`,
