@@ -4,6 +4,7 @@ use super::*;
 
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::stall::step("draw");
         window.set_rem_size(ui::rem_size());
         // A looping animation drew last frame: schedule the next one on the display's vsync. A timer can't do this
         // evenly (Windows timers tick every ~15.6 ms, so a 16.6 ms timer lands on every second tick: ~30 fps).

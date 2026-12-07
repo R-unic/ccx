@@ -360,6 +360,7 @@ impl ChatView {
 
     /// Once per frame: take everything the reader threads queued, apply it, and sync the list with one `splice`.
     pub(super) fn pump(&mut self, cx: &mut Context<Self>) {
+        crate::stall::step("pump");
         self.pump_accounts();
         if let Some(p) = self.pending_auto.take() {
             self.submit(p.clone(), cx);

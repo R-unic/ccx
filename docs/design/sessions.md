@@ -65,3 +65,8 @@ A folder under `\\wsl$\<distro>` or `\\wsl.localhost\<distro>` runs `claude` ins
 `ccx_proc::wsl::wrap` builds `wsl.exe -d <distro> --cd <linux path> --exec bash -lc 'exec "$@"' ccx env K=V… claude …`
 (a login shell for `PATH`, stream-json over the same pipes). ccx's hooks are left out because they are Windows
 commands. Only unit tests cover this; see [../roadmap/verification.md](../roadmap/verification.md).
+
+## When the window freezes
+
+For 20 seconds after a session is closed ccx checks that the window still answers. A freeze of 0.7 s or more is written to
+`%APPDATA%\ccx\logs\ccx.log` as `UI thread stalled; last step: ...`, followed by how long it lasted.

@@ -158,9 +158,13 @@ impl ChatView {
             return;
         }
         self.confirm_close = None;
+        let started = Instant::now();
+        Self::watch_for_stalls(cx);
+        crate::stall::step("close: read the session");
         let ended_id = self.live_session_id(uid);
         let ended_in = if uid == self.uid { Some((self.cwd.clone(), self.is_job())) } else { self.parked.iter().find(|p| p.uid == uid).map(|p| (p.cwd.clone(), self.workflows.cfgs.contains_key(&p.uid))) };
         if uid == self.uid {
+            crate::stall::step("close: save the draft");
             self.stash_draft(cx);
             let mut next = match self.parked.pop() {
                 Some(p) => p,
@@ -170,17 +174,38 @@ impl ChatView {
                 }
             };
             swap_live!(self, next); // `next` now holds the closed session and is dropped here
+            crate::stall::step("close: show the next session");
             self.after_switch(cx);
+            crate::stall::step("close: drop the session");
         } else {
+            crate::stall::step("close: drop the session");
             self.parked.retain(|p| p.uid != uid);
         }
         if let (Some((folder, false)), Some(id)) = (&ended_in, ended_id) {
+            crate::stall::step("close: automatic retro");
             self.auto_retro_on_end(id, folder.clone(), cx);
         }
         if let Some((folder, false)) = ended_in {
+            crate::stall::step("close: session-end workflows");
             self.workflows.fire_event(ccx_workflow::spec::Event::SessionEnd, &folder);
         }
+        ccx_log::info!("close uid={uid} handled in {} ms", started.elapsed().as_millis());
+        crate::stall::step("close: handled");
         cx.notify();
+    }
+
+    fn watch_for_stalls(cx: &mut Context<Self>) {
+        if cfg!(test) {
+            return;
+        }
+        crate::stall::arm(|beat| {
+            cx.spawn(async move |_, cx| {
+                while let Some(wait) = beat() {
+                    cx.background_executor().timer(wait).await;
+                }
+            })
+            .detach();
+        });
     }
 
     /// Dot for a session in the sidebar, like Claude Code's: needs permission, working, or finished but unread.

@@ -28,6 +28,7 @@ mod menu;
 mod prompts;
 mod new_session;
 mod select;
+mod stall;
 mod selfupdate;
 mod settings;
 mod task_list;
