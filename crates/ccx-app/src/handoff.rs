@@ -32,6 +32,14 @@ pub enum Boundary {
     TasksDone,
 }
 
+/// The note is one more turn in the old session. Past the prompt-cache lifetime that turn re-reads the whole context
+/// at the cache-write rate: measured once at 145K tokens written for a 476-token note, against 11K to 38K weighted
+/// tokens for a note written on a warm cache (`docs/findings/usage-audit-2026-12-07.md`). Unknown idle time counts as
+/// warm, as before.
+pub fn note_is_cheap(idle: Option<std::time::Duration>) -> bool {
+    idle.is_none_or(|i| i < crate::tips::CACHE_TTL)
+}
+
 pub fn is_long(tokens: u64, window: u64) -> bool {
     tokens >= BOUNDARY_TOKENS.min(window * BOUNDARY_SHARE.0 / BOUNDARY_SHARE.1)
 }
@@ -291,6 +299,15 @@ mod tests {
         assert_eq!(o.note_turn_ended(true), None);
         o.stage = Stage::Writing(None);
         assert_eq!(o.note_turn_ended(true), Some(false), "an empty reply is no note");
+    }
+
+    #[test]
+    fn the_note_is_not_cheap_once_the_cache_expired() {
+        use std::time::Duration;
+        assert!(note_is_cheap(None));
+        assert!(note_is_cheap(Some(Duration::from_secs(59 * 60))));
+        assert!(!note_is_cheap(Some(crate::tips::CACHE_TTL)));
+        assert!(!note_is_cheap(Some(Duration::from_secs(5 * 3600))));
     }
 
     #[test]

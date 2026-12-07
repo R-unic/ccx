@@ -94,8 +94,12 @@ use a smaller model. A folder can have a preferred account, asked once at sessio
   cap), a card above the message box offers a handoff. Accepting asks the old session for a note under 200 words
   (decisions, rejected approaches, the user's constraints, next step), one turn that costs usage. "Open new session"
   then puts the seed and note in the message box, unsent. After "Not now" it asks again only once the context has
-  grown by 50K. Sending anything else in the old session drops the offer. Not yet compared with `/compact` or with
-  carrying on (needs M10.0).
+  grown by 50K. Sending anything else in the old session drops the offer. Once the session has been idle past the
+  1-hour cache lifetime, the card leads with a plain "Hand off" (seed only, nothing sent to the old session) and keeps
+  "Write note first" as the second choice, with its cost: on a cold cache the note turn re-reads the whole context at
+  the cache-write rate (one measured case: 145K tokens written for a 476-token note,
+  [usage audit](../findings/usage-audit-2026-12-07.md)). Not yet compared with `/compact` or with carrying on (needs
+  M10.0).
 - **X9.6 Rewind nudge:** the failed-call tip offers "Rewind and add note".
 
 ## X10. Accounts at a glance

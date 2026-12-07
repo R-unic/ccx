@@ -53,14 +53,18 @@ impl ChatView {
         self.tips_key = Some((self.uid, self.turns, self.cwd.clone(), n, Instant::now()));
     }
 
+    /// Time since this session's last turn ended; `None` while a turn runs or before the first one.
+    pub(super) fn idle_for(&self) -> Option<Duration> {
+        if self.busy() { None } else { self.transcript.last_result_at.map(|t| t.elapsed()) }
+    }
+
     /// Every current tip: the message being typed, context fill, then the cached disk-based ones.
     pub(super) fn current_tips(&self, cx: &App) -> Vec<crate::tips::Tip> {
         let mut v: Vec<crate::tips::Tip> = Vec::new();
         v.extend(crate::tips::long_message(self.composer.read(cx).text()));
         v.extend(crate::tips::context(self.context_fraction()));
         v.extend(crate::tips::thanks_only(self.composer.read(cx).text(), self.transcript.context_tokens, self.turns));
-        let idle = if self.busy() { None } else { self.transcript.last_result_at.map(|t| t.elapsed()) };
-        v.extend(crate::tips::cache_cold(idle, self.transcript.context_tokens, self.turns));
+        v.extend(crate::tips::cache_cold(self.idle_for(), self.transcript.context_tokens, self.turns));
         v.extend(self.tips_disk.peek().unwrap_or_default());
         v.extend(self.tips_static.iter().cloned());
         v.retain(|t| !self.tips_dismissed.contains(&t.key));

@@ -83,15 +83,29 @@ impl ChatView {
                     Boundary::Commit => "Committed",
                     Boundary::TasksDone => "Task list done",
                 };
-                let text = format!("{what}, with {}K of context. A fresh session would be cheaper for the next task.", self.transcript.context_tokens / 1000);
-                let go = ui::button("handoff-note", "Write note and hand off", Kind::Primary)
-                    .tooltip(ui::tip("Experimental. This session first writes a short note (one turn): decisions, rejected approaches, your constraints, next step. You then get a new session with it in the message box."))
-                    .on_click(cx.listener(|this, _, _, cx| this.request_note(cx)));
+                let k = self.transcript.context_tokens / 1000;
                 let no = ui::button("handoff-no", "Not now", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| {
                     this.offer.decline(this.transcript.context_tokens);
                     cx.notify();
                 }));
-                (text, vec![no, go])
+                if crate::handoff::note_is_cheap(self.idle_for()) {
+                    let text = format!("{what}, with {k}K of context. A fresh session would be cheaper for the next task.");
+                    let go = ui::button("handoff-note", "Write note and hand off", Kind::Primary)
+                        .tooltip(ui::tip("Experimental. This session first writes a short note (one turn): decisions, rejected approaches, your constraints, next step. You then get a new session with it in the message box."))
+                        .on_click(cx.listener(|this, _, _, cx| this.request_note(cx)));
+                    (text, vec![no, go])
+                } else {
+                    // The cache expired: the note turn would re-read the whole context at full price, so the summary
+                    // built from the records alone comes first.
+                    let text = format!("{what}, with {k}K of context. A fresh session would be cheaper for the next task. The prompt cache has expired, so a note from this session would re-read all {k}K at full price.");
+                    let note = ui::button("handoff-note", "Write note first", Kind::Secondary)
+                        .tooltip(ui::tip_owned(format!("One turn in this session that re-reads about {k}K tokens of context at the cache-write rate, for a note of a few hundred words.")))
+                        .on_click(cx.listener(|this, _, _, cx| this.request_note(cx)));
+                    let go = ui::button("handoff-go", "Hand off", Kind::Primary)
+                        .tooltip(ui::tip("A new session with a summary built from this session's records (task, latest request, files, open todos, last failure) in the message box. Nothing is sent to this session."))
+                        .on_click(cx.listener(|this, _, w, cx| this.handoff(w, cx)));
+                    (text, vec![no, note, go])
+                }
             }
             Stage::Writing(_) => {
                 let stop = ui::button("handoff-stop", "Cancel", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| this.interrupt(cx)));
@@ -165,6 +179,32 @@ mod tests {
             assert!(text.contains("## Task\nadd the parser") && text.contains(note.trim()), "{text}");
             assert!(!text.contains("Latest request"), "the note request is not the user's request: {text}");
             assert!(v.parked.iter().any(|p| p.uid == old && p.offer.stage == Stage::Idle));
+        });
+    }
+
+    /// Past the cache lifetime the offer leads with a plain handoff: the old session gets no note turn, and the new one
+    /// starts from the records alone.
+    #[gpui::test]
+    fn cold_cache_hands_off_without_a_note(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts()));
+        let old = view.update(cx, |v, cx| {
+            v.transcript.push_user("add the parser");
+            v.transcript.push_history_tool("c1", "Bash", serde_json::json!({"command": "git commit -m 'feat: parser'"}), Some("ok".into()), false);
+            v.transcript.context_tokens = 210_000;
+            v.offer_turn_ended(Some(true), cx);
+            assert_eq!(v.offer.stage, Stage::Offered(Boundary::Commit));
+            v.transcript.last_result_at = Instant::now().checked_sub(Duration::from_secs(2 * 3600));
+            assert!(!crate::handoff::note_is_cheap(v.idle_for()));
+            (v.uid, v.turns)
+        });
+        view.update_in(cx, |v, w, cx| v.handoff(w, cx));
+        view.read_with(cx, |v, cx| {
+            assert_ne!(v.uid, old.0);
+            let text = v.composer.read(cx).text().to_string();
+            assert!(text.contains("## Task\nadd the parser") && !text.contains("Note from the previous session"), "{text}");
+            let parked = v.parked.iter().find(|p| p.uid == old.0).expect("old session parked");
+            assert_eq!(parked.turns, old.1, "nothing was sent to the old session");
         });
     }
 
