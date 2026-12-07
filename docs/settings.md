@@ -93,6 +93,9 @@ without switching.
 
 ## Settings pages (Ctrl+,)
 
+The search box looks through every page at once, matching page names, section headings, setting names and descriptions.
+Each result card is headed with its page. Clicking a page clears the search.
+
 | Page | Contents |
 |---|---|
 | Appearance | Theme, accent presets, theme file (open, reset), undo, saved themes, "Claude can restyle ccx", zoom, width, frame rate, context panel |

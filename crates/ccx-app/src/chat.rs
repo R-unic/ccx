@@ -878,8 +878,9 @@ impl ChatView {
         })
         .detach();
         let settings_search = cx.new(|cx| Composer::new(cx, "Search settings"));
-        cx.subscribe(&settings_search, |_, _, ev: &ComposerEvent, cx| {
+        cx.subscribe(&settings_search, |this, _, ev: &ComposerEvent, cx| {
             if matches!(ev, ComposerEvent::Changed) {
+                this.scrolls.settings.set_offset(gpui::Point::default());
                 cx.notify()
             }
         })

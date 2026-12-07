@@ -65,6 +65,9 @@ fn settings_modal_and_chip_popovers(cx: &mut TestAppContext) {
     search.update(cx, |c, cx| c.apply_edit("width", 5, cx));
     cx.run_until_parked();
     assert!(view.read_with(cx, |v, _| v.settings_open));
+    // A query matching every page draws all of them at once (element ids and entities must not clash).
+    search.update(cx, |c, cx| c.apply_edit("e", 1, cx));
+    cx.run_until_parked();
     // Every nav page has rows and draws (search cleared, so nothing is filtered out).
     search.update(cx, |c, cx| c.clear(cx));
     for p in super::settings_view::SETTINGS_PAGES {

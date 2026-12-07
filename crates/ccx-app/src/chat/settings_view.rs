@@ -83,14 +83,14 @@ fn setting_row(label: &'static str, desc: &'static str, ctl: AnyElement) -> Div 
         .child(div().flex_none().max_w_full().child(ctl))
 }
 
-/// One titled card per section, its rows split by hairlines. A search keeps only matching rows (a section heading
-/// matches all of its rows) and drops cards left empty.
+/// One titled card per section, its rows split by hairlines. A search keeps only matching rows (a page or section
+/// name matches all of its rows), drops cards left empty and names the page in each heading.
 fn section_cards(page: SettingsPage, rows: Vec<(&'static str, &'static str, AnyElement)>, q: &str) -> Vec<AnyElement> {
     let mut sections: Vec<(&'static str, Vec<Div>)> = Vec::new();
     let mut title = "";
     for (label, desc, ctl) in rows {
         title = section_start(page, label).unwrap_or(title);
-        if !q.is_empty() && ![title, label, desc].iter().any(|t| t.to_lowercase().contains(q)) {
+        if !q.is_empty() && ![page_title(page), title, label, desc].iter().any(|t| t.to_lowercase().contains(q)) {
             continue;
         }
         let row = setting_row(label, desc, ctl);
@@ -102,12 +102,13 @@ fn section_cards(page: SettingsPage, rows: Vec<(&'static str, &'static str, AnyE
     sections
         .into_iter()
         .map(|(title, list)| {
+            let title = if q.is_empty() { title.to_owned() } else { format!("{} · {title}", page_title(page)) };
             div()
                 .flex()
                 .flex_col()
                 .gap_2()
                 .pt_7()
-                .child(heading(title))
+                .child(heading(&title))
                 .child(div().flex().flex_col().rounded(ui::radius(12.)).bg(theme::card_bg()).border_1().border_color(theme::card_border()).children(list))
                 .into_any_element()
         })
@@ -376,42 +377,49 @@ impl ChatView {
             cx.notify();
         }));
         let page = self.settings_page;
-        let rows: Vec<(&str, &str, AnyElement)> = match page {
-            SettingsPage::Appearance => vec![
-                ("Theme", "Dark is the default. Ctrl+Shift+L switches.", theme_ctl.into_any_element()),
-                ("Accent colour", "Buttons, links and highlights. Orange is the default.", swatches.into_any_element()),
-                ("Allow low contrast", "Use theme.json colours exactly as written. Off, ccx nudges text that would be hard to read (4.5:1).", low_ctl.into_any_element()),
-                ("Theme file", "theme.json in the data folder sets any colour and applies live. Claude can write it: ask \"make my theme pink\".", file_ctl.into_any_element()),
-                ("Undo theme change", "Every change to theme.json, by Claude or by you, keeps the previous file (last 50).", undo_ctl.into_any_element()),
-                ("Saved themes", "Copies of theme.json in the data folder's themes folder.", saved_ctl.into_any_element()),
-                ("Claude can restyle ccx", "Tells Claude where theme.json is and how to ask ccx to rebuild itself (\"hot reload ccx\"). Costs about 250 cached tokens per request. New sessions.", customize_ctl.into_any_element()),
-                ("Zoom", "Scales the whole interface. Ctrl+= / Ctrl+- / Ctrl+0.", zoom_ctl.into_any_element()),
-                ("Interface text size", "In px (14 is the default). Scales spacing set in rems too.", ui_font_ctl.into_any_element()),
-                ("Code text size", "Text inside code blocks, in px.", code_font_ctl.into_any_element()),
-                ("Density", "Spacing between transcript rows.", density_ctl.into_any_element()),
-                ("Transcript width", "How wide the conversation column is. Drag the slider.", width_ctl.into_any_element()),
-                ("Corner radius", "How round buttons, cards and boxes are.", radius_ctl.into_any_element()),
-                ("Context panel", "Environment and usage on the right. Ctrl+Shift+B toggles.", panel_ctl.into_any_element()),
-                ("Entrance animations", "Fade-and-rise when new rows appear. Off, they appear at once.", anim_ctl.into_any_element()),
-                ("Animation frame rate", "Frames per second for spinners and the activity glow while Claude works.", fps_ctl.into_any_element()),
-            ],
-            SettingsPage::Accounts => self.accounts_settings_rows(cx),
-            SettingsPage::Window => self.window_settings_rows(cx),
-            SettingsPage::Usage => self.usage_settings_rows(cx),
-            SettingsPage::Notifications => self.notification_settings_rows(cx),
-            SettingsPage::Privacy => self.privacy_settings_rows(cx),
-            SettingsPage::Plugins => self.plugin_settings_rows(cx),
-            SettingsPage::Permissions => self.permission_settings_rows(cx),
-            SettingsPage::Extensions => self.extension_settings_rows(cx),
-            SettingsPage::Code => self.code_settings_rows(cx),
-            SettingsPage::Help => self.help_settings_rows(),
-            SettingsPage::About => self.about_settings_rows(cx),
-        };
-        let shown = section_cards(page, rows, &q);
+        let searching = !q.is_empty();
+        let mut appearance: Vec<(&str, &str, AnyElement)> = vec![
+            ("Theme", "Dark is the default. Ctrl+Shift+L switches.", theme_ctl.into_any_element()),
+            ("Accent colour", "Buttons, links and highlights. Orange is the default.", swatches.into_any_element()),
+            ("Allow low contrast", "Use theme.json colours exactly as written. Off, ccx nudges text that would be hard to read (4.5:1).", low_ctl.into_any_element()),
+            ("Theme file", "theme.json in the data folder sets any colour and applies live. Claude can write it: ask \"make my theme pink\".", file_ctl.into_any_element()),
+            ("Undo theme change", "Every change to theme.json, by Claude or by you, keeps the previous file (last 50).", undo_ctl.into_any_element()),
+            ("Saved themes", "Copies of theme.json in the data folder's themes folder.", saved_ctl.into_any_element()),
+            ("Claude can restyle ccx", "Tells Claude where theme.json is and how to ask ccx to rebuild itself (\"hot reload ccx\"). Costs about 250 cached tokens per request. New sessions.", customize_ctl.into_any_element()),
+            ("Zoom", "Scales the whole interface. Ctrl+= / Ctrl+- / Ctrl+0.", zoom_ctl.into_any_element()),
+            ("Interface text size", "In px (14 is the default). Scales spacing set in rems too.", ui_font_ctl.into_any_element()),
+            ("Code text size", "Text inside code blocks, in px.", code_font_ctl.into_any_element()),
+            ("Density", "Spacing between transcript rows.", density_ctl.into_any_element()),
+            ("Transcript width", "How wide the conversation column is. Drag the slider.", width_ctl.into_any_element()),
+            ("Corner radius", "How round buttons, cards and boxes are.", radius_ctl.into_any_element()),
+            ("Context panel", "Environment and usage on the right. Ctrl+Shift+B toggles.", panel_ctl.into_any_element()),
+            ("Entrance animations", "Fade-and-rise when new rows appear. Off, they appear at once.", anim_ctl.into_any_element()),
+            ("Animation frame rate", "Frames per second for spinners and the activity glow while Claude works.", fps_ctl.into_any_element()),
+        ];
+        // A search looks through every page; without one only the selected page is built.
+        let mut shown = Vec::new();
+        for p in SETTINGS_PAGES.into_iter().filter(|p| searching || *p == page) {
+            let rows = match p {
+                SettingsPage::Appearance => std::mem::take(&mut appearance),
+                SettingsPage::Accounts => self.accounts_settings_rows(cx),
+                SettingsPage::Window => self.window_settings_rows(cx),
+                SettingsPage::Usage => self.usage_settings_rows(cx),
+                SettingsPage::Notifications => self.notification_settings_rows(cx),
+                SettingsPage::Privacy => self.privacy_settings_rows(cx),
+                SettingsPage::Plugins => self.plugin_settings_rows(cx),
+                SettingsPage::Permissions => self.permission_settings_rows(cx),
+                SettingsPage::Extensions => self.extension_settings_rows(cx),
+                SettingsPage::Code => self.code_settings_rows(cx),
+                SettingsPage::Help => self.help_settings_rows(),
+                SettingsPage::About => self.about_settings_rows(cx),
+            };
+            shown.extend(section_cards(p, rows, &q));
+        }
         let empty = shown.is_empty();
         let nav = |p: SettingsPage, cx: &mut Context<Self>| {
             let label = page_title(p);
-            let on = p == page;
+            // Results span every page, so none is marked while searching.
+            let on = p == page && !searching;
             div()
                 .id(label)
                 .flex()
@@ -426,6 +434,7 @@ impl ChatView {
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_page = p;
+                    this.settings_search.update(cx, |c, cx| c.clear(cx));
                     cx.notify();
                 }))
                 .child(label)
@@ -498,13 +507,13 @@ impl ChatView {
                                         .pb_3()
                                         .border_b_1()
                                         .border_color(theme::divider())
-                                        .child(div().text_xl().font_weight(FontWeight::BOLD).child(page_title(page)))
+                                        .child(div().text_xl().font_weight(FontWeight::BOLD).child(if searching { "Search results" } else { page_title(page) }))
                                         .child(
                                             div()
                                                 .flex()
                                                 .items_center()
                                                 .gap_2()
-                                                .child(ui::button("settings-docs", "Docs", ui::Kind::Ghost).text_xs().tooltip(ui::tip("Open this section of the settings reference")).on_click(move |_, _, cx| cx.open_url(&docs_url(page))))
+                                                .children((!searching).then(|| ui::button("settings-docs", "Docs", ui::Kind::Ghost).text_xs().tooltip(ui::tip("Open this section of the settings reference")).on_click(move |_, _, cx| cx.open_url(&docs_url(page)))))
                                                 .child(ui::icon_button("settings-close", "✕", false).tooltip(ui::tip("Close  ·  Esc")).on_click(cx.listener(|this, _, _, cx| this.toggle_settings(cx)))),
                                         ),
                                 )
