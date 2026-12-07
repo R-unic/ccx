@@ -37,6 +37,27 @@ pub(super) struct Outbox {
     pub hold_until: Option<u64>,
     /// V3.1: `prewarm` has looked at this session once (it never retries on its own).
     pub prewarm_seen: bool,
+    /// Tells apart the drafts of several sessions in one folder that have no session id yet (see `draft_key_for`).
+    pub new_slot: u32,
+}
+
+/// The id a session's draft is filed under. None until something was sent or resumed: a pre-warmed process reports an
+/// id before then, and the key must not change under the text already typed.
+fn draft_id(id: Option<String>, turns: u64, resumed: bool) -> Option<String> {
+    id.filter(|_| turns > 0 || resumed)
+}
+
+/// Drafts key of a session: its [`draft_id`], else `new:<folder>`, with `#n` for the second and later unsent session
+/// there.
+fn draft_key_for(id: Option<String>, cwd: &std::path::Path, new_slot: u32) -> String {
+    id.unwrap_or_else(|| {
+        let key = ccx_history::new_session_key(cwd);
+        if new_slot == 0 {
+            key
+        } else {
+            format!("{key}#{new_slot}")
+        }
+    })
 }
 
 /// Seconds between the last change and writing `drafts.json`.
@@ -347,7 +368,21 @@ impl ChatView {
 
     /// Drafts key of the session on screen.
     pub(super) fn draft_key(&self) -> String {
-        self.current_session_id().unwrap_or_else(|| ccx_history::new_session_key(&self.cwd))
+        draft_key_for(self.current_draft_id(), &self.cwd, self.outbox.new_slot)
+    }
+
+    fn current_draft_id(&self) -> Option<String> {
+        draft_id(self.current_session_id(), self.turns, self.resume.is_some())
+    }
+
+    /// The lowest `new_slot` in `cwd` that no live session is using. The session on screen only counts when it stays
+    /// live; one about to be dropped hands its draft on to the new session.
+    pub(super) fn free_new_slot(&self, cwd: &std::path::Path) -> u32 {
+        let current_stays = self.session.as_ref().is_some_and(|s| s.is_alive()) || self.turns > 0;
+        let current = (current_stays && self.current_draft_id().is_none() && self.cwd == cwd).then_some(self.outbox.new_slot);
+        let parked = self.parked.iter().filter(|p| draft_id(p.session_id(), p.turns, p.resume.is_some()).is_none() && p.cwd == cwd && !self.workflows.cfgs.contains_key(&p.uid));
+        let used: HashSet<u32> = parked.map(|p| p.outbox.new_slot).chain(current).collect();
+        (0..).find(|n| !used.contains(n)).unwrap_or(0)
     }
 
     /// The draft of the session on screen, read from the composer and its staged attachments.
@@ -396,8 +431,8 @@ impl ChatView {
         if self.is_job() {
             return; // a workflow run is not the user's new-session draft
         }
-        if self.turns == 0 && self.current_session_id().is_none() {
-            let key = ccx_history::new_session_key(&self.cwd);
+        if self.turns == 0 && self.resume.is_none() {
+            let key = self.draft_key();
             self.drafts.take(&key);
         }
     }
@@ -421,8 +456,9 @@ impl ChatView {
         let d = self.current_draft(cx);
         let key = self.draft_key();
         self.drafts.put(&key, d);
-        for p in &self.parked {
-            let key = p.session_id().unwrap_or_else(|| ccx_history::new_session_key(&p.cwd));
+        // A workflow run is not the user's session: it must not overwrite a draft of its folder.
+        for p in self.parked.iter().filter(|p| !self.workflows.cfgs.contains_key(&p.uid)) {
+            let key = draft_key_for(draft_id(p.session_id(), p.turns, p.resume.is_some()), &p.cwd, p.outbox.new_slot);
             let mut d = self.drafts.get(&key).cloned().unwrap_or_default();
             d.queued = p.outbox.items.iter().map(to_draft).collect();
             self.drafts.put(&key, d);
@@ -526,7 +562,7 @@ mod tests {
     fn new_session_drafts_are_kept_per_folder(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts("simple")));
-        view.update(cx, |v, _| v.max_live = 8); // pre-warmed processes must not hit the cap and ask first
+        view.update(cx, |v, _| v.settings.prewarm = false); // a left, unsent session is dropped and hands its draft on
         let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let composer = view.read_with(cx, |v, _| v.composer.clone());
         view.update(cx, |v, cx| v.new_session(a.path().to_path_buf(), cx));
@@ -543,6 +579,35 @@ mod tests {
         view.update(cx, |v, cx| v.submit("draft for B".into(), cx));
         let key = ccx_history::new_session_key(b.path());
         view.read_with(cx, |v, _| assert!(v.drafts.get(&key).is_none()));
+    }
+
+    /// Two unsent sessions in the same folder each have their own message box.
+    #[gpui::test]
+    fn new_sessions_in_one_folder_do_not_share_a_draft(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts("simple")));
+        view.update(cx, |v, _| v.max_live = 8);
+        let dir = tempfile::tempdir().unwrap();
+        let composer = view.read_with(cx, |v, _| v.composer.clone());
+        let text = |cx: &mut VisualTestContext| composer.read_with(cx, |c, _| c.text().to_owned());
+        view.update(cx, |v, cx| v.new_session(dir.path().to_path_buf(), cx));
+        composer.update(cx, |c, cx| c.set_text("first box", cx));
+        view.update(cx, |v, _| v.prewarm()); // a running process keeps the session when it is left
+        let first = view.read_with(cx, |v, _| v.uid);
+        view.update(cx, |v, cx| v.new_session(dir.path().to_path_buf(), cx));
+        assert_eq!(text(cx), "", "the second session starts empty");
+        composer.update(cx, |c, cx| c.set_text("second box", cx));
+        view.update(cx, |v, _| v.prewarm());
+        let second = view.read_with(cx, |v, _| v.uid);
+        view.update(cx, |v, cx| v.switch_to(first, cx));
+        assert_eq!(text(cx), "first box");
+        view.update(cx, |v, cx| v.switch_to(second, cx));
+        assert_eq!(text(cx), "second box");
+        // Sending from one leaves the other's draft alone.
+        composer.update(cx, |c, cx| c.clear(cx));
+        view.update(cx, |v, cx| v.submit("second box".into(), cx));
+        view.update(cx, |v, cx| v.switch_to(first, cx));
+        assert_eq!(text(cx), "first box");
     }
 
     /// A live session's draft survives switching to another live session and back.

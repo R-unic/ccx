@@ -10,6 +10,7 @@ impl ChatView {
         self.worktree = false;
         self.stash_draft(cx);
         let mut fresh = self.blank_live(cwd.clone());
+        fresh.outbox.new_slot = self.free_new_slot(&cwd);
         swap_live!(self, fresh);
         self.park(fresh);
         self.after_switch(cx);

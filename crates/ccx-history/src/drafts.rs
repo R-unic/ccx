@@ -1,7 +1,8 @@
 //! Unsent composer text and queued messages, kept across session switches and restarts in
 //! `%APPDATA%\ccx\drafts.json` (separate from `state.json`, which stays small).
 //!
-//! Keys: a CLI session id, or `new:<canonical folder>` for text typed before a session exists in that folder.
+//! Keys: a CLI session id, or `new:<canonical folder>` for text typed before a session exists in that folder (the app
+//! appends `#n` when several such sessions are open in one folder).
 //! Pasted images are never written here (they stay in memory only); file attachments are kept as paths.
 
 use serde::{Deserialize, Serialize};
