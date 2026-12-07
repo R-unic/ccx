@@ -326,7 +326,7 @@ impl ChatView {
             None => "Not published to a remote".into(),
         };
         let push = (s.branch.is_some() && !s.detached() && (s.ahead > 0 || s.upstream.is_none())).then(|| {
-            let label = if s.upstream.is_none() { "Publish branch…".to_owned() } else { format!("Push {} commit{}…", s.ahead, if s.ahead == 1 { "" } else { "s" }) };
+            let label = if s.upstream.is_none() { "Publish branch".to_owned() } else { format!("Push {} commit{}", s.ahead, if s.ahead == 1 { "" } else { "s" }) };
             ui::button("git-push", label, ui::Kind::Secondary).on_click(cx.listener(|t, _, _, cx| t.git_ask_push(cx)))
         });
         let mut card = pages::card().child(
@@ -366,12 +366,12 @@ impl ChatView {
                     .border_t_1()
                     .border_color(theme::border())
                     .child(div().flex_1().min_w_0().text_xs().text_color(theme::dim()).child(format!("Worktree of {of}")))
-                    .child(ui::button("git-merge", format!("Merge into {base}…"), ui::Kind::Secondary).text_xs().on_click(cx.listener(move |t, _, _, cx| {
+                    .child(ui::button("git-merge", format!("Merge into {base}"), ui::Kind::Secondary).text_xs().on_click(cx.listener(move |t, _, _, cx| {
                         t.git.pending = Some(GitAction::Merge { main: m2.clone(), branch: br.clone() });
                         t.git.result = None;
                         cx.notify();
                     })))
-                    .child(ui::button("git-remove", "Remove worktree…", ui::Kind::Ghost).text_xs().on_click(cx.listener(move |t, _, _, cx| {
+                    .child(ui::button("git-remove", "Remove worktree", ui::Kind::Ghost).text_xs().on_click(cx.listener(move |t, _, _, cx| {
                         t.git.pending = Some(GitAction::Remove { main: main_of(t), base: b2.clone(), force: false });
                         t.git.result = None;
                         cx.notify();
@@ -394,7 +394,11 @@ impl ChatView {
             .child(pages::chip(s.entries.len().to_string(), theme::dim()))
             .child(div().flex_1())
             .child(ui::button("git-sel-edited", "Select Claude's edits", ui::Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.git_select_edited(cx))))
-            .child(ui::button("git-commit", format!("Commit {picked}…"), if picked > 0 { ui::Kind::Primary } else { ui::Kind::Secondary }).text_xs().on_click(cx.listener(|t, _, _, cx| t.git_ask_commit(cx))));
+            .child(ui::button("git-commit", match picked {
+                0 => "Commit".to_owned(),
+                1 => "Commit 1 file".to_owned(),
+                n => format!("Commit {n} files"),
+            }, if picked > 0 { ui::Kind::Primary } else { ui::Kind::Secondary }).text_xs().on_click(cx.listener(|t, _, _, cx| t.git_ask_commit(cx))));
         let rows = s.entries.iter().take(SHOWN).enumerate().map(|(i, e)| {
             let on = self.git.selected.contains(&e.path);
             let path = e.path.clone();

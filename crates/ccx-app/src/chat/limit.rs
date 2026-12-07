@@ -258,7 +258,7 @@ impl ChatView {
                                 .items_center()
                                 .gap_2()
                                 .children((accounts > 1).then(|| {
-                                    ui::button("limit-switch", "Switch account…", Kind::Secondary).tooltip(ui::tip("Opens the Accounts card in the side panel")).on_click(cx.listener(|this, _, _, cx| {
+                                    ui::button("limit-switch", "Switch account", Kind::Secondary).tooltip(ui::tip("Opens the Accounts card in the side panel")).on_click(cx.listener(|this, _, _, cx| {
                                         this.limit_close(cx);
                                         if !this.settings.context_open {
                                             this.toggle_context(cx);

@@ -173,7 +173,7 @@ impl ChatView {
             rows.push(("×", "Close session".into(), Some("Stops its process; the history stays"), true, false, Box::new(move |t, _, cx| t.close_live(uid, cx))));
         }
         let delete_hint = if busy { "Wait for it to finish or stop it first" } else { "Moves its history to the Recycle Bin" };
-        rows.push(("⌫", if m.confirm_delete { "Click again to delete".into() } else { "Delete…".into() }, Some(delete_hint), has_id && !busy, true, with_id(|t, id, _, cx| t.delete_session(id, cx))));
+        rows.push(("⌫", if m.confirm_delete { "Click again to delete".into() } else { "Delete".into() }, Some(delete_hint), has_id && !busy, true, with_id(|t, id, _, cx| t.delete_session(id, cx))));
         let confirm = m.confirm_delete;
         let last = rows.len() - 1;
         let items = rows.into_iter().enumerate().map(|(i, (g, label, hint, enabled, danger, act))| {

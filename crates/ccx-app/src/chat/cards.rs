@@ -346,7 +346,7 @@ impl ChatView {
                 this.answer_permission(Decision::Deny(String::new()), cx);
                 w.focus(&this.composer.focus_handle(cx));
             })))
-            .child(ui::button("perm-deny-msg", if self.deny_open { "Cancel message" } else { "Deny with message…" }, Kind::Ghost).on_click(cx.listener(|this, _, w, cx| {
+            .child(ui::button("perm-deny-msg", if self.deny_open { "Cancel message" } else { "Deny with message" }, Kind::Ghost).on_click(cx.listener(|this, _, w, cx| {
                 this.deny_open = !this.deny_open;
                 let h = if this.deny_open { this.deny_composer.focus_handle(cx) } else { this.composer.focus_handle(cx) };
                 w.focus(&h);

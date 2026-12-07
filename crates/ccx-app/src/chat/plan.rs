@@ -137,7 +137,7 @@ impl ChatView {
                     .child(approve)
                     .child(div().flex_1())
                     .child(
-                        ui::button("plan-keep", if p.feedback_open { "Cancel" } else { "Keep planning…" }, Kind::Ghost)
+                        ui::button("plan-keep", if p.feedback_open { "Cancel" } else { "Keep planning" }, Kind::Ghost)
                             .tooltip(ui::tip("Tell Claude what to change  ·  Esc"))
                             .on_click(cx.listener(|this, _, w, cx| this.plan_escape(w, cx))),
                     ),

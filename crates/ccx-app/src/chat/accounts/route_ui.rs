@@ -182,7 +182,7 @@ impl ChatView {
         let (msg, target, color, reset) = self.route_advice(chars)?;
         let mut row = div().flex().flex_wrap().items_center().gap_2();
         if let Some(n) = target {
-            row = row.child(ui::button("route-switch", format!("Switch to #{n}…"), Kind::Secondary).on_click(cx.listener(move |this, _, _, cx| {
+            row = row.child(ui::button("route-switch", format!("Switch to #{n}"), Kind::Secondary).on_click(cx.listener(move |this, _, _, cx| {
                 // Opens the account popover with the confirmation box already asking; nothing switches until it is confirmed.
                 this.pop = Some(Pop::Account);
                 this.accounts.confirm = Some(Confirm::Switch(n));

@@ -225,7 +225,7 @@ impl ChatView {
                             .border_color(theme::sidebar_border())
                             .text_color(theme::sidebar_dim())
                             .hover(|s| s.text_color(theme::sidebar_text()).border_color(theme::accent()))
-                            .child("＋  Open another folder…")
+                            .child("＋  Open another folder")
                             .on_click(cx.listener(|this, _, _, cx| this.pick_environment(cx))),
                     )
                     .child(div().relative().mr(rems(-0.75)).flex_none().child(

@@ -433,14 +433,14 @@ impl ChatView {
         d = d.child(div().font_weight(FontWeight::SEMIBOLD).child(ccx_log::clip(&node.label, 600)));
         d = d.child(div().text_xs().text_color(theme::dim()).child(format!("{} turn{} down this branch  ·  session {}", t.path_to(t.tip(ix)).len().saturating_sub(t.path_to(ix).len()) + 1, if t.path_to(t.tip(ix)).len() == t.path_to(ix).len() { "" } else { "s" }, node.session.chars().take(8).collect::<String>())));
         let mut row = div().flex().flex_wrap().gap_1p5();
-        row = row.child(ui::button("bp-continue", "Continue from here…", Kind::Secondary).text_xs().when(!can_open, |x| x.opacity(0.5)).on_click(cx.listener(move |t, _, _, cx| {
+        row = row.child(ui::button("bp-continue", "Continue from here", Kind::Secondary).text_xs().when(!can_open, |x| x.opacity(0.5)).on_click(cx.listener(move |t, _, _, cx| {
             if t.branches.tree.as_ref().and_then(|tr| tr.nodes.get(ix)).is_some_and(|n| n.reply.is_some()) {
                 t.branches.pending = Some(ix);
                 cx.notify();
             }
         })));
         row = row.child(ui::button("bp-rename", "Rename branch", Kind::Ghost).text_xs().on_click(cx.listener(|t, _, w, cx| t.branch_start_rename(w, cx))));
-        row = row.child(ui::button("bp-compare", if b.picking { "Click another branch…" } else { "Compare with…" }, Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| {
+        row = row.child(ui::button("bp-compare", if b.picking { "Click another branch" } else { "Compare" }, Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| {
             t.branches.picking = !t.branches.picking;
             cx.notify();
         })));
@@ -480,7 +480,7 @@ impl ChatView {
                         cx.notify();
                     }))));
                 } else {
-                    d = d.child(div().flex().child(ui::button("bp-restore", "Restore files…", Kind::Secondary).text_xs().on_click(cx.listener(|t, _, _, cx| {
+                    d = d.child(div().flex().child(ui::button("bp-restore", "Restore files", Kind::Secondary).text_xs().on_click(cx.listener(|t, _, _, cx| {
                         t.branches.restore_ask = true;
                         cx.notify();
                     }))));
