@@ -2,6 +2,20 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.6.0] - 2026-12-07
+
+### Features
+
+- tools: Add screenshot.ps1 preview harness running ccx against the mock claude (`ff83ce7`)
+- session: Start an idle claude for a new empty chat before the first message (`a718129`)
+- theme: Make the default pink a lighter pink (`c4578cc`)
+
+### Fixes
+
+- tasks: Tell Claude to update every task as it goes and finish the list (`42dcca5`)
+- chat: Keep showing a running command as running when the turn did not start from a sent message (`65ed6b0`)
+- ui: Center the spinner glyph in its box (`bfec19c`)
+
 ## [0.5.0] - 2026-12-06
 
 ### Features
