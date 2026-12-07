@@ -123,7 +123,17 @@ impl ChatView {
 
     /// Text block for a control column: wraps inside a fixed width so long values do not push the label away.
     pub(super) fn info(lines: Vec<String>) -> AnyElement {
-        div().w(px(300.)).flex().flex_col().items_end().gap_0p5().children(lines.into_iter().map(|l| div().max_w_full().text_xs().text_right().child(l))).into_any_element()
+        // Short values hug the right edge like the other controls. Values long enough to wrap read left-aligned as one
+        // block: right-aligned wrapped text has a ragged left edge that is hard to read.
+        let wraps = lines.iter().any(|l| l.chars().count() > 44);
+        // Short values size to their text so the description keeps the room; long ones get a fixed column to wrap in.
+        let col = div().flex().flex_col().gap_0p5();
+        let col = if wraps { col.w(px(300.)).items_start() } else { col.max_w(px(300.)).items_end() };
+        col.children(lines.into_iter().map(|l| {
+            let line = div().max_w_full().text_xs().child(l);
+            if wraps { line } else { line.text_right() }
+        }))
+        .into_any_element()
     }
 
     pub(super) fn reveal(p: &std::path::Path) {
@@ -440,22 +450,14 @@ impl ChatView {
             ("Log file", "Raise the detail with --log debug or CCX_LOG=debug.", path_row("set-about-log", log, cx)),
             (
                 "Legal notices",
-                "The same notices as the README. The MIT license text is in the LICENSE file.",
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_end()
-                    .gap_1()
-                    .child(Self::info(vec![
-                        "Not affiliated with, endorsed by or sponsored by Anthropic. ccx is an independent, unofficial client for Claude Code.".into(),
-                        "\"Claude\" and \"Claude Code\" are trademarks of Anthropic, PBC; \"Discord\" is a trademark of Discord Inc. Used only to describe compatibility.".into(),
-                        "Provided \"as is\" under the MIT license, without warranty of any kind. The authors are not liable for any claim or damages arising from its use.".into(),
-                        "You are responsible for following the terms of service and usage policies of Anthropic and any service you use it with, including when switching accounts.".into(),
-                        "ccx runs locally and can run commands and edit files through Claude Code with the permissions you grant. Review what you approve.".into(),
-                        "Built on open-source crates that carry their own licenses.".into(),
-                    ]))
-                    .child(ui::button("set-about-license", "View license", ui::Kind::Ghost).text_xs().on_click(|_, _, cx| cx.open_url("https://github.com/R-unic/ccx/blob/master/LICENSE")))
-                    .into_any_element(),
+                // Prose reads best as the row's own left-aligned text, not squeezed into the narrow value column.
+                "Not affiliated with, endorsed by or sponsored by Anthropic. ccx is an independent, unofficial client for Claude Code.\n\n\
+                 \"Claude\" and \"Claude Code\" are trademarks of Anthropic, PBC; \"Discord\" is a trademark of Discord Inc. Used only to describe compatibility.\n\n\
+                 Provided \"as is\" under the MIT license, without warranty of any kind. The authors are not liable for any claim or damages arising from its use.\n\n\
+                 You are responsible for following the terms of service and usage policies of Anthropic and any service you use it with, including when switching accounts.\n\n\
+                 ccx runs locally and can run commands and edit files through Claude Code with the permissions you grant. Review what you approve.\n\n\
+                 Built on open-source crates that carry their own licenses. These are the same notices as the README; the MIT license text is in the LICENSE file.",
+                ui::button("set-about-license", "View license", ui::Kind::Ghost).text_xs().on_click(|_, _, cx| cx.open_url("https://github.com/R-unic/ccx/blob/master/LICENSE")).into_any_element(),
             ),
         ]
     }
