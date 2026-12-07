@@ -42,6 +42,8 @@ pub fn dispatch() -> Option<i32> {
             let t = std::time::Instant::now();
             let sp = ccx_history::speed::scan_dir(&dir);
             print!("{}", ccx_history::speed::report(&sp));
+            let turns = crate::turn_log::path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+            print!("\n{}", ccx_history::speed::live_report(&turns));
             println!("\nscanned {} in {:.1}s", dir.display(), t.elapsed().as_secs_f32());
             Some(0)
         }

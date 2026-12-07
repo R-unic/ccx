@@ -8,6 +8,7 @@
 //! Limits, stated so nobody over-claims: the transcript has no permission-request record, so approval wait is inside the
 //! tool bucket (the report splits it out only as "slow tool calls", not as a fact); and a model gap is time to first block
 //! plus generation, because the CLI writes a block when it completes. Time to first token alone is not recoverable here.
+//! Both are measured as turns run instead (V0.3, `turns.jsonl`), which [`live_report`] summarises.
 
 use serde_json::Value;
 use std::collections::HashMap;
@@ -302,7 +303,53 @@ pub fn report(sp: &Speed) -> String {
         "\nserial candidates: {} adjacent single read-only calls (Read/Grep/Glob) that could be one turn; {} of {} tool turns already parallel\n",
         sp.serial_pairs, multi, tool_turns
     ));
-    s.push_str("\nnote: permission wait is inside the tool bucket (no request record in transcripts); the model bucket cannot separate time to first token.\n");
+    s.push_str("\nnote: permission wait is inside the tool bucket (no request record in transcripts); the model bucket cannot separate time to first token. The live turns below have both.\n");
+    s
+}
+
+/// The buckets of a `turns.jsonl` line, in the order a turn goes through them.
+const LIVE_BUCKETS: [(&str, &str); 6] = [
+    ("first_token", "model: until the first token"),
+    ("thinking", "model: thinking"),
+    ("model", "model: the rest"),
+    ("tool", "tools running"),
+    ("permission", "waiting: approvals"),
+    ("question", "waiting: questions and plans"),
+];
+
+/// The report on live turns (V0.3), from the lines of `turns.jsonl`. Lines that do not parse are skipped.
+pub fn live_report(jsonl: &str) -> String {
+    let turns: Vec<Value> = jsonl.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(Value::is_object).collect();
+    if turns.is_empty() {
+        return "live turns: none recorded yet (Settings > Code > Turn timing)\n".to_owned();
+    }
+    let ms = |t: &Value, k: &str| t[k].as_u64().unwrap_or(0);
+    let sums = LIVE_BUCKETS.map(|(k, _)| turns.iter().map(|t| ms(t, k)).sum::<u64>());
+    let all = sums.iter().sum::<u64>().max(1);
+    let failed = turns.iter().filter(|t| t["error"] == true).count();
+    let mut s = format!("live turns recorded by ccx: {} ({failed} failed or stopped)\n\n", turns.len());
+    s.push_str(&format!("{:<34} {:>10} {:>7}\n", "bucket", "time", "share"));
+    for ((_, name), sum) in LIVE_BUCKETS.iter().zip(sums) {
+        s.push_str(&format!("{name:<34} {:>10} {:>6.1}%\n", secs(sum), 100.0 * sum as f64 / all as f64));
+    }
+    let first: Vec<u64> = turns.iter().map(|t| ms(t, "first_token")).collect();
+    let (m, p) = median_p95(&first);
+    s.push_str(&format!("\ntime to first token: median {}, p95 {}\n", secs(m), secs(p)));
+    let mut asks: HashMap<&str, Vec<u64>> = HashMap::new();
+    for a in turns.iter().filter_map(|t| t["asks"].as_array()).flatten() {
+        if let Some(tool) = a[0].as_str() {
+            asks.entry(tool).or_default().push(a[1].as_u64().unwrap_or(0));
+        }
+    }
+    if !asks.is_empty() {
+        let mut asks: Vec<(&str, Vec<u64>)> = asks.into_iter().collect();
+        asks.sort_by_key(|(n, v)| (std::cmp::Reverse(v.iter().sum::<u64>()), *n));
+        s.push_str(&format!("\n{:<24} {:>7} {:>10} {:>9} {:>9}\n", "asked for", "times", "waited", "median", "p95"));
+        for (n, v) in asks.iter().take(10) {
+            let (m, p) = median_p95(v);
+            s.push_str(&format!("{n:<24} {:>7} {:>10} {:>9} {:>9}\n", v.len(), secs(v.iter().sum()), secs(m), secs(p)));
+        }
+    }
     s
 }
 
@@ -402,5 +449,17 @@ mod tests {
         assert_eq!(median_p95(&[]), (0, 0));
         let v: Vec<u64> = (1..=100).collect();
         assert_eq!(median_p95(&v), (51, 95));
+    }
+
+    #[test]
+    fn live_turns_are_summed_by_bucket_and_waits_by_tool() {
+        let turn = |tool: u64, wait: u64, error: bool| json!({ "at": 1, "first_token": 1000, "thinking": 0, "model": 1000, "tool": tool, "permission": wait, "question": 0, "asks": [["Bash", wait]], "error": error }).to_string();
+        let r = live_report(&format!("{}\nnot json\n{}\n", turn(2000, 4000, false), turn(0, 2000, true)));
+        assert!(r.contains("live turns recorded by ccx: 2 (1 failed or stopped)"), "{r}");
+        let line = |name: &str| r.lines().find(|l| l.starts_with(name)).unwrap_or_else(|| panic!("no {name} in {r}")).split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(line("waiting: approvals"), "waiting: approvals 6.0 s 50.0%");
+        assert_eq!(line("tools running"), "tools running 2.0 s 16.7%");
+        assert!(line("Bash").starts_with("Bash 2 6.0 s"), "{r}");
+        assert!(live_report("").contains("none recorded yet"));
     }
 }

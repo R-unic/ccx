@@ -187,6 +187,9 @@ impl ChatView {
         for s in &prepared.skipped {
             self.transcript.push_notice(Notice::Error(format!("Not attached: {s}")));
         }
+        if self.settings.turn_timing {
+            self.transcript.clock.start(Instant::now());
+        }
         if let Some(s) = &self.session {
             if let Err(e) = s.send_user_with_images(&prepared.text, &prepared.images) {
                 self.transcript.push_notice(Notice::Error(format!("Send failed: {e}")));
@@ -432,7 +435,10 @@ impl ChatView {
     /// row measuring wait (the transcript keeps its dirty mark) until the session is shown again and `splice_list` runs.
     pub(super) fn pump_apply(&mut self) {
         let had_id = self.transcript.init.as_ref().is_some_and(|i| !i.session_id.is_empty());
-        for ev in self.queue.drain() {
+        for (at, ev) in self.queue.drain_timed() {
+            if let Some(turn) = self.transcript.clock.observe(&ev, at) {
+                crate::turn_log::record(&turn);
+            }
             self.last_active = Instant::now();
             if let SessionEvent::Proto(p) = &ev {
                 if let (Event::Assistant(_), None, Some(u)) = (&p.event, &p.parent_tool_use_id, &p.uuid) {
