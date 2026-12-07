@@ -940,7 +940,18 @@ fn git_card_status_and_commit(cx: &mut TestAppContext) {
     // Nothing ticked: asking to commit is refused with a message, not a dialog.
     view.update(cx, |v, cx| v.git_ask_commit(cx));
     assert!(view.read_with(cx, |v, _| v.git.pending.is_none() && matches!(v.git.result, Some(Err(_)))));
+    // "Select all" ticks every file and, pressed again, clears them; a partial selection is completed, not cleared.
+    view.update(cx, |v, cx| v.git_toggle_all(cx));
+    assert_eq!(view.read_with(cx, |v, _| v.git.selected.len()), 2);
+    view.update(cx, |v, cx| v.git_toggle_all(cx));
+    assert!(view.read_with(cx, |v, _| v.git.selected.is_empty()));
     view.update(cx, |v, cx| {
+        v.git.selected.insert("a.txt".into());
+        v.git_toggle_all(cx);
+    });
+    assert_eq!(view.read_with(cx, |v, _| v.git.selected.len()), 2);
+    view.update(cx, |v, cx| {
+        v.git_toggle_all(cx);
         v.git.selected.insert("a.txt".into());
         v.git_ask_commit(cx);
     });

@@ -27,6 +27,7 @@ Claude command. The queue itself is W1.
 `ccx-git` shells out to `git` (porcelain v2), so the user's own config and credentials apply.
 
 - Branch chip and Git card: dirty files, which ones Claude edited, refresh on `.git` changes and after each turn.
+  Files are ticked one by one, all at once (**Select all** / **Deselect all**) or with **Select Claude's edits**.
 - **Commit** and **push** each need a confirmation showing the exact commands. Never `--no-verify` or `--force`.
   Optional one-line `commit_trailer`.
 - **Draft with Claude:** one `claude -p` run on haiku with no tools, fed the diff (capped at 12 KB). The text is shown
