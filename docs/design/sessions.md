@@ -53,7 +53,10 @@ environment variables are in `state.json`. Renames are ccx's own; CLI `custom-ti
 - **Auto-switch** runs `cswap auto --json` and never reimplements its logic. It is off at every start, has a watch-only
   dry run, is controlled in Settings > Accounts (the account chip opens it), and carries a note that rotating accounts around limits may put them at risk under Anthropic's terms.
 - After the active account changes, live sessions restart with `--resume` on their next message. A working session
-  finishes its turn first.
+  finishes its turn first. The running `claude` does not wait for that restart: it uses the new login from its next
+  request, mid-turn included, and rewrites its whole context on the new account's cold cache. The confirm box says so,
+  with the live sessions' total context, and while any session is mid-turn it offers **Switch after turns**, which holds
+  `cswap switch` until no turn is running (the account row shows "After running turns"). **Switch now** is still there.
 - **Usage-limit modal** (`chat/limit.rs`): which limit, reset countdown, switch option, and opt-in auto-continue.
   Nothing is resent unless the user picks it for that hit; then "Continue" is sent 30 s after the reset (or every
   15 min if no reset time is known), at most 4 times.

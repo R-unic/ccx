@@ -60,6 +60,18 @@ impl ChatView {
         self.parked.iter().filter(|p| p.alive()).count() + usize::from(self.session.as_ref().is_some_and(|s| s.is_alive()))
     }
 
+    /// Live sessions in the middle of a turn (working, or waiting for a permission): a switch now moves them to the new
+    /// account before the turn ends.
+    pub(in crate::chat) fn mid_turn_count(&self) -> usize {
+        self.live_rows().iter().filter(|r| matches!(r.1, LiveStatus::Working | LiveStatus::NeedsPermission)).count()
+    }
+
+    /// Context held by the live sessions: what a switch makes them write again on the new account's cold cache.
+    pub(in crate::chat) fn live_context_tokens(&self) -> u64 {
+        let parked: u64 = self.parked.iter().filter(|p| p.alive()).map(|p| p.transcript.context_tokens).sum();
+        parked + if self.session.as_ref().is_some_and(|s| s.is_alive()) { self.transcript.context_tokens } else { 0 }
+    }
+
     /// X8.1: record the account this session runs under (numbers only, and only for a live process, so a history view
     /// is never tagged with an account it did not use).
     pub(in crate::chat) fn tag_session_account(&mut self) {

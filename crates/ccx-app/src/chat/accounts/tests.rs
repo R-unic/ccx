@@ -175,6 +175,54 @@ fn sessions_restart_when_quiet_after_a_switch(cx: &mut gpui::TestAppContext) {
 }
 
 #[test]
+fn switch_text_names_the_real_cost() {
+    let s = switch_text(2, 3, 241_600, 1);
+    assert!(s.contains("3 running sessions move to it at their next request") && s.contains("about 242k tokens"), "{s}");
+    assert!(s.contains("loses Claude's earlier thinking") && s.contains("1 is mid-turn now"), "{s}");
+    assert!(!s.contains("restart on"), "sessions do not wait for a restart to change login: {s}");
+    let quiet = switch_text(2, 1, 400, 0);
+    assert!(quiet.contains("1 running session moves to it at its next request and writes its context again") && !quiet.contains("about") && !quiet.contains("mid-turn now"), "{quiet}");
+    assert!(!switch_text(2, 0, 0, 0).contains("running session"));
+}
+
+/// "Switch after turns" holds `cswap switch` while a session is mid-turn and runs it once the turn ends.
+#[gpui::test]
+fn a_queued_switch_waits_for_the_running_turn(cx: &mut gpui::TestAppContext) {
+    let exe = crate::test_mock::exe("mock-claude");
+    cx.executor().allow_parking();
+    let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![("MOCK_CLAUDE_SCENARIO".into(), "stream:200".into()), ("MOCK_CLAUDE_DELAY_MS".into(), "5".into())], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    let dir = tempfile::tempdir().unwrap();
+    view.update(cx, |v, cx| {
+        v.accounts = AccountsState::with_cswap(Some(mock_cswap(dir.path())), waker());
+        wait(&mut v.accounts, |a| a.list.is_some());
+        v.submit("go".into(), cx);
+        assert!(v.busy() && v.mid_turn_count() == 1);
+        v.accounts.queue_switch(2);
+        v.pump_accounts();
+        assert_eq!(v.accounts.switching, None, "a session is mid-turn: the switch waits");
+        assert_eq!(v.accounts.queued_switch, Some(2));
+    });
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        assert!(Instant::now() < end, "the queued switch never ran");
+        std::thread::sleep(Duration::from_millis(20));
+        cx.run_until_parked();
+        let done = view.update(cx, |v, cx| {
+            v.pump(cx);
+            v.accounts.list.as_ref().is_some_and(|l| l.active == Some(2))
+        });
+        if done {
+            break;
+        }
+    }
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.accounts.queued_switch, None);
+        assert!(!v.busy(), "the switch ran only after the turn ended");
+    });
+}
+
+#[test]
 fn forecast_line_is_hidden_without_samples_and_shows_a_range_with_them() {
     let mut a = AccountsState::with_cswap(None, waker());
     let acc = ccx_accounts::parse_list(

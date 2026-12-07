@@ -99,6 +99,10 @@ pub struct AccountsState {
     confirm: Option<Confirm>,
     /// A `cswap switch` is running for this account.
     switching: Option<u32>,
+    /// A switch to this account waits until no live session is mid-turn (`pump_accounts` starts it). Every running
+    /// `claude` moves to the new login at its next request, so a switch mid-turn makes that turn rewrite its whole
+    /// context on the new account's cold cache and drop Claude's earlier thinking.
+    queued_switch: Option<u32>,
     /// A `cswap login` (adding another account) is running.
     logging_in: bool,
     /// Set to abandon the running `cswap login`.
@@ -158,6 +162,7 @@ impl AccountsState {
             live: HashMap::new(),
             confirm: None,
             switching: None,
+            queued_switch: None,
             logging_in: false,
             login_cancel: Arc::new(AtomicBool::new(false)),
             last_switch: None,
@@ -207,6 +212,7 @@ impl AccountsState {
             return;
         }
         self.confirm = None;
+        self.queued_switch = None;
         self.switching = Some(n);
         let (tx, w) = (self.tx.clone(), self.waker.clone());
         std::thread::Builder::new()
@@ -216,6 +222,13 @@ impl AccountsState {
                 w.wake();
             })
             .ok();
+    }
+
+    /// Switch to `n` once no live session is mid-turn (see `queued_switch`).
+    fn queue_switch(&mut self, n: u32) {
+        self.confirm = None;
+        self.queued_switch = Some(n);
+        self.notes.push(format!("Switching to account #{n} once the running turns finish."));
     }
 
     /// Sign in to another account (`cswap login`); the active account is unchanged.

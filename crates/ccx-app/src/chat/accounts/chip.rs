@@ -76,11 +76,12 @@ impl ChatView {
             let tag = match (acc.active, mine == Some(n)) {
                 (true, true) => "Active",
                 (true, false) => "Active · next message",
+                (false, _) if a.queued_switch == Some(n) => "After running turns",
                 (false, true) => "This session",
                 (false, false) if is_best => "Best next",
                 (false, false) => "",
             };
-            let pending = a.confirm == Some(Confirm::Switch(n)) || a.switching == Some(n);
+            let pending = a.confirm == Some(Confirm::Switch(n)) || a.switching == Some(n) || a.queued_switch == Some(n);
             div()
                 .id(("acc-pop", n as usize))
                 .flex_none()

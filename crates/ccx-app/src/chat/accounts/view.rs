@@ -12,6 +12,12 @@ impl ChatView {
             self.toast(Notice::Info(n));
         }
         self.pump_branches();
+        if let Some(n) = self.accounts.queued_switch {
+            if self.mid_turn_count() == 0 {
+                ccx_log::info!("accounts: no session mid-turn, starting the queued switch to #{n}");
+                self.accounts.start_switch(n);
+            }
+        }
         if std::mem::take(&mut self.accounts.active_changed) {
             self.mark_all_for_restart();
         }
@@ -373,13 +379,7 @@ impl ChatView {
     fn confirm_box(&self, c: Confirm, cx: &mut Context<Self>) -> impl IntoElement {
         let (text, yes): (String, Box<dyn Fn(&mut ChatView)>) = match c {
             Confirm::Switch(n) => (
-                format!(
-                    "Switch the active account to #{n}? This runs `cswap switch {n}` and changes the login for every terminal and every ccx session, not just this window. {} running ccx session{} will restart on {} next message and keep {} history.",
-                    self.live_session_count(),
-                    if self.live_session_count() == 1 { "" } else { "s" },
-                    if self.live_session_count() == 1 { "its" } else { "their" },
-                    if self.live_session_count() == 1 { "its" } else { "their" }
-                ),
+                switch_text(n, self.live_session_count(), self.live_context_tokens(), self.mid_turn_count()),
                 Box::new(move |this: &mut ChatView| this.accounts.start_switch(n)),
             ),
             Confirm::Auto => (
@@ -391,7 +391,24 @@ impl ChatView {
             ),
         };
         let opts = matches!(c, Confirm::Auto).then(|| div().text_color(theme::dim()).child(format!("Options: {}  (change them in Settings > Accounts)", describe(&self.settings.auto))));
-        let mut row = div().flex().gap_2().child(ui::button("acc-confirm", if matches!(c, Confirm::Auto) { "Turn on" } else { "Switch" }, Kind::Danger).on_click(cx.listener(move |this, _, _, cx| {
+        let mut row = div().flex().gap_2();
+        // A session mid-turn would move accounts before the turn ends: waiting is offered first.
+        let wait = match c {
+            Confirm::Switch(n) if self.mid_turn_count() > 0 => Some(n),
+            _ => None,
+        };
+        if let Some(n) = wait {
+            row = row.child(ui::button("acc-after-turns", "Switch after turns", Kind::Primary).on_click(cx.listener(move |this, _, _, cx| {
+                this.accounts.queue_switch(n);
+                cx.notify();
+            })));
+        }
+        let label = match c {
+            Confirm::Auto => "Turn on",
+            Confirm::Switch(_) if wait.is_some() => "Switch now",
+            Confirm::Switch(_) => "Switch",
+        };
+        row = row.child(ui::button("acc-confirm", label, Kind::Danger).on_click(cx.listener(move |this, _, _, cx| {
             yes(this);
             cx.notify();
         })));
@@ -467,6 +484,25 @@ pub(in crate::chat) fn step_cooldown(o: &mut AutoOptions, up: bool) {
     let (lo, hi) = crate::settings::COOLDOWN;
     let c = o.cooldown.unwrap_or(300);
     o.cooldown = Some(if up { (c + 60).min(hi) } else { c.saturating_sub(60).max(lo) });
+}
+
+/// What a switch to `n` does and costs. `live`: live `claude` processes; `context`: tokens they hold; `mid_turn`: those
+/// working or waiting for a permission. Each process moves to the new login at its next request (seen in transcripts:
+/// a `credential_org` change seconds after `cswap switch`, mid-turn, with "can't use thinking from another
+/// organization"), not when ccx restarts it.
+pub(super) fn switch_text(n: u32, live: usize, context: u64, mid_turn: usize) -> String {
+    let mut s = format!("Switch the active account to #{n}? This runs `cswap switch {n}` and changes the login for every terminal and every ccx session, not just this window.");
+    if live > 0 {
+        let size = if context >= 1_000 { format!(" (about {}k tokens)", (context + 500) / 1000) } else { String::new() };
+        let (noun, verb_s, their) = if live == 1 { ("session", "s", "its") } else { ("sessions", "", "their") };
+        s.push_str(&format!(
+            " {live} running {noun} move{verb_s} to it at {their} next request and write{verb_s} {their} context{size} again at the full rate, because its prompt cache is cold. A turn caught mid-way also loses Claude's earlier thinking. History is kept."
+        ));
+    }
+    if mid_turn > 0 {
+        s.push_str(&format!(" {mid_turn} {} mid-turn now: \"Switch after turns\" waits until no turn is running.", if mid_turn == 1 { "is" } else { "are" }));
+    }
+    s
 }
 
 /// One line for the confirmation box.
