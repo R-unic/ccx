@@ -581,11 +581,12 @@ impl ChatView {
                     div().flex().gap_1p5().child(div().flex_none().max_w(px(280.)).truncate().text_color(theme::dim()).child(q)).child(div().flex_1().min_w_0().text_color(theme::text()).font_weight(FontWeight::SEMIBOLD).child(a))
                 }))
             });
-        let offer = bg_offer(&t.name, t.status, t.started.elapsed(), self.settings.bg_hint) && self.tools_in_flight();
+        // Only on an opened call, so a collapsed one stays a single slim line.
+        let offer = t.expanded && bg_offer(&t.name, t.status, t.started.elapsed(), self.settings.bg_hint) && self.tools_in_flight();
         let bg_button = offer.then(|| {
             let id = t.id.clone();
             // A flex row keeps the button at its content width instead of stretching across the card.
-            div().pl(px(if framed { 30. } else { 24. })).flex().child(
+            div().pl(px(30.)).flex().child(
                 ui::button(("tool-bg", item_ix), "Run in background", ui::Kind::Secondary)
                     .px_2()
                     .py(px(1.))
@@ -714,7 +715,7 @@ fn mention_runs(text: &str) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
     runs
 }
 
-/// V4.2: a Bash or PowerShell call that has been running this long gets a "Run in background" button.
+/// V4.2: a Bash or PowerShell call that has been running this long gets a "Run in background" button when expanded.
 const BG_OFFER_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
 
 pub(super) fn bg_offer(name: &str, status: ToolStatus, elapsed: std::time::Duration, enabled: bool) -> bool {

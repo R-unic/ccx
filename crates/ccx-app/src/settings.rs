@@ -42,7 +42,7 @@ pub struct Settings {
     pub terse_output: bool,
     /// Show the Fast chip in the composer (fast mode toggle and measured tokens per second, V2.3).
     pub fast_chip: bool,
-    /// Offer "Run in background" on a Bash call that has run for 20 s (V4.2).
+    /// Offer "Run in background" on an expanded Bash call that has run for 20 s (V4.2).
     pub bg_hint: bool,
     /// Ask for thinking summaries (`--thinking-display summarized`) so "Thought" rows have text.
     pub thinking_summaries: bool,

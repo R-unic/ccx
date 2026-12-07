@@ -7,7 +7,7 @@ Measured over 1,701 sessions: **model 52 %, tools 27 %, human wait 21 %** (detai
 
 **Built:** `ccx speed-report` (V0.1, V0.2), the queue with Send now (V1.4), opt-in terse replies (V2.1), the effort
 suggestion in the picker (V2.2), the fast-mode chip (V2.3), and a "batch independent calls" line in the efficiency
-guide (V5.1), and "Run in background" on a shell call after 20 s (V4.2, Settings > Background button; not yet tried
+guide (V5.1), and "Run in background" on an expanded shell call after 20 s (V4.2, Settings > Background button; not yet tried
 against a real long command, so its time saved is unmeasured), and a pre-warmed `claude` for a new empty chat (V3.1,
 `prewarm`, on by default; 0.6 to 1.5 s sooner to the first token in two spikes).
 
