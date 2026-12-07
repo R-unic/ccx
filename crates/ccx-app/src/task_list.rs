@@ -10,7 +10,7 @@ use serde_json::Value;
 const TOOLS: [&str; 4] = ["TaskCreate", "TaskGet", "TaskList", "TaskUpdate"];
 
 const PROMPT: &str = "# Task list (from the ccx app)
-For work with three or more steps, keep a task list with TaskCreate and TaskUpdate (load them first if deferred): the user follows progress from it. Mark each task in_progress when you start it and completed when it is done.
+For work with three or more steps, keep a task list with TaskCreate and TaskUpdate (load them first if deferred): the user follows progress from it. Call TaskUpdate for every task: in_progress when you start it, completed the moment it is done (before the next task, never batched at the end). Complete or delete every task before your final reply.
 ";
 
 /// Adds the task list to a session about to start, keeping what it already allows and appends.
@@ -123,7 +123,7 @@ mod tests {
         assert_eq!(c.allowed_tools, ["Read", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate"]);
         assert_eq!(c.append_system_prompt, Some(format!("base\n{PROMPT}")));
         // It rides along with every API call (cached).
-        assert!(PROMPT.len() < 300 && !PROMPT.contains('\r'));
+        assert!(PROMPT.len() < 450 && !PROMPT.contains('\r'));
     }
 
     fn call(t: &mut Transcript, name: &str, input: Value, failed: bool) {
