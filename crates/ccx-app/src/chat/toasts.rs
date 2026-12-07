@@ -119,7 +119,12 @@ impl ChatView {
                 .gap(px(2.))
                 .text_xs()
                 .children(title.map(|t| div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t)))
-                .child(div().when(title.is_some(), |d| d.text_color(theme::dim())).child(shown(text)))
+                .child({
+                    let short = shown(text);
+                    // A cut toast shows the rest on hover.
+                    let full = (short != text.trim_end()).then(|| text.to_string());
+                    div().id(("toast-text", id as usize)).when(title.is_some(), |d| d.text_color(theme::dim())).when_some(full, |d, full| d.tooltip(ui::tip_owned(full))).child(short)
+                })
                 .children(hint);
             ui::enter(
                 div()

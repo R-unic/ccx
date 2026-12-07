@@ -193,7 +193,7 @@ impl ChatView {
             .flex_1()
             .min_w_0()
             .children(rows.iter().map(|(n, t)| {
-                let n = if n.chars().count() > 22 { format!("{}…", n.chars().take(22).collect::<String>()) } else { n.clone() };
+                let n = n.clone();
                 let frac = t.all() as f32 / max as f32;
                 div()
                     .flex()

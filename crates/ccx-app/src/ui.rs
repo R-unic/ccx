@@ -7,6 +7,7 @@
 use crate::theme;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
 pub const MONO: &str = "Cascadia Mono";
@@ -276,7 +277,7 @@ pub fn kbd(label: &'static str) -> Div {
 /// One line of text that ends in "…" when it does not fit. Use it as the child of any box that must stay on one line,
 /// instead of gpui's `truncate()`: that keeps the first measurement, taken before the width is known, so the text is
 /// just cut off at the box edge. This cuts at paint time, from the final width. The font and colour come from the
-/// surrounding element; newlines show as spaces.
+/// surrounding element; newlines show as spaces. When it is cut, hovering it shows the whole text in a tooltip.
 pub fn ellipsis(text: impl Into<SharedString>) -> Ellipsis {
     let text: SharedString = text.into();
     Ellipsis(if text.contains(['\n', '\r']) { text.replace(['\n', '\r'], " ").into() } else { text })
@@ -306,7 +307,8 @@ impl IntoElement for Ellipsis {
 
 impl Element for Ellipsis {
     type RequestLayoutState = ();
-    type PrepaintState = Option<ShapedLine>;
+    /// The line to draw and, when it was cut, the invisible hover area that carries the full text.
+    type PrepaintState = (Option<ShapedLine>, Option<AnyElement>);
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -332,17 +334,26 @@ impl Element for Ellipsis {
         (id, ())
     }
 
-    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, _: &mut App) -> Option<ShapedLine> {
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Self::PrepaintState {
         let line = shape(self.0.clone(), window);
         // A pixel of slack: layout snaps boxes to whole pixels.
         if line.width <= bounds.size.width + gpui::px(1.) {
-            return Some(line);
+            return (Some(line), None);
         }
         let mark = shape("…".into(), window).width;
-        Some(shape(cut_to(&self.0, &line, mark, bounds.size.width), window))
+        let cut = shape(cut_to(&self.0, &line, mark, bounds.size.width), window);
+        // The id keeps each cut line's hover state apart: many sit under the same parent.
+        let mut hasher = std::hash::DefaultHasher::new();
+        (&self.0, f32::from(bounds.origin.x).to_bits(), f32::from(bounds.origin.y).to_bits()).hash(&mut hasher);
+        let mut hover = div().id(("full-text", hasher.finish())).w(bounds.size.width).h(bounds.size.height).tooltip(tip_owned(self.0.clone())).into_any_element();
+        hover.prepaint_as_root(bounds.origin, bounds.size.map(AvailableSpace::Definite), window, cx);
+        (Some(cut), Some(hover))
     }
 
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), line: &mut Option<ShapedLine>, window: &mut Window, cx: &mut App) {
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), (line, hover): &mut Self::PrepaintState, window: &mut Window, cx: &mut App) {
+        if let Some(hover) = hover {
+            hover.paint(window, cx);
+        }
         if let Some(line) = line {
             // A failed glyph raster is not worth more than a missing label for one frame.
             let _ = line.paint(bounds.origin, bounds.size.height, window, cx);
@@ -804,9 +815,25 @@ pub fn paint_scrollbar(
 /// Tooltip body.
 pub struct Tip(SharedString);
 
+/// Widest a tooltip gets before its text wraps, and the most text it shows (more would not fit on screen).
+const TIP_WIDTH: f32 = 480.;
+const TIP_CHARS: usize = 2000;
+
 impl Render for Tip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let text: SharedString = match self.0.char_indices().nth(TIP_CHARS) {
+            Some((i, _)) => format!("{}…", &self.0[..i]).into(),
+            None => self.0.clone(),
+        };
+        // Tooltips are laid out with no width to wrap against, so long text needs an explicit one.
+        let long = text.split('\n').any(|l| {
+            let size = window.rem_size() * 0.75;
+            let run = window.text_style().to_run(l.len());
+            window.text_system().shape_line(l.to_owned().into(), size, &[run], None).width > gpui::px(TIP_WIDTH - 20.)
+        });
         div()
+            .debug_selector(|| "tip".into())
+            .when(long, |d| d.w(px(TIP_WIDTH)))
             .px_2()
             .py_1()
             .rounded(radius(6.))
@@ -817,7 +844,7 @@ impl Render for Tip {
             .font_family(SANS)
             .text_xs()
             .text_color(theme::text())
-            .child(self.0.clone())
+            .child(text)
     }
 }
 
@@ -835,8 +862,27 @@ pub fn tip_owned(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that brings in gpui's own `test` macro.
-    use super::{offset_for_thumb, thumb_geometry};
-    use gpui::px;
+    use super::{ellipsis, offset_for_thumb, thumb_geometry};
+    use gpui::{div, point, px, Context, IntoElement, Modifiers, ParentElement, Render, Styled, TestAppContext, Window};
+
+    struct Narrow(&'static str);
+
+    impl Render for Narrow {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(div().w(px(60.)).child(ellipsis(self.0)))
+        }
+    }
+
+    #[gpui::test]
+    fn only_cut_text_shows_a_tooltip(cx: &mut TestAppContext) {
+        for (text, cut) in [("a command far too long to fit in sixty pixels of width", true), ("ok", false)] {
+            let (_, cx) = cx.add_window_view(|_, _| Narrow(text));
+            cx.simulate_mouse_move(point(px(10.), px(5.)), None, Modifiers::default());
+            cx.executor().advance_clock(std::time::Duration::from_secs(2));
+            cx.run_until_parked();
+            assert_eq!(cx.debug_bounds("tip").is_some(), cut, "{text}");
+        }
+    }
 
     #[test]
     fn scrollbar_thumb_geometry() {

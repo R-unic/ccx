@@ -709,7 +709,8 @@ fn title_from(t: &Transcript) -> String {
         .iter()
         .find_map(|i| if let Item::User { text } = i { Some(text.lines().next().unwrap_or("").trim().to_owned()) } else { None })
         .filter(|t| !t.is_empty())
-        .map(|t| if t.chars().count() > 60 { format!("{}…", t.chars().take(60).collect::<String>()) } else { t })
+        // Only bounds a huge first line: where the title is drawn, it is cut to the room there is.
+        .map(|t| if t.chars().count() > 200 { format!("{}…", t.chars().take(200).collect::<String>()) } else { t })
         .unwrap_or_else(|| "New session".into())
 }
 
