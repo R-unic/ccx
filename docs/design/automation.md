@@ -8,7 +8,8 @@ Open items are in [../roadmap/features.md](../roadmap/features.md#automation).
 goes back into the message box), moved up, or sent now (interrupts first). Background sessions drain their own queues, and a session with an unpaused queue
 counts as busy.
 
-The next item is sent only after a successful result. The queue **pauses** on an error, a dead process, a usage limit,
+The next item is sent only after a successful result. The queue **pauses** on an error, a dead process, a usage limit
+(including a turn that only [wrapped up past one](sessions.md)),
 a pending permission, a user stop or a spawn failure; Resume continues it. Restored queues start paused.
 
 ## W2. Drafts
