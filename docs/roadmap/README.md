@@ -8,6 +8,7 @@
 | [features.md](features.md) | Gaps in existing features |
 | [terminal.md](terminal.md) | M8: side terminal, planned |
 | [parallel-sessions.md](parallel-sessions.md) | M9: sessions that do not slow each other down; M9.1 built, rest planned |
+| [context-and-quality.md](context-and-quality.md) | M10: smaller contexts, checked results; planned |
 | [accounts.md](accounts.md) | X8: sessions on different accounts at once, planned |
 | [multi-session.md](multi-session.md) | Session messaging and shared checkouts, planned |
 | [../design/telemetry.md](../design/telemetry.md) | T-series: optional, off-by-default telemetry with a first-start prompt, planned |
@@ -17,11 +18,14 @@
 1. **Verify what is already built** and cheap to check: Remote Control from a phone, a self-update from a real release.
 2. **Speed**, the largest measured opportunity: model generation is 52 % of wall time and tools 27 %. The live turn
    breakdown (V0.3) comes first, to split permission wait from tool time.
-3. **Performance:** idle CPU, then the unmeasured switch and fps targets.
-4. **Feature gaps** as they are wanted.
+3. **Context size and outcome quality** (M10): 70 % of token cost is in responses with over 200K of context. The outcome
+   benchmark (M10.0) and handoff at task boundaries (M10.1) come first.
+4. **Performance:** idle CPU, then the unmeasured switch and fps targets.
+5. **Feature gaps** as they are wanted.
 
 The output quality series (Q) was dropped after measurement: every event it targeted was 2 per 1,000 tool calls or less
 ([figures](../findings/measurements.md)). `ccx quality-report` stays.
+M10 measures finished work instead.
 
 ## Done for every item
 

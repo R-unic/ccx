@@ -96,6 +96,37 @@ treat it as rough:
 | Below normal | 6.99 s | 5.48 s |
 | Below normal and EcoQoS (a parked session) | 7.45 s | 6.24 s |
 
+## Where tokens go by context size (M10, 2026-12-06)
+
+A one-off scan of every transcript in `~/.claude/projects` (2,104 files, sub-agents included, 94,289 responses), counting
+each API response once. Cost is weighted by assumed API price ratios to plain input: cache read 0.1, 5-minute cache
+write 1.25, 1-hour cache write 2, output 5. How plan limits weigh tokens is not known.
+
+| Kind | Share of cost |
+|---|---|
+| Cache read | 71.0% |
+| Cache write (1 hour, 5 minutes) | 16.1%, 1.0% |
+| Output | 11.9% |
+| Uncached input | 0.0% |
+
+| Context of the response | Responses | Cost | Of which cache reads |
+|---|---|---|---|
+| under 50K | 3.0% | 1.1% | 0.3% |
+| 50K to 100K | 16.3% | 8.3% | 3.3% |
+| 100K to 200K | 31.4% | 20.6% | 12.3% |
+| 200K to 400K | 28.9% | 30.3% | 22.1% |
+| over 400K | 20.4% | 39.6% | 33.1% |
+
+- **Estimate, not a measurement:** had every response over 200K carried 200K instead, cost would be roughly 30% lower
+  (55% of cost is cache reads above 200K; the same responses at 200K would be about 26%). Handoff notes and re-read
+  files would take some of that back.
+- The median context at a main session's first response is 61K tokens. Forked or resumed files may raise it.
+- Sub-agents are 4.4% of cost. `Read` is 43.7% and `Bash` 42.9% of tool result characters.
+- **Checks after edits:** of 1,822 main-session turns that edited code, 1,552 (85%) ran something that looks like a test,
+  build, lint or script after the last edit. The next turn edited one of the same files in 300 of 1,205 checked turns (25%) and
+  51 of 200 unchecked ones (26%). Both are rough: the check is a match on the command's words, and a repeat edit can be
+  planned work rather than a fix.
+
 ## Speed spikes (2026-12-06)
 
 - **S-V2 (Enter to first token), 3 runs each, haiku, empty temp folder:** cold process (spawn then send at once) median 2.94 s; pre-warmed (initialized and idle) median 1.48 s. **Saving 1.46 s, far above the 300 ms bar, so V3.1 stays.** Spawn to `initialize` reply is 1.7 s. The temp folder has no project MCP servers or memory files, so a real project's saving is larger, not smaller.

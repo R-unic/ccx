@@ -112,6 +112,7 @@ Details in [findings/measurements.md](findings/measurements.md).
 | M7 | Start a new session from a Remote Control prompt | built; needs a phone test |
 | M8 | [Side terminal](roadmap/terminal.md): Claude can read and write it; one click runs a command and sends the output | planned |
 | M9 | [Parallel sessions](roadmap/parallel-sessions.md): several sessions in flight do not slow each other or the window down | M9.1 built, rest planned |
+| M10 | [Smaller contexts, checked results](roadmap/context-and-quality.md): fewer tokens per task and more tasks right the first time | Planned |
 
 Feature work after the milestones (X, W, Q, V series) is described in `design/`, and what is left in `roadmap/`.
 
