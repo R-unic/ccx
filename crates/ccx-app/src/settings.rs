@@ -83,6 +83,9 @@ pub struct Settings {
     pub mode: PermissionMode,
     /// Most `claude` processes alive at once (Settings > Code), within [`MAX_LIVE`]. `CCX_MAX_LIVE` overrides it.
     pub max_live: u32,
+    /// Minutes an idle `claude` process is kept before it is stopped (resumed with `--resume` on the next message).
+    /// 0 = never. Settings > Code; `--idle-exit SECS` overrides it for one run.
+    pub idle_exit_mins: u32,
     /// Context window cap in tokens (Settings > Code), one of [`CONTEXT_LIMITS`]; `None` = the model's own window.
     pub context_limit: Option<u32>,
     /// Remote Control prompts that start with `rc_prefix` open a new session instead of reaching the model (M7). Off by default.
@@ -124,6 +127,11 @@ pub const RADIUS: [u32; 5] = [0, 50, 100, 150, 200];
 pub const FPS: [u32; 4] = [30, 60, 120, 144];
 /// (min, default, max) live `claude` processes.
 pub const MAX_LIVE: (u32, u32, u32) = (1, 4, 8);
+/// Choices for the idle exit, in minutes (0 = never), and the default.
+pub const IDLE_EXIT: [u32; 6] = [0, 5, 10, 15, 30, 60];
+pub const IDLE_EXIT_DEFAULT: u32 = 15;
+/// Longest idle exit accepted from settings.json, in minutes (a day).
+pub const IDLE_EXIT_MAX: u32 = 1440;
 /// Choices for the context window cap, in tokens.
 pub const CONTEXT_LIMITS: [u32; 4] = [100_000, 200_000, 400_000, 600_000];
 
@@ -173,11 +181,16 @@ pub const CONTEXT_W: (f32, f32, f32) = (220.0, 280.0, 520.0);
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, ui_font: 14, code_font: 14, density: 1, corner_radius: 100, animations: true, fps: 60, efficiency: true, terse_output: false, fast_chip: true, bg_hint: true, turn_timing: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, notify_done: false, loud_alerts: true, auto_update: true, output_filter: true, read_dedup: false, prewarm: true, filter_over_rtk: false, discord_rpc: true, discord_details: false, discord_app_id: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true, commit_trailer: String::new(), auto_retro: vec![] }
+        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, ui_font: 14, code_font: 14, density: 1, corner_radius: 100, animations: true, fps: 60, efficiency: true, terse_output: false, fast_chip: true, bg_hint: true, turn_timing: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, notify_done: false, loud_alerts: true, auto_update: true, output_filter: true, read_dedup: false, prewarm: true, filter_over_rtk: false, discord_rpc: true, discord_details: false, discord_app_id: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, idle_exit_mins: IDLE_EXIT_DEFAULT, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true, commit_trailer: String::new(), auto_retro: vec![] }
     }
 }
 
 impl Settings {
+    /// The idle exit as a duration; `None` = never.
+    pub fn idle_exit(&self) -> Option<std::time::Duration> {
+        (self.idle_exit_mins > 0).then(|| std::time::Duration::from_secs(u64::from(self.idle_exit_mins) * 60))
+    }
+
     /// `None` in test builds: tests click settings controls, and a save would change the user's real settings under a
     /// running ccx. Everything kept next to this file (theme, search index, reload request) follows it.
     pub fn path() -> Option<PathBuf> {
@@ -241,6 +254,7 @@ impl Settings {
             // Only the modes the picker offers (never a skip-permissions mode, hard rule 5).
             mode: v.get("mode").and_then(Value::as_str).and_then(PermissionMode::from_str).filter(|m| PermissionMode::ALL.contains(m)).unwrap_or(d.mode),
             max_live: v.get("max_live").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).filter(|n| (MAX_LIVE.0..=MAX_LIVE.2).contains(n)).unwrap_or(d.max_live),
+            idle_exit_mins: v.get("idle_exit_mins").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).filter(|n| *n <= IDLE_EXIT_MAX).unwrap_or(d.idle_exit_mins),
             context_limit: v.get("context_limit").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).filter(|n| CONTEXT_LIMITS.contains(n)),
             index_tool_results: v.get("index_tool_results").and_then(Value::as_bool).unwrap_or(d.index_tool_results),
             commit_trailer: v.get("commit_trailer").and_then(Value::as_str).map(clean_trailer).unwrap_or_default(),
@@ -260,6 +274,7 @@ impl Settings {
         v["bg_hint"] = self.bg_hint.into();
         v["turn_timing"] = self.turn_timing.into();
         v["prewarm"] = self.prewarm.into();
+        v["idle_exit_mins"] = self.idle_exit_mins.into();
         v["auto_retro"] = json!(self.auto_retro);
         serde_json::to_vec_pretty(&v).unwrap_or_default()
     }
@@ -383,7 +398,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_tolerates_junk() {
-        let s = Settings { theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, route_rules: vec![ccx_accounts::Rule { model: "opus".into(), pick: Some(ccx_accounts::Pick::MostWeeklyHeadroom), ..Default::default() }], zoom: 130, ui_font: 16, code_font: 12, density: 2, corner_radius: 50, animations: false, fps: 120, efficiency: false, terse_output: true, fast_chip: false, bg_hint: false, turn_timing: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, notify_done: true, loud_alerts: false, auto_update: false, output_filter: false, read_dedup: false, prewarm: false, filter_over_rtk: true, discord_rpc: true, discord_details: true, discord_app_id: "123456789012345678".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false, commit_trailer: "Co-Authored-By: X <x@example.com>".into(), auto_retro: vec!["proj".into()] };
+        let s = Settings { theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, route_rules: vec![ccx_accounts::Rule { model: "opus".into(), pick: Some(ccx_accounts::Pick::MostWeeklyHeadroom), ..Default::default() }], zoom: 130, ui_font: 16, code_font: 12, density: 2, corner_radius: 50, animations: false, fps: 120, efficiency: false, terse_output: true, fast_chip: false, bg_hint: false, turn_timing: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, notify_done: true, loud_alerts: false, auto_update: false, output_filter: false, read_dedup: false, prewarm: false, filter_over_rtk: true, discord_rpc: true, discord_details: true, discord_app_id: "123456789012345678".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, idle_exit_mins: 0, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false, commit_trailer: "Co-Authored-By: X <x@example.com>".into(), auto_retro: vec!["proj".into()] };
         assert_eq!(Settings::from_bytes(&s.to_bytes()), s);
         assert_eq!(Settings::from_bytes(b"{ nope"), Settings::default());
         assert_eq!(Settings::from_bytes(br#"{"theme":"neon"}"#), Settings::default());
@@ -397,6 +412,9 @@ mod tests {
         let bad = Settings::from_bytes(br#"{"max_live":0}"#);
         assert_eq!(bad.max_live, MAX_LIVE.1);
         assert_eq!(Settings::from_bytes(br#"{"max_live":99}"#).max_live, MAX_LIVE.1);
+        assert_eq!(Settings::from_bytes(br#"{"idle_exit_mins":0}"#).idle_exit(), None, "0 = never is kept");
+        assert_eq!(Settings::from_bytes(br#"{"idle_exit_mins":99999}"#).idle_exit_mins, IDLE_EXIT_DEFAULT);
+        assert_eq!(Settings::default().idle_exit(), Some(std::time::Duration::from_secs(15 * 60)));
         assert_eq!(Settings::from_bytes(br#"{"context_limit":12345}"#).context_limit, None);
         assert_eq!(Settings::from_bytes(br#"{"rc_prefix":"  "}"#).rc_prefix, crate::new_session::DEFAULT_PREFIX);
         assert!(!Settings::default().rc_new_session);

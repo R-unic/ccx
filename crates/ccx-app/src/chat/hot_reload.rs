@@ -128,7 +128,12 @@ impl ChatView {
             return cx.notify();
         }
         let zoom = std::mem::replace(&mut new.zoom, self.settings.zoom);
+        // Only an edit of the idle exit itself replaces the running value (which may come from `--idle-exit`).
+        let idle_changed = new.idle_exit_mins != self.settings.idle_exit_mins;
         self.settings = new;
+        if idle_changed {
+            self.apply_idle_exit(cx);
+        }
         theme::set_mode(self.settings.theme);
         ui::set_fps(self.settings.fps);
         self.apply_look(cx);

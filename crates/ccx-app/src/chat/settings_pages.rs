@@ -376,6 +376,14 @@ impl ChatView {
                 .child(ui::button("set-live-up", "+", ui::Kind::Ghost).py(px(1.)).when(cap >= hi, |b| b.opacity(0.4)).on_click(cx.listener(move |t, _, _, cx| t.set_max_live(cap + 1, cx))))
                 .into_any_element(),
         };
+        // Marks the value in effect, which `--idle-exit` may have set to something outside the choices.
+        const IDLE_IDS: [&str; 6] = ["set-idle-0", "set-idle-5", "set-idle-10", "set-idle-15", "set-idle-30", "set-idle-60"];
+        const IDLE_LABELS: [&str; 6] = ["Never", "5 min", "10 min", "15 min", "30 min", "1 h"];
+        let idle_opts = crate::settings::IDLE_EXIT.iter().enumerate().map(|(i, m)| (IDLE_IDS[i], IDLE_LABELS[i], self.idle_exit == (*m > 0).then(|| Duration::from_secs(u64::from(*m) * 60)))).collect();
+        let idle_ctl = ui::segmented(idle_opts, false, |i| {
+            let m = crate::settings::IDLE_EXIT[i];
+            Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_idle_exit(m, cx)))
+        });
         const LIMIT_IDS: [&str; 4] = ["set-ctxlim-100", "set-ctxlim-200", "set-ctxlim-400", "set-ctxlim-600"];
         const LIMIT_LABELS: [&str; 4] = ["100K", "200K", "400K", "600K"];
         let mut limit_opts: Vec<(&'static str, &'static str, bool)> = vec![("set-ctxlim-off", "Model", s.context_limit.is_none())];
@@ -403,6 +411,7 @@ impl ChatView {
         let mut rows = self.session_default_rows(cx);
         rows.extend([
             ("Live session limit", "Most claude processes at once (1-8). Starting another stops the least recently used idle one.", stepper),
+            ("Stop idle sessions after", "A claude process with nothing running is stopped after this long to free memory; its history stays and the next message resumes it. Never with Remote Control on. Within an hour the prompt cache is usually still warm.", idle_ctl.into_any_element()),
             ("Context window limit", "Caps the context window Claude Code works with (it compacts near the cap) and the meter. New sessions; Model = the model's own window.", limit_ctl.into_any_element()),
             ("Efficiency guidance", "A short guide in Claude's system prompt: trust output over misleading exit codes, fetch cut-off output, get line ranges right. New sessions.", eff),
             ("Terse replies (experimental)", "Asks Claude to skip restating the request, recapping diffs and adding closing summaries. In testing it shortened short replies after edits but not analysis answers. Applies to new sessions.", terse),
@@ -471,7 +480,7 @@ impl ChatView {
             ("Editing settings.json", "Hand edits and Claude's edits apply live. A file that does not parse is ignored; a bad value falls back to its default. Every key, range and default: docs/settings.md.", l(&["Open it from About > Settings file", "Asking Claude to edit it works too"])),
             ("Settings only in the file", "No switch in this window.", l(&["commit_trailer  line added to commits made from Git, e.g. Co-Authored-By", "rc_prefix  Remote Control new-session prefix", "filter_over_rtk  filter even with the rtk hook", "env  variables for every claude process"])),
             ("Environment variables", "Read at launch.", l(&["CCX_LOG  log filter (debug)", "CCX_MAX_LIVE  live session limit", "CCX_DISCORD_APP_ID  Discord id (optional)", "CCX_NEW_PREFIX  Remote Control prefix", "CCX_CSWAP  path to cswap", "CCX_RAW  unfiltered ccx filter output"])),
-            ("Command line", "Run ccx.exe with these. The full list is at the top of crates/ccx-app/src/main.rs.", l(&["--cwd DIR  --model  --mode", "--mock  no tokens, no real account", "--hot  rebuild and relaunch", "--log debug  more detail in the log", "--idle-exit SECS  (default 600, 0 = never)"])),
+            ("Command line", "Run ccx.exe with these. The full list is at the top of crates/ccx-app/src/main.rs.", l(&["--cwd DIR  --model  --mode", "--mock  no tokens, no real account", "--hot  rebuild and relaunch", "--log debug  more detail in the log", "--idle-exit SECS  (overrides Settings > Code, 0 = never)"])),
             ("Theme file", "theme.json in the data folder. Ask Claude: \"make my theme pink\". Contrast floors always apply and ok / warn / danger cannot be changed.", l(&["Appearance > Theme file", "Appearance > Undo theme change"])),
             ("Documentation", "In the ccx repository: README.md and docs/. docs/settings.md is the settings reference.", l(&["docs/settings.md"])),
         ]

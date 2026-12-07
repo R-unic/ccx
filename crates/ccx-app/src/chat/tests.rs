@@ -403,11 +403,19 @@ fn idle_process_is_stopped_and_respawned(cx: &mut TestAppContext) {
     // Not idle long enough: the process stays.
     view.update(cx, |v, cx| v.idle_tick(cx));
     assert!(view.read_with(cx, |v, _| v.session.is_some()));
-    // Pretend ten minutes passed.
+    // Turned off in Settings: even an hour idle keeps it.
     view.update(cx, |v, cx| {
-        v.last_active = Instant::now() - Duration::from_secs(601);
+        v.set_idle_exit(0, cx);
+        v.last_active = Instant::now() - Duration::from_secs(3600);
         v.idle_tick(cx);
     });
+    assert!(view.read_with(cx, |v, _| v.session.is_some() && v.idle_exit.is_none()), "idle exit off keeps the process");
+    // Back on (30 min) in Settings: past the limit, the process is stopped.
+    view.update(cx, |v, cx| {
+        v.set_idle_exit(30, cx);
+        v.idle_tick(cx);
+    });
+    assert!(view.read_with(cx, |v, _| v.idle_loop && v.idle_exit == Some(Duration::from_secs(1800))));
     assert!(view.read_with(cx, |v, _| v.session.is_none()), "idle process should be stopped");
     // The next message respawns it (resuming the same session id).
     view.update(cx, |v, cx| v.submit("again".into(), cx));

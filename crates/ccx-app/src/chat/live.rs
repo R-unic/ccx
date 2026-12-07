@@ -309,8 +309,43 @@ impl ChatView {
         }
     }
 
+    /// Tick [`Self::idle_tick`] at a quarter of the limit (1 to 30 s), re-read each round so a change in Settings
+    /// applies at once. Ends when the idle exit is turned off; [`Self::set_idle_exit`] starts it again.
+    pub(super) fn spawn_idle_loop(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            let every = this.update(cx, |this, _| {
+                let every = this.idle_exit.map(|l| (l / 4).clamp(Duration::from_secs(1), Duration::from_secs(30)));
+                this.idle_loop = every.is_some();
+                every
+            });
+            let Ok(Some(every)) = every else { break };
+            cx.background_executor().timer(every).await;
+            if this.update(cx, |this, cx| this.idle_tick(cx)).is_err() {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// Change the idle exit (minutes, 0 = never) and save it. Replaces a `--idle-exit` given at start.
+    pub(super) fn set_idle_exit(&mut self, mins: u32, cx: &mut Context<Self>) {
+        self.settings.idle_exit_mins = mins;
+        self.settings.save();
+        self.apply_idle_exit(cx);
+    }
+
+    /// Take the idle exit from the settings (also after settings.json changed on disk).
+    pub(super) fn apply_idle_exit(&mut self, cx: &mut Context<Self>) {
+        self.idle_exit = self.settings.idle_exit();
+        if self.idle_exit.is_some() && !self.idle_loop {
+            self.idle_loop = true;
+            Self::spawn_idle_loop(cx);
+        }
+        cx.notify();
+    }
+
     pub(super) fn idle_check(&mut self) -> bool {
-        let (Some(limit), Some(s)) = (self.opts.idle_exit, self.session.as_ref()) else { return false };
+        let (Some(limit), Some(s)) = (self.idle_exit, self.session.as_ref()) else { return false };
         if idle_exit_due(s.is_alive(), s.is_busy(), !self.transcript.permissions.is_empty(), has_running_work(&self.transcript), self.transcript.remote.wanted, self.last_active.elapsed(), limit) {
             self.stop_session();
             return true;

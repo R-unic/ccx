@@ -5,7 +5,7 @@
 //!            [--mock [--scenario NAME[,NAME...]] [--delay-ms N]]
 //!            [--hot] [--resume-session ID] [--bounds X,Y,W,H] [--adopt (set by a relaunch)] [--new-instance (skip handing off to a running ccx)] [--single-instance (with --mock)]
 //!            [--log SPEC (e.g. debug or info,ccx_session=trace; same as CCX_LOG)]
-//!            [--idle-exit SECS (default 600, 0 = never)] [--auto-prompt TEXT] [--load N] [--stats] [--exit-after SECS]
+//!            [--idle-exit SECS (default: Settings > Code, 15 min; 0 = never)] [--auto-prompt TEXT] [--load N] [--stats] [--exit-after SECS]
 //! `--mock` runs tools/mock-claude instead of the real CLI (no tokens). `--load N` pre-fills N synthetic rows (benchmark).
 
 mod assets;
@@ -66,7 +66,8 @@ fn parse_args(started: Instant) -> Options {
         load_rows: 0,
         stats: std::env::var_os("CCX_STATS").is_some(),
         exit_after: None,
-        idle_exit: Some(Duration::from_secs(600)),
+        // Settings > Code (default 15 min); `--idle-exit` overrides it for this run.
+        idle_exit: settings::Settings::load().idle_exit(),
         started,
         hot: false,
         resume_session: None,

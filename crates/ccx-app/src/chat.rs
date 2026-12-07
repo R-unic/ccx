@@ -474,6 +474,10 @@ pub struct ChatView {
     confirm_quit: bool,
     /// Most `claude` processes alive at once; creating another stops the least recently active idle one.
     max_live: usize,
+    /// Stop an idle `claude` after this long; `None` = never. Starts from `opts.idle_exit`, changed in Settings > Code.
+    idle_exit: Option<Duration>,
+    /// The idle-exit timer loop is running (it ends by itself once `idle_exit` is `None`).
+    idle_loop: bool,
     /// Messages queued behind the current turn (per session, see `outbox.rs`).
     outbox: outbox::Outbox,
     /// See `LiveSession::offer`.
@@ -939,15 +943,8 @@ impl ChatView {
             this.transcript_view.update(cx, |_, cx| cx.notify());
         })
         .detach();
-        if let Some(limit) = opts.idle_exit {
-            let every = (limit / 4).clamp(Duration::from_secs(1), Duration::from_secs(30));
-            cx.spawn(async move |this, cx| loop {
-                cx.background_executor().timer(every).await;
-                if this.update(cx, |this, cx| this.idle_tick(cx)).is_err() {
-                    break;
-                }
-            })
-            .detach();
+        if opts.idle_exit.is_some() {
+            Self::spawn_idle_loop(cx);
         }
         // The `stat` calls (theme, settings, git) run on a worker thread: a slow disk or antivirus scan must not stall a frame.
         cx.spawn(async move |this, cx| loop {
@@ -1152,6 +1149,8 @@ impl ChatView {
             workflows: Default::default(),
             recall: None,
             max_live: settings_pages::max_live_env().unwrap_or(crate::settings::Settings::load().max_live as usize),
+            idle_exit: opts.idle_exit,
+            idle_loop: opts.idle_exit.is_some(),
             // main() already loaded theme.json; start from its stamp so the first watcher tick is not a "change".
             theme_stamp: crate::theme_file::path().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok()),
             settings_stamp: None,
