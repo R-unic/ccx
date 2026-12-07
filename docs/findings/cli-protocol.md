@@ -217,6 +217,10 @@ Verified (read-only or help output only; nothing that switches, adds, removes or
   exhausted)**. Flags: `--interval` (min 15, default 60), `--threshold`, `--weekly-threshold`, `--cooldown`, `--model`,
   `--strategy {best,weekly-first,consume-first,priority-consume-first}`, `--dry-run` ("never switch or write state"), `--debug`.
 - `cswap switch <num|email>` switches; bare `cswap switch` rotates to the next account. ccx only ever passes a number.
+- `cswap remove <num|email>` asks `Are you sure you want to permanently remove Account-N (email)? [y/N]` on stdin and
+  prints `Cancelled` with exit 0 on any other answer; it refuses while a `cswap run` session of that account is live
+  (cswap source, `switcher.py` `remove_account`, 2026-12-07; not run on a real account). ccx answers `y` after its own
+  confirm and re-lists to check.
 - Other commands worth knowing: `disable/enable <n>` (hold an account out of auto-rotation), `threshold`, `priority`,
   `alias`, `map <n> [path]` + `run` (see below). None are wired yet.
 - **`cswap run [NUM|EMAIL]` is EXPERIMENTAL**: "launch Claude Code as a stored account in this terminal only (the default

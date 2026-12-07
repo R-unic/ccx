@@ -53,6 +53,9 @@ environment variables are in `state.json`. Renames are ccx's own; CLI `custom-ti
 - `ccx-accounts` wraps `cswap list/status --json`. The Accounts page and composer chip show 5-hour and weekly bars,
   plan, and a stale marker with the cached age.
 - **Switch** always asks first and shows the exact command.
+- **Remove** (✕ on a non-active account) asks first, then runs `cswap remove <n>` and answers its `[y/N]` prompt. cswap
+  exits 0 when it cancels, so success is checked by re-listing. The active account has no remove button: switch away
+  first.
 - **Auto-switch** runs `cswap auto --json` and never reimplements its logic. It is off at every start, has a watch-only
   dry run, is controlled in Settings > Accounts (the account chip opens it), and carries a note that rotating accounts around limits may put them at risk under Anthropic's terms.
 - After the active account changes, live sessions restart with `--resume` on their next message. A working session
