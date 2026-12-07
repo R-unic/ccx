@@ -258,12 +258,15 @@ impl ChatView {
         }
     }
 
-    /// Take item `i` back into the composer for editing (any text already there stays, below it).
-    fn edit_queued(&mut self, i: usize, cx: &mut Context<Self>) {
+    /// Cancel item `i`: it goes back into the composer (any text already there stays, below it).
+    fn cancel_queued(&mut self, i: usize, cx: &mut Context<Self>) {
         if i >= self.outbox.items.len() {
             return;
         }
         let q = self.outbox.items.remove(i);
+        if self.outbox.items.is_empty() {
+            self.outbox.paused = None;
+        }
         let cur = self.composer.read(cx).text().to_owned();
         let text = if cur.trim().is_empty() { q.text } else { format!("{}\n\n{cur}", q.text) };
         self.composer.update(cx, |c, cx| c.set_text(&text, cx));
@@ -279,17 +282,6 @@ impl ChatView {
     fn move_queued_up(&mut self, i: usize, cx: &mut Context<Self>) {
         if i > 0 && i < self.outbox.items.len() {
             self.outbox.items.swap(i - 1, i);
-            self.schedule_flush(cx);
-            cx.notify();
-        }
-    }
-
-    fn remove_queued(&mut self, i: usize, cx: &mut Context<Self>) {
-        if i < self.outbox.items.len() {
-            self.outbox.items.remove(i);
-            if self.outbox.items.is_empty() {
-                self.outbox.paused = None;
-            }
             self.schedule_flush(cx);
             cx.notify();
         }
@@ -327,9 +319,8 @@ impl ChatView {
                 .child(div().w(px(18.)).flex_none().text_xs().text_color(theme::dim()).child(format!("{}.", i + 1)))
                 .child(div().flex_1().min_w_0().truncate().child(ui::ellipsis(format!("{first}{extra}"))))
                 .child(ui::icon_button(("queue-up", i), "↑", false).tooltip(ui::tip("Move up")).on_click(cx.listener(move |this, _, _, cx| this.move_queued_up(i, cx))))
-                .child(ui::icon_button(("queue-edit", i), "✎", false).tooltip(ui::tip("Edit (back into the message box)")).on_click(cx.listener(move |this, _, _, cx| this.edit_queued(i, cx))))
                 .child(ui::icon_button(("queue-now", i), "➤", false).tooltip(ui::tip("Send now (stops the current turn)")).on_click(cx.listener(move |this, _, _, cx| this.send_now(i, cx))))
-                .child(ui::icon_button(("queue-rm", i), "×", false).tooltip(ui::tip("Remove")).on_click(cx.listener(move |this, _, _, cx| this.remove_queued(i, cx))))
+                .child(ui::icon_button(("queue-rm", i), "×", false).tooltip(ui::tip("Cancel (back into the message box)")).on_click(cx.listener(move |this, _, _, cx| this.cancel_queued(i, cx))))
         });
         let fit = self.queue_fit_note();
         let fit_warn = fit.as_ref().is_some_and(|f| !f.contains("should fit"));

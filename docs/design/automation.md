@@ -4,8 +4,8 @@ Open items are in [../roadmap/features.md](../roadmap/features.md#automation).
 
 ## W1. Message queue
 
-`chat/outbox.rs`. Enter while a turn runs queues the message, with its attachments. Rows can be edited, removed, moved
-up, or sent now (interrupts first). Background sessions drain their own queues, and a session with an unpaused queue
+`chat/outbox.rs`. Enter while a turn runs queues the message, with its attachments. Rows can be cancelled (the message
+goes back into the message box), moved up, or sent now (interrupts first). Background sessions drain their own queues, and a session with an unpaused queue
 counts as busy.
 
 The next item is sent only after a successful result. The queue **pauses** on an error, a dead process, a usage limit,
