@@ -1008,3 +1008,23 @@ fn parked_highlight_results_are_rate_limited() {
     rx.recv_blocking().expect("highlight never woke the UI");
     assert!(started.elapsed() >= BG_WAKE_GAP, "woke after {:?}", started.elapsed());
 }
+
+/// Settings > Plugins lists the session's MCP servers; Disconnect asks the process, which reports the server as
+/// disabled, and Connect brings it back. No prompt is sent, so a real CLI would spend no tokens.
+#[gpui::test]
+fn mcp_servers_disconnect_and_reconnect_from_settings(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    view.update(cx, |v, cx| v.load_mcp_servers(cx));
+    wait_for(&view, cx, "server list", |v| v.transcript.mcp_servers().iter().any(|m| m.name == "claude.ai Gmail" && m.status == "connected"));
+    let status = |v: &ChatView| v.transcript.mcp_servers().iter().find(|m| m.name == "claude.ai Gmail").map(|m| m.status.clone());
+    view.update(cx, |v, cx| v.set_mcp_server("claude.ai Gmail", false, cx));
+    wait_for(&view, cx, "disabled", |v| status(v).as_deref() == Some("disabled"));
+    view.update(cx, |v, cx| {
+        v.settings_page = SettingsPage::Plugins;
+        assert!(v.plugin_settings_rows(cx).iter().any(|r| r.0 == "MCP servers"));
+    });
+    view.update(cx, |v, cx| v.set_mcp_server("claude.ai Gmail", true, cx));
+    wait_for(&view, cx, "connected again", |v| status(v).as_deref() == Some("connected"));
+    assert_eq!(view.read_with(cx, |v, _| v.turns), 0);
+}

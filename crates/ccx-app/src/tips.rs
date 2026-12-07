@@ -227,7 +227,7 @@ pub fn unused_mcp(servers: &[(&str, &str)], offered: &[String], used: &[&str], t
         key: format!("mcp-unused:{}", keys.join(",")),
         warn: false,
         text: format!(
-            "{} MCP server{} not used in {turns} turns: {}. Their {total} tools cost up to ~{} tokens a turn. Disable what you do not need (Settings > Extensions) and start a new session, or ask Claude to use them if you do.",
+            "{} MCP server{} not used in {turns} turns: {}. Their {total} tools cost up to ~{} tokens a turn. Disable what you do not need (Settings > Plugins) and start a new session, or ask Claude to use them if you do.",
             idle.len(),
             if idle.len() == 1 { "" } else { "s" },
             names.join(", "),

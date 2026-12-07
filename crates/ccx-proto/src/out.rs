@@ -46,6 +46,17 @@ pub fn get_context_usage(request_id: &str) -> String {
     json!({"type":"control_request","request_id":request_id,"request":{"subtype":"get_context_usage","detail":"summary"}}).to_string()
 }
 
+/// Ask for every MCP server and its status now. The answer is a `control_response` with `mcpServers`.
+pub fn mcp_status(request_id: &str) -> String {
+    json!({"type":"control_request","request_id":request_id,"request":{"subtype":"mcp_status"}}).to_string()
+}
+
+/// Disconnect (`enabled: false`) or reconnect one MCP server. The CLI saves the choice for the project, so later
+/// sessions there start with it. Verified against CLI 2.1.337; an unknown name is an error response.
+pub fn mcp_toggle(request_id: &str, server: &str, enabled: bool) -> String {
+    json!({"type":"control_request","request_id":request_id,"request":{"subtype":"mcp_toggle","serverName":server,"enabled":enabled}}).to_string()
+}
+
 pub fn initialize(request_id: &str) -> String {
     json!({"type":"control_request","request_id":request_id,"request":{"subtype":"initialize"}}).to_string()
 }

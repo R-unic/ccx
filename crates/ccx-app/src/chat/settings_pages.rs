@@ -268,40 +268,70 @@ impl ChatView {
         ]
     }
 
-    /// Settings > Plugins: what the current session loaded, read-only (from `system/init`).
+    /// Settings > Plugins: what the current session loaded (from `system/init`), and its MCP servers, which can be
+    /// disconnected here.
     pub(super) fn plugin_settings_rows(&self, cx: &mut Context<Self>) -> Vec<(&'static str, &'static str, AnyElement)> {
-        let _ = cx;
+        let mcp = ("MCP servers", "Disconnect the ones you do not use, so their tools and instructions stay out of the context. Claude Code remembers the choice for this folder; other running sessions keep theirs until restarted. Add or remove servers under Extensions.", self.mcp_server_list(cx).into_any_element());
         let Some(i) = self.transcript.init.as_ref() else {
-            return vec![("Nothing loaded yet", "Plugins, MCP servers and skills show here once the current session has started. Send a message first.", Self::info(vec![]))];
+            return vec![("Nothing loaded yet", "Plugins and skills show here once the current session has started. Send a message first.", Self::info(vec![])), mcp];
         };
         let none = || "None".to_owned();
         let plugins: Vec<String> = i.plugins.iter().map(|p| p.name.clone()).collect();
-        let mcp = div()
-            .w(px(300.))
-            .flex()
-            .flex_col()
-            .items_end()
-            .gap_0p5()
-            .text_xs()
-            .children(i.mcp_servers.iter().map(|m| {
-                let color = match m.status.as_str() {
-                    "connected" => theme::ok(),
-                    "failed" | "error" => theme::danger(),
-                    _ => theme::dim(),
-                };
-                div().flex().items_center().gap_1p5().max_w_full().child(div().truncate().child(ui::ellipsis(m.name.clone()))).child(div().flex_none().text_color(color).child(if m.status.is_empty() { "?".to_owned() } else { m.status.clone() }))
-            }))
-            .children(i.mcp_servers.is_empty().then(|| div().child(none())));
         let mcp_tools = i.tools.iter().filter(|t| t.starts_with("mcp__")).count();
         vec![
             ("Plugins", "Claude Code plugins in this session. Manage them with `claude plugin` in a terminal.", Self::info(vec![if plugins.is_empty() { none() } else { name_list(&plugins, 8) }])),
-            ("MCP servers", "Status when the session started. Add or remove with `claude mcp add` / `claude mcp remove`.", mcp.into_any_element()),
+            mcp,
             ("Skills", "From ~/.claude/skills, the project's .claude/skills, and plugins.", Self::info(vec![format!("{} loaded", i.skills.len()), name_list(&i.skills, 6)])),
             ("Agents", "Subagent types Claude can start.", Self::info(vec![if i.agents.is_empty() { none() } else { name_list(&i.agents, 8) }])),
             ("Tools", "Tools offered to the model, built-in and from MCP servers.", Self::info(vec![format!("{} tools, {mcp_tools} from MCP", i.tools.len())])),
             ("Slash commands", "Type / in the composer to use them.", Self::info(vec![format!("{} available", i.slash_commands.len())])),
             ("Output style", "Set in Claude Code's settings (`outputStyle`).", Self::info(vec![if i.output_style.is_empty() { "default".into() } else { i.output_style.clone() }])),
         ]
+    }
+
+    /// One line per MCP server with its status and a Disconnect or Connect button; Refresh when none are known yet.
+    fn mcp_server_list(&self, cx: &mut Context<Self>) -> Div {
+        let servers = self.transcript.mcp_servers();
+        let list = div().w(px(300.)).flex().flex_col().items_end().gap_1().text_xs();
+        if servers.is_empty() {
+            return list.child(ui::button("mcp-refresh", "Load servers", Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.load_mcp_servers(cx))));
+        }
+        list.children(servers.iter().enumerate().map(|(ix, m)| {
+            let color = match m.status.as_str() {
+                "connected" => theme::ok(),
+                "failed" | "error" => theme::danger(),
+                _ => theme::dim(),
+            };
+            let enable = m.status == "disabled";
+            let name = m.name.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .max_w_full()
+                .child(div().min_w_0().truncate().child(ui::ellipsis(m.name.clone())))
+                .child(div().flex_none().text_color(color).child(if m.status.is_empty() { "?".to_owned() } else { m.status.clone() }))
+                .child(ui::button(("mcp-toggle", ix), if enable { "Connect" } else { "Disconnect" }, Kind::Ghost).flex_none().text_xs().on_click(cx.listener(move |t, _, _, cx| t.set_mcp_server(&name, enable, cx))))
+        }))
+    }
+
+    /// Ask the session's process for its MCP servers, starting an idle one (no prompt, so no tokens) if needed.
+    pub(super) fn load_mcp_servers(&mut self, cx: &mut Context<Self>) {
+        if self.ensure_session() {
+            if let Some(s) = &self.session {
+                let _ = s.request_mcp_status();
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn set_mcp_server(&mut self, server: &str, enabled: bool, cx: &mut Context<Self>) {
+        if self.ensure_session() {
+            if let Some(Err(e)) = self.session.as_ref().map(|s| s.set_mcp_server(server, enabled)) {
+                self.transcript.push_notice(Notice::Error(format!("Could not change the MCP server: {e}")));
+            }
+        }
+        cx.notify();
     }
 
     /// Settings > Code: how new sessions start.

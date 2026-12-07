@@ -29,6 +29,8 @@ struct Mock {
     fixtures: std::path::PathBuf,
     delay: Duration,
     inited: bool,
+    /// MCP servers turned off by `mcp_toggle`.
+    mcp_off: std::collections::HashSet<String>,
     scenario: Vec<String>,
     turn: usize,
     out: std::io::Stdout,
@@ -82,6 +84,7 @@ fn main() {
             .unwrap_or_else(|_| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude")),
         delay: Duration::from_millis(std::env::var("MOCK_CLAUDE_DELAY_MS").ok().and_then(|s| s.parse().ok()).unwrap_or(0)),
         inited: false,
+        mcp_off: Default::default(),
         scenario: std::env::var("MOCK_CLAUDE_SCENARIO").unwrap_or_else(|_| "simple".into()).split(',').map(|s| s.trim().to_owned()).collect(),
         turn: 0,
         out: std::io::stdout(),
@@ -147,6 +150,13 @@ impl Mock {
         self.emit(&s);
     }
 
+    /// The init fixture's MCP servers, each `connected` unless `mcp_toggle` turned it off.
+    fn mcp_servers(&self) -> Vec<(String, &'static str)> {
+        let init: Value = serde_json::from_str(&self.load("simple")[0]).expect("init line");
+        let names = init["mcp_servers"].as_array().cloned().unwrap_or_default();
+        names.iter().filter_map(|s| s["name"].as_str()).map(|n| (n.to_owned(), if self.mcp_off.contains(n) { "disabled" } else { "connected" })).collect()
+    }
+
     fn handle_control(&mut self, msg: &Value) {
         let id = msg["request_id"].as_str().unwrap_or("").to_owned();
         match msg["request"]["subtype"].as_str() {
@@ -165,6 +175,25 @@ impl Mock {
                 // Remote Control on: answer with a fake link (nothing leaves this machine).
                 let url = format!("https://mock.invalid/code/{}", self.session_id);
                 let r = json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"session_url":url,"connect_url":url,"environment_id":"env_mock","bridge_session_id":"bridge_mock"}}});
+                self.emit(&r.to_string());
+            }
+            Some("mcp_status") => {
+                let servers: Vec<Value> = self.mcp_servers().into_iter().map(|(name, status)| json!({"name":name,"status":status,"source":"user"})).collect();
+                let r = json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"mcpServers":servers}}});
+                self.emit(&r.to_string());
+            }
+            Some("mcp_toggle") => {
+                let name = msg["request"]["serverName"].as_str().unwrap_or("").to_owned();
+                let r = if self.mcp_servers().iter().any(|(n, _)| *n == name) {
+                    if msg["request"]["enabled"] == false {
+                        self.mcp_off.insert(name);
+                    } else {
+                        self.mcp_off.remove(&name);
+                    }
+                    json!({"type":"control_response","response":{"subtype":"success","request_id":id}})
+                } else {
+                    json!({"type":"control_response","response":{"subtype":"error","request_id":id,"error":format!("Server not found: {name}")}})
+                };
                 self.emit(&r.to_string());
             }
             Some("get_context_usage") => {

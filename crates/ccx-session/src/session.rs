@@ -594,6 +594,20 @@ impl Session {
         self.write_line(&out::get_context_usage(&self.next_request_id("ctx")))
     }
 
+    /// Ask for the MCP servers' status. The transcript keeps the answer (`Transcript::mcp_servers`).
+    pub fn request_mcp_status(&self) -> std::io::Result<()> {
+        self.write_line(&out::mcp_status(&self.next_request_id("mcp")))
+    }
+
+    /// Disconnect or reconnect one MCP server, then ask for the new status and `/context` breakdown (the CLI answers in
+    /// order, so both already reflect the change). A refusal shows in the transcript.
+    pub fn set_mcp_server(&self, server: &str, enabled: bool) -> std::io::Result<()> {
+        ccx_log::info!("pid={} mcp server {server} -> {enabled}", self.pid);
+        self.write_line(&out::mcp_toggle(&self.next_request_id("mcp"), server, enabled))?;
+        self.request_mcp_status()?;
+        self.request_context_usage()
+    }
+
     /// Ask the CLI to generate (and save) the session's name from `description`, normally the first prompt. The answer
     /// arrives as an `Event::ControlResponse` carrying `title`.
     pub fn generate_title(&self, description: &str) -> std::io::Result<()> {

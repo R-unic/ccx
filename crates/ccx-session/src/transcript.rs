@@ -6,7 +6,7 @@
 
 use crate::session::SessionEvent;
 use ccx_md::{Highlighter, IncrementalMd};
-use ccx_proto::{BackgroundTask, BlockStart, ContentBlock, ControlKind, Event, InitInfo, RateLimit, ResultImage, TurnResult};
+use ccx_proto::{BackgroundTask, BlockStart, ContentBlock, ControlKind, Event, InitInfo, NamedItem, RateLimit, ResultImage, TurnResult};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -167,6 +167,8 @@ pub struct Transcript {
     pub bad_lines: usize,
     /// Remote Control (continue this session from claude.ai or the phone app).
     pub remote: RemoteControl,
+    /// The answer to the last `mcp_status` request; read it through `mcp_servers()`.
+    mcp_status: Option<Vec<NamedItem>>,
     /// Times the turn in progress (V0.3). The app starts it and feeds it events.
     pub clock: TurnClock,
     highlighter: Option<Highlighter>,
@@ -206,6 +208,7 @@ impl Transcript {
             title_requested: false,
             bad_lines: 0,
             remote: RemoteControl::default(),
+            mcp_status: None,
             clock: TurnClock::default(),
             highlighter,
             blocks: HashMap::new(),
@@ -500,7 +503,14 @@ impl Transcript {
             }
             Event::BridgeState { state, detail } => self.remote.bridge_state(state, detail.as_deref()),
             Event::BridgeStatus { url } if !url.is_empty() => self.remote.url = Some(url.clone()),
+            Event::ControlResponse { request_id, success: false, response } if request_id.starts_with("mcp-") => {
+                let why = response["error"].as_str().unwrap_or("no reason given");
+                self.push_notice(Notice::Error(format!("Claude Code refused the MCP server change: {why}")));
+            }
             Event::ControlResponse { success: true, response, .. } => {
+                if let Some(s) = ccx_proto::mcp_status_servers(response) {
+                    self.mcp_status = Some(s);
+                }
                 if let Some(u) = ContextUsage::from_response(response) {
                     self.context_usage = Some(u);
                 }

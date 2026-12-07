@@ -134,3 +134,15 @@ fn speed_is_kept_per_mode_and_skips_short_or_failed_turns() {
     s.record(&turn(1000, 10_000, Some("off"), false)); // 100 tok/s: 0.6 * 50 + 0.4 * 100
     assert!((s.standard.unwrap() - 70.0).abs() < 1e-9);
 }
+
+#[test]
+fn mcp_status_replaces_the_init_list_and_a_refused_toggle_is_shown() {
+    let mut t = Transcript::new(None);
+    feed(&mut t, r#"{"type":"system","subtype":"init","session_id":"s","mcp_servers":[{"name":"dummy","status":"pending"}]}"#);
+    assert_eq!(t.mcp_servers()[0].status, "pending");
+    for line in include_str!("../../../../fixtures/mcp_toggle.jsonl").lines() {
+        feed(&mut t, line);
+    }
+    assert_eq!((t.mcp_servers()[0].name.as_str(), t.mcp_servers()[0].status.as_str()), ("dummy", "disabled"));
+    assert!(matches!(t.items.last(), Some(Item::Notice(Notice::Error(s))) if s.contains("Server not found: nosuch")));
+}

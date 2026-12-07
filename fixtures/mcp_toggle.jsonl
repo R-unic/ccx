@@ -1,0 +1,3 @@
+{"type":"control_response","response":{"subtype":"success","request_id":"mcp-1"}}
+{"type":"control_response","response":{"subtype":"success","request_id":"mcp-2","response":{"mcpServers":[{"name":"dummy","status":"disabled","config":{"type":"stdio","command":"<python>","args":["<dir>/srv.py"]},"transport":"stdio","scope":"user","source":"user"}]}}}
+{"type":"control_response","response":{"subtype":"error","request_id":"mcp-3","error":"Server not found: nosuch"}}

@@ -2,7 +2,7 @@
 //! the process when another ccx build takes it over.
 
 use super::{ContextUsage, RemoteControl, Speed, Transcript};
-use ccx_proto::{BackgroundTask, InitInfo, RateLimit, TurnResult};
+use ccx_proto::{BackgroundTask, InitInfo, NamedItem, RateLimit, TurnResult};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -27,6 +27,7 @@ pub struct Carried {
     ai_title: Option<String>,
     title_requested: bool,
     remote: RemoteControl,
+    mcp_status: Option<Vec<NamedItem>>,
 }
 
 impl Carried {
@@ -37,6 +38,11 @@ impl Carried {
 }
 
 impl Transcript {
+    /// The MCP servers as last reported: the `mcp_status` answer, else what `system/init` listed.
+    pub fn mcp_servers(&self) -> &[NamedItem] {
+        self.mcp_status.as_deref().or_else(|| self.init.as_ref().map(|i| i.mcp_servers.as_slice())).unwrap_or_default()
+    }
+
     pub fn carry(&self) -> Carried {
         Carried {
             init: self.init.clone(),
@@ -55,6 +61,7 @@ impl Transcript {
             ai_title: self.ai_title.clone(),
             title_requested: self.title_requested,
             remote: self.remote.clone(),
+            mcp_status: self.mcp_status.clone(),
         }
     }
 
@@ -77,5 +84,6 @@ impl Transcript {
         self.ai_title = c.ai_title;
         self.title_requested = c.title_requested;
         self.remote = c.remote;
+        self.mcp_status = c.mcp_status;
     }
 }

@@ -67,6 +67,7 @@ impl ChatView {
             Ok(s) => {
                 let _ = s.initialize(); // slash command list for the `/` menu
                 let _ = s.request_context_usage(); // the context panel's breakdown, before the first turn
+                let _ = s.request_mcp_status(); // Settings > Plugins
                 // Remote Control was on for this session (or turned on before it started): turn it on in the new process.
                 if self.transcript.remote.wanted {
                     match s.set_remote_control(true) {
@@ -466,6 +467,7 @@ impl ChatView {
             self.outbox.ended = true;
             if let Some(s) = &self.session {
                 let _ = s.request_context_usage(); // refresh the context panel's breakdown
+                let _ = s.request_mcp_status(); // servers that finished connecting during the turn
             }
         }
         self.limit_observe();

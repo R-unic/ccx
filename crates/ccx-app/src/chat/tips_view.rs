@@ -45,7 +45,7 @@ impl ChatView {
             .collect();
         out.extend(crate::tips::failed_run(&tools));
         if let Some(init) = self.transcript.init.as_ref() {
-            let servers: Vec<(&str, &str)> = init.mcp_servers.iter().map(|m| (m.name.as_str(), m.status.as_str())).collect();
+            let servers: Vec<(&str, &str)> = self.transcript.mcp_servers().iter().map(|m| (m.name.as_str(), m.status.as_str())).collect();
             let used: Vec<&str> = tools.iter().map(|t| t.name).collect();
             out.extend(crate::tips::unused_mcp(&servers, &init.tools, &used, self.turns));
         }

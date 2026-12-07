@@ -314,6 +314,12 @@ fn items(v: Option<&Value>) -> Vec<NamedItem> {
     v.and_then(Value::as_array).map(|a| a.iter().filter(|i| i["name"].is_string()).map(|i| NamedItem { name: s(&i["name"]), status: s(&i["status"]), source: s(&i["source"]) }).collect()).unwrap_or_default()
 }
 
+/// The servers in the answer to `mcp_status`, `None` for any other response. Only name, status and source are kept:
+/// the answer also holds each server's config, which can carry secrets.
+pub fn mcp_status_servers(response: &Value) -> Option<Vec<NamedItem>> {
+    response.get("mcpServers").filter(|v| v.is_array()).map(|v| items(Some(v)))
+}
+
 fn parse_system(o: &serde_json::Map<String, Value>) -> Event {
     let sub = o.get("subtype").and_then(Value::as_str).unwrap_or("");
     let g = |k: &str| o.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
