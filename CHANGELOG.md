@@ -2,6 +2,28 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.9.0] - 2026-12-07
+
+### Features
+
+- handoff: Offer a fresh session when a task ends in a long one (`9ce2923`)
+- speed: Record turn timings and summarise them in ccx speed-report (`0049fd8`)
+- session: Time each turn's model, tool and waiting time (`d29b871`)
+- chat: Show Run in background only on an expanded command (`2a67777`)
+- log: Record what blocks the window after a session is closed (`35c0df3`)
+- chat: Keep the current task list pinned above the composer (`70efac5`)
+- settings: Change new-session defaults in Settings > Code (`a21cdbf`)
+- filter: Shorten dotnet, pytest, Vitest and Jest output (`adc999a`)
+
+### Fixes
+
+- session: Give each unsent session its own message box (`6dc3a1f`)
+
+### Other changes
+
+- session: Rate limit redraws from parked sessions' code highlighting (`dd798d4`)
+- session: Stop throttling the sessions you switch away from (`4833c64`)
+
 ## [0.8.0] - 2026-12-07
 
 ### Features
