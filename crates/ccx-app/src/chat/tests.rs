@@ -869,6 +869,38 @@ fn usage_limit_offers_auto_continue(cx: &mut TestAppContext) {
     });
 }
 
+/// A turn that wraps up past the limit holds the queue and offers to continue without a modal. Continuing at the reset
+/// sends "Continue", and the held message follows once that turn ends cleanly.
+#[gpui::test]
+fn a_wrap_up_holds_the_queue_until_the_continue(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("wrapup,simple,simple", None)));
+    view.update(cx, |v, cx| {
+        v.enqueue("after that".into(), cx);
+        v.submit("do the thing".into(), cx);
+    });
+    wait_for(&view, cx, "queue held", |v| v.limit.is_some() && v.outbox.paused.is_some() && !v.busy());
+    view.read_with(cx, |v, _| {
+        let l = v.limit.as_ref().unwrap();
+        assert!(l.hit.wrapped_up && !l.modal && !l.auto, "offered, not armed, no modal");
+        assert_eq!(v.outbox.paused, Some(outbox::WRAPPED_PAUSE));
+        assert_eq!(v.turns, 1);
+    });
+    view.update(cx, |v, cx| {
+        v.limit_arm(true, cx);
+        // Pretend the window reset a while ago.
+        let l = v.limit.as_mut().unwrap();
+        l.since -= 600;
+        l.hit.resets_at = Some(accounts::epoch(SystemTime::now()) - 300);
+    });
+    wait_for(&view, cx, "continue, then the queued message", |v| v.turns == 3 && !v.busy() && !v.turn_active);
+    view.read_with(cx, |v, _| {
+        let sent: Vec<&str> = v.transcript.items.iter().filter_map(|i| if let Item::User { text } = i { Some(text.as_str()) } else { None }).collect();
+        assert_eq!(sent, ["do the thing", limit::CONTINUE_TEXT, "after that"]);
+        assert!(v.limit.is_none() && v.outbox.items.is_empty());
+    });
+}
+
 /// A saved session whose transcript has an unfinished background task lists it right after opening.
 #[gpui::test]
 fn opening_a_saved_session_lists_its_unfinished_tasks(cx: &mut TestAppContext) {

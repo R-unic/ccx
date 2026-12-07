@@ -138,7 +138,7 @@ pub struct Transcript {
     pub last_result_at: Option<std::time::Instant>,
     /// Measured output speed of this session's turns, standard against fast mode (V2.3).
     pub speed: Speed,
-    /// The last turn failed on a plan usage limit (see [`LimitHit`]); cleared when the next turn is sent.
+    /// The last turn stopped on a plan usage limit (see [`LimitHit`]); cleared when the next turn is sent.
     pub limit_hit: Option<LimitHit>,
     /// A limit is reached and Claude is wrapping up past it, as of the latest `rate_limit_event` (see [`Grace`]). It
     /// outlives the process: the window stays used up until it resets or a later event drops the flag.
@@ -564,8 +564,12 @@ impl Transcript {
                 let rejected = self.rejected.take();
                 // A limit card replaces the error notice, and a repeated reply has none.
                 self.limit_hit = if repeats_reply { None } else { limit_failure(r, rejected.as_ref(), &self.rate_limits) };
+                if !r.is_error && !interrupted {
+                    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                    self.limit_hit = self.grace.as_ref().and_then(|g| g.stop(now));
+                }
                 if let Some(l) = &self.limit_hit {
-                    ccx_log::info!("turn ended on a usage limit kind={} resets_at={:?}", l.kind, l.resets_at);
+                    ccx_log::info!("turn ended on a usage limit kind={} resets_at={:?} wrapped_up={}", l.kind, l.resets_at, l.wrapped_up);
                 }
                 self.ledger.push(crate::turn_usage(r));
                 self.speed.record(r);

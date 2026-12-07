@@ -1,6 +1,7 @@
 //! A turn that fails on a plan usage limit: a modal that says which limit and when it resets, always offering to
 //! continue automatically at the reset, and a slim banner above the composer while it waits. Before that, the CLI may let
-//! Claude wrap up past the limit; [`ChatView::grace_banner`] says so while it lasts.
+//! Claude wrap up past the limit; [`ChatView::grace_banner`] says so while it lasts. A turn that ends that way
+//! succeeded but may have left work, so it holds the queue and gets the banner (no modal) with "Continue at reset".
 //!
 //! Rule kept from M5 ("a failed-on-limit turn is never resent automatically"): nothing is sent unless the user picks
 //! auto-continue for *this* limit hit. Then ccx sends "Continue" once the window has reset (plus a short grace). If that
@@ -80,7 +81,7 @@ impl ChatView {
                 // An auto-continue that hit a limit again stays armed (no new modal) until it has tried enough.
                 let attempts = prev.as_ref().map_or(0, |p| p.attempts);
                 let auto = prev.as_ref().is_some_and(|p| p.auto) && attempts < MAX_ATTEMPTS;
-                *prev = Some(LimitState { hit: hit.clone(), turn: self.turns, since: epoch(SystemTime::now()), modal: !auto, auto, attempts });
+                *prev = Some(LimitState { hit: hit.clone(), turn: self.turns, since: epoch(SystemTime::now()), modal: !auto && !hit.wrapped_up, auto, attempts });
                 self.limit_remeasure();
             }
             (None, Some(st)) if self.turns > st.turn => {
@@ -107,7 +108,18 @@ impl ChatView {
         let attempt = st.attempts;
         self.limit_remeasure();
         ccx_log::info!("auto-continue after usage limit uid={} attempt={}", self.uid, attempt);
-        self.submit(CONTINUE_TEXT.into(), cx);
+        self.limit_continue(cx);
+    }
+
+    /// Send "Continue". A queue held by a wrap-up is released with it, so it follows if this turn ends cleanly.
+    fn limit_continue(&mut self, cx: &mut Context<Self>) {
+        let held = self.outbox.paused == Some(outbox::WRAPPED_PAUSE);
+        if held {
+            self.outbox.paused = None;
+        }
+        if !self.submit(CONTINUE_TEXT.into(), cx) && held {
+            self.outbox.paused = Some(outbox::WRAPPED_PAUSE);
+        }
     }
 
     /// Every armed session, visible or parked.
@@ -344,19 +356,28 @@ impl ChatView {
             let tries = if st.attempts > 0 { format!("  ·  try {} of {MAX_ATTEMPTS}", st.attempts + 1) } else { String::new() };
             (format!("Continues automatically at {at}  ·  in {}{tries}", countdown(left)), theme::accent())
         } else {
+            let head = if st.hit.wrapped_up { "Claude wrapped up past your" } else { "You've hit your" };
             let r = st.resets_at(fallback).filter(|r| *r > now);
             (match r {
-                Some(r) => format!("You've hit your {label}  ·  resets {}", when(r, now)),
-                None => format!("You've hit your {label}"),
+                Some(r) => format!("{head} {label}  ·  resets {}", when(r, now)),
+                None => format!("{head} {label}"),
             }, theme::warn())
         };
+        let passed = st.resets_at(fallback).is_some_and(|r| r <= now);
         let mut buttons = div().flex().flex_none().items_center().gap_1p5();
         if st.auto {
             buttons = buttons
-                .child(ui::button("limit-now", "Continue now", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| {
-                    this.submit(CONTINUE_TEXT.into(), cx);
-                })))
+                .child(ui::button("limit-now", "Continue now", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| this.limit_continue(cx))))
                 .child(ui::button("limit-cancel", "Cancel", Kind::Secondary).on_click(cx.listener(|this, _, _, cx| this.limit_arm(false, cx))));
+        } else if st.hit.wrapped_up {
+            let label = if passed { "Continue now" } else { "Continue at reset" };
+            buttons = buttons.child(ui::button("limit-arm", label, Kind::Primary).on_click(cx.listener(move |this, _, _, cx| {
+                if passed {
+                    this.limit_continue(cx);
+                } else {
+                    this.limit_arm(true, cx);
+                }
+            })));
         } else {
             buttons = buttons
                 .child(ui::button("limit-details", "Details", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| {
@@ -404,7 +425,7 @@ mod tests {
     use core::prelude::v1::test;
 
     fn st(resets_at: Option<u64>) -> LimitState {
-        LimitState { hit: LimitHit { kind: "five_hour".into(), resets_at, message: String::new() }, turn: 1, since: 1_000, modal: true, auto: false, attempts: 0 }
+        LimitState { hit: LimitHit { kind: "five_hour".into(), resets_at, message: String::new(), wrapped_up: false }, turn: 1, since: 1_000, modal: true, auto: false, attempts: 0 }
     }
 
     #[test]

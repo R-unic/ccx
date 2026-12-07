@@ -2,7 +2,7 @@
 //!
 //! * Enter while a turn runs queues the message. When the turn ends the next one is sent, but only after a clean
 //!   `success` result: an error, an interrupt, a usage limit or a pending permission **pauses** the queue instead, so a
-//!   failed turn is never followed by an automatic send.
+//!   failed turn is never followed by an automatic send. A turn that only wrapped up past a limit pauses it too.
 //! * Unsent composer text, attached files and the queue are kept per session in `%APPDATA%\ccx\drafts.json`
 //!   (`ccx_history::Drafts`), keyed by session id, or `new:<folder>` before a session exists. Pasted images are never
 //!   written to disk.
@@ -73,6 +73,9 @@ fn to_draft(q: &Queued) -> QueuedDraft {
     let (files, lost_images) = paths_of(&q.attachments);
     QueuedDraft { text: q.text.clone(), files, lost_images }
 }
+
+/// The queue's pause after a wrap-up. Continuing from the limit banner lifts it (`ChatView::limit_continue`).
+pub(super) const WRAPPED_PAUSE: &str = "Claude wrapped up past your usage limit";
 
 /// Why the queue must not send after this turn, if anything.
 pub(super) fn pause_reason(result_ok: Option<bool>, limit_hit: bool, permission_pending: bool, force: bool) -> Option<&'static str> {
@@ -203,6 +206,7 @@ impl ChatView {
             return;
         }
         if let Some(r) = pause_reason(ok, self.transcript.limit_hit.is_some(), !self.transcript.permissions.is_empty(), force) {
+            let r = if self.transcript.limit_hit.as_ref().is_some_and(|l| l.wrapped_up) { WRAPPED_PAUSE } else { r };
             ccx_log::info!("queue paused uid={}: {r}", self.uid);
             self.outbox.paused = Some(r);
             cx.notify();

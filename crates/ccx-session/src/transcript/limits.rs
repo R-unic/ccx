@@ -3,7 +3,7 @@
 use ccx_proto::{RateLimit, TurnResult};
 use std::collections::HashMap;
 
-/// A turn that failed because a plan usage window ran out.
+/// A turn that stopped on a used-up plan window: refused by it, or wrapped up past it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LimitHit {
     /// Window id as the CLI names it (`five_hour`, `seven_day`, `seven_day_opus`, ...); empty when only the text said so.
@@ -12,6 +12,8 @@ pub struct LimitHit {
     pub resets_at: Option<u64>,
     /// The CLI's own line, e.g. "You've hit your session limit · resets 3pm (Europe/London)".
     pub message: String,
+    /// The turn succeeded, but only as the wrap-up past the limit (see [`Grace`]), so work may be left.
+    pub wrapped_up: bool,
 }
 
 impl LimitHit {
@@ -62,6 +64,15 @@ impl Grace {
         window_label(&self.kind)
     }
 
+    /// The stop a turn that succeeded during this wrap-up amounts to: more work waits for the reset. `None` when usage
+    /// credits carry on, or the window has reset since.
+    pub(super) fn stop(&self, now: u64) -> Option<LimitHit> {
+        if self.credits || self.resets_at.is_some_and(|r| r <= now) {
+            return None;
+        }
+        Some(LimitHit { kind: self.kind.clone(), resets_at: self.resets_at, message: String::new(), wrapped_up: true })
+    }
+
     /// The row left in the conversation where the wrap-up began.
     pub(super) fn notice(&self) -> String {
         let then = if self.credits { "a short included wrap-up, then usage credits" } else { "from here it is working past the limit" };
@@ -97,5 +108,6 @@ pub fn limit_failure(r: &TurnResult, rejected: Option<&RateLimit>, windows: &Has
         kind: w.as_ref().map(|w| w.kind.clone()).unwrap_or_default(),
         resets_at: w.as_ref().and_then(|w| w.resets_at).or(from_text),
         message: if text.trim().is_empty() { "Usage limit reached.".into() } else { text.split('|').next().unwrap_or("").trim().to_owned() },
+        wrapped_up: false,
     })
 }

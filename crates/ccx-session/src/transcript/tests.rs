@@ -77,26 +77,37 @@ fn a_rejected_window_marks_the_turn_as_limited() {
 fn a_wrap_up_past_the_limit_is_marked_once_and_cleared() {
     let mut t = Transcript::new(None);
     t.push_user("hi");
-    let grace = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","resetsAt":1800000000,"rateLimitGraceActive":true,"unifiedWindows":{"five_hour":{"utilization":1.02,"resetsAt":1800000000,"status":"rejected"},"seven_day":{"utilization":0.4,"resetsAt":1900000000,"status":"allowed"}}}}"#;
+    let grace = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","resetsAt":4000000000,"rateLimitGraceActive":true,"unifiedWindows":{"five_hour":{"utilization":1.02,"resetsAt":4000000000,"status":"rejected"},"seven_day":{"utilization":0.4,"resetsAt":4100000000,"status":"allowed"}}}}"#;
     feed(&mut t, grace);
     feed(&mut t, grace);
-    assert_eq!(t.grace, Some(Grace { kind: "five_hour".into(), resets_at: Some(1_800_000_000), credits: false }));
+    assert_eq!(t.grace, Some(Grace { kind: "five_hour".into(), resets_at: Some(4_000_000_000), credits: false }));
     let marks = t.items.iter().filter(|i| matches!(i, Item::Notice(Notice::Warn(s)) if s.contains("5-hour limit") && s.contains("wrapping up"))).count();
     assert_eq!(marks, 1, "repeated events add one row");
     feed(&mut t, r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s"}"#);
-    assert!(t.grace.is_some() && t.limit_hit.is_none(), "the wrap-up turn succeeds and the window is still used up");
+    assert!(t.grace.is_some(), "the window is still used up");
+    assert!(t.limit_hit.as_ref().is_some_and(|l| l.wrapped_up && l.resets_at == Some(4_000_000_000)), "work waits for the reset");
     t.process_stopped();
     assert!(t.grace.is_some(), "an idle exit does not give the usage back");
-    feed(&mut t, r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"five_hour","utilization":0.01,"resetsAt":1900000000}}"#);
+    feed(&mut t, r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"five_hour","utilization":0.01,"resetsAt":4100000000}}"#);
     assert_eq!(t.grace, None);
 }
 
 #[test]
 fn a_wrap_up_with_usage_credits_says_so() {
     let mut t = Transcript::new(None);
-    feed(&mut t, r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day","resetsAt":5,"overageStatus":"allowed","rateLimitGraceActive":true}}"#);
-    assert!(t.grace.as_ref().is_some_and(|g| g.credits && g.kind == "seven_day" && g.resets_at == Some(5)));
+    feed(&mut t, r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day","resetsAt":4000000000,"overageStatus":"allowed","rateLimitGraceActive":true}}"#);
+    assert!(t.grace.as_ref().is_some_and(|g| g.credits && g.kind == "seven_day" && g.resets_at == Some(4_000_000_000)));
     assert!(matches!(t.items.last(), Some(Item::Notice(Notice::Warn(s))) if s.contains("weekly limit") && s.contains("usage credits")));
+    feed(&mut t, r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s"}"#);
+    assert!(t.limit_hit.is_none(), "credits carry on, so nothing waits");
+}
+
+#[test]
+fn a_wrap_up_stops_nothing_once_the_window_has_reset() {
+    let g = |resets_at| Grace { kind: "five_hour".into(), resets_at, credits: false };
+    assert!(g(Some(100)).stop(99).is_some());
+    assert!(g(Some(100)).stop(100).is_none());
+    assert!(g(None).stop(100).is_some(), "an unknown reset still holds");
 }
 
 #[test]
@@ -108,7 +119,7 @@ fn limit_text_alone_is_enough_and_other_errors_are_not_limits() {
     assert!(limit_failure(&r("API Error: 500 Internal Server Error"), None, &none).is_none());
     let ok = TurnResult { is_error: false, ..Default::default() };
     assert!(limit_failure(&ok, None, &none).is_none());
-    assert_eq!(LimitHit { kind: "seven_day_opus".into(), resets_at: None, message: String::new() }.label(), "weekly Opus limit");
+    assert_eq!(LimitHit { kind: "seven_day_opus".into(), resets_at: None, message: String::new(), wrapped_up: false }.label(), "weekly Opus limit");
 }
 
 #[test]
