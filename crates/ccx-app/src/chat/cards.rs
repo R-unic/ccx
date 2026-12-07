@@ -1,4 +1,4 @@
-//! Cards above the composer (background tasks, activity, permission) and the window header.
+//! The background-tasks card above the composer, the task checklist card in the chat, and the window header.
 
 use super::*;
 
@@ -76,45 +76,70 @@ impl ChatView {
         )
     }
 
-    /// Above the composer: the task checklist (collapsible), only when Claude keeps one. What Claude is doing and the
-    /// elapsed time live in the header, so there is no separate status card. Gone once every item is done or the turn
-    /// is stopped; a turn that merely ends with open items leaves it as "Paused".
-    pub(super) fn activity_card(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let busy = self.busy();
-        let list = crate::task_list::Checklist::read(&self.transcript.items);
-        if !list.open() {
-            return None;
+    /// Re-read the task lists after the transcript changed. A card can sit far above the changed tail, so a changed one
+    /// is re-measured (the row at the top of the view is left alone: splicing it would jump, and it is measured anyway).
+    pub(super) fn sync_task_lists(&mut self) {
+        let lists = crate::task_list::Checklist::all(&self.transcript.items);
+        for l in &lists {
+            if self.task_lists.iter().any(|old| old.at == l.at && old.items != l.items) {
+                if let Some(&row) = self.starts.get(l.at) {
+                    if row < self.list.item_count() && self.list.logical_scroll_top().item_ix != row {
+                        self.list.splice(row..row + 1, 1);
+                    }
+                }
+            }
         }
-        let done = list.done();
-        let todos = list.items;
-        let waiting = !self.transcript.permissions.is_empty();
-        let collapsed = self.todos_collapsed;
-        let head_label = if busy {
-            todos.iter().find(|(s, _)| s == "in_progress").map(|(_, t)| t.clone()).unwrap_or_else(|| "Tasks".to_owned())
+        self.task_lists = lists;
+    }
+
+    /// The task checklist (collapsible), in the chat where Claude started it and updated in place.
+    pub(super) fn task_card(&self, item_ix: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let n = self.task_lists.binary_search_by_key(&item_ix, |l| l.at).ok()?;
+        let list = &self.task_lists[n];
+        let (done, total) = (list.done(), list.items.len());
+        // Only the newest list can still be worked on.
+        let latest = n + 1 == self.task_lists.len();
+        let waiting = latest && !self.transcript.permissions.is_empty();
+        let running = latest && list.open() && self.busy() && !waiting;
+        let collapsed = self.tasks_collapsed.contains(&item_ix);
+        let (label, mark, color) = if done == total {
+            ("Tasks".to_owned(), "✓", theme::ok())
+        } else if running {
+            let current = list.items.iter().find(|(s, _)| s == "in_progress").map_or("Tasks", |(_, t)| t.as_str());
+            (format!("{current}…"), "◐", theme::accent())
+        } else if list.cancelled {
+            ("Stopped".to_owned(), "◐", theme::dim())
+        } else if latest {
+            ("Paused".to_owned(), "◐", theme::warn())
         } else {
-            "Paused".to_owned()
+            ("Tasks".to_owned(), "◐", theme::dim())
         };
         let head = div()
-            .id("activity-head")
+            .id(("task-head", item_ix))
             .flex()
             .items_center()
             .gap_2()
             .px_3()
             .py(px(7.))
             .cursor_pointer()
-            .child(if busy && !waiting { ui::spinner("act-spin", theme::accent()).into_any_element() } else { div().w(px(12.)).flex_none().child(ui::glyph("◐", 12., theme::warn())).into_any_element() })
-            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(if waiting { theme::warn() } else { theme::text() }).child(if busy && !waiting { format!("{head_label}…") } else { head_label }))
-            .child(div().flex_none().text_xs().text_color(theme::dim()).child(format!("{done} of {} done", todos.len())))
+            .child(if running { ui::spinner(("task-spin", item_ix), theme::accent()).into_any_element() } else { div().w(px(12.)).flex_none().child(ui::glyph(mark, 12., color)).into_any_element() })
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(if waiting { theme::warn() } else { theme::text() }).child(label))
+            .child(div().flex_none().text_xs().text_color(theme::dim()).child(format!("{done} of {total} done")))
             .child(div().flex_none().w(px(10.)).text_xs().text_color(theme::dim()).child(ui::glyph(if collapsed { "▸" } else { "▾" }, 10., theme::dim())))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.todos_collapsed = !this.todos_collapsed;
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.tasks_collapsed.remove(&item_ix) {
+                    this.tasks_collapsed.insert(item_ix);
+                }
+                // Re-measure this row.
+                let r = this.starts[item_ix];
+                this.list.splice(r..r + 1, 1);
                 cx.notify();
             }));
-        let list = (!collapsed).then(|| {
-            div().flex().flex_col().gap(px(5.)).px_3().pt_1().pb_2p5().border_t_1().border_color(theme::card_border()).children(todos.iter().enumerate().map(|(i, (st, text))| {
+        let body = (!collapsed).then(|| {
+            div().flex().flex_col().gap(px(5.)).px_3().pt_1().pb_2p5().border_t_1().border_color(theme::card_border()).children(list.items.iter().enumerate().map(|(i, (st, text))| {
                 let (mark, text_el): (AnyElement, Div) = match st.as_str() {
                     "completed" => (div().w(px(14.)).flex_none().child(ui::glyph("✓", 13., theme::ok())).into_any_element(), div().text_color(theme::dim()).line_through().child(text.clone())),
-                    "in_progress" if busy && !waiting => (div().w(px(14.)).flex_none().child(ui::spinner(("todo-spin", i), theme::accent())).into_any_element(), div().font_weight(FontWeight::MEDIUM).child(text.clone())),
+                    "in_progress" if running => (div().w(px(14.)).flex_none().child(ui::spinner(("task-item-spin", item_ix * 1000 + i), theme::accent())).into_any_element(), div().font_weight(FontWeight::MEDIUM).child(text.clone())),
                     "in_progress" => (div().w(px(14.)).flex_none().child(ui::glyph("◐", 13., theme::accent())).into_any_element(), div().font_weight(FontWeight::MEDIUM).child(text.clone())),
                     _ => (div().w(px(14.)).flex_none().child(ui::glyph("○", 13., theme::dim())).into_any_element(), div().text_color(theme::text()).child(text.clone())),
                 };
@@ -122,23 +147,18 @@ impl ChatView {
             }))
         });
         Some(
-            div().w_full().flex().justify_center().px_6().pb_1().child(ui::enter(
-                div()
-                    .w_full()
-                    .max_w(px(self.settings.width.px()))
-                    .flex()
-                    .flex_col()
-                    .rounded(ui::radius(12.))
-                    .overflow_hidden()
-                    .bg(theme::card_bg())
-                    .border_1()
-                    .border_color(theme::accent().opacity(if busy { 0.35 } else { 0.15 }))
-                    .child(head)
-                    .children(list),
-                "activity-card",
-                200,
-                8.,
-            )),
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .rounded(ui::radius(12.))
+                .overflow_hidden()
+                .bg(theme::card_bg())
+                .border_1()
+                .border_color(theme::accent().opacity(if running { 0.35 } else { 0.15 }))
+                .child(head)
+                .children(body)
+                .into_any_element(),
         )
     }
 

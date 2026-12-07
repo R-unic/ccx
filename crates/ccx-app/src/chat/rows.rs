@@ -24,10 +24,14 @@ impl ChatView {
             },
             _ => None,
         };
-        if self.tool_hidden(item_ix) {
+        // A task list card shows even when the call that started it is folded into a collapsed run.
+        let hidden = self.tool_hidden(item_ix);
+        let tasks = self.task_card(item_ix, cx);
+        if hidden && tasks.is_none() {
             return div().into_any_element();
         }
         let inner: AnyElement = match &self.transcript.items[item_ix] {
+            Item::Tool(_) | Item::Thinking { .. } if hidden => div().into_any_element(),
             Item::User { text } => {
                 let anchor = self.user_anchors.get(&item_ix).cloned();
                 let g = format!("user-{item_ix}");
@@ -239,6 +243,10 @@ impl ChatView {
                     )
                     .into_any_element()
             }
+        };
+        let inner = match tasks {
+            Some(card) => div().w_full().flex().flex_col().gap_1().when(!hidden, |d| d.child(inner)).child(card).into_any_element(),
+            None => inner,
         };
         let item = &self.transcript.items[item_ix];
         let nested = match item {

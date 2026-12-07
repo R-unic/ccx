@@ -379,8 +379,6 @@ pub struct ChatView {
     resizing: Option<Resize>,
     /// Scroll state of the scrollable panes that are not the transcript list (for their scrollbars).
     scrolls: Scrolls,
-    /// The task checklist above the composer is collapsed to its summary line.
-    todos_collapsed: bool,
     /// Last title given to the OS window.
     window_title: String,
     /// The CLI's own name for each live session (its rename, else its generated title), by session id; polled from the
@@ -453,6 +451,10 @@ pub struct ChatView {
     thinking_open: HashSet<usize>,
     /// Tool runs (by item index of their first tool) the user expanded; runs start collapsed to their summary header.
     runs_open: HashSet<usize>,
+    /// The task lists of the transcript, oldest first, for their cards (`sync_task_lists`).
+    task_lists: Vec<crate::task_list::Checklist>,
+    /// Task cards (by item index) the user collapsed to their summary line.
+    tasks_collapsed: HashSet<usize>,
     /// Items from this index on arrived live and get an entrance animation (history and synthetic rows do not).
     live_from: usize,
     /// "Copied" feedback on a user message: (item index, when).
@@ -539,6 +541,8 @@ struct LiveSession {
     thinking_open: HashSet<usize>,
     /// Tool runs (by item index of their first tool) the user expanded; runs start collapsed to their summary header.
     runs_open: HashSet<usize>,
+    task_lists: Vec<crate::task_list::Checklist>,
+    tasks_collapsed: HashSet<usize>,
     live_from: usize,
     copied: Option<(usize, Instant)>,
     previews: HashMap<String, Option<Rc<EditPreview>>>,
@@ -555,7 +559,7 @@ struct LiveSession {
 /// Exchange every per-session field of `$a` and `$b` (same names on both).
 macro_rules! swap_live {
     ($a:expr, $b:expr) => {
-        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, fast, mode, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox)
+        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, fast, mode, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox)
     };
     (@ $a:expr, $b:expr; $($f:ident),*) => { $( std::mem::swap(&mut $a.$f, &mut $b.$f); )* };
 }
@@ -1034,7 +1038,6 @@ impl ChatView {
             turn_started: None,
             resizing: None,
             scrolls: Scrolls::default(),
-            todos_collapsed: false,
             window_title: String::new(),
             cli_names: HashMap::new(),
             history_seen: HashMap::new(),
@@ -1072,6 +1075,8 @@ impl ChatView {
             cli_defaults: Default::default(),
             thinking_open: HashSet::new(),
             runs_open: HashSet::new(),
+            task_lists: Vec::new(),
+            tasks_collapsed: HashSet::new(),
             live_from,
             copied: None,
             settings_open: false,

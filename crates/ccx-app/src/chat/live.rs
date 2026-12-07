@@ -56,6 +56,8 @@ impl ChatView {
             editing: None,
             thinking_open: HashSet::new(),
             runs_open: HashSet::new(),
+            task_lists: Vec::new(),
+            tasks_collapsed: HashSet::new(),
             live_from: 0,
             copied: None,
             previews: HashMap::new(),

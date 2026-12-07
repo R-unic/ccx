@@ -1,4 +1,4 @@
-//! Claude's task list: turning it on, and reading it back for the checklist card above the composer.
+//! Claude's task list: turning it on, and reading it back for the checklist cards in the chat.
 //!
 //! The non-interactive CLI ccx drives only offers the task tools when they are named in `--allowedTools` (verified on
 //! CLI 2.1.337; they only edit Claude's own list). They then load on demand and Claude did not reach for them
@@ -20,64 +20,95 @@ pub fn enable(cfg: &mut SessionConfig) {
     cfg.append_system_prompt = Some(base.map_or_else(|| PROMPT.to_owned(), |b| format!("{b}\n{PROMPT}")));
 }
 
-/// The task list as the transcript left it.
+/// One task list as the transcript left it.
+#[derive(Clone, Default, PartialEq)]
 pub struct Checklist {
+    /// Item index of the call that started the list: its card sits there in the chat.
+    pub at: usize,
     /// (status, text shown). In-progress items show their `activeForm`.
     pub items: Vec<(String, String)>,
     /// The turn was stopped and Claude has not touched the list since.
     pub cancelled: bool,
 }
 
+#[derive(Default)]
+struct Draft {
+    at: usize,
+    // (id, status, subject, activeForm)
+    tasks: Vec<(String, String, String, Option<String>)>,
+    cancelled: bool,
+}
+
 impl Checklist {
-    /// Built from `TodoWrite` (each call replaces the list) and from `TaskCreate` / `TaskUpdate` (applied in order).
-    /// Calls that failed or never finished changed nothing, so they are skipped.
+    /// The latest list (empty when Claude never kept one).
     pub fn read(transcript: &[Item]) -> Self {
-        // (id, status, subject, activeForm)
-        let mut list: Vec<(String, String, String, Option<String>)> = Vec::new();
+        Self::all(transcript).pop().unwrap_or_default()
+    }
+
+    /// Every list of the conversation, oldest first. Built from `TodoWrite` (each call replaces the list) and from
+    /// `TaskCreate` / `TaskUpdate` (applied in order). A new list starts when Claude adds tasks for a new request after
+    /// finishing the previous one. Calls that failed or never finished changed nothing, so they are skipped.
+    pub fn all(transcript: &[Item]) -> Vec<Self> {
+        let mut lists: Vec<Draft> = Vec::new();
         let mut next = 1u32;
-        let mut cancelled = false;
-        // The user has spoken since the list last changed: a finished list is then old news.
+        // The user has spoken since a list last changed: a finished list is then old news.
         let mut new_request = false;
-        for item in transcript {
-            let t = match item {
-                Item::Tool(t) if !matches!(t.status, ToolStatus::Error | ToolStatus::Aborted) => t,
-                Item::Notice(Notice::Info(s)) if s == "Interrupted" => {
-                    cancelled = true;
-                    continue;
-                }
+        for (ix, item) in transcript.iter().enumerate() {
+            let stopped = match item {
+                Item::Notice(Notice::Info(s)) => s == "Interrupted",
                 // Saved sessions keep the stop as the CLI wrote it, not as a notice.
                 Item::User { text } => {
-                    cancelled |= text.starts_with("[Request interrupted by user");
                     new_request = true;
-                    continue;
+                    text.starts_with("[Request interrupted by user")
                 }
-                _ => continue,
+                _ => false,
             };
+            if stopped {
+                if let Some(l) = lists.last_mut() {
+                    l.cancelled = true;
+                }
+            }
+            let Item::Tool(t) = item else { continue };
+            if matches!(t.status, ToolStatus::Error | ToolStatus::Aborted) {
+                continue;
+            }
             let Some(inp) = t.input.as_ref() else { continue };
             let s = |k: &str| inp.get(k).and_then(Value::as_str).map(str::to_owned);
+            let finished = |l: &Draft| l.tasks.iter().all(|e| e.1 == "completed");
+            match t.name.as_str() {
+                "TodoWrite" | "TaskCreate" => {
+                    if lists.last().is_none_or(|l| new_request && finished(l)) {
+                        lists.push(Draft { at: ix, ..Draft::default() });
+                    }
+                }
+                "TaskUpdate" => {}
+                _ => continue,
+            }
+            let Some(list) = lists.last_mut() else { continue };
+            // A list emptied by deletions has no card left: the next task puts it here.
+            if list.tasks.is_empty() {
+                list.at = ix;
+            }
             match t.name.as_str() {
                 "TodoWrite" => {
                     let Some(a) = inp.get("todos").and_then(Value::as_array) else { continue };
-                    list = a
+                    list.tasks = a
                         .iter()
                         .filter_map(|t| Some((String::new(), t.get("status")?.as_str()?.to_owned(), t.get("content")?.as_str()?.to_owned(), t.get("activeForm").and_then(Value::as_str).map(str::to_owned))))
                         .collect();
                 }
                 "TaskCreate" => {
                     let Some(subject) = s("subject") else { continue };
-                    if new_request && list.iter().all(|e| e.1 == "completed") {
-                        list.clear();
-                    }
                     // The result reads "Task #3 created successfully: ..."; fall back to counting.
                     let id = t.result.as_deref().and_then(|r| r.split('#').nth(1)).map(|r| r.chars().take_while(char::is_ascii_digit).collect::<String>()).filter(|d| !d.is_empty()).unwrap_or_else(|| next.to_string());
                     next = id.parse::<u32>().map_or(next, |n| n + 1);
-                    list.push((id, "pending".into(), subject, s("activeForm")));
+                    list.tasks.push((id, "pending".into(), subject, s("activeForm")));
                 }
-                "TaskUpdate" => {
+                _ => {
                     let Some(id) = s("taskId") else { continue };
                     if s("status").as_deref() == Some("deleted") {
-                        list.retain(|e| e.0 != id);
-                    } else if let Some(e) = list.iter_mut().find(|e| e.0 == id) {
+                        list.tasks.retain(|e| e.0 != id);
+                    } else if let Some(e) = list.tasks.iter_mut().find(|e| e.0 == id) {
                         if let Some(st) = s("status") {
                             e.1 = st;
                         }
@@ -89,20 +120,22 @@ impl Checklist {
                         }
                     }
                 }
-                _ => continue,
             }
-            cancelled = false;
+            list.cancelled = false;
             new_request = false;
         }
-        let items = list.into_iter().map(|(_, st, sub, af)| if st == "in_progress" { (st, af.unwrap_or(sub)) } else { (st, sub) }).collect();
-        Self { items, cancelled }
+        lists
+            .into_iter()
+            .filter(|l| !l.tasks.is_empty())
+            .map(|l| Self { at: l.at, cancelled: l.cancelled, items: l.tasks.into_iter().map(|(_, st, sub, af)| if st == "in_progress" { (st, af.unwrap_or(sub)) } else { (st, sub) }).collect() })
+            .collect()
     }
 
     pub fn done(&self) -> usize {
         self.items.iter().filter(|(s, _)| s == "completed").count()
     }
 
-    /// Whether the card belongs on screen: there is open work that has not been cancelled.
+    /// There is open work that has not been cancelled.
     pub fn open(&self) -> bool {
         !self.cancelled && self.done() < self.items.len()
     }
@@ -139,9 +172,9 @@ mod tests {
     }
 
     #[test]
-    fn the_card_goes_away_when_everything_is_done_or_deleted() {
+    fn lists_open_and_close_with_their_tasks() {
         let mut t = Transcript::new(None);
-        assert!(!Checklist::read(&t.items).open(), "no list, no card");
+        assert!(!Checklist::read(&t.items).open(), "no list");
         create(&mut t, "a");
         create(&mut t, "b");
         set(&mut t, "1", "completed");
@@ -159,7 +192,7 @@ mod tests {
     }
 
     #[test]
-    fn stopping_the_turn_cancels_the_card_until_the_list_changes() {
+    fn stopping_the_turn_cancels_the_list_until_it_changes() {
         for saved in [false, true] {
             let mut t = Transcript::new(None);
             create(&mut t, "a");
@@ -174,6 +207,18 @@ mod tests {
             set(&mut t, "1", "in_progress");
             assert!(Checklist::read(&t.items).open());
         }
+    }
+
+    #[test]
+    fn each_finished_list_stays_where_it_was_started() {
+        let mut t = Transcript::new(None);
+        t.push_user("one");
+        create(&mut t, "a");
+        set(&mut t, "1", "completed");
+        t.push_user("two");
+        create(&mut t, "b");
+        let all = Checklist::all(&t.items);
+        assert_eq!(all.iter().map(|l| (l.at, l.done(), l.items.len())).collect::<Vec<_>>(), [(1, 1, 1), (4, 0, 1)]);
     }
 
     #[test]

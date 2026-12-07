@@ -250,7 +250,6 @@ impl Render for ChatView {
             .child(div().flex_1().min_h_0().w_full().relative().child(AnyView::from(self.transcript_view.clone()).cached(StyleRefinement::default().size_full())))
             .children(self.quit_banner(cx))
             .children(self.background_card(cx))
-            .children(self.activity_card(cx))
             .children(self.limit_banner(cx))
             .children(self.route_banner(cx))
             .children(self.ask_modal(cx))
