@@ -68,6 +68,7 @@ impl ChatView {
             unread: false,
             limit: None,
             outbox: Default::default(),
+            offer: Default::default(),
         }
     }
 

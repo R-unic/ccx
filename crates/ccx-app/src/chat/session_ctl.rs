@@ -132,6 +132,8 @@ impl ChatView {
         self.last_active = Instant::now();
         self.accounts.route_dismissed.remove(&self.uid);
         self.heavy_prompt = false;
+        // Carrying on makes an offer or a written note out of date.
+        self.offer.stage = crate::handoff::Stage::Idle;
         self.drafts_on_send();
         self.outbox.result_ok = None;
         ccx_log::info!("submit uid={} chars={} attachments={} turn={}", self.uid, text.chars().count(), self.attachments.len(), self.turns + 1);

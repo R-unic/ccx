@@ -252,6 +252,7 @@ impl Render for ChatView {
             .children(self.quit_banner(cx))
             .children(self.background_card(cx))
             .children(self.limit_banner(cx))
+            .children(self.handoff_card(cx))
             .children(self.route_banner(cx))
             .children(self.ask_modal(cx))
             .children(self.plan_card(cx))

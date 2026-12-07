@@ -1,19 +1,165 @@
 //! X9.4: a handoff seed, the text a new session starts from instead of `/compact` (`docs/design/features.md`).
 //!
 //! Built only from material ccx already holds (the task, the latest request, files touched, open todos, the last
-//! failing command and its output), never from model recall, so it is deterministic and tested against fixtures. The
-//! user sees and edits it in the message box before anything is sent; a handoff is never automatic.
+//! failing command and its output), so that part is deterministic and tested against fixtures. The user sees and edits
+//! it in the message box before anything is sent; a handoff is never automatic.
+//!
+//! M10.1 offers one when a task ends in a long session, and adds a note the old session writes when the user accepts.
+
+use crate::task_list::Checklist;
+use ccx_session::{Item, ToolStatus};
 
 /// Longest excerpt of any one user message or failing output kept in the seed.
 pub const EXCERPT_CHARS: usize = 1_500;
 /// Files listed before "and N more".
 pub const MAX_FILES: usize = 30;
 
+/// M10.1: context past which a finished task is a good place to start over. Smaller windows use
+/// [`BOUNDARY_SHARE`] of the window, because auto-compaction would get there first.
+pub const BOUNDARY_TOKENS: u64 = 200_000;
+pub const BOUNDARY_SHARE: (u64, u64) = (3, 4);
+/// After "Not now", ask again only once the context has grown by this much.
+pub const ASK_AGAIN_TOKENS: u64 = 50_000;
+const NOTE_CHARS: usize = 4_000;
+
+/// Sent to the old session when the user accepts: what the records in the seed cannot say.
+pub const NOTE_PROMPT: &str = "I am moving this work to a fresh session. Write the handoff note for it, under 200 words, without using tools. Cover: decisions made and why; approaches tried and rejected; constraints and preferences I gave you; the next step. Reply with the note only.";
+
+/// What marked the end of a task.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Boundary {
+    Commit,
+    TasksDone,
+}
+
+pub fn is_long(tokens: u64, window: u64) -> bool {
+    tokens >= BOUNDARY_TOKENS.min(window * BOUNDARY_SHARE.0 / BOUNDARY_SHARE.1)
+}
+
+/// Did the last turn (everything after the last user message) end a task? A commit while the task list still has open
+/// items is a step, not the end.
+pub fn boundary(items: &[Item]) -> Option<Boundary> {
+    let start = items.iter().rposition(|i| matches!(i, Item::User { .. }))?;
+    let list = Checklist::read(items);
+    let done = !list.items.is_empty() && list.items.iter().all(|i| i.0 == "completed");
+    if done && Checklist::read(&items[..start]).items != list.items {
+        return Some(Boundary::TasksDone);
+    }
+    if !done && !list.cancelled && !list.items.is_empty() {
+        return None;
+    }
+    items[start..]
+        .iter()
+        .any(|i| matches!(i, Item::Tool(t) if t.status == ToolStatus::Done && matches!(t.name.as_str(), "Bash" | "PowerShell") && t.input.as_ref().and_then(|v| v["command"].as_str()).is_some_and(commits)))
+        .then_some(Boundary::Commit)
+}
+
+/// The words of each simple command in a shell line (split at `;`, `&`, `|` and newlines outside quotes).
+fn simple_commands(line: &str) -> Vec<Vec<String>> {
+    let mut all = vec![Vec::new()];
+    let (mut word, mut quote) = (String::new(), None);
+    for c in line.chars().chain(['\n']) {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => word.push(c),
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c.is_whitespace() || matches!(c, ';' | '&' | '|') => {
+                if !word.is_empty() {
+                    all.last_mut().expect("never empty").push(std::mem::take(&mut word));
+                }
+                if !c.is_whitespace() || c == '\n' {
+                    all.push(Vec::new());
+                }
+            }
+            None => word.push(c),
+        }
+    }
+    all
+}
+
+/// Does this shell line run `git commit`?
+pub fn commits(line: &str) -> bool {
+    simple_commands(line).iter().any(|words| {
+        let mut w = words.iter().map(String::as_str).skip_while(|w| *w == "rtk");
+        if w.next() != Some("git") {
+            return false;
+        }
+        while let Some(a) = w.next() {
+            match a {
+                "-C" | "-c" => {
+                    w.next();
+                }
+                a if a.starts_with('-') => {}
+                a => return a == "commit" && !w.any(|f| f == "--dry-run"),
+            }
+        }
+        false
+    })
+}
+
+/// Where one session's offer stands.
+#[derive(Debug, Default, PartialEq)]
+pub enum Stage {
+    #[default]
+    Idle,
+    Offered(Boundary),
+    /// The note turn is running; holds the reply once its `result` arrived.
+    Writing(Option<String>),
+    Ready(String),
+}
+
+/// Per-session state of the offer.
+#[derive(Debug, Default)]
+pub struct Offer {
+    pub stage: Stage,
+    /// Context size when the user last said "Not now" (0: never).
+    declined: u64,
+}
+
+impl Offer {
+    pub fn offer(&mut self, at: Boundary, tokens: u64) {
+        // Smaller than when declined means the context was compacted since.
+        if self.stage == Stage::Idle && (self.declined == 0 || tokens < self.declined || tokens >= self.declined + ASK_AGAIN_TOKENS) {
+            self.stage = Stage::Offered(at);
+        }
+    }
+
+    pub fn decline(&mut self, tokens: u64) {
+        self.declined = tokens;
+        self.stage = Stage::Idle;
+    }
+
+    pub fn note(&self) -> Option<&str> {
+        match &self.stage {
+            Stage::Ready(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    pub fn observe_reply(&mut self, text: Option<&str>) {
+        if let Stage::Writing(reply) = &mut self.stage {
+            *reply = text.map(str::to_owned);
+        }
+    }
+
+    /// The turn ended while the note was being written. `Some(true)`: the note is ready; `Some(false)`: it failed;
+    /// `None`: no note was being written.
+    pub fn note_turn_ended(&mut self, ok: bool) -> Option<bool> {
+        let Stage::Writing(reply) = &mut self.stage else { return None };
+        let reply = reply.take().filter(|r| ok && !r.trim().is_empty());
+        let ready = reply.is_some();
+        self.stage = reply.map_or(Stage::Idle, Stage::Ready);
+        Some(ready)
+    }
+}
+
 pub struct Input<'a> {
     /// The first user message of the session (the task statement).
     pub task: &'a str,
     /// The latest user message, when it differs from the task.
     pub latest: &'a str,
+    /// What the old session wrote when asked (M10.1).
+    pub note: Option<&'a str>,
     /// Files edited this session, as shown to the user.
     pub files: &'a [String],
     /// Open checklist items: (status, text).
@@ -42,6 +188,11 @@ pub fn seed(i: &Input) -> String {
     if !i.latest.trim().is_empty() && i.latest.trim() != i.task.trim() {
         out.push_str("\n## Latest request\n");
         out.push_str(&excerpt(i.latest, EXCERPT_CHARS));
+        out.push('\n');
+    }
+    if let Some(n) = i.note {
+        out.push_str("\n## Note from the previous session\n");
+        out.push_str(&excerpt(n, NOTE_CHARS));
         out.push('\n');
     }
     let open: Vec<&(String, String)> = i.todos.iter().filter(|t| t.0 != "completed").collect();
@@ -81,15 +232,70 @@ mod tests {
     #[test]
     fn golden_seed() {
         let (files, todos) = full();
-        let s = seed(&Input { task: "Add a parser", latest: "now handle errors", files: &files, todos: &todos, failure: Some(("Bash", "cargo test", "error[E0425]: nope")), original: Some("abc-123") });
+        let s = seed(&Input { task: "Add a parser", latest: "now handle errors", note: None, files: &files, todos: &todos, failure: Some(("Bash", "cargo test", "error[E0425]: nope")), original: Some("abc-123") });
         let want = "I am continuing earlier work from a previous session. This summary was built from that session's own records; read the files fresh rather than trusting it.\n\n## Task\nAdd a parser\n\n## Latest request\nnow handle errors\n\n## Open todos\n- [doing] Fixing parser\n- [todo] Add tests\n\n## Files touched\n- src/a.rs\n- src/b.rs\n\n## Last failure\nBash: cargo test\n```\nerror[E0425]: nope\n```\n\n(Previous session id: abc-123)\n\nContinue from here. Ask me if anything above is unclear.";
         assert_eq!(s, want);
-        assert_eq!(s, seed(&Input { task: "Add a parser", latest: "now handle errors", files: &files, todos: &todos, failure: Some(("Bash", "cargo test", "error[E0425]: nope")), original: Some("abc-123") }));
+        assert_eq!(s, seed(&Input { task: "Add a parser", latest: "now handle errors", note: None, files: &files, todos: &todos, failure: Some(("Bash", "cargo test", "error[E0425]: nope")), original: Some("abc-123") }));
+    }
+
+    #[test]
+    fn the_note_follows_the_request() {
+        let s = seed(&Input { task: "t", latest: "u", note: Some("  Keep the old API.  "), files: &["a".into()], todos: &[], failure: None, original: None });
+        assert!(s.contains("## Latest request\nu\n\n## Note from the previous session\nKeep the old API.\n\n## Files touched"), "{s}");
+    }
+
+    #[test]
+    fn git_commit_is_found_in_shell_lines() {
+        for c in ["git commit -m x", "git add a && git commit -m 'fix: b'", "cd \"C:/a b\"; rtk git -C \"x y\" commit", "git -c core.x=1 commit\ngit push", "git commit -m \"$(cat <<'EOF'\nfeat: a\nEOF\n)\""] {
+            assert!(commits(c), "{c}");
+        }
+        for c in ["git status", "git log --grep commit", "echo \"x; git commit\"", "git commit --dry-run", "gitcommit"] {
+            assert!(!commits(c), "{c}");
+        }
+    }
+
+    #[test]
+    fn a_task_ends_with_a_commit_or_a_finished_list() {
+        let mut t = ccx_session::Transcript::new(None);
+        let todo = |t: &mut ccx_session::Transcript, id: &str, status: &str| t.push_history_tool(id, "TodoWrite", serde_json::json!({"todos": [{"content": "a", "status": status, "activeForm": "a"}]}), Some("ok".into()), false);
+        let commit = |t: &mut ccx_session::Transcript, id: &str, failed: bool| t.push_history_tool(id, "Bash", serde_json::json!({"command": "git commit -m x"}), Some("out".into()), failed);
+        t.push_user("do it");
+        commit(&mut t, "c0", true);
+        assert_eq!(boundary(&t.items), None, "a failed commit is not an end");
+        commit(&mut t, "c1", false);
+        assert_eq!(boundary(&t.items), Some(Boundary::Commit));
+        todo(&mut t, "t1", "in_progress");
+        assert_eq!(boundary(&t.items), None, "open items: the commit was a step");
+        todo(&mut t, "t2", "completed");
+        assert_eq!(boundary(&t.items), Some(Boundary::TasksDone));
+        t.push_user("thanks");
+        assert_eq!(boundary(&t.items), None, "the list was already done before this turn");
+    }
+
+    #[test]
+    fn offer_rules() {
+        assert!(is_long(200_000, 1_000_000) && !is_long(199_999, 1_000_000));
+        assert!(is_long(150_000, 200_000) && !is_long(149_999, 200_000));
+        let mut o = Offer::default();
+        o.offer(Boundary::Commit, 210_000);
+        assert_eq!(o.stage, Stage::Offered(Boundary::Commit));
+        o.decline(210_000);
+        o.offer(Boundary::Commit, 230_000);
+        assert_eq!(o.stage, Stage::Idle, "not again so soon");
+        o.offer(Boundary::Commit, 260_000);
+        assert_ne!(o.stage, Stage::Idle);
+        o.stage = Stage::Writing(None);
+        o.observe_reply(Some("note"));
+        assert_eq!(o.note_turn_ended(true), Some(true));
+        assert_eq!(o.note(), Some("note"));
+        assert_eq!(o.note_turn_ended(true), None);
+        o.stage = Stage::Writing(None);
+        assert_eq!(o.note_turn_ended(true), Some(false), "an empty reply is no note");
     }
 
     #[test]
     fn empty_sections_are_left_out() {
-        let s = seed(&Input { task: "t", latest: "t", files: &[], todos: &[("completed".into(), "x".into())], failure: None, original: None });
+        let s = seed(&Input { task: "t", latest: "t", note: None, files: &[],todos: &[("completed".into(), "x".into())], failure: None, original: None });
         assert!(!s.contains("Latest request") && !s.contains("Open todos") && !s.contains("Files touched") && !s.contains("Last failure") && !s.contains("Previous session"));
     }
 
@@ -98,7 +304,7 @@ mod tests {
         let long = "é".repeat(EXCERPT_CHARS + 10);
         assert!(excerpt(&long, EXCERPT_CHARS).ends_with("[cut, 10 more characters]"));
         let files: Vec<String> = (0..MAX_FILES + 5).map(|n| format!("f{n}")).collect();
-        let s = seed(&Input { task: "t", latest: "", files: &files, todos: &[], failure: None, original: None });
+        let s = seed(&Input { task: "t", latest: "", note: None, files: &files,todos: &[], failure: None, original: None });
         assert!(s.contains("- and 5 more") && !s.contains(&format!("f{}", MAX_FILES)));
     }
 }

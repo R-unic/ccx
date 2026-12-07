@@ -145,30 +145,6 @@ impl ChatView {
         cx.notify();
     }
 
-    /// X9.4: open a new session in this folder with a seed built from this one's records, put in the message box for the
-    /// user to read and edit (never sent automatically). This session is parked untouched and stays resumable.
-    pub(super) fn handoff(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let users: Vec<&str> = self.transcript.items.iter().filter_map(|i| match i { Item::User { text } => Some(text.as_str()), _ => None }).collect();
-        let (Some(task), Some(latest)) = (users.first().copied(), users.last().copied()) else { return };
-        let mut files: Vec<String> = self.edited.values().flat_map(|c| c.files.iter().map(|f| f.0.display().to_string())).collect();
-        files.sort();
-        files.dedup();
-        let todos = crate::task_list::Checklist::read(&self.transcript.items).items;
-        let failed = self.transcript.items.iter().rev().find_map(|i| match i {
-            Item::Tool(t) if t.status == ToolStatus::Error => Some((t.name.clone(), t.input.as_ref().map(tool_what).unwrap_or_default(), t.result.clone().unwrap_or_default())),
-            _ => None,
-        });
-        let original = self.current_session_id();
-        let title = self.title_for(&self.transcript, original.clone());
-        let text = crate::handoff::seed(&crate::handoff::Input { task, latest, files: &files, todos: &todos, failure: failed.as_ref().map(|(a, b, c)| (a.as_str(), b.as_str(), c.as_str())), original: original.as_deref() });
-        let cwd = self.cwd.clone();
-        self.new_session(cwd, cx);
-        self.transcript.push_notice(Notice::Info(format!("Handed off from \"{title}\". The summary below is in the message box: edit it, then send. The original session is untouched in the sidebar.")));
-        self.composer.update(cx, |c, cx| c.set_text(&text, cx));
-        w.focus(&self.composer.focus_handle(cx));
-        cx.notify();
-    }
-
     /// The list opened from the tips chip: every tip in full, each with Dismiss.
     pub(super) fn tips_popover(&self, pos: Point<Pixels>, tips: &[crate::tips::Tip], cx: &mut Context<Self>) -> impl IntoElement {
         let rows = tips.iter().enumerate().map(|(i, t)| {
@@ -246,6 +222,6 @@ impl ChatView {
 }
 
 /// What a tool call was asked, in a few words: the command, path or pattern.
-fn tool_what(input: &Value) -> String {
+pub(super) fn tool_what(input: &Value) -> String {
     ["command", "file_path", "pattern", "path", "url", "query"].iter().find_map(|k| input.get(*k).and_then(Value::as_str)).unwrap_or("").to_owned()
 }

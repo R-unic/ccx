@@ -112,6 +112,7 @@ impl ChatView {
         if let SessionEvent::Proto(p) = ev {
             if let Event::Result(r) = &p.event {
                 self.outbox.result_ok = Some(!r.is_error);
+                self.offer.observe_reply(r.result.as_deref());
             }
         }
     }
@@ -119,6 +120,9 @@ impl ChatView {
     /// The user stopped the turn: the queue waits for them.
     pub(super) fn outbox_on_interrupt(&mut self) {
         self.job_note_interrupt();
+        if matches!(self.offer.stage, crate::handoff::Stage::Writing(_)) {
+            self.offer.stage = crate::handoff::Stage::Idle;
+        }
         if !self.outbox.items.is_empty() && !self.outbox.force {
             self.outbox.paused = Some("You stopped the last turn");
         }
@@ -195,7 +199,7 @@ impl ChatView {
         if ok.is_some() {
             self.workflows.fire_event(ccx_workflow::spec::Event::TurnEnd, &self.cwd.clone());
         }
-        if self.outbox.items.is_empty() || self.outbox.paused.is_some() || self.busy() {
+        if self.offer_turn_ended(ok, cx) || self.outbox.items.is_empty() || self.outbox.paused.is_some() || self.busy() {
             return;
         }
         if let Some(r) = pause_reason(ok, self.transcript.limit_hit.is_some(), !self.transcript.permissions.is_empty(), force) {

@@ -480,6 +480,8 @@ pub struct ChatView {
     max_live: usize,
     /// Messages queued behind the current turn (per session, see `outbox.rs`).
     outbox: outbox::Outbox,
+    /// See `LiveSession::offer`.
+    offer: crate::handoff::Offer,
     /// "New session from Remote Control" requests and the sessions waiting for their URL (`rc_spawn.rs`).
     rc_new: crate::new_session::Host,
     /// Unsent drafts and queues of every session, mirrored to `%APPDATA%/ccx/drafts.json`.
@@ -562,12 +564,14 @@ struct LiveSession {
     unread: bool,
     limit: Option<limit::LimitState>,
     outbox: outbox::Outbox,
+    /// M10.1: the handoff offered at the end of a task, per session.
+    offer: crate::handoff::Offer,
 }
 
 /// Exchange every per-session field of `$a` and `$b` (same names on both).
 macro_rules! swap_live {
     ($a:expr, $b:expr) => {
-        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, fast, mode, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox)
+        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, fast, mode, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer)
     };
     (@ $a:expr, $b:expr; $($f:ident),*) => { $( std::mem::swap(&mut $a.$f, &mut $b.$f); )* };
 }
@@ -602,6 +606,7 @@ mod settings_view;
 mod render;
 mod transcript_view;
 mod outbox;
+mod handoff_view;
 mod rc_spawn;
 mod shell;
 mod improve;
@@ -1133,6 +1138,7 @@ impl ChatView {
             plan_feedback,
             limit: None,
             outbox: Default::default(),
+            offer: Default::default(),
             rc_new: Default::default(),
             drafts: if cfg!(test) { Default::default() } else { ccx_history::Drafts::default_path().map(|p| ccx_history::Drafts::load(&p)).unwrap_or_default() },
             drafts_flush_pending: false,
