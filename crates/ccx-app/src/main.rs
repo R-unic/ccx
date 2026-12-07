@@ -259,7 +259,7 @@ fn main() {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions { title: Some("ccx".into()), ..Default::default() }),
+                titlebar: Some(TitlebarOptions { title: Some("ccx: a client for Claude Code".into()), ..Default::default() }),
                 ..Default::default()
             },
             move |window, cx| cx.new(|cx| ChatView::new(window, cx, o)),

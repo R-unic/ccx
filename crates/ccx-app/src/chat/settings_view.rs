@@ -57,6 +57,7 @@ pub(super) fn section_start(page: SettingsPage, label: &str) -> Option<&'static 
         (About, "ccx") => "Versions",
         (About, "Keep claude, cswap and ccx updated") => "Updates",
         (About, "Settings file") => "Files",
+        (About, "Legal notices") => "Legal",
         _ => return None,
     })
 }
@@ -110,6 +111,19 @@ fn section_cards(page: SettingsPage, rows: Vec<(&'static str, &'static str, AnyE
                 .into_any_element()
         })
         .collect()
+}
+
+/// The settings reference section that covers a page (GitHub heading anchors in `docs/settings.md`).
+fn docs_url(p: SettingsPage) -> String {
+    let anchor = match p {
+        SettingsPage::Appearance => "theme-file",
+        SettingsPage::Accounts => "settingsjson",
+        SettingsPage::Window => "discord-rich-presence",
+        SettingsPage::Help => "keyboard-shortcuts",
+        SettingsPage::About => "where-things-live",
+        _ => "settings-pages-ctrl",
+    };
+    format!("https://github.com/R-unic/ccx/blob/master/docs/settings.md#{anchor}")
 }
 
 fn page_title(p: SettingsPage) -> &'static str {
@@ -484,7 +498,14 @@ impl ChatView {
                                         .border_b_1()
                                         .border_color(theme::divider())
                                         .child(div().text_xl().font_weight(FontWeight::BOLD).child(page_title(page)))
-                                        .child(ui::icon_button("settings-close", "✕", false).tooltip(ui::tip("Close  ·  Esc")).on_click(cx.listener(|this, _, _, cx| this.toggle_settings(cx)))),
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(ui::button("settings-docs", "Docs", ui::Kind::Ghost).text_xs().tooltip(ui::tip("Open this section of the settings reference")).on_click(move |_, _, cx| cx.open_url(&docs_url(page))))
+                                                .child(ui::icon_button("settings-close", "✕", false).tooltip(ui::tip("Close  ·  Esc")).on_click(cx.listener(|this, _, _, cx| this.toggle_settings(cx)))),
+                                        ),
                                 )
                                 .child(
                                     div()

@@ -416,7 +416,7 @@ impl ChatView {
         };
         let log = ccx_log::default_dir().map(|d| d.join("ccx.log"));
         vec![
-            ("ccx", "This app: a native front end for the claude CLI and cswap.", Self::info(vec![format!("Version {}{}", env!("CARGO_PKG_VERSION"), if cfg!(debug_assertions) { " (debug build)" } else { "" })])),
+            ("ccx", "A native desktop client for Claude Code. Every reply comes from Claude; ccx is only the window around the claude CLI (and cswap for accounts).",Self::info(vec![format!("Version {}{}", env!("CARGO_PKG_VERSION"), if cfg!(debug_assertions) { " (debug build)" } else { "" })])),
             (
                 "Source code",
                 "ccx is open source. Issues and pull requests are welcome.",
@@ -433,6 +433,25 @@ impl ChatView {
             ("Keep claude, cswap and ccx updated", "Runs `claude update` and `cswap upgrade`, and installs new ccx releases from GitHub (installed copies whose source is unedited), in the background every 12 hours. Running sessions keep their version; new ones use the update; ccx needs a restart.", self.updates_control(cx)),
             ("Settings file", "Applied when ccx changes it. Hand edits and Claude's edits apply live.", path_row("set-about-settings", crate::settings::Settings::path(), cx)),
             ("Log file", "Raise the detail with --log debug or CCX_LOG=debug.", path_row("set-about-log", log, cx)),
+            (
+                "Legal notices",
+                "The same notices as the README. The MIT license text is in the LICENSE file.",
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .gap_1()
+                    .child(Self::info(vec![
+                        "Not affiliated with, endorsed by or sponsored by Anthropic. ccx is an independent, unofficial client for Claude Code.".into(),
+                        "\"Claude\" and \"Claude Code\" are trademarks of Anthropic, PBC; \"Discord\" is a trademark of Discord Inc. Used only to describe compatibility.".into(),
+                        "Provided \"as is\" under the MIT license, without warranty of any kind. The authors are not liable for any claim or damages arising from its use.".into(),
+                        "You are responsible for following the terms of service and usage policies of Anthropic and any service you use it with, including when switching accounts.".into(),
+                        "ccx runs locally and can run commands and edit files through Claude Code with the permissions you grant. Review what you approve.".into(),
+                        "Built on open-source crates that carry their own licenses.".into(),
+                    ]))
+                    .child(ui::button("set-about-license", "View license", ui::Kind::Ghost).text_xs().on_click(|_, _, cx| cx.open_url("https://github.com/R-unic/ccx/blob/master/LICENSE")))
+                    .into_any_element(),
+            ),
         ]
     }
 
