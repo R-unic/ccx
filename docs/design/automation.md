@@ -81,7 +81,7 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    schema (`fixtures/claude/retro_json_schema.json`). A session with enough friction suggests one (and again only for friction since its last retro, kept in `improvements.json`). Clicking the "Retro suggested" chip asks "Run a retro?" first (Run or Cancel). Run it from the session menu, or automatically per folder
    (`auto_retro`, off by default, only when the signals justify it, at most hourly).
 3. **Inbox** (`improvements.json`): kinds are CLAUDE.md line, permission allow rule, note, and workflow file. Each
-   shows its evidence with Accept, Edit, Reject (with a reason fed to later retros) and Revert. Accepted proposals expand to show their detail. Targets are backed up
+   shows its evidence with Accept, Edit, Reject (with a reason fed to later retros) and Revert. Accepted and rejected proposals expand to show why they were made and their evidence (older rejected ones are counted, not listed). Targets are backed up
    first.
 4. **Measure:** accepted changes show friction per session before and after.
 

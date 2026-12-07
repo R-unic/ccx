@@ -39,7 +39,7 @@ environment variables are in `state.json`. Renames are ccx's own; CLI `custom-ti
   plan, and a stale marker with the cached age.
 - **Switch** always asks first and shows the exact command.
 - **Auto-switch** runs `cswap auto --json` and never reimplements its logic. It is off at every start, has a watch-only
-  dry run, and carries a note that rotating accounts around limits may put them at risk under Anthropic's terms.
+  dry run, is controlled in Settings > Accounts (the account chip opens it), and carries a note that rotating accounts around limits may put them at risk under Anthropic's terms.
 - After the active account changes, live sessions restart with `--resume` on their next message. A working session
   finishes its turn first.
 - **Usage-limit modal** (`chat/limit.rs`): which limit, reset countdown, switch option, and opt-in auto-continue.
