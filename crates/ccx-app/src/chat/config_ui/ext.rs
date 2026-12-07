@@ -317,7 +317,7 @@ impl ChatView {
                         .gap_1p5()
                         .items_center()
                         .child(badge(m.scope.name()))
-                        .child(div().flex_1().min_w_0().truncate().text_xs().font_family(ui::MONO).child(ui::ellipsis(m.path.display().to_string())))
+                        .child(div().flex_1().min_w_0().text_xs().font_family(ui::MONO).child(m.path.display().to_string()))
                         .child(div().flex_none().text_xs().text_color(theme::dim()).child(format!("{} · ~{} tokens", settings_pages::fmt_bytes(m.bytes), m.tokens)))
                         .child(ui::button(("md-edit", i), "edit", Kind::Ghost).text_xs().on_click(cx.listener(move |t, _, w, cx| t.edit_md(path.clone(), w, cx)))),
                 );
@@ -353,7 +353,10 @@ impl ChatView {
                     )
             }));
         let dups = inventory::duplicate_instructions(&inv.claude_md);
-        let dup_note = dups.iter().take(3).map(|(l, f)| format!("In {} files: {}", f.len(), l.chars().take(70).collect::<String>())).collect::<Vec<_>>();
+        let mut dup_note = dups.iter().take(3).map(|(l, f)| format!("In {} files: {l}", f.len())).collect::<Vec<_>>();
+        if dups.len() > 3 {
+            dup_note.push(format!("+{} more", dups.len() - 3));
+        }
 
         let skills = col().children(inv.skills.iter().enumerate().map(|(i, s)| {
             let dir = s.dir.clone();
@@ -379,13 +382,19 @@ impl ChatView {
                 let (del, test) = (h.clone(), h.clone());
                 div()
                     .flex()
-                    .gap_1p5()
-                    .items_center()
-                    .child(badge(h.scope.name()))
-                    .child(div().flex_none().text_xs().child(if h.matcher.is_empty() { h.event.clone() } else { format!("{} · {}", h.event, h.matcher) }))
-                    .child(div().flex_1().min_w_0().truncate().text_xs().font_family(ui::MONO).text_color(theme::dim()).child(ui::ellipsis(h.command.clone())))
-                    .child(ui::button(("hook-test", i), "test", Kind::Ghost).text_xs().tooltip(ui::tip("Run this command once with a made-up payload")).on_click(cx.listener(move |t, _, _, cx| t.test_hook(&test, cx))))
-                    .child(ui::icon_button(("hook-del", i), "×", false).tooltip(ui::tip("Remove this hook from its settings file (a backup is kept)")).on_click(cx.listener(move |t, _, _, cx| t.delete_hook(&del, cx))))
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1p5()
+                            .items_center()
+                            .child(badge(h.scope.name()))
+                            .child(div().flex_1().min_w_0().text_xs().child(if h.matcher.is_empty() { h.event.clone() } else { format!("{} · {}", h.event, h.matcher) }))
+                            .child(ui::button(("hook-test", i), "test", Kind::Ghost).text_xs().tooltip(ui::tip("Run this command once with a made-up payload")).on_click(cx.listener(move |t, _, _, cx| t.test_hook(&test, cx))))
+                            .child(ui::icon_button(("hook-del", i), "×", false).tooltip(ui::tip("Remove this hook from its settings file (a backup is kept)")).on_click(cx.listener(move |t, _, _, cx| t.delete_hook(&del, cx)))),
+                    )
+                    // On its own line and wrapped: the whole command is what you check before testing or removing it.
+                    .child(div().w_full().text_xs().font_family(ui::MONO).text_color(theme::dim()).child(h.command.clone()))
             }))
             .children(inv.hooks.is_empty().then(none))
             .children(ext.hook_out.clone().map(|(cmd, out)| div().p_1p5().rounded(ui::radius(8.)).bg(theme::code_bg()).text_xs().font_family(ui::MONO).child(div().text_color(theme::dim()).child(format!("$ {cmd}"))).children(out.lines().map(|l| div().child(l.to_owned())).collect::<Vec<_>>())));

@@ -430,7 +430,7 @@ impl ChatView {
         let b = &self.branches;
         let can_open = node.reply.is_some();
         let mut d = div().flex().flex_col().gap_2().p_3().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::border());
-        d = d.child(div().font_weight(FontWeight::SEMIBOLD).child(ccx_log::clip(&node.label, 90)));
+        d = d.child(div().font_weight(FontWeight::SEMIBOLD).child(ccx_log::clip(&node.label, 600)));
         d = d.child(div().text_xs().text_color(theme::dim()).child(format!("{} turn{} down this branch  ·  session {}", t.path_to(t.tip(ix)).len().saturating_sub(t.path_to(ix).len()) + 1, if t.path_to(t.tip(ix)).len() == t.path_to(ix).len() { "" } else { "s" }, node.session.chars().take(8).collect::<String>())));
         let mut row = div().flex().flex_wrap().gap_1p5();
         row = row.child(ui::button("bp-continue", "Continue from here…", Kind::Secondary).text_xs().when(!can_open, |x| x.opacity(0.5)).on_click(cx.listener(move |t, _, _, cx| {
@@ -474,7 +474,7 @@ impl ChatView {
                 let changed_by_other = f.differ.iter().filter(|(_, c)| *c).count();
                 d = d.child(div().text_xs().text_color(theme::warn()).child(format!("{} of {} files differ from this branch's last state.{}", f.differ.len(), f.total, if changed_by_other > 0 { format!(" {changed_by_other} were changed by something else since and will be skipped.") } else { String::new() })));
                 if b.restore_ask {
-                    d = d.child(div().flex().flex_col().text_xs().font_family(ui::MONO).text_color(theme::dim()).children(f.differ.iter().take(12).map(|(p, c)| div().truncate().child(ui::ellipsis(format!("{} {}", if *c { "skip " } else { "write" }, p.display()))))));
+                    d = d.child(div().flex().flex_col().text_xs().font_family(ui::MONO).text_color(theme::dim()).children(f.differ.iter().take(12).map(|(p, c)| div().truncate().child(ui::ellipsis(format!("{} {}", if *c { "skip " } else { "write" }, p.display()))))).children((f.differ.len() > 12).then(|| div().child(format!("+{} more", f.differ.len() - 12)))));
                     d = d.child(div().flex().gap_2().child(ui::button("bp-restore-go", "Restore these files", Kind::Danger).text_xs().on_click(cx.listener(|t, _, _, cx| t.branch_restore(cx)))).child(ui::button("bp-restore-no", "Cancel", Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| {
                         t.branches.restore_ask = false;
                         cx.notify();
@@ -509,8 +509,8 @@ impl ChatView {
             if only.len() > 10 {
                 col = col.child(div().text_xs().text_color(theme::dim()).child(format!("+{} more", only.len() - 10)));
             }
-            col.child(div().pt_1().text_xs().text_color(theme::dim()).child("Last answer")).child(div().text_xs().max_h(px(140.)).overflow_hidden().child(match (text, c.loaded) {
-                (Some(x), _) => div().child(ccx_log::clip(x, 600)),
+            col.child(div().pt_1().text_xs().text_color(theme::dim()).child("Last answer")).child(div().id(SharedString::from(format!("answer-{title}"))).text_xs().max_h(px(140.)).overflow_y_scroll().child(match (text, c.loaded) {
+                (Some(x), _) => div().child(ccx_log::clip(x, 6000)),
                 (None, true) => div().child("(no text saved)"),
                 (None, false) => ui::skeleton_lines(&[0.95, 0.85, 0.6]).pt_1(),
             }))
@@ -530,7 +530,7 @@ impl ChatView {
                             FileCmp::OnlyB => "only B  ",
                         };
                         div().truncate().child(ui::ellipsis(format!("{tag}{}", p.display())))
-                    })));
+                    })).children((f.len() > 15).then(|| div().text_color(theme::dim()).child(format!("+{} more", f.len() - 15)))));
                 }
                 None => out = out.child(div().text_xs().text_color(theme::dim()).child(c.files_note.clone())),
             }

@@ -254,7 +254,7 @@ impl ChatView {
             .take(8)
             .map(|(name, input)| {
                 let call = Call::from_input(&name, input);
-                let what = if call.arg.is_empty() { name.clone() } else { format!("{name} {}", call.arg.chars().take(48).collect::<String>()) };
+                let what = if call.arg.is_empty() { name.clone() } else { format!("{name} {}", ccx_log::clip(&call.arg, 300)) };
                 match set.decide(&call, &ctx) {
                     RuleDecision::Rule { behavior: Behavior::Allow, by } => format!("{what}  ←  {} ({})", set.entries[by[0]].raw, set.entries[by[0]].scope.name()),
                     RuleDecision::Rule { behavior, .. } => format!("{what}  ←  ran although a {} rule matches (mode or hook)", behavior.key()),
@@ -300,7 +300,7 @@ impl ChatView {
             .gap_1p5()
             .w_full()
             .child(badge(e.scope.name()))
-            .child(div().flex_1().min_w_0().truncate().font_family(ui::MONO).text_xs().child(ui::ellipsis(e.raw.clone())));
+            .child(div().flex_1().min_w_0().font_family(ui::MONO).text_xs().child(e.raw.clone()));
         for (k, to) in others.into_iter().enumerate() {
             let ent = mv_a.clone();
             line = line.child(ui::button(("rule-mv", i * 4 + k), format!("→ {}", to.name()), Kind::Ghost).text_xs().tooltip(ui::tip("Move this rule to that scope's settings file")).on_click(cx.listener(move |t, _, _, cx| t.move_rule(&ent, to, cx))));
