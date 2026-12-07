@@ -2,6 +2,18 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.8.0] - 2026-12-07
+
+### Features
+
+- alerts: Flash the taskbar and badge the tray icon while a session waits for you (`8a92384`)
+- chat: Full context breakdown by category, as /context reports it (`3d38d5d`)
+- chat: Show the task list card inside the chat instead of above the message box (`c9f074f`)
+
+### Fixes
+
+- config: Run hook dry runs through Git Bash, not the WSL launcher on PATH (`adc94c6`)
+
 ## [0.7.0] - 2026-12-07
 
 ### Features
