@@ -17,7 +17,7 @@
 
 1. **Verify what is already built** and cheap to check: Remote Control from a phone, a self-update from a real release.
 2. **Speed**, the largest measured opportunity: model generation is 52 % of wall time and tools 27 %. The live turn
-   breakdown (V0.3) comes first, to split permission wait from tool time.
+   breakdown (V0.3) is recording; read its permission wait before picking the next item.
 3. **Context size and outcome quality** (M10): 70 % of token cost is in responses with over 200K of context. The outcome
    benchmark (M10.0) and handoff at task boundaries (M10.1) come first.
 4. **Performance:** idle CPU, then the unmeasured switch and fps targets.

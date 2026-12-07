@@ -21,6 +21,7 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `improvements.json`, `backups\`, `runs\` | Retro inbox, backups of files it edits, workflow run records ([automation](design/automation.md)) | the app |
 | `prompts\`, `workflows\` | Prompt library and global workflow files | you; the app |
 | `index.db`, `usage-series.json` | Search and token-history index; usage samples for the forecast | the app |
+| `turns.jsonl` | One line per turn: time in the model, tools and waiting for you (`turn_timing`) | the app |
 | `dismissed-tips.json`, `updates.json` | Dismissed tips, last update check | the app |
 | `<install dir>\installed.json` | Installed ccx version and install time (decides whether self-update may replace `src\`) | `install.ps1`, the updater |
 | `logs\ccx.log` | Log (rotated) | the app |
@@ -69,6 +70,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `terse_output` | bool | false | Code | Ask Claude for shorter replies (no restating or recapping); new sessions |
 | `fast_chip` | bool | true | Code | Show the fast-mode chip |
 | `thinking_summaries` | bool | true | Code | `--thinking-display summarized`, so "Thought" rows have text; new sessions |
+| `turn_timing` | bool | true | Code | Record where each turn's time went (V0.3) in `turns.jsonl`: numbers and tool names, kept on this PC. Read it with `ccx speed-report` |
 | `output_filter` | bool | true | Code | Route simple `git` and `cargo` Bash calls through `ccx filter` to cut output tokens |
 | `filter_over_rtk` | bool | false | settings.json only | Filter even when the global `rtk` hook is installed (otherwise Bash is left to rtk, since two rewriting hooks would race) |
 | `claude_customize` | bool | true | Appearance | Tells Claude it is running inside ccx, where `theme.json` and `settings.json` are, and how to rebuild ccx ("make my theme pink"); about 250 cached tokens per request; new sessions |
@@ -188,6 +190,8 @@ ccx [--cwd DIR] [--claude PATH] [--env KEY=VALUE]... [--model haiku|sonnet|opus]
 
 `--mock` runs `mock-claude` and `mock-cswap` (no tokens, no real account). `--hot` enables rebuild-and-relaunch.
 `--idle-exit` defaults to 600 s (0 = never). The full list with comments is the header of `crates/ccx-app/src/main.rs`.
+`ccx speed-report [DIR]` prints where time went: from past transcripts (`DIR`, default `~/.claude/projects`), then from the
+turns ccx timed itself.
 `ccx.exe` also has hidden subcommands that `claude` calls: `hook ...` (the Bash and new-session hooks) and `filter`.
 
 ## Environment variables

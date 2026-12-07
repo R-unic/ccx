@@ -5,7 +5,8 @@ Goal: a noticeable cut in time from pressing Enter to a verified result.
 Measured over 1,701 sessions: **model 52 %, tools 27 %, human wait 21 %** (details in
 [../findings/measurements.md](../findings/measurements.md)). So generation and start-up come before human wait.
 
-**Built:** `ccx speed-report` (V0.1, V0.2), the queue with Send now (V1.4), opt-in terse replies (V2.1), the effort
+**Built:** `ccx speed-report` (V0.1, V0.2), the live turn breakdown (V0.3, `turn_timing`: first token, thinking,
+tools, approval and question waits, per turn, in `turns.jsonl`; costs one short append per turn), the queue with Send now (V1.4), opt-in terse replies (V2.1), the effort
 suggestion in the picker (V2.2), the fast-mode chip (V2.3), and a "batch independent calls" line in the efficiency
 guide (V5.1), and "Run in background" on an expanded shell call after 20 s (V4.2, Settings > Background button; not yet tried
 against a real long command, so its time saved is unmeasured), and a pre-warmed `claude` for a new empty chat (V3.1,
@@ -38,7 +39,7 @@ against a real long command, so its time saved is unmeasured), and a pre-warmed 
 ### 4. Human wait
 
 - **V1.1 check:** louder alerts are built (taskbar flash and tray badge, Settings > Notifications); compare permission wait
-  once V0.3 can measure it.
+  with it on and off, from the live turn figures.
 - **V1.2 Allow-rule suggestions** from calls approved 10 or more times with no denial. Always a click, never automatic,
   never with shell metacharacters.
 - **V1.3 Batch review** of several permissions at once.
@@ -47,8 +48,8 @@ against a real long command, so its time saved is unmeasured), and a pre-warmed 
 
 ## Measurement gaps
 
-- **V0.3 Live turn breakdown** (thinking, tool, waiting). Also the only way to get permission wait and time to first
-  token, which transcripts lack.
+- **V0.3 has no data yet.** Rank V1.2, V1.3 and V1.5 once `turns.jsonl` holds 200 turns or more.
+- The breakdown is only in `ccx speed-report`, not in the window.
 - The speed report has no section on the Token history page.
 
 Definition of done is in [README.md](README.md#done-for-every-item). Terse output is also gated on not raising the
