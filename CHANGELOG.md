@@ -2,6 +2,20 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.15.0] - 2026-12-07
+
+### Features
+
+- sessions: Set or turn off the idle exit in Settings > Code, default 15 min (`2205a46`)
+- sessions: Show messages sent between sessions, live and in history (`cca808d`)
+- limits: Continue after a limit reset by default, with a checkbox to turn it off (`3495c5b`)
+- proto: Read messages from other sessions and held-message frames (`34baec9`)
+- limits: Hold the queue after a wrap-up and offer to continue at reset (`024a76b`)
+
+### Fixes
+
+- sessions: Close an unsent new session when switching to another folder (`28ecd1d`)
+
 ## [0.14.0] - 2026-12-07
 
 ### Features
