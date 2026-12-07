@@ -151,7 +151,39 @@ Windows 11, the [`claude` CLI](https://docs.claude.com/en/docs/claude-code), opt
 
 ## Status
 
-The core (chat, permissions, history, several live sessions) is done. Accounts, the performance pass and new sessions from Remote Control are built but still being verified or measured. Unfinished work is collected in [`docs/roadmap/`](docs/roadmap/README.md). ccx is released under the MIT license (see `LICENSE`).
+| Milestone | State |
+|---|---|
+| Environment check, protocol findings, architecture (M1) | Done |
+| Single-session streaming chat (M2) and UI pass (M2.5) | Done |
+| Permission cards, tool cards, diffs, attachments, checkpoints, rewind (M3) | Done |
+| Environments, session history, search, rename, idle exit (M4) | Done, owner review pending |
+| Several live sessions (M4b) | Done |
+| Accounts, auto-switch, usage-limit modal (M5) | Built. The event `cswap auto --json` emits on a real switch is still unverified |
+| Performance pass, comparison report, installer (M6) | Mostly done. Idle CPU, account-switch time and frame-rate targets are still open |
+| New session from a Remote Control prompt (M7) | Built. Needs a test from a real phone |
+| Side terminal Claude can read and write (M8) | Planned |
+
+### Claude pre-warming (V3.1)
+
+`prewarm` (on by default) starts and initializes an idle `claude` for a new, empty chat, so the process is already up when you press Enter. All runs below used `haiku` in an empty temp folder with `python tools/spike_claude.py ttft`.
+
+| Benchmark | Result |
+|---|---|
+| Enter to first token, first spike (3 runs each) | Cold process median **2.94 s**, pre-warmed median **1.48 s**: **1.46 s saved** (bar was 300 ms) |
+| Spawn to `initialize` reply | 1.7 s in the first spike, 0.59 s in the re-run (the first run was on a slower start) |
+| Enter to first token, re-run (3 runs) | Cold **1.62 s**, pre-warmed **1.00 s**: **613 ms saved**, still above the bar |
+| Token cost of the idle process | A process left idle for 30 s emitted one event, the `control_response`. No `assistant` or `result` event, so **no model call and no usage** |
+| Resume within the cache TTL (idle exit and `--resume`) | Turn 2 read 22,919 cached tokens and wrote 10,073 |
+
+The saving is 0.6 to 1.5 s per cold first prompt, depending on the machine's start speed. The test folder has no project MCP servers or memory files, so a real project should save more, not less. The timing used 6 haiku turns on the active account and the idle check used none. A pre-warmed process counts toward `max_live`. Keep-warm tips (X9.3) were removed because they fired before the user had done anything wrong. Whether a keep-alive can refresh the cache without adding a turn is still untested.
+
+### Still open
+
+- **Not measured:** the fast-mode speedup (this account has extra usage disabled), toast action buttons, and handoff against `/compact`.
+- **Gate not passed:** terse replies (V2.1) cut output about 23 % on short post-edit replies but not on analysis turns, so they stay opt-in.
+- **Not verified on real systems:** WSL sessions, self-update from a real release, and `AskUserQuestion` and usage-limit failures from real runs.
+
+Full figures are in [`docs/findings/measurements.md`](docs/findings/measurements.md) and unfinished work is in [`docs/roadmap/`](docs/roadmap/README.md). ccx is released under the MIT license (see `LICENSE`).
 
 ## Legal
 
