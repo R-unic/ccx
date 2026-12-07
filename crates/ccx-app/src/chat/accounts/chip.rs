@@ -150,10 +150,12 @@ impl ChatView {
             .hover(|s| s.bg(theme::accent_bg()).text_color(theme::text()))
             .child("Usage details and auto-switch…")
             .on_click(cx.listener(|this, _, _, cx| {
-                this.pop = None;
-                if !this.settings.context_open {
-                    this.toggle_context(cx);
+                // Auto-switch lives in Settings > Accounts, not the context panel.
+                this.settings_page = SettingsPage::Accounts;
+                if !this.settings_open {
+                    this.toggle_settings(cx);
                 }
+                this.pop = None;
                 cx.notify();
             }));
         Some(
