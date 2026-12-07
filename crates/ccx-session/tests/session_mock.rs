@@ -135,6 +135,26 @@ fn interrupt_mid_stream_keeps_the_process() {
     h.until("next turn", |t| t.last_result.as_ref().is_some_and(|r| r.subtype == "success"));
 }
 
+/// V4.2: a Bash call that never ends stays Running (with its start time) until it is moved to the background, then
+/// returns its tool result, the turn ends and the session stays alive.
+#[test]
+fn backgrounding_a_running_bash_call_returns_its_result_and_ends_the_turn() {
+    let mut h = start("slow_bash", &[], |_| {});
+    h.s.send_user_text("run a slow command").unwrap();
+    h.until("the call is running", |t| t.items.iter().any(|i| matches!(i, Item::Tool(c) if c.name == "Bash" && c.status == ToolStatus::Running)));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(h.t.last_result.is_none(), "the call must still be running, not finished by itself");
+    let Some(Item::Tool(call)) = h.t.items.iter().find(|i| matches!(i, Item::Tool(_))) else { unreachable!() };
+    assert!(call.started.elapsed() >= Duration::from_millis(250), "the row records when it started");
+    let id = call.id.clone();
+    h.s.background_tool(&id).unwrap();
+    h.until("the turn ended", |t| t.last_result.is_some());
+    let Some(Item::Tool(call)) = h.t.items.iter().find(|i| matches!(i, Item::Tool(_))) else { unreachable!() };
+    assert_eq!(call.status, ToolStatus::Done);
+    assert!(call.result.as_deref().is_some_and(|r| r.contains("backgrounded") && r.contains("mock-output.txt")), "{:?}", call.result);
+    assert!(h.s.is_alive());
+}
+
 #[test]
 fn stream_scenario_delivers_many_deltas_through_few_wakes() {
     let mut h = start("stream:600", &[], |_| {});

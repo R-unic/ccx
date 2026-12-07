@@ -199,6 +199,7 @@ impl Mock {
             "perm_allow" | "perm_deny" => self.run_permission(&name),
             "perm_edit" => self.run_perm_edit(),
             "interrupt" => self.run_interrupt(),
+            "slow_bash" => self.run_slow_bash(),
             "image" => self.run_image(),
             "ask" => self.run_ask(),
             "plan" => self.run_plan(),
@@ -483,6 +484,34 @@ async fn health() -> &'static str { \"ok\" }
             if msg["type"] == "control_request" && msg["request"]["subtype"] == "interrupt" {
                 self.emit_interrupt_tail(msg["request_id"].as_str().unwrap_or("int"));
                 return;
+            }
+        }
+    }
+
+    /// A Bash call that never ends by itself (V4.2): it finishes only when the host sends `background_tasks` for it, the
+    /// way the real CLI does (`backgrounded: true`, then a normal tool_result naming the output file).
+    fn run_slow_bash(&mut self) {
+        let sid = self.session_id.clone();
+        let tool_id = "toolu_mock_slow";
+        let input = json!({"command":"sleep 45","description":"A slow command"});
+        self.emit(&json!({"type":"assistant","message":{"id":"msg_slow","model":self.model,"role":"assistant","content":[{"type":"tool_use","id":tool_id,"name":"Bash","input":input}]},"parent_tool_use_id":null,"session_id":sid}).to_string());
+        loop {
+            let Ok(msg) = self.rx.recv() else { std::process::exit(0) };
+            match msg["type"].as_str() {
+                Some("control_request") if msg["request"]["subtype"] == "background_tasks" && msg["request"]["tool_use_id"] == tool_id => {
+                    let id = msg["request_id"].as_str().unwrap_or("bg");
+                    self.emit(&json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"backgrounded":true}}}).to_string());
+                    let text = "Command was manually backgrounded by user with ID mock1. Output is written to mock-output.txt";
+                    self.emit(&json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":tool_id,"is_error":false,"content":text}]},"parent_tool_use_id":null,"session_id":sid}).to_string());
+                    self.reply_and_finish("The command is running in the background.", false);
+                    return;
+                }
+                Some("control_request") if msg["request"]["subtype"] == "interrupt" => {
+                    self.emit_interrupt_tail(msg["request_id"].as_str().unwrap_or("int"));
+                    return;
+                }
+                Some("control_request") => self.handle_control(&msg),
+                _ => {}
             }
         }
     }
