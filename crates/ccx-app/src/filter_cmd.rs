@@ -2,7 +2,7 @@
 //! filter runner, so nothing else needs installing.
 //!
 //! * `ccx hook pre-tool`: Claude Code runs it before each Bash call (inline `--settings`, see [`hook_command`]). For a
-//!   simple `git` / `cargo` command it answers with an `updatedInput` that runs the same command as
+//!   simple command with a filter (`ccx_filter::classify`) it answers with an `updatedInput` that runs the same command as
 //!   `'<ccx.exe>' filter -- <command>`. The CLI checks permissions against the rewritten command (verified), so the
 //!   hook only wraps what would be allowed anyway and answers `allow` for it: plainly read-only git, or a command an
 //!   allow rule of the user's settings matches and no deny / ask rule could (`ccx_filter::perm`). Anything else is

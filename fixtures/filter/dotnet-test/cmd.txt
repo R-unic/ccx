@@ -1,0 +1,2 @@
+dotnet test Lib.Tests
+1

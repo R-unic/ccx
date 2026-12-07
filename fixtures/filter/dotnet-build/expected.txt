@@ -1,0 +1,11 @@
+D:\ccx-fixrec\dn\Lib\Calc.cs(4,47): warning CS0168: The variable 'unused' is declared but never used [D:\ccx-fixrec\dn\Lib\Lib.csproj]
+D:\ccx-fixrec\dn\Lib\Calc.cs(5,41): warning CS8602: Dereference of a possibly null reference. [D:\ccx-fixrec\dn\Lib\Lib.csproj]
+  Lib -> D:\ccx-fixrec\dn\Lib\bin\Debug\net11.0\Lib.dll
+  Lib.Tests -> D:\ccx-fixrec\dn\Lib.Tests\bin\Debug\net11.0\Lib.Tests.dll
+
+Build succeeded.
+
+    2 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:09.21

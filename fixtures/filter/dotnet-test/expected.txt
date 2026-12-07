@@ -1,0 +1,17 @@
+  Lib -> D:\ccx-fixrec\dn\Lib\bin\Debug\net11.0\Lib.dll
+  Lib.Tests -> D:\ccx-fixrec\dn\Lib.Tests\bin\Debug\net11.0\Lib.Tests.dll
+  Failed Lib.Tests.CalcTests.Wrong [4 ms]
+  Error Message:
+   Assert.Equal() Failure: Values differ
+Expected: 5
+Actual:   4
+  Stack Trace:
+     at Lib.Tests.CalcTests.Wrong() in D:\ccx-fixrec\dn\Lib.Tests\CalcTests.cs:line 8
+  Failed Lib.Tests.CalcTests.Throws [2 ms]
+  Error Message:
+   System.NullReferenceException : Object reference not set to an instance of an object.
+  Stack Trace:
+     at Lib.Calc.Len(String s) in D:\ccx-fixrec\dn\Lib\Calc.cs:line 5
+   at Lib.Tests.CalcTests.Throws() in D:\ccx-fixrec\dn\Lib.Tests\CalcTests.cs:line 9
+
+Failed!  - Failed:     2, Passed:     6, Skipped:     0, Total:     8, Duration: 37 ms - Lib.Tests.dll (net11.0)

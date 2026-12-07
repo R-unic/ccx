@@ -10,6 +10,7 @@ mod cargo;
 mod generic;
 mod git;
 pub mod perm;
+mod runners;
 
 /// Which filter a command gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -22,6 +23,11 @@ pub enum FilterId {
     /// `cargo build`, `check`, `clippy`.
     CargoBuild,
     CargoTest,
+    DotnetBuild,
+    DotnetTest,
+    Pytest,
+    /// vitest and jest, also through `npm test`, `pnpm test` and `npx`.
+    JsTest,
     Generic,
 }
 
@@ -34,6 +40,10 @@ impl FilterId {
             FilterId::GitBranch => "git-branch",
             FilterId::CargoBuild => "cargo-build",
             FilterId::CargoTest => "cargo-test",
+            FilterId::DotnetBuild => "dotnet-build",
+            FilterId::DotnetTest => "dotnet-test",
+            FilterId::Pytest => "pytest",
+            FilterId::JsTest => "js-test",
             FilterId::Generic => "generic",
         }
     }
@@ -47,14 +57,26 @@ impl FilterId {
         match self {
             FilterId::GitLog => (250, 0),
             FilterId::GitDiff => (600, 100),
-            FilterId::CargoBuild => (300, 100),
-            FilterId::CargoTest => (200, 150),
+            FilterId::CargoBuild | FilterId::DotnetBuild => (300, 100),
+            FilterId::CargoTest | FilterId::DotnetTest | FilterId::Pytest | FilterId::JsTest => (200, 150),
             FilterId::GitStatus | FilterId::GitBranch | FilterId::Generic => (100, 80),
         }
     }
 }
 
-pub const ALL: [FilterId; 7] = [FilterId::GitStatus, FilterId::GitLog, FilterId::GitDiff, FilterId::GitBranch, FilterId::CargoBuild, FilterId::CargoTest, FilterId::Generic];
+pub const ALL: [FilterId; 11] = [
+    FilterId::GitStatus,
+    FilterId::GitLog,
+    FilterId::GitDiff,
+    FilterId::GitBranch,
+    FilterId::CargoBuild,
+    FilterId::CargoTest,
+    FilterId::DotnetBuild,
+    FilterId::DotnetTest,
+    FilterId::Pytest,
+    FilterId::JsTest,
+    FilterId::Generic,
+];
 
 /// Filtered output.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,7 +88,7 @@ pub struct Filtered {
 }
 
 /// The filter for a command given as an argument list (program first), or `None` to leave it alone.
-/// Only native Windows programs are classified: Git Bash rewrites POSIX-looking arguments when it starts a native
+/// Only native Windows programs (and `.cmd` shims such as `npm`) are classified: Git Bash rewrites POSIX-looking arguments when it starts a native
 /// program, so wrapping one of its own tools (`grep "/api"`, `find /usr`) in `ccx.exe` would change what it gets.
 pub fn classify(argv: &[String]) -> Option<FilterId> {
     let prog = argv.first()?;
@@ -96,8 +118,39 @@ pub fn classify(argv: &[String]) -> Option<FilterId> {
                 _ => None,
             }
         }
+        "dotnet" => match rest.first()?.as_str() {
+            "build" => Some(FilterId::DotnetBuild),
+            "test" => Some(FilterId::DotnetTest),
+            _ => None,
+        },
+        "pytest" => pytest(rest),
+        "python" | "python3" | "py" => {
+            let m = rest.iter().position(|a| a == "-m")?;
+            // Only `-m pytest` itself, not a script that is passed its own `-m`.
+            (rest[..m].iter().all(|a| a.starts_with('-')) && rest.get(m + 1)? == "pytest").then(|| pytest(&rest[m + 2..]))?
+        }
+        "vitest" | "jest" => js_test(rest),
+        "npx" => matches!(rest.first()?.as_str(), "vitest" | "jest").then(|| js_test(&rest[1..]))?,
+        "npm" | "pnpm" => {
+            let (script, args) = match rest.first()?.as_str() {
+                "run" => (rest.get(1)?.as_str(), &rest[2..]),
+                s => (s, &rest[1..]),
+            };
+            let test = matches!(script, "test" | "t") || script.starts_with("test:") || (base == "pnpm" && matches!(script, "vitest" | "jest"));
+            test.then(|| js_test(args))?
+        }
         _ => None,
     }
+}
+
+/// The debugger flags wait for input, and a filtered run shows nothing until the command ends.
+fn pytest(args: &[String]) -> Option<FilterId> {
+    (!args.iter().any(|a| a == "--pdb" || a == "--trace")).then_some(FilterId::Pytest)
+}
+
+/// Watch mode never ends, so it is left alone.
+fn js_test(args: &[String]) -> Option<FilterId> {
+    (!args.iter().any(|a| matches!(a.as_str(), "watch" | "dev" | "-w") || a.starts_with("--watch") || a == "--ui")).then_some(FilterId::JsTest)
 }
 
 /// Should the hook wrap this Bash command line? Only a single simple command with a known filter: no pipes,
@@ -192,6 +245,10 @@ pub fn filter(id: FilterId, raw: &str, exit: i32) -> Filtered {
         FilterId::GitDiff => (git::diff(lines), false),
         FilterId::CargoBuild => (cargo::build(lines), false),
         FilterId::CargoTest => cargo::test(lines),
+        FilterId::DotnetBuild => (runners::dotnet_build(lines), false),
+        FilterId::DotnetTest => runners::dotnet_test(lines),
+        FilterId::Pytest => runners::pytest(lines),
+        FilterId::JsTest => runners::js_test(lines),
         FilterId::GitBranch | FilterId::Generic => (lines, false),
     };
     let lines = generic::dedupe(lines);

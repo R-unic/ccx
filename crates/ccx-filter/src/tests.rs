@@ -21,6 +21,37 @@ fn classify_git_and_cargo() {
 }
 
 #[test]
+fn classify_dotnet_and_test_runners() {
+    for (cmd, id) in [
+        ("dotnet build -c Release", FilterId::DotnetBuild),
+        ("dotnet test Lib.Tests", FilterId::DotnetTest),
+        ("pytest -q tests", FilterId::Pytest),
+        ("python -m pytest -k add", FilterId::Pytest),
+        (".venv/Scripts/python.exe -u -m pytest", FilterId::Pytest),
+        ("npm test", FilterId::JsTest),
+        ("npm run test:unit -- --run", FilterId::JsTest),
+        ("pnpm vitest run", FilterId::JsTest),
+        ("npx jest src", FilterId::JsTest),
+        ("vitest run", FilterId::JsTest),
+    ] {
+        assert_eq!(classify(&w(cmd)), Some(id), "{cmd}");
+    }
+    // Not runners, or runs that wait for input or never end.
+    for cmd in ["dotnet run", "dotnet watch test", "python app.py -m pytest", "python -m pip install x", "pytest --pdb", "npm install", "npm run build", "npx tsc", "npm test -- --watch", "vitest watch", "jest --watchAll"] {
+        assert_eq!(classify(&w(cmd)), None, "{cmd}");
+    }
+}
+
+#[test]
+fn runner_filters_keep_what_failed() {
+    let raw = "tests/a.py ..F.. [ 50%]\ntests/b.py ..... [100%]\ntests/c.py::t FAILED [100%]\ntests/c.py::u SKIPPED [100%]\n";
+    assert_eq!(filter(FilterId::Pytest, raw, 1).text, "tests/a.py ..F.. [ 50%]\ntests/c.py::t FAILED [100%]\ntests/c.py::u SKIPPED [100%]\n");
+    // xunit's early line stays when no `Failed` block follows (a crash mid-run).
+    let raw = "[xUnit.net 00:00:00.27]     A.B [FAIL]\n";
+    assert_eq!(filter(FilterId::DotnetTest, raw, 1).text, raw);
+}
+
+#[test]
 fn wrap_target_only_takes_simple_commands() {
     assert_eq!(wrap_target("git status"), Some(FilterId::GitStatus));
     assert_eq!(wrap_target("  cargo test -p ccx-filter -- --nocapture "), Some(FilterId::CargoTest));

@@ -1,0 +1,56 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+C:\Program Files\dotnet\sdk\11.0.100-preview.6.26359.118\Sdks\Microsoft.NET.Sdk\targets\Microsoft.NET.RuntimeIdentifierInference.targets(385,5): message NETSDK1057: You are using a preview version of .NET. See: https://aka.ms/dotnet-support-policy [D:\ccx-fixrec\dn\Lib.Tests\Lib.Tests.csproj]
+  Lib -> D:\ccx-fixrec\dn\Lib\bin\Debug\net11.0\Lib.dll
+  Lib.Tests -> D:\ccx-fixrec\dn\Lib.Tests\bin\Debug\net11.0\Lib.Tests.dll
+Test run for D:\ccx-fixrec\dn\Lib.Tests\bin\Debug\net11.0\Lib.Tests.dll (.NETCoreApp,Version=v11.0)
+A total of 1 test files matched the specified pattern.
+[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v3.1.5+1b188a7b0a (64-bit .NET 11.0.0-preview.6.26359.118)
+[xUnit.net 00:00:00.13]   Discovering: Lib.Tests
+[xUnit.net 00:00:00.21]   Discovered:  Lib.Tests
+[xUnit.net 00:00:00.25]   Starting:    Lib.Tests
+[xUnit.net 00:00:00.35]     Lib.Tests.CalcTests.Wrong [FAIL]
+[xUnit.net 00:00:00.35]       Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.35]       Expected: 5
+[xUnit.net 00:00:00.35]       Actual:   4
+[xUnit.net 00:00:00.35]       Stack Trace:
+[xUnit.net 00:00:00.35]         D:\ccx-fixrec\dn\Lib.Tests\CalcTests.cs(8,0): at Lib.Tests.CalcTests.Wrong()
+[xUnit.net 00:00:00.35]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+[xUnit.net 00:00:00.35]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.36]     Lib.Tests.CalcTests.Throws [FAIL]
+[xUnit.net 00:00:00.36]       System.NullReferenceException : Object reference not set to an instance of an object.
+[xUnit.net 00:00:00.36]       Stack Trace:
+[xUnit.net 00:00:00.36]         D:\ccx-fixrec\dn\Lib\Calc.cs(5,0): at Lib.Calc.Len(String s)
+[xUnit.net 00:00:00.36]         D:\ccx-fixrec\dn\Lib.Tests\CalcTests.cs(9,0): at Lib.Tests.CalcTests.Throws()
+[xUnit.net 00:00:00.36]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+[xUnit.net 00:00:00.36]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.36]   Finished:    Lib.Tests
+  Passed Lib.Tests.CalcTests.Adds(n: 3) [10 ms]
+  Passed Lib.Tests.CalcTests.Adds(n: 2) [< 1 ms]
+  Passed Lib.Tests.CalcTests.Adds(n: 6) [< 1 ms]
+  Passed Lib.Tests.CalcTests.Adds(n: 1) [< 1 ms]
+  Passed Lib.Tests.CalcTests.Adds(n: 4) [< 1 ms]
+  Passed Lib.Tests.CalcTests.Adds(n: 5) [< 1 ms]
+  Failed Lib.Tests.CalcTests.Wrong [4 ms]
+  Error Message:
+   Assert.Equal() Failure: Values differ
+Expected: 5
+Actual:   4
+  Stack Trace:
+     at Lib.Tests.CalcTests.Wrong() in D:\ccx-fixrec\dn\Lib.Tests\CalcTests.cs:line 8
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+  Failed Lib.Tests.CalcTests.Throws [< 1 ms]
+  Error Message:
+   System.NullReferenceException : Object reference not set to an instance of an object.
+  Stack Trace:
+     at Lib.Calc.Len(String s) in D:\ccx-fixrec\dn\Lib\Calc.cs:line 5
+   at Lib.Tests.CalcTests.Throws() in D:\ccx-fixrec\dn\Lib.Tests\CalcTests.cs:line 9
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+
+Test Run Failed.
+Total tests: 8
+     Passed: 6
+     Failed: 2
+ Total time: 1.2312 Seconds

@@ -1,0 +1,17 @@
+  Determining projects to restore...
+  Restored D:\ccx-fixrec\dn\Lib.Tests\Lib.Tests.csproj (in 1.29 sec).
+  1 of 2 projects are up-to-date for restore.
+C:\Program Files\dotnet\sdk\11.0.100-preview.6.26359.118\Sdks\Microsoft.NET.Sdk\targets\Microsoft.NET.RuntimeIdentifierInference.targets(385,5): message NETSDK1057: You are using a preview version of .NET. See: https://aka.ms/dotnet-support-policy [D:\ccx-fixrec\dn\Lib.Tests\Lib.Tests.csproj]
+D:\ccx-fixrec\dn\Lib\Calc.cs(4,47): warning CS0168: The variable 'unused' is declared but never used [D:\ccx-fixrec\dn\Lib\Lib.csproj]
+D:\ccx-fixrec\dn\Lib\Calc.cs(5,41): warning CS8602: Dereference of a possibly null reference. [D:\ccx-fixrec\dn\Lib\Lib.csproj]
+  Lib -> D:\ccx-fixrec\dn\Lib\bin\Debug\net11.0\Lib.dll
+  Lib.Tests -> D:\ccx-fixrec\dn\Lib.Tests\bin\Debug\net11.0\Lib.Tests.dll
+
+Build succeeded.
+
+D:\ccx-fixrec\dn\Lib\Calc.cs(4,47): warning CS0168: The variable 'unused' is declared but never used [D:\ccx-fixrec\dn\Lib\Lib.csproj]
+D:\ccx-fixrec\dn\Lib\Calc.cs(5,41): warning CS8602: Dereference of a possibly null reference. [D:\ccx-fixrec\dn\Lib\Lib.csproj]
+    2 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:09.21

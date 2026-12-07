@@ -1,0 +1,2 @@
+dotnet build Lib.Tests
+0

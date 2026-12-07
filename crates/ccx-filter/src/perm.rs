@@ -134,6 +134,8 @@ mod tests {
         assert!(!may_wrap("git push", &v(&["Bash"]), &v(&["Bash(git push *)"])));
         // Never for commands the filter does not take.
         assert!(!may_wrap("git status | head", &v(&["Bash"]), &none));
-        assert!(!may_wrap("npm test", &v(&["Bash"]), &none));
+        assert!(!may_wrap("npm install", &v(&["Bash"]), &none));
+        assert!(may_wrap("npm test", &v(&["Bash(npm test)"]), &none));
+        assert!(!may_wrap("npm test", &none, &none));
     }
 }

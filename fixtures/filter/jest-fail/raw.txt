@@ -1,0 +1,33 @@
+
+> test
+> jest
+
+FAIL ./b.test.js
+  ● Console
+
+    console.log
+      computing
+
+      at Object.log (b.test.js:3:34)
+
+  ● is wrong
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 5
+    Received: 4
+
+    [0m [90m 1 |[39m [36mconst[39m { add } [33m=[39m require([32m'./calc'[39m)[33m;[39m
+     [90m 2 |[39m test[33m.[39meach([[35m1[39m[33m,[39m[35m2[39m[33m,[39m[35m3[39m[33m,[39m[35m4[39m[33m,[39m[35m5[39m[33m,[39m[35m6[39m[33m,[39m[35m7[39m[33m,[39m[35m8[39m])([32m'b adds %i'[39m[33m,[39m (n) [33m=>[39m { expect(add(n[33m,[39m [35m1[39m))[33m.[39mtoBe(n [33m+[39m [35m1[39m)[33m;[39m })[33m;[39m
+    [31m[1m>[22m[39m[90m 3 |[39m test([32m'is wrong'[39m[33m,[39m () [33m=>[39m { console[33m.[39mlog([32m'computing'[39m)[33m;[39m expect(add([35m2[39m[33m,[39m [35m2[39m))[33m.[39mtoBe([35m5[39m)[33m;[39m })[33m;[39m
+     [90m   |[39m                                                                      [31m[1m^[22m[39m
+     [90m 4 |[39m[0m
+
+      at Object.toBe (b.test.js:3:70)
+
+
+Test Suites: 1 failed, 2 passed, 3 total
+Tests:       1 failed, 24 passed, 25 total
+Snapshots:   0 total
+Time:        1.917 s
+Ran all test suites.
