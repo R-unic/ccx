@@ -119,15 +119,7 @@ pub fn diff_view(key: &str, p: &EditPreview) -> AnyElement {
         } else {
             "▾ Show less".to_owned()
         };
-        div().id(("diff-more", key)).px_2().text_color(theme::tool_text()).cursor_pointer().hover(|s| s.text_color(theme::text())).child(label).on_click(move |_, window, cx| {
-            cx.stop_propagation();
-            DIFFS.with(|d| {
-                let mut d = d.borrow_mut();
-                let s = d.entry(key).or_default();
-                s.expanded = !s.expanded;
-            });
-            window.refresh();
-        })
+        expand_toggle(key, label)
     });
     div()
         .w_full()
@@ -150,15 +142,42 @@ fn code_block(text: String) -> Div {
     div().w_full().px_3().py_2().rounded(crate::ui::radius(8.)).bg(theme::tool_bg()).border_1().border_color(theme::tool_border()).text_xs().font_family(mono()).child(text)
 }
 
-fn clip_lines(s: &str, max: usize) -> String {
-    let mut out: Vec<&str> = s.lines().take(max + 1).collect();
-    let more = out.len() > max;
-    out.truncate(max);
-    let mut t = out.join("\n");
-    if more {
-        t.push_str("\n…");
+/// The first `max` lines of `s` and how many lines that leaves out.
+fn clip_lines(s: &str, max: usize) -> (String, usize) {
+    let mut lines = s.lines();
+    let kept = lines.by_ref().take(max).collect::<Vec<_>>().join("\n");
+    (kept, lines.count())
+}
+
+/// A code block that shows `max` lines, with a toggle for the rest. `key` owns the expanded flag.
+fn long_block(key: &str, text: &str, max: usize, style: impl Fn(Div) -> Div) -> AnyElement {
+    let key = crate::ui::scroll_key(key);
+    let expanded = diff_state(key).expanded;
+    let (shown, left) = clip_lines(text, if expanded { MAX_EXPANDED_LINES } else { max });
+    let hidden = clip_lines(text, max).1;
+    let block = style(code_block(shown));
+    if hidden == 0 {
+        return block.into_any_element();
     }
-    t
+    let label = match (expanded, left) {
+        (false, _) => format!("▸ Show {hidden} more lines"),
+        (true, 0) => "▾ Show less".to_owned(),
+        (true, n) => format!("▾ Show less ({n} lines past the preview limit)"),
+    };
+    div().w_full().flex().flex_col().child(block).child(expand_toggle(key, label)).into_any_element()
+}
+
+/// The "Show N more lines" / "Show less" line under a clipped block or diff.
+fn expand_toggle(key: u64, label: String) -> Stateful<Div> {
+    div().id(("show-more", key)).px_2().text_xs().text_color(theme::tool_text()).cursor_pointer().hover(|s| s.text_color(theme::text())).child(label).on_click(move |_, window, cx| {
+        cx.stop_propagation();
+        DIFFS.with(|d| {
+            let mut d = d.borrow_mut();
+            let s = d.entry(key).or_default();
+            s.expanded = !s.expanded;
+        });
+        window.refresh();
+    })
 }
 
 /// The body of an expanded tool card (also used for the permission card): a diff for edits, the command for shell
@@ -211,9 +230,9 @@ pub fn input_body(key: &str, name: &str, input: Option<&Value>, preview: Option<
             if !head.is_empty() {
                 d = d.child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(head));
             }
-            d.child(code_block(clip_lines(str_field(v, "prompt").unwrap_or(""), 24)).font_family(".SystemUIFont")).into_any_element()
+            d.child(long_block(&format!("{key}-prompt"), str_field(v, "prompt").unwrap_or(""), 24, |b| b.font_family(".SystemUIFont"))).into_any_element()
         }
-        _ => code_block(clip_lines(&serde_json::to_string_pretty(v).unwrap_or_default(), 24)).into_any_element(),
+        _ => long_block(&format!("{key}-input"), &serde_json::to_string_pretty(v).unwrap_or_default(), 24, |b| b),
     }
 }
 
@@ -230,7 +249,7 @@ fn labelled(v: &Value, fields: &[(&str, &str)], mono_text: bool) -> Div {
     for (label, key) in fields {
         if let Some(t) = str_field(v, key) {
             let mut row = div().flex().gap_2().text_xs().child(div().text_color(theme::tool_text()).child((*label).to_owned()));
-            let val = div().child(t.to_owned());
+            let val = div().flex_1().min_w_0().child(t.to_owned());
             row = row.child(if mono_text { val.font_family(mono()) } else { val });
             d = d.child(row);
         }
@@ -290,13 +309,12 @@ mod tests {
     }
 }
 
-/// Tool output, clipped.
-pub fn result_body(text: &str, is_error: bool) -> AnyElement {
-    let t = clip_lines(text, 30);
-    if t.trim().is_empty() {
+/// Tool output: the first lines, the rest on request. `key` as in [`input_body`].
+pub fn result_body(key: &str, text: &str, is_error: bool) -> AnyElement {
+    if text.trim().is_empty() {
         return div().into_any_element();
     }
-    code_block(t).text_color(if is_error { theme::danger() } else { theme::tool_text() }).into_any_element()
+    long_block(&format!("{key}-result"), text, 30, |b| b.text_color(if is_error { theme::danger() } else { theme::tool_text() }))
 }
 
 #[cfg(test)]
