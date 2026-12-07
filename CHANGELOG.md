@@ -2,6 +2,20 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.12.0] - 2026-12-07
+
+### Features
+
+- accounts: Offer to switch after running turns, and state what a switch costs (`a9d66a0`)
+- hot: Restart into a rebuild without waiting for running turns (`8be385d`)
+- settings: Disconnect and reconnect MCP servers from Settings > Plugins (`e81c50c`)
+
+### Fixes
+
+- tips: Stop suggesting /compact on a cold prompt cache (`ecc9c62`)
+- handoff: Hand off without a note turn once the prompt cache has expired (`dea9540`)
+- retro: Never suggest a retro for a session that already had one (`f3af7fa`)
+
 ## [0.11.0] - 2026-12-07
 
 ### Features
