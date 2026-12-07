@@ -77,7 +77,7 @@ and settings picked on purpose are not mistakes.
 |---|---|---|
 | `long_message` | the draft is over 12K characters | Attach the file or paste the part that matters |
 | `context` | context is 80 % full or more | `/compact` or Hand off |
-| `cache_cold` | idle 1 h or more with 30K or more context | New session, Hand off or `/compact` |
+| `cache_cold` | idle 1 h or more with 30K or more context | New session or Hand off (not `/compact`: on a cold cache it re-reads the whole context too) |
 | `thanks_only` | the draft is only a thank-you with 50K or more context | Don't send it |
 | `bulky_memory` | an instruction file is over 16 KB | Trim it |
 | `unused_mcp` | connected MCP servers never used | Disable them |

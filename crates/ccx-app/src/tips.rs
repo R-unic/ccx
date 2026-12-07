@@ -166,7 +166,7 @@ pub fn cache_cold(idle: Option<std::time::Duration>, context_tokens: u64, turn: 
         key: format!("cache-cold:{turn}"),
         warn: context_tokens >= 100_000,
         text: format!(
-            "Idle {} min: the prompt cache has likely expired, so your next message re-reads ~{} tokens at full price. Switching tasks? Start a new session or send /compact first.",
+            "Idle {} min: the prompt cache has likely expired, so your next message re-reads ~{} tokens at full price. Switching tasks? Start a new session or Hand off; /compact would re-read all of it too.",
             idle.as_secs() / 60,
             thousands(context_tokens as usize)
         ),
@@ -329,6 +329,7 @@ mod tests {
         assert!(cache_cold(None, 200_000, 3).is_none());
         let tip = cache_cold(Some(h * 2), 150_000, 3).unwrap();
         assert!(tip.warn && tip.text.contains("Idle 120 min") && tip.text.contains("~150.0K tokens"));
+        assert!(!tip.text.contains("send /compact"), "on a cold cache /compact re-reads everything too: {}", tip.text);
 
         assert!(model_switch_cost(CACHE_COLD_MIN_TOKENS - 1).is_none() && model_switch_cost(0).is_none());
         assert!(model_switch_cost(120_000).unwrap().starts_with("Switching re-reads ~120.0K tokens"));
