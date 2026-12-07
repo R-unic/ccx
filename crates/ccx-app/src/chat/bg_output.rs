@@ -204,7 +204,25 @@ impl ChatView {
         let v = self.bg_view.as_ref().filter(|v| v.uid == self.uid)?;
         let running = self.transcript.background.iter().any(|t| t.task_id == v.task_id);
         let scrim = if theme::mode() == theme::Mode::Dark { hsla(0., 0., 0., 0.6) } else { hsla(0., 0., 0., 0.35) };
-        let title = if v.description.is_empty() { v.task_id.clone() } else { v.description.clone() };
+        // The title is one truncated line; the full command goes in a wrapped block under the header.
+        let full = v.description.trim().to_string();
+        let title = full.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string).unwrap_or_else(|| v.task_id.clone());
+        let command = (full.lines().count() > 1 || full.chars().count() > 60).then(|| {
+            div()
+                .id("bg-out-command")
+                .max_h(px(96.))
+                .overflow_y_scroll()
+                .flex_none()
+                .px_4()
+                .py_2()
+                .border_b_1()
+                .border_color(theme::border())
+                .bg(theme::code_bg())
+                .font_family(ui::MONO)
+                .text_xs()
+                .text_color(theme::dim())
+                .children(full.lines().map(|l| div().min_h(px(16.)).whitespace_normal().child(l.to_string())))
+        });
         let status = if running { "running" } else { "finished" };
         let mut meta = format!("{} · {}", v.task_id, status);
         if v.out.size > 0 {
@@ -278,6 +296,7 @@ impl ChatView {
                         .shadow(theme::elevation(2))
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(head)
+                        .children(command)
                         .child(body),
                     "bg-out-in",
                     160,

@@ -41,7 +41,7 @@ impl ChatView {
                 .rounded(ui::radius(6.))
                 .cursor_pointer()
                 .hover(|d| d.bg(theme::accent().opacity(0.08)))
-                .tooltip(ui::tip("View output"))
+                .tooltip(ui::tip_owned(if t.description.trim().is_empty() { "View output".to_string() } else { format!("View output\n{}", t.description.trim()) }))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_bg_output(&id, cx)))
                 .child(div().w(px(12.)).flex_none())
                 .child(div().flex_none().text_xs().text_color(theme::dim()).font_family(ui::MONO).child(bg_output::kind_label(&t.task_type)))
