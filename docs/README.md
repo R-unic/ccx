@@ -32,6 +32,7 @@ into `target-shot\` the first time. `shots\` is gitignored.
 |---|---|
 | [findings/cli-protocol.md](findings/cli-protocol.md) | `claude` and `cswap` behaviour observed from real runs |
 | [findings/measurements.md](findings/measurements.md) | Performance, time breakdown, quality events, A/B results |
+| [findings/usage-audit-2026-12-07.md](findings/usage-audit-2026-12-07.md) | Usage per prompt, ccx against plain Claude Code, from transcripts |
 
 ## Roadmap (unfinished)
 

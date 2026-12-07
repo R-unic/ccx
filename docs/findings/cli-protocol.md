@@ -220,7 +220,13 @@ Verified (read-only or help output only; nothing that switches, adds, removes or
 - Unverified: the event name `cswap auto --json` emits for a real switch (only `poll` and `no-switch` are recorded). The
   app therefore detects a switch from the account list (active number changed) and from `poll` events, and treats any other
   event as "noteworthy, re-list". `mock-cswap` emits `switched` as its own guess; no code depends on that name.
-- Whether a running `claude` notices swapped credentials is moot: the app restarts sessions after a change instead.
+- **A running `claude` picks up swapped credentials at its next request** (transcripts, 2026-12-06/07, 2.1.337, 8 cases):
+  seconds after `cswap switch` in ccx's log, a live session's transcript gets a `credential_org` attachment, a system
+  line "Claude can't use thinking from another organization", and a `thinking_drop` attachment, and that request reads
+  only the shared system-prompt prefix from cache (about 19.5K) while writing the rest of the context again (30K to
+  150K). All eight landed mid-turn, on the request that carried a tool result (7 s to 10 min after the previous
+  call). So the restart is not what moves a
+  session; see [usage-audit-2026-12-07.md](usage-audit-2026-12-07.md).
 - **Verified (owner, 2026-12-06):** switching accounts during a running session works cleanly in the ccx app. The notice
   "The account changed. This session restarts on your next message and keeps its history." appears, and the next message
   resumes on the new account. (The "Session process exited with code 1" line shown at the restart is the old process ending.)
@@ -228,7 +234,7 @@ Verified (read-only or help output only; nothing that switches, adds, removes or
 Live switch check (2026-12-05, owner-approved; ran `cswap auto --once --json --dry-run`, `cswap switch 2`, `cswap switch 1`):
 - `cswap switch 2` takes effect for a **new** `claude` process at once: `claude auth status` changed email and org before/after.
   Restored to account 1 afterwards. So ccx's restart-after-switch rule is correct for fresh processes.
-- Whether an already-running `claude` re-reads credentials: no longer needed (see the verified restart flow above).
+- Whether an already-running `claude` re-reads credentials: yes, at its next request (see above).
 - Still unverified: the real auto-switch event name. A real `cswap auto --once` did not switch (active usage reading was stale, 429), and ccx
   must not force one. `--dry-run` printed `poll` with `threshold`, `headroomPct`, `windowsPct`, `fetchErrors`, then `no-switch`.
 - cswap ranges (from `--help`): threshold 40-99.9, weekly 50-99.9, interval min 15, cooldown default 300. Settings > Accounts clamps to these.
