@@ -129,6 +129,10 @@ impl ChatView {
         Some(if fresh {
             chip.on_click(cx.listener(|this, _, _, cx| {
                 this.worktree = !this.worktree;
+                // A warm process was started for the other choice: drop it, and warm again when the worktree is off.
+                if this.turns == 0 && this.session.take().is_some() {
+                    this.outbox.prewarm_seen = false;
+                }
                 ccx_log::info!("worktree toggle -> {}", this.worktree);
                 cx.notify();
             }))

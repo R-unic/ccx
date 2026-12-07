@@ -79,6 +79,22 @@ impl ChatView {
         }
     }
 
+    /// V3.1: start an idle `claude` for a new, empty session so the first message does not wait for the spawn (measured
+    /// 1.46 s sooner to the first token). The process sits idle: no prompt is sent, so it spends no tokens. Once per
+    /// session; skipped when it is not a plain new chat (resume, worktree, text already there) or the cap is reached
+    /// (a guess never stops another session).
+    pub(super) fn prewarm(&mut self) {
+        if std::mem::replace(&mut self.outbox.prewarm_seen, true) {
+            return;
+        }
+        let fresh = self.session.is_none() && self.turns == 0 && self.resume.is_none() && !self.worktree && !self.preparing && self.transcript.items.is_empty() && self.outbox.items.is_empty();
+        if !self.settings.prewarm || !fresh || self.parked.iter().filter(|p| p.alive()).count() >= self.max_live {
+            return;
+        }
+        ccx_log::info!("prewarm uid={}", self.uid);
+        self.ensure_session();
+    }
+
     /// Send what the user typed. If it is not taken (session cap reached, spawn failed, ...) it goes back into the
     /// message box instead of being lost.
     pub(super) fn send_typed(&mut self, text: String, cx: &mut Context<Self>) {
@@ -208,6 +224,7 @@ impl ChatView {
         if self.session.take().is_some() {
             self.resume = id;
             self.transcript.permissions.clear();
+            self.outbox.prewarm_seen = false; // a new chat's warm process was spawned with the old settings: warm a new one
         }
         cx.notify();
     }
@@ -347,6 +364,7 @@ impl ChatView {
                 self.submit(p.clone(), cx);
             }
         }
+        self.prewarm();
         let was_active = self.turn_active;
         self.pump_session();
         let ended = was_active && !self.turn_active;

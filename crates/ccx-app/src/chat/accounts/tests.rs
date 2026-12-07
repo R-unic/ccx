@@ -300,7 +300,7 @@ fn queue_until_reset_holds_the_message_then_sends_it_once(cx: &mut gpui::TestApp
         assert!(v.outbox.paused.is_some() && v.outbox.hold_until == Some(soon + 30));
         v.hold_tick_for_test(cx);
         assert_eq!(v.outbox.items.len(), 1, "nothing is sent before the reset");
-        assert!(v.session.is_none());
+        assert!(!v.turn_active && v.turns == 0, "no turn started (an idle warm process may exist)");
         v.queue_until_reset("   ".into(), soon, cx);
         assert_eq!(v.outbox.items.len(), 1, "a blank draft is not queued");
         // The time arrives: it is released and sent, once.

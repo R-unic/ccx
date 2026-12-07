@@ -35,6 +35,8 @@ pub(super) struct Outbox {
     /// X8.2 "Queue until reset": the queue is held until this Unix time (the usage window's reset plus a short grace).
     /// The user chose it for one message; it is not an automatic resend.
     pub hold_until: Option<u64>,
+    /// V3.1: `prewarm` has looked at this session once (it never retries on its own).
+    pub prewarm_seen: bool,
 }
 
 /// Seconds between the last change and writing `drafts.json`.
