@@ -62,6 +62,9 @@ impl ChatView {
         let mock = self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude");
         cfg.ledger = ccx_usage::default_path().filter(|_| !cfg!(test) && !mock);
         cfg.permission_mode = self.mode;
+        cfg.messaging = Some(self.settings.session_messaging);
+        // A new session has no title yet; `sync_peer_names` names it once the CLI has generated one.
+        cfg.name = resume.clone().and_then(|id| self.peer_name_for(&self.transcript, Some(id)));
         cfg.resume = resume;
         cfg.worktree = self.worktree && cfg.resume.is_none() && in_git_repo(&self.cwd);
         // A workflow run: its model, its pre-approved tools, and an isolated worktree if it asked for one.
@@ -399,6 +402,7 @@ impl ChatView {
         self.pump_session();
         let ended = was_active && !self.turn_active;
         self.pump_parked();
+        self.sync_peer_names();
         self.drain_outboxes(cx);
         self.workflows_tick(cx);
         self.pump_new_sessions(cx);
@@ -433,10 +437,10 @@ impl ChatView {
         let mut parked = std::mem::take(&mut self.parked);
         for p in parked.iter_mut() {
             swap_live!(self, p);
-            let was = self.turn_active;
+            let (was, rows) = (self.turn_active, self.transcript.items.len());
             self.pump_apply();
-            // A background turn ended: the sidebar shows an unread dot until the user opens the session.
-            if was && !self.turn_active {
+            // A background turn ended, or another session wrote: the sidebar shows an unread dot until it is opened.
+            if (was && !self.turn_active) || self.transcript.items.iter().skip(rows).any(|i| matches!(i, Item::Peer { .. })) {
                 self.unread = true;
             }
             swap_live!(self, p);
@@ -470,6 +474,9 @@ impl ChatView {
                         self.accounts.observe(r);
                     }
                 }
+            }
+            if matches!(&ev, SessionEvent::Proto(p) if p.event == Event::CommandStarted) && !self.turn_active && !self.preparing {
+                self.begin_outside_turn();
             }
             self.outbox_observe(&ev);
             self.transcript.apply(&ev);

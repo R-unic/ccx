@@ -346,7 +346,7 @@ impl ChatView {
 
     pub(super) fn idle_check(&mut self) -> bool {
         let (Some(limit), Some(s)) = (self.idle_exit, self.session.as_ref()) else { return false };
-        if idle_exit_due(s.is_alive(), s.is_busy(), !self.transcript.permissions.is_empty(), has_running_work(&self.transcript), self.transcript.remote.wanted, self.last_active.elapsed(), limit) {
+        if idle_exit_due(s.is_alive(), s.is_busy(), !self.transcript.permissions.is_empty() || !self.transcript.held.is_empty(), has_running_work(&self.transcript), self.transcript.remote.wanted, self.last_active.elapsed(), limit) {
             self.stop_session();
             return true;
         }

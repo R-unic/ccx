@@ -242,6 +242,7 @@ impl Render for ChatView {
             .children(self.ask_modal(cx))
             .children(self.plan_card(cx))
             .children(self.permission_bar(cx))
+            .children(self.held_card(cx))
             .children(self.rewind_bar(cx))
             .children(self.edit_bar(cx))
             .children(self.outbox_view(cx))

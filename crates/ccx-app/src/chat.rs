@@ -578,6 +578,7 @@ macro_rules! swap_live {
 
 // After `swap_live!`, which they use (macro_rules scoping is textual).
 mod session_ctl;
+mod peers_view;
 mod defaults;
 mod remote;
 mod attachments;
@@ -653,7 +654,7 @@ impl LiveStatus {
     /// `turn_active` stays true from submit until the UI has applied the turn's last event, so it covers the window
     /// where the process already cleared `busy` (on `result`) but the transcript has not caught up: no false "Idle".
     fn of(transcript: &Transcript, session: &Option<Session>, turn_active: bool) -> Self {
-        if !transcript.permissions.is_empty() {
+        if !transcript.permissions.is_empty() || !transcript.held.is_empty() {
             LiveStatus::NeedsPermission
         } else if session.as_ref().is_some_and(|s| s.is_busy() || (turn_active && s.is_alive())) {
             LiveStatus::Working
@@ -770,7 +771,7 @@ struct Scrolls {
 /// Anything a stopped process would cut off: a pending permission, a background task, or a tool call still running.
 /// Pruning (idle exit and the live-session cap) checks this on top of the status, so no task is ever killed with it.
 fn has_running_work(t: &Transcript) -> bool {
-    !t.permissions.is_empty() || !t.background.is_empty() || t.items.iter().rev().take(64).any(|i| matches!(i, Item::Tool(c) if matches!(c.status, ToolStatus::Running | ToolStatus::AwaitingPermission)))
+    !t.permissions.is_empty() || !t.held.is_empty() || !t.background.is_empty() || t.items.iter().rev().take(64).any(|i| matches!(i, Item::Tool(c) if matches!(c.status, ToolStatus::Running | ToolStatus::AwaitingPermission)))
 }
 
 /// How recently a saved session's file must have been written for us to assume another app (the Claude Code desktop

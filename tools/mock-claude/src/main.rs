@@ -211,6 +211,21 @@ impl Mock {
                 let r = json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"categories":rows,"totalTokens":29000,"maxTokens":200000}}});
                 self.emit(&r.to_string());
             }
+            Some("set_peer_delivery" | "rename_session") => {
+                self.log_response(msg);
+                self.emit(&json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{}}}).to_string());
+            }
+            Some("decide_held_peer_message") => {
+                self.log_response(msg);
+                let deliver = msg["request"]["decision"] == "deliver";
+                let state = if deliver { "released" } else { "dropped" };
+                let outcome = if deliver { Value::Null } else { json!("denied") };
+                self.emit(&json!({"type":"system","subtype":"peer_message_hold","state":state,"outcome":outcome,"hold_id":msg["request"]["hold_id"],"lane":"socket","from":"uds:mock","session_id":self.session_id}).to_string());
+                self.emit(&json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{}}}).to_string());
+                if deliver {
+                    self.replay_plain("peer_receive");
+                }
+            }
             _ => {
                 let r = json!({"type":"control_response","response":{"subtype":"error","request_id":id,"error":"mock: unsupported"}});
                 self.emit(&r.to_string());
@@ -250,6 +265,16 @@ impl Mock {
             "limit" => self.run_limit(),
             "wrapup" => self.run_wrapup(),
             "error" => self.run_error(),
+            // A normal reply, then another session's message starts a turn by itself.
+            "peer" => {
+                self.replay_plain("simple");
+                self.replay_plain("peer_receive");
+            }
+            // A normal reply, then a message that is held until the person answers.
+            "held" => {
+                self.replay_plain("simple");
+                self.emit(&json!({"type":"system","subtype":"peer_message_hold","state":"held","hold_id":"hold-1","lane":"socket","from":"uds:mock","from_name":"Other session","cause":"mode-mismatch","can_deliver":true,"preview":{"text":"I changed src/lib.rs; please rebase on it before committing.","total_chars":60,"other_blocks":0,"is_whole":true},"session_id":self.session_id}).to_string());
+            }
             other => self.replay_plain(other),
         }
     }

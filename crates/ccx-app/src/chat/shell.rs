@@ -248,7 +248,8 @@ impl ChatView {
                 let title_of = |uid: u64| rows.iter().find(|r| r.0 == uid).map(|r| r.2.clone()).unwrap_or_default();
                 if let Some(&uid) = waiting.difference(&self.shell.waiting).next() {
                     ccx_log::info!("notify: permission needed uid={uid}");
-                    tray.notify("Claude needs your permission", &title_of(uid));
+                    let title = if self.only_held(uid) { "A message from another session is waiting" } else { "Claude needs your permission" };
+                    tray.notify(title, &title_of(uid));
                     self.shell.balloon_uid = Some(uid);
                 } else if self.settings.notify_done {
                     let done = self.shell.working.difference(&working).find(|u| !waiting.contains(u) && rows.iter().any(|r| r.0 == **u));

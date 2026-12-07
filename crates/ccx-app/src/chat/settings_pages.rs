@@ -360,6 +360,7 @@ impl ChatView {
         let fastchip = switch("set-fastchip", self.settings.fast_chip, |s| s.fast_chip = !s.fast_chip, cx);
         let bghint = switch("set-bghint", self.settings.bg_hint, |s| s.bg_hint = !s.bg_hint, cx);
         let timing = switch("set-timing", self.settings.turn_timing, |s| s.turn_timing = !s.turn_timing, cx);
+        let messaging = switch("set-messaging", self.settings.session_messaging, |s| s.session_messaging = !s.session_messaging, cx);
         let think = switch("set-think", self.settings.thinking_summaries, |s| s.thinking_summaries = !s.thinking_summaries, cx);
         let s = &self.settings;
         let fixed = max_live_env();
@@ -418,6 +419,7 @@ impl ChatView {
             ("Fast mode chip", "A Fast chip in the composer: switch Claude Code's fast mode on or off for this session and see the measured output speed next to it.", fastchip),
             ("Background button", "Shows Run in background when you expand a command that has run for 20 seconds, so Claude carries on while it finishes. Claude is told where the output file is.", bghint),
             ("Turn timing", "Records where each turn's time went (model, tools, waiting for you) in turns.jsonl on this PC: numbers and tool names only. Run ccx speed-report to read it.", timing),
+            ("Messages between sessions", "Show what other Claude sessions on this PC send, name each session after its title, and ask you about held messages. Off: sessions refuse messages. Only a running session can receive one. New sessions.", messaging),
             ("Thinking summaries", "Show what Claude thought in the Thought rows (otherwise the API sends no thinking text). New sessions.", think),
             ("Environment variables", "For every session, from \"env\" in settings.json (values not shown). Per-folder variables are in the context panel.", env.into_any_element()),
         ]);

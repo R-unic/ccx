@@ -1,0 +1,166 @@
+//! Messages between sessions on this PC: naming a session for its peers, turns another session starts, and the card
+//! for a held message. The CLI carries the messages; ccx only shows them and passes on the person's answer.
+
+use super::*;
+use ccx_proto::peer::{peer_name, PeerHold};
+
+impl ChatView {
+    /// What peers should call a session: its title once it has a real one (never the first prompt, which the CLI would
+    /// then keep as the title for good).
+    pub(super) fn peer_name_for(&self, t: &Transcript, id: Option<String>) -> Option<String> {
+        id.and_then(|id| self.state.names.get(&id).or_else(|| self.cli_names.get(&id)).cloned()).or_else(|| t.ai_title.clone()).and_then(|n| peer_name(&n))
+    }
+
+    /// Keep every live session's name in step with its title. Cheap: nothing is written unless a name changed.
+    pub(super) fn sync_peer_names(&self) {
+        let shown = (&self.session, &self.transcript, self.current_session_id());
+        for (session, transcript, id) in std::iter::once(shown).chain(self.parked.iter().map(|p| (&p.session, &p.transcript, p.session_id()))) {
+            let Some(s) = session.as_ref().filter(|s| s.is_alive()) else { continue };
+            if let Some(name) = self.peer_name_for(transcript, id) {
+                s.set_peer_name(&name);
+            }
+        }
+    }
+
+    /// The CLI began a turn nobody typed here. It is a turn like any other: busy until its result, with its own
+    /// checkpoint so its edits can be undone.
+    pub(super) fn begin_outside_turn(&mut self) {
+        self.turns += 1;
+        self.turn_active = true;
+        self.turn_started = Some(Instant::now());
+        self.outbox.result_ok = None;
+        self.transcript.limit_hit = None;
+        ccx_log::info!("turn started by an incoming message uid={} turn={}", self.uid, self.turns);
+        let anchor = format!("u{}", self.turns);
+        if let Some(cp) = self.checkpoints_mut() {
+            if let Err(e) = cp.begin(&anchor) {
+                ccx_log::warn!("checkpoint begin failed: {e}");
+            }
+        }
+        self.user_anchors.insert(self.transcript.items.len(), anchor);
+    }
+
+    /// Whether a session waits only for an answer about a held message (for the notification's wording).
+    pub(super) fn only_held(&self, uid: u64) -> bool {
+        let t = if uid == self.uid { Some(&self.transcript) } else { self.parked.iter().find(|p| p.uid == uid).map(|p| &p.transcript) };
+        t.is_some_and(|t| t.permissions.is_empty() && !t.held.is_empty())
+    }
+
+    /// The person's answer. The card stays until the CLI confirms, which it does at once.
+    pub(super) fn answer_held(&mut self, hold_id: &str, deliver: bool, cx: &mut Context<Self>) {
+        if let Some(s) = &self.session {
+            if let Err(e) = s.decide_held(hold_id, deliver) {
+                self.transcript.push_notice(Notice::Error(format!("Could not send the decision: {e}")));
+            }
+        }
+        cx.notify();
+    }
+
+    /// The first held message: who sent it, what it says, and Deliver or Drop. Nothing is delivered without a click.
+    pub(super) fn held_card(&mut self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let h = self.transcript.held.first()?.clone();
+        let more = self.transcript.held.len() - 1;
+        let id = h.hold_id.clone();
+        let drop_id = h.hold_id.clone();
+        let mut buttons = div().flex().flex_wrap().items_center().gap_2();
+        if h.can_deliver {
+            buttons = buttons.child(ui::button("held-deliver", "Deliver to Claude", ui::Kind::Primary).on_click(cx.listener(move |this, _, w, cx| {
+                this.answer_held(&id, true, cx);
+                w.focus(&this.composer.focus_handle(cx));
+            })));
+        }
+        buttons = buttons.child(ui::button("held-drop", "Drop", ui::Kind::Danger).on_click(cx.listener(move |this, _, w, cx| {
+            this.answer_held(&drop_id, false, cx);
+            w.focus(&this.composer.focus_handle(cx));
+        })));
+        let mut text = h.preview.clone();
+        if !h.whole {
+            text.push_str("\n(shortened: not the whole message)");
+        }
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().flex().items_center().gap_2().child(ui::glyph("✉", 14., theme::warn())).child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(ui::ellipsis(format!("Held message from “{}”", h.from_name)))).children((more > 0).then(|| div().text_xs().text_color(theme::dim()).child(format!("{more} more waiting")))))
+            .child(div().text_xs().text_color(theme::dim()).child(why_held(&h)))
+            .child(div().id("held-text").max_h(px(160.)).overflow_y_scroll().px_2().py_1().rounded(ui::radius(8.)).bg(theme::code_bg()).text_sm().child(text))
+            .child(buttons);
+        Some(bottom_card(self.settings.width.px(), ElementId::Name(format!("held-in-{}", h.hold_id).into()), theme::warn(), body))
+    }
+}
+
+/// Why the CLI parked a message, in words for the person deciding.
+fn why_held(h: &PeerHold) -> &'static str {
+    match (h.cause.as_str(), h.can_deliver) {
+        ("mode-mismatch" | "no-mode-asserted" | "bypass-default" | "mode-unknown", _) => "The sender runs with different permissions from this session. Claude has not seen the message.",
+        (_, false) => "A setting (crossSessionInbound) holds messages here. Claude has not seen it, and it can only be dropped.",
+        _ => "Claude Code is holding this message. Claude has not seen it.",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::*;
+    use core::prelude::v1::test;
+    use gpui::{TestAppContext, VisualTestContext};
+
+    fn opts(scenario: &str, log: &std::path::Path) -> Arc<Options> {
+        let exe = crate::test_mock::exe("mock-claude");
+        let env = vec![("MOCK_CLAUDE_SCENARIO".into(), scenario.into()), ("MOCK_CLAUDE_RESPONSES_LOG".into(), log.as_os_str().to_owned())];
+        Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env, model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None })
+    }
+
+    fn wait(view: &Entity<ChatView>, cx: &mut VisualTestContext, what: &str, done: impl Fn(&ChatView) -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            cx.run_until_parked();
+            view.update(cx, |v, cx| v.pump(cx));
+            if view.read_with(cx, |v, _| done(v)) {
+                return;
+            }
+            assert!(Instant::now() < end, "timed out waiting for: {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn peers(v: &ChatView) -> usize {
+        v.transcript.items.iter().filter(|i| matches!(i, Item::Peer { .. })).count()
+    }
+
+    /// A message that arrives after a turn starts a turn of its own, which ends like any other.
+    #[gpui::test]
+    fn an_incoming_message_is_a_turn_of_its_own(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log.jsonl");
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts("peer", &log)));
+        view.update(cx, |v, cx| v.submit("hi".into(), cx));
+        wait(&view, cx, "the message and its reply", |v| peers(v) == 1 && !v.busy() && !v.turn_active);
+        view.read_with(cx, |v, _| {
+            assert!(v.turns >= 1);
+            assert_eq!(v.transcript.items.iter().filter(|i| matches!(i, Item::User { .. })).count(), 1);
+        });
+        let sent = std::fs::read_to_string(&log).unwrap();
+        assert!(sent.contains(r#""shows_held_messages":true"#), "{sent}");
+    }
+
+    /// A held message waits for the person; Drop sends exactly that decision and the card goes away.
+    #[gpui::test]
+    fn a_held_message_waits_for_a_click(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log.jsonl");
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts("held", &log)));
+        view.update(cx, |v, cx| v.submit("hi".into(), cx));
+        wait(&view, cx, "held", |v| !v.transcript.held.is_empty() && !v.turn_active);
+        view.read_with(cx, |v, _| {
+            assert_eq!(LiveStatus::of(&v.transcript, &v.session, v.turn_active), LiveStatus::NeedsPermission);
+            assert!(v.only_held(v.uid));
+            assert_eq!(peers(v), 0);
+        });
+        assert!(!std::fs::read_to_string(&log).unwrap().contains("decide_held_peer_message"), "nothing is answered by itself");
+        view.update(cx, |v, cx| v.answer_held("hold-1", false, cx));
+        wait(&view, cx, "dropped", |v| v.transcript.held.is_empty());
+        assert!(std::fs::read_to_string(&log).unwrap().contains(r#""decision":"drop""#));
+    }
+}

@@ -44,11 +44,6 @@ impl Transcript {
             }
         }
     }
-
-    /// The person answered a held message: take its card down at once (the CLI's own frame follows).
-    pub fn resolve_held(&mut self, hold_id: &str) {
-        self.held.retain(|h| h.hold_id != hold_id);
-    }
 }
 
 #[cfg(test)]

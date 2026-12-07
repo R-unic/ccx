@@ -119,6 +119,7 @@ impl ChatView {
         if let Some(id) = self.renaming.take() {
             self.state.rename(&id, &name);
             self.save_state();
+            self.sync_peer_names();
         }
         cx.notify();
     }

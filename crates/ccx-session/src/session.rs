@@ -100,6 +100,12 @@ pub struct SessionConfig {
     /// `--allowedTools`: tools (and patterns such as `Bash(cargo test:*)`) pre-approved for this process. Workflows
     /// (W5) pass theirs here; nothing else is pre-approved and no skip-permissions flag exists.
     pub allowed_tools: Vec<String>,
+    /// Messages between local sessions. `Some(true)`: the host shows them (incoming ones are replayed on stdout, held
+    /// ones wait for an answer). `Some(false)`: the session refuses them. `None`: the CLI's own behaviour.
+    pub messaging: Option<bool>,
+    /// `--name`: what other sessions call this one. Only with `messaging` on; the CLI also saves it as the title, so
+    /// give it only a title the session already has.
+    pub name: Option<String>,
 }
 
 impl Default for SessionConfig {
@@ -111,7 +117,7 @@ impl Default for SessionConfig {
 
 impl SessionConfig {
     pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
-        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, ledger: None, allowed_tools: Vec::new() }
+        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, ledger: None, allowed_tools: Vec::new(), messaging: None, name: None }
     }
 
     /// The exact argument list. There is no code path that adds `--dangerously-skip-permissions`.
@@ -159,6 +165,14 @@ impl SessionConfig {
         if self.worktree && self.resume.is_none() {
             a.push("--worktree".into());
         }
+        if self.messaging == Some(true) {
+            // Without it an incoming message reaches the model but never stdout.
+            a.push("--replay-user-messages".into());
+            if let Some(n) = &self.name {
+                a.push("--name".into());
+                a.push(n.into());
+            }
+        }
         if let Some(id) = &self.resume {
             a.push("--resume".into());
             a.push(id.into());
@@ -186,6 +200,9 @@ impl SessionConfig {
         }
         if let Some(f) = self.fast {
             s.insert("fastMode".into(), f.into());
+        }
+        if self.messaging == Some(false) {
+            s.insert("crossSessionInbound".into(), "refuse".into());
         }
         let mut hooks = serde_json::Map::new();
         let mut pre = Vec::new();
@@ -276,6 +293,8 @@ struct Shared {
     identity: Mutex<(String, String)>,
     /// Tells the readers to stop without treating it as the process ending.
     stop: AtomicBool,
+    /// The name other sessions know this one by, once ccx has given it one.
+    name: Mutex<Option<String>>,
 }
 
 /// A reader thread. It hands its stream back, with the bytes of any unfinished line, so a detach can pass both on.
@@ -317,6 +336,9 @@ struct Carried {
     stderr_tail: Vec<String>,
     stdout_pending: Vec<u8>,
     stderr_pending: Vec<u8>,
+    /// Absent from a build that did not name sessions.
+    #[serde(default)]
+    name: Option<String>,
 }
 
 /// A running `claude` that no thread is reading. Dropping it kills the process tree.
@@ -389,6 +411,8 @@ fn on_stdout_line(sh: &Shared, pid: u32, ledger: Option<&PathBuf>, buf: &[u8]) {
         Ok(Some(p)) => {
             match &p.event {
                 Event::Init(i) => *sh.identity.lock().unwrap() = (i.session_id.clone(), i.model.clone()),
+                // A turn this host did not start: another session's message, or a Remote Control prompt.
+                Event::CommandStarted => sh.busy.store(true, Ordering::SeqCst),
                 Event::Result(r) => {
                     sh.busy.store(false, Ordering::SeqCst);
                     if let Some(path) = ledger {
@@ -443,14 +467,24 @@ impl Session {
             config.permission_mode.as_str()
         );
         ccx_log::debug!("spawn args={:?}", config.args());
-        let carried = Carried { config, busy: false, next_id: 1, identity: Default::default(), stderr_tail: Vec::new(), stdout_pending: Vec::new(), stderr_pending: Vec::new() };
-        Session::adopt(Detached { child, carried }, queue)
+        let shows_held = config.messaging == Some(true);
+        let name = config.name.clone().filter(|_| shows_held);
+        let carried = Carried { config, busy: false, next_id: 1, identity: Default::default(), stderr_tail: Vec::new(), stdout_pending: Vec::new(), stderr_pending: Vec::new(), name };
+        let session = Session::adopt(Detached { child, carried }, queue)?;
+        if shows_held {
+            // Before any message can arrive, so a held one carries its preview and waits for an answer.
+            let id = session.next_request_id("peer");
+            if let Err(e) = session.write_line(&out::show_held_messages(&id)) {
+                ccx_log::warn!("pid={} could not ask for held messages: {e}", session.pid);
+            }
+        }
+        Ok(session)
     }
 
     /// Start reading a process that has no readers: a new one, or one taken over from a [`detach`](Session::detach).
     pub fn adopt(d: Detached, queue: Arc<EventQueue>) -> std::io::Result<Session> {
         let Detached { mut child, carried } = d;
-        let Carried { config, busy, next_id, identity, stderr_tail, stdout_pending, stderr_pending } = carried;
+        let Carried { config, busy, next_id, identity, stderr_tail, stdout_pending, stderr_pending, name } = carried;
         let stdin = child.stdin.take();
         let mut stdout = child.stdout.take().expect("piped");
         let mut stderr = child.stderr.take().expect("piped");
@@ -465,6 +499,7 @@ impl Session {
             stderr_tail: Mutex::new(stderr_tail),
             identity: Mutex::new(identity),
             stop: AtomicBool::new(false),
+            name: Mutex::new(name),
         });
 
         let (out_handle, err_handle) = (stdout.as_raw_handle() as usize, stderr.as_raw_handle() as usize);
@@ -528,6 +563,7 @@ impl Session {
             stderr_tail: self.stderr_tail(),
             stdout_pending,
             stderr_pending,
+            name: self.shared.name.lock().unwrap().clone(),
         };
         Some(Detached { child, carried })
     }
@@ -615,6 +651,23 @@ impl Session {
         self.write_line(&out::generate_session_title(&self.next_request_id("title"), &description, true))
     }
 
+    /// Deliver or drop a held message from another session. Only for the person's own press.
+    pub fn decide_held(&self, hold_id: &str, deliver: bool) -> std::io::Result<()> {
+        ccx_log::info!("pid={} held message -> {}", self.pid, if deliver { "deliver" } else { "drop" });
+        self.write_line(&out::decide_held_peer_message(&self.next_request_id("peer"), hold_id, deliver))
+    }
+
+    /// Give other sessions a name to call this one by. Does nothing unless messaging is on and the name changed.
+    pub fn set_peer_name(&self, name: &str) {
+        if self.config.messaging != Some(true) {
+            return;
+        }
+        let mut current = self.shared.name.lock().unwrap();
+        if current.as_deref() != Some(name) && self.write_line(&out::rename_session(&self.next_request_id("name"), name)).is_ok() {
+            *current = Some(name.to_owned());
+        }
+    }
+
     /// Change model / permission mode on the live process (no restart). `None` model = no-op.
     pub fn set_model(&self, model: &str) -> std::io::Result<()> {
         self.write_line(&out::set_model(&self.next_request_id("model"), model))
@@ -688,6 +741,22 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn messaging_on_replays_and_names_the_session_and_off_refuses_messages() {
+        let mut c = SessionConfig::new("claude", ".");
+        c.name = Some("Fix the queue".into());
+        let plain = c.args();
+        assert!(!plain.iter().any(|a| a == "--name" || a == "--replay-user-messages" || a == "--settings"));
+        c.messaging = Some(true);
+        let on = c.args();
+        assert!(on.iter().any(|a| a == "--replay-user-messages"));
+        assert_eq!(on[on.iter().position(|a| a == "--name").unwrap() + 1], "Fix the queue");
+        c.messaging = Some(false);
+        let off = c.args();
+        assert!(!off.iter().any(|a| a == "--name" || a == "--replay-user-messages"));
+        assert_eq!(off[off.iter().position(|a| a == "--settings").unwrap() + 1], r#"{"crossSessionInbound":"refuse"}"#);
+    }
 
     #[test]
     fn worktree_flag_only_on_fresh_sessions() {
