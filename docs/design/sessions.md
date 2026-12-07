@@ -60,17 +60,18 @@ environment variables are in `state.json`. Renames are ccx's own; CLI `custom-ti
   request, mid-turn included, and rewrites its whole context on the new account's cold cache. The confirm box says so,
   with the live sessions' total context, and while any session is mid-turn it offers **Switch after turns**, which holds
   `cswap switch` until no turn is running (the account row shows "After running turns"). **Switch now** is still there.
-- **Usage-limit modal** (`chat/limit.rs`): which limit, reset countdown, switch option, and opt-in auto-continue.
-  Nothing is resent unless the user picks it for that hit; then "Continue" is sent 30 s after the reset (or every
-  15 min if no reset time is known), at most 4 times.
+- **Usage-limit modal** (`chat/limit.rs`): which limit, reset countdown, switch option, and an auto-continue checkbox
+  that starts ticked for every hit. While it stays ticked, "Continue" is sent 30 s after the reset (or every 15 min if
+  no reset time is known), at most 4 times. With the card closed, a banner above the composer has the same checkbox and
+  "Continue now".
 - **Wrap-up past a limit**: while the CLI lets Claude run past a used-up limit (`rateLimitGraceActive`), a warning row
   marks where it began and a banner above the composer says so, mid-turn included, with the reset time and whether usage
   credits take over. The banner goes at the reset, on an account switch, or when a later event drops the flag; a refused
   turn replaces it with the limit modal.
 - **After a wrap-up**: a turn that succeeds during one, with no usage credits to carry on, may have left work. It holds
-  the message queue and shows "Continue at reset" in the banner (no modal; nothing is armed by itself). Continuing,
-  automatically or with "Continue now", releases the queue, so queued messages follow once that turn ends cleanly. A
-  workflow run pauses as it does for a refused turn.
+  the message queue and shows the banner with "Continue at reset" ticked (no modal). Continuing, automatically or with
+  "Continue now", releases the queue, so queued messages follow once that turn ends cleanly. A workflow run pauses as it
+  does for a refused turn.
 - Account tagging, pre-flight warnings, routing and forecasts are X8 and X10 in [features.md](features.md).
 
 ## New session from Remote Control (M7, experimental)

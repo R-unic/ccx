@@ -16,7 +16,9 @@
 - `AskUserQuestion` and a real usage-limit failure: neither has a fixture from a real run.
 - **Wrap-up past a limit:** built from the CLI bundle and the `wrapup` mock. At the next real limit, record the
   `rate_limit_event` lines, check the row and banner appear, that the wrap-up turn ends as a success, and that
-  "Continue at reset" picks the work up. The banner's wrapped-up state has no screenshot check yet.
+  "Continue at reset" picks the work up.
+- **Limit checkbox layout:** the limit card's checkbox, and the banner wrapping onto two lines in a narrow column, have
+  no screenshot check yet (`limit` and `wrapup` scenarios).
 - **WSL sessions:** run on a real distro and record a fixture (WSL is not installed on the dev machine).
 - **Rebuild hand-over with a real `claude`:** checked with `mock-claude` only. Rebuild while a background task runs,
   then send a message: same process, task still listed, reply streams. Also with Remote Control on.
