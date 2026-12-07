@@ -2,6 +2,37 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.5.0] - 2026-12-06
+
+### Features
+
+- improve: Flag filtered output that had to be fetched again in retros (`6d3c773`)
+- improve: Suggest a retro when other sessions keep getting in the way (`167772c`)
+- ui: Ask for rebuild approval in its own modal again (`cc53fad`)
+- chat: Show failed calls in the collapsed tool call summary (`47dc6f2`)
+- tips: Show usage tips only for things the user can do differently (`618b8d1`)
+- tips: Add usage tips for fast mode, Ultracode, effort, large context, thank-you messages and sleep polling (`698dc31`)
+- ui: Redesign the Accounts and Git pages around cards (`ce11460`)
+- discord: Fit session details on the card and keep the ccx description on hover (`3f2243c`)
+- ui: Show placeholder layouts and spinners while data loads (`c32926e`)
+
+### Fixes
+
+- accounts: Stop the usage percentage from dipping before a window resets (`c68a074`)
+- chat: Show file names instead of ellipses in the context panel's changes list (`70a142c`)
+- chat: Hide the task list card once its tasks are done or the turn is stopped (`538c005`)
+- accounts: Center the letter in the default profile picture (`6e5bd06`)
+- chat: Center the notice icon vertically (`c015286`)
+- efficiency: Tell Claude to read applicable docs in full and code before editing it (`49c402e`)
+- chat: Show Claude's task list card by turning on the CLI's task tools (`2d8d7f5`)
+- sidebar: Keep the scrollbar from covering the session search box (`7bb598d`)
+- usage: Load the range picked while another load was running (`6f348a6`)
+- settings: Mark terse replies as experimental (`48e99f9`)
+
+### Other changes
+
+- efficiency: Tell Claude not to poll with sleep and to keep tool output small (`c28bd52`)
+
 ## [0.4.0] - 2026-12-06
 
 ### Features
