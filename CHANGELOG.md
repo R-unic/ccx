@@ -2,6 +2,18 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.14.0] - 2026-12-07
+
+### Features
+
+- limits: Show when Claude is wrapping up past your usage limit (`91b4087`)
+- ui: Add a Select all button for the changed files on the Git page (`86ff586`)
+
+### Fixes
+
+- improve: Retro suggestions from worktrees show under their project (`a4c8614`)
+- settings: Stop the Permissions page freezing the window while it checks which rules are unused (`4d52cd0`)
+
 ## [0.13.1] - 2026-12-07
 
 ### Fixes
