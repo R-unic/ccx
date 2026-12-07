@@ -27,3 +27,5 @@ ccx must give noticeable throughput, efficiency, quality or usage gains over pla
 - Before a live trial that spends real turns on a stored account, state the account, the number of turns and the expected run time, then wait for the owner's OK.
 - Don't chain several `cat`/`sed -n` ranges into one Bash call. Search for the symbol first, then Read only the ranges needed, keeping each result under about 10k characters.
 - If `cargo test`/`--no-run` fails to link because a test exe is locked, another session is running it: don't debug or kill it. Build into your own dir with `CARGO_TARGET_DIR=target-<name>` (gitignored) or retry later.
+- Never put `rm` in the same Bash call as `git add`/`git commit` or other work. Delete in its own call, using literal paths (no shell variables), so a blocked removal doesn't block the rest.
+- `grep` with no match exits 1 and marks the whole call as failed. In exploratory chains, end optional searches with `|| true`, and prefer the Grep tool for searches.
