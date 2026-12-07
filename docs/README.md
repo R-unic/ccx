@@ -11,6 +11,10 @@ New to the project: read [handoff.md](handoff.md), then [architecture.md](archit
 | [settings.md](settings.md) | Every file ccx writes, setting, shortcut, flag and environment variable |
 | [releases.md](releases.md) | Versioning, automatic GitHub releases, self-update |
 
+Preview screenshots: `powershell -File tools\screenshot.ps1 -Out shots\x.png -Scenario simple -Prompt "hi" [-Theme light] [-Keys "^,"] [-Size 1040x780] [-Build]`
+runs ccx against the mock claude (no tokens, isolated settings with `-Theme`) and saves the window as a PNG. It builds
+into `target-shot\` the first time. `shots\` is gitignored.
+
 ## Design (what is built)
 
 | File | Covers |
