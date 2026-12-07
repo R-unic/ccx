@@ -272,7 +272,7 @@ impl ChatView {
                 self.evict_warned = None;
                 return Room::Ready;
             }
-            let Some(i) = self.parked.iter().enumerate().filter(|(_, p)| p.stoppable()).min_by_key(|(_, p)| p.last_active).map(|(i, _)| i) else {
+            let Some(i) = self.parked.iter().enumerate().filter(|(_, p)| p.stoppable()).min_by_key(|(_, p)| (p.transcript.remote.wanted, p.last_active)).map(|(i, _)| i) else {
                 return Room::Full;
             };
             let uid = self.parked[i].uid;
@@ -304,7 +304,7 @@ impl ChatView {
 
     pub(super) fn idle_check(&mut self) -> bool {
         let (Some(limit), Some(s)) = (self.opts.idle_exit, self.session.as_ref()) else { return false };
-        if idle_exit_due(s.is_alive(), s.is_busy(), !self.transcript.permissions.is_empty(), has_running_work(&self.transcript), self.last_active.elapsed(), limit) {
+        if idle_exit_due(s.is_alive(), s.is_busy(), !self.transcript.permissions.is_empty(), has_running_work(&self.transcript), self.transcript.remote.wanted, self.last_active.elapsed(), limit) {
             self.session = None; // Drop kills the process tree
             return true;
         }

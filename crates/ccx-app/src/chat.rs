@@ -774,9 +774,10 @@ fn written_recently(modified: std::time::SystemTime, now: std::time::SystemTime,
 }
 
 /// The idle-exit rule: only a live, quiet process (not mid-turn, no permission waiting, no background task running,
-/// since stopping the process kills its tasks) that has been idle for `limit`.
-fn idle_exit_due(alive: bool, busy: bool, awaiting_permission: bool, background: bool, idle_for: Duration, limit: Duration) -> bool {
-    alive && !busy && !awaiting_permission && !background && idle_for >= limit
+/// since stopping the process kills its tasks) that has been idle for `limit`. Never with Remote Control on: the
+/// process is what a phone connects to.
+fn idle_exit_due(alive: bool, busy: bool, awaiting_permission: bool, background: bool, remote: bool, idle_for: Duration, limit: Duration) -> bool {
+    alive && !busy && !awaiting_permission && !background && !remote && idle_for >= limit
 }
 
 impl ChatView {

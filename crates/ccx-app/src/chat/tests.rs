@@ -335,12 +335,13 @@ fn recent_write_means_running_elsewhere() {
 #[test]
 fn idle_exit_rule() {
     let (m, h) = (Duration::from_secs(60), Duration::from_secs(600));
-    assert!(idle_exit_due(true, false, false, false, h, h));
-    assert!(!idle_exit_due(true, false, false, false, m, h), "not idle long enough");
-    assert!(!idle_exit_due(true, true, false, false, h, h), "never while busy");
-    assert!(!idle_exit_due(true, false, true, false, h, h), "never while a permission is pending");
-    assert!(!idle_exit_due(true, false, false, true, h, h), "never while a background task runs");
-    assert!(!idle_exit_due(false, false, false, false, h, h), "already gone");
+    assert!(idle_exit_due(true, false, false, false, false, h, h));
+    assert!(!idle_exit_due(true, false, false, false, false, m, h), "not idle long enough");
+    assert!(!idle_exit_due(true, true, false, false, false, h, h), "never while busy");
+    assert!(!idle_exit_due(true, false, true, false, false, h, h), "never while a permission is pending");
+    assert!(!idle_exit_due(true, false, false, true, false, h, h), "never while a background task runs");
+    assert!(!idle_exit_due(true, false, false, false, true, h, h), "never with Remote Control on");
+    assert!(!idle_exit_due(false, false, false, false, false, h, h), "already gone");
 }
 
 /// A session without a process is never "Working", even if a turn flag is left over.
