@@ -8,17 +8,18 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io;
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::os::windows::process::CommandExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+use std::os::windows::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, STILL_ACTIVE};
+use windows_sys::Win32::Foundation::{CloseHandle, DuplicateHandle, DUPLICATE_SAME_ACCESS, HANDLE, INVALID_HANDLE_VALUE, STILL_ACTIVE, WAIT_OBJECT_0};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
     TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
-use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetExitCodeProcess, OpenProcess, WaitForSingleObject, INFINITE, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows_sys::Win32::System::IO::CancelIoEx;
 
 pub mod tree;
 pub mod wsl;
@@ -123,13 +124,28 @@ impl JobObject {
     }
 }
 
-/// A running child plus the job that owns its tree. Dropping it kills the tree.
+/// A running child plus the job that owns its tree. Dropping it kills the tree, unless it was [`release`]d to
+/// another process that holds its own handles.
+///
+/// [`release`]: ChildProcess::release
 pub struct ChildProcess {
-    pub child: Child,
-    job: JobObject,
+    pid: u32,
+    process: OwnedHandle,
+    job: Option<JobObject>,
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
+}
+
+/// The handles of a [`ChildProcess`] as numbers that are valid in the process they were duplicated into.
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct ChildHandles {
+    pub pid: u32,
+    process: u64,
+    job: u64,
+    stdin: u64,
+    stdout: u64,
+    stderr: u64,
 }
 
 pub fn spawn_hidden(spec: &SpawnSpec) -> io::Result<ChildProcess> {
@@ -144,32 +160,102 @@ pub fn spawn_hidden(spec: &SpawnSpec) -> io::Result<ChildProcess> {
     let stdin = child.stdin.take();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    Ok(ChildProcess { child, job, stdin, stdout, stderr })
+    Ok(ChildProcess { pid: child.id(), process: child.into(), job: Some(job), stdin, stdout, stderr })
 }
 
 impl ChildProcess {
     pub fn id(&self) -> u32 {
-        self.child.id()
+        self.pid
     }
     /// Kill the child and everything it started. Safe to call twice.
     pub fn kill_tree(&mut self) {
-        self.job.terminate();
-        let _ = self.child.wait();
+        if let Some(job) = &self.job {
+            job.terminate();
+            let _ = self.wait();
+        }
     }
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        self.child.try_wait()
+        self.wait_for(0)
     }
     pub fn wait(&mut self) -> io::Result<ExitStatus> {
-        self.child.wait()
+        self.wait_for(INFINITE)?.ok_or_else(io::Error::last_os_error)
+    }
+
+    fn wait_for(&self, ms: u32) -> io::Result<Option<ExitStatus>> {
+        let h = self.process.as_raw_handle() as HANDLE;
+        // SAFETY: `h` is the process handle this value owns.
+        unsafe {
+            match WaitForSingleObject(h, ms) {
+                WAIT_OBJECT_0 => {}
+                windows_sys::Win32::Foundation::WAIT_TIMEOUT => return Ok(None),
+                _ => return Err(io::Error::last_os_error()),
+            }
+            let mut code = 0u32;
+            if GetExitCodeProcess(h, &mut code) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Some(ExitStatus::from_raw(code)))
+        }
+    }
+
+    /// Give the process with handle `target` its own handles to this child, its job and its pipes (all three pipes
+    /// must be present). The child dies only when both sides have let go.
+    pub fn duplicate_into(&self, target: RawHandle) -> io::Result<ChildHandles> {
+        let dup = |h: RawHandle| -> io::Result<u64> {
+            let mut out: HANDLE = std::ptr::null_mut();
+            // SAFETY: `h` is owned by `self`; `target` is a process handle the caller keeps open.
+            let ok = unsafe { DuplicateHandle(GetCurrentProcess(), h as HANDLE, target as HANDLE, &mut out, 0, 0, DUPLICATE_SAME_ACCESS) };
+            if ok == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(out as usize as u64)
+        };
+        let gone = || io::Error::new(io::ErrorKind::BrokenPipe, "child handle already closed");
+        Ok(ChildHandles {
+            pid: self.pid,
+            process: dup(self.process.as_raw_handle())?,
+            job: dup(self.job.as_ref().ok_or_else(gone)?.0.as_raw_handle())?,
+            stdin: dup(self.stdin.as_ref().ok_or_else(gone)?.as_raw_handle())?,
+            stdout: dup(self.stdout.as_ref().ok_or_else(gone)?.as_raw_handle())?,
+            stderr: dup(self.stderr.as_ref().ok_or_else(gone)?.as_raw_handle())?,
+        })
+    }
+
+    /// Take over a child from handles that were duplicated into this process.
+    ///
+    /// # Safety
+    /// `h` must come from [`duplicate_into`](ChildProcess::duplicate_into) targeting this process, and be used once.
+    pub unsafe fn adopt(h: ChildHandles) -> ChildProcess {
+        let own = |v: u64| unsafe { OwnedHandle::from_raw_handle(v as usize as RawHandle) };
+        ChildProcess {
+            pid: h.pid,
+            process: own(h.process),
+            job: Some(JobObject(own(h.job))),
+            stdin: Some(own(h.stdin).into()),
+            stdout: Some(own(h.stdout).into()),
+            stderr: Some(own(h.stderr).into()),
+        }
+    }
+
+    /// Close our handles and leave the tree running. Only call once another process holds its own handles: closing
+    /// the last job handle kills the tree.
+    pub fn release(mut self) {
+        self.job = None;
     }
 }
 
 impl Drop for ChildProcess {
     fn drop(&mut self) {
         // The job handle closing would do it too (KILL_ON_JOB_CLOSE); be explicit and reap.
-        self.job.terminate();
-        let _ = self.child.wait();
+        self.kill_tree();
     }
+}
+
+/// Make a read that another thread is blocked in on this handle return with an error. A read that already has data
+/// still delivers it, so nothing is lost.
+pub fn cancel_io(handle: RawHandle) {
+    // SAFETY: the caller keeps the handle open; a null OVERLAPPED cancels this process's I/O on it.
+    unsafe { CancelIoEx(handle as HANDLE, std::ptr::null()) };
 }
 
 /// True while a process with this pid exists and has not exited.

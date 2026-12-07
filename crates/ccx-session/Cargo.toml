@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+serde.workspace = true
 ccx-proto.workspace = true
 ccx-log.workspace = true
 ccx-proc.workspace = true

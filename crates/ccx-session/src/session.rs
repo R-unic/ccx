@@ -1,22 +1,27 @@
 //! `Session`: owns one `claude` child, a reader thread that parses its stdout, and the stdin writer.
 //!
-//! No async runtime: three small threads per live session (stdout, stderr, exit watch) and a queue the UI drains once
-//! per frame. The UI never blocks on I/O.
+//! No async runtime: two small threads per live session (stdout, which also watches for the exit, and stderr) and a
+//! queue the UI drains once per frame. The UI never blocks on I/O.
+//!
+//! A live process can be handed to another ccx process without restarting it (a rebuild): [`Session::detach`] stops
+//! the readers, [`Detached::export`] duplicates the handles into the new process, which imports and adopts them.
 
-use ccx_proc::{spawn_hidden, ChildProcess, SpawnSpec};
+use ccx_proc::{spawn_hidden, ChildHandles, ChildProcess, SpawnSpec};
 use ccx_proto::{out, parse_line, Event, Parsed};
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{Read, Write};
+use std::os::windows::io::{AsRawHandle, RawHandle};
 use std::path::PathBuf;
-use std::process::ChildStdin;
+use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// Modes the picker offers. `bypassPermissions` is deliberately not here (hard rule 5).
 /// `Auto` is the CLI's classifier-checked mode: it is not a bypass, actions it judges risky still come back as
 /// `can_use_tool` prompts. Verified live in CLI 2.1.336 (`fixtures/claude/set_auto.jsonl`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum PermissionMode {
     #[default]
     Default,
@@ -57,7 +62,7 @@ impl PermissionMode {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SessionConfig {
     pub program: PathBuf,
     pub cwd: PathBuf,
@@ -253,22 +258,166 @@ impl EventQueue {
 struct Shared {
     queue: Arc<EventQueue>,
     stdin: Mutex<Option<ChildStdin>>,
-    child: Mutex<ChildProcess>,
+    /// `None` once the session was detached: the process lives on and is no longer ours to kill.
+    child: Mutex<Option<ChildProcess>>,
     busy: AtomicBool,
     alive: AtomicBool,
     next_id: AtomicU64,
     stderr_tail: Mutex<Vec<String>>,
+    /// Session id and model from the latest `init` (the ledger records them).
+    identity: Mutex<(String, String)>,
+    /// Tells the readers to stop without treating it as the process ending.
+    stop: AtomicBool,
+}
+
+/// A reader thread. It hands its stream back, with the bytes of any unfinished line, so a detach can pass both on.
+struct Reader<S> {
+    thread: JoinHandle<(S, Vec<u8>)>,
+    /// The stream's handle, for cancelling the read. The thread returns the stream, so it stays open until joined.
+    handle: usize,
+}
+
+impl<S> Reader<S> {
+    /// Cancel until the thread returns: a cancel only reaches a read already in progress.
+    fn stop_both<T>(a: &Reader<S>, b: &Reader<T>) {
+        while !(a.thread.is_finished() && b.thread.is_finished()) {
+            for (done, handle) in [(a.thread.is_finished(), a.handle), (b.thread.is_finished(), b.handle)] {
+                if !done {
+                    ccx_proc::cancel_io(handle as RawHandle);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
 }
 
 pub struct Session {
     shared: Arc<Shared>,
     pid: u32,
     pub config: SessionConfig,
+    stdout: Option<Reader<ChildStdout>>,
+    stderr: Option<Reader<ChildStderr>>,
+}
+
+/// What travels with a process to the build that takes it over.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Carried {
+    config: SessionConfig,
+    busy: bool,
+    next_id: u64,
+    identity: (String, String),
+    stderr_tail: Vec<String>,
+    stdout_pending: Vec<u8>,
+    stderr_pending: Vec<u8>,
+}
+
+/// A running `claude` that no thread is reading. Dropping it kills the process tree.
+pub struct Detached {
+    child: ChildProcess,
+    carried: Carried,
+}
+
+/// A [`Detached`] as data for another process: its handle values are valid only there.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Exported {
+    handles: ChildHandles,
+    carried: Carried,
+}
+
+impl Detached {
+    /// Duplicate the process, job and pipe handles into the process with handle `target`.
+    pub fn export(&self, target: RawHandle) -> std::io::Result<Exported> {
+        Ok(Exported { handles: self.child.duplicate_into(target)?, carried: self.carried.clone() })
+    }
+
+    /// # Safety
+    /// `e` must have been exported to this process, and be imported once.
+    pub unsafe fn import(e: Exported) -> Detached {
+        Detached { child: unsafe { ChildProcess::adopt(e.handles) }, carried: e.carried }
+    }
+
+    /// The other process has taken over: close our handles and leave the tree running.
+    pub fn release(self) {
+        ccx_log::info!("pid={} released to another process", self.child.id());
+        self.child.release();
+    }
+}
+
+/// Split `r` into lines for `on_line` until end of file, or until `stop` is set and the read is cancelled; returns the
+/// bytes of the unfinished line in the latter case.
+fn read_lines(r: &mut impl Read, mut buf: Vec<u8>, stop: &AtomicBool, mut on_line: impl FnMut(&[u8])) -> Vec<u8> {
+    let mut chunk = vec![0u8; 64 * 1024];
+    let mut scanned = 0;
+    loop {
+        let mut start = 0;
+        while let Some(nl) = buf[scanned..].iter().position(|b| *b == b'\n') {
+            let end = scanned + nl + 1;
+            on_line(&buf[start..end]);
+            (start, scanned) = (end, end);
+        }
+        buf.drain(..start);
+        scanned = buf.len();
+        if stop.load(Ordering::SeqCst) {
+            return buf;
+        }
+        match r.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(_) if stop.load(Ordering::SeqCst) => return buf,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    if !buf.is_empty() {
+        on_line(&buf);
+    }
+    Vec::new()
+}
+
+fn on_stdout_line(sh: &Shared, pid: u32, ledger: Option<&PathBuf>, buf: &[u8]) {
+    let line = String::from_utf8_lossy(buf);
+    match parse_line(&line) {
+        Ok(None) => {}
+        Ok(Some(p)) => {
+            match &p.event {
+                Event::Init(i) => *sh.identity.lock().unwrap() = (i.session_id.clone(), i.model.clone()),
+                Event::Result(r) => {
+                    sh.busy.store(false, Ordering::SeqCst);
+                    if let Some(path) = ledger {
+                        let (session, model) = sh.identity.lock().unwrap().clone();
+                        let e = ccx_usage::Entry::Turn { ts: ccx_usage::now(), session, model, usage: crate::turn_usage(r) };
+                        if let Err(err) = ccx_usage::append(path, &e) {
+                            ccx_log::warn!("ledger append failed path={} err={err}", path.display());
+                        }
+                    }
+                }
+                _ => {}
+            }
+            sh.queue.push(SessionEvent::Proto(p));
+        }
+        Err(e) => {
+            ccx_log::warn!("pid={pid} bad stdout line: {e}; head={}", ccx_log::clip(line.trim_end(), 200));
+            sh.queue.push(SessionEvent::BadLine { head: line.chars().take(200).collect(), error: e.to_string() })
+        }
+    }
+}
+
+fn on_stderr_line(sh: &Shared, pid: u32, buf: &[u8]) {
+    let line: String = String::from_utf8_lossy(buf).trim_end_matches(['\r', '\n']).chars().take(2000).collect();
+    ccx_log::debug!("pid={pid} stderr: {}", ccx_log::clip(&line, 300));
+    {
+        let mut t = sh.stderr_tail.lock().unwrap();
+        t.push(line.clone());
+        if t.len() > 50 {
+            t.remove(0);
+        }
+    }
+    sh.queue.push(SessionEvent::Stderr(line));
 }
 
 impl Session {
     pub fn start(config: SessionConfig, queue: Arc<EventQueue>) -> std::io::Result<Session> {
-        let mut child = match spawn_hidden(&config.spec()) {
+        let child = match spawn_hidden(&config.spec()) {
             Ok(c) => c,
             Err(e) => {
                 ccx_log::error!("spawn failed program={} cwd={} err={e}", config.program.display(), config.cwd.display());
@@ -286,61 +435,42 @@ impl Session {
             config.permission_mode.as_str()
         );
         ccx_log::debug!("spawn args={:?}", config.args());
+        let carried = Carried { config, busy: false, next_id: 1, identity: Default::default(), stderr_tail: Vec::new(), stdout_pending: Vec::new(), stderr_pending: Vec::new() };
+        Session::adopt(Detached { child, carried }, queue)
+    }
+
+    /// Start reading a process that has no readers: a new one, or one taken over from a [`detach`](Session::detach).
+    pub fn adopt(d: Detached, queue: Arc<EventQueue>) -> std::io::Result<Session> {
+        let Detached { mut child, carried } = d;
+        let Carried { config, busy, next_id, identity, stderr_tail, stdout_pending, stderr_pending } = carried;
         let stdin = child.stdin.take();
-        let stdout = child.stdout.take().expect("piped");
-        let stderr = child.stderr.take().expect("piped");
+        let mut stdout = child.stdout.take().expect("piped");
+        let mut stderr = child.stderr.take().expect("piped");
         let pid = child.id();
         let shared = Arc::new(Shared {
             queue,
             stdin: Mutex::new(stdin),
-            child: Mutex::new(child),
-            busy: AtomicBool::new(false),
+            child: Mutex::new(Some(child)),
+            busy: AtomicBool::new(busy),
             alive: AtomicBool::new(true),
-            next_id: AtomicU64::new(1),
-            stderr_tail: Mutex::new(Vec::new()),
+            next_id: AtomicU64::new(next_id),
+            stderr_tail: Mutex::new(stderr_tail),
+            identity: Mutex::new(identity),
+            stop: AtomicBool::new(false),
         });
 
+        let (out_handle, err_handle) = (stdout.as_raw_handle() as usize, stderr.as_raw_handle() as usize);
         let sh = shared.clone();
         let ledger = config.ledger.clone();
-        std::thread::Builder::new().name("ccx-stdout".into()).spawn(move || {
-            let (mut session_id, mut model) = (String::new(), String::new());
-            let mut r = BufReader::with_capacity(64 * 1024, stdout);
-            let mut buf = Vec::new();
-            loop {
-                buf.clear();
-                match r.read_until(b'\n', &mut buf) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {}
-                }
-                let line = String::from_utf8_lossy(&buf);
-                match parse_line(&line) {
-                    Ok(None) => {}
-                    Ok(Some(p)) => {
-                        match &p.event {
-                            Event::Init(i) => (session_id, model) = (i.session_id.clone(), i.model.clone()),
-                            Event::Result(r) => {
-                                sh.busy.store(false, Ordering::SeqCst);
-                                if let Some(path) = &ledger {
-                                    let e = ccx_usage::Entry::Turn { ts: ccx_usage::now(), session: session_id.clone(), model: model.clone(), usage: crate::turn_usage(r) };
-                                    if let Err(err) = ccx_usage::append(path, &e) {
-                                        ccx_log::warn!("ledger append failed path={} err={err}", path.display());
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
-                        sh.queue.push(SessionEvent::Proto(p));
-                    }
-                    Err(e) => {
-                        ccx_log::warn!("pid={pid} bad stdout line: {e}; head={}", ccx_log::clip(line.trim_end(), 200));
-                        sh.queue.push(SessionEvent::BadLine { head: line.chars().take(200).collect(), error: e.to_string() })
-                    }
-                }
+        let stdout = std::thread::Builder::new().name("ccx-stdout".into()).spawn(move || {
+            let pending = read_lines(&mut stdout, stdout_pending, &sh.stop, |l| on_stdout_line(&sh, pid, ledger.as_ref(), l));
+            if sh.stop.load(Ordering::SeqCst) {
+                return (stdout, pending);
             }
             // stdout closed: the process is exiting. Wait briefly for the code without holding the lock.
             let mut code = None;
             for _ in 0..100 {
-                if let Some(st) = sh.child.lock().unwrap().try_wait().ok().flatten() {
+                if let Some(st) = sh.child.lock().unwrap().as_mut().and_then(|c| c.try_wait().ok().flatten()) {
                     code = st.code();
                     break;
                 }
@@ -350,25 +480,48 @@ impl Session {
             sh.alive.store(false, Ordering::SeqCst);
             sh.busy.store(false, Ordering::SeqCst);
             sh.queue.push(SessionEvent::Exited { code });
+            (stdout, pending)
         })?;
 
         let sh = shared.clone();
-        std::thread::Builder::new().name("ccx-stderr".into()).spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                let line: String = line.chars().take(2000).collect();
-                ccx_log::debug!("pid={pid} stderr: {}", ccx_log::clip(&line, 300));
-                {
-                    let mut t = sh.stderr_tail.lock().unwrap();
-                    t.push(line.clone());
-                    if t.len() > 50 {
-                        t.remove(0);
-                    }
-                }
-                sh.queue.push(SessionEvent::Stderr(line));
-            }
+        let stderr = std::thread::Builder::new().name("ccx-stderr".into()).spawn(move || {
+            let pending = read_lines(&mut stderr, stderr_pending, &sh.stop, |l| on_stderr_line(&sh, pid, l));
+            (stderr, pending)
         })?;
 
-        Ok(Session { shared, pid, config })
+        let stdout = Some(Reader { thread: stdout, handle: out_handle });
+        let stderr = Some(Reader { thread: stderr, handle: err_handle });
+        Ok(Session { shared, pid, config, stdout, stderr })
+    }
+
+    /// Stop reading without touching the process, so it can be [`adopt`](Session::adopt)ed again (here or, through
+    /// [`Detached::export`], in another process). Everything read so far is in the queue. `None` when the process has
+    /// already ended; the session is closed as usual then.
+    pub fn detach(mut self) -> Option<Detached> {
+        if !self.is_alive() {
+            return None;
+        }
+        let (out, err) = (self.stdout.take()?, self.stderr.take()?);
+        self.shared.stop.store(true, Ordering::SeqCst);
+        Reader::stop_both(&out, &err);
+        let ((stdout, stdout_pending), (stderr, stderr_pending)) = (out.thread.join().ok()?, err.thread.join().ok()?);
+        if !self.is_alive() {
+            return None;
+        }
+        let mut child = self.shared.child.lock().unwrap().take()?;
+        child.stdin = self.shared.stdin.lock().unwrap().take();
+        child.stdout = Some(stdout);
+        child.stderr = Some(stderr);
+        let carried = Carried {
+            config: self.config.clone(),
+            busy: self.is_busy(),
+            next_id: self.shared.next_id.load(Ordering::SeqCst),
+            identity: self.shared.identity.lock().unwrap().clone(),
+            stderr_tail: self.stderr_tail(),
+            stdout_pending,
+            stderr_pending,
+        };
+        Some(Detached { child, carried })
     }
 
     pub fn pid(&self) -> u32 {
@@ -485,7 +638,9 @@ impl Session {
     /// Kill first: a writer blocked on a full pipe holds the stdin lock, and only the kill unblocks it.
     fn shutdown_shared(shared: &Shared) {
         shared.alive.store(false, Ordering::SeqCst);
-        shared.child.lock().unwrap().kill_tree();
+        if let Some(c) = shared.child.lock().unwrap().as_mut() {
+            c.kill_tree();
+        }
         shared.stdin.lock().unwrap().take();
     }
 }
@@ -493,6 +648,9 @@ impl Session {
 impl Drop for Session {
     /// Runs on the UI thread when a session is closed, so the kill and the wait for the process happen off it.
     fn drop(&mut self) {
+        if self.shared.child.lock().unwrap().is_none() {
+            return; // detached: nothing of ours to stop
+        }
         ccx_log::info!("pid={} shutdown (drop)", self.pid);
         let shared = self.shared.clone();
         shared.alive.store(false, Ordering::SeqCst);

@@ -381,3 +381,45 @@ fn edit_then_undo_restores_the_file_on_disk() {
     cp.apply(&plan, &Default::default());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
 }
+
+#[test]
+fn detached_session_keeps_its_process_and_answers_after_adopt() {
+    let mut h = start("simple", &[], |_| {});
+    h.s.send_user_text("ping").unwrap();
+    h.until("first result", |t| t.last_result.is_some());
+    let pid = h.s.pid();
+
+    let Harness { s, q, wake, mut t } = h;
+    let d = s.detach().expect("alive");
+    assert!(ccx_proc::is_alive(pid), "detach leaves the process running");
+    let s = Session::adopt(d, q.clone()).unwrap();
+    assert_eq!(s.pid(), pid);
+
+    t.last_result = None;
+    let mut h = Harness { s, q, wake, t };
+    h.s.send_user_text("again").unwrap();
+    h.until("second result", |t| t.last_result.is_some());
+    h.s.shutdown();
+    assert!(wait_dead(&[pid]), "the adopted session still owns the process");
+}
+
+#[test]
+fn exported_session_survives_release_of_the_original_handles() {
+    let h = start("simple", &[], |_| {});
+    let pid = h.s.pid();
+    let Harness { s, q, wake, t } = h;
+    let d = s.detach().expect("alive");
+    // Our own process stands in for the new build: the duplicated handles are what it would receive.
+    // The pseudo-handle -1 means "this process".
+    let exported = d.export(-1isize as std::os::windows::io::RawHandle).unwrap();
+    let json = serde_json::to_string(&exported).unwrap();
+    d.release();
+    assert!(ccx_proc::is_alive(pid), "releasing does not kill");
+    // SAFETY: exported to this process just above, imported once.
+    let d = unsafe { Detached::import(serde_json::from_str(&json).unwrap()) };
+    let mut h = Harness { s: Session::adopt(d, q.clone()).unwrap(), q, wake, t };
+    h.s.send_user_text("ping").unwrap();
+    h.until("result", |t| t.last_result.is_some());
+    drop(h);
+    assert!(wait_dead(&[pid]), "dropping the new owner kills the tree");
+}
