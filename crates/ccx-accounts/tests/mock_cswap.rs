@@ -52,6 +52,28 @@ fn list_status_and_switch_round_trip() {
 }
 
 #[test]
+fn remove_answers_the_prompt_and_checks_the_list() {
+    let r = rig(&[]);
+    r.cswap.remove(Target::Number(3)).unwrap();
+    let l = r.cswap.list().unwrap();
+    assert_eq!(l.accounts.len(), 2);
+    assert!(l.get(3).is_none() && l.active == Some(1));
+    assert!(r.cswap.remove(Target::Number(9)).is_err(), "unknown account is an error");
+    let removes: Vec<Vec<String>> = calls(&r).into_iter().filter(|c| c[0] == "remove").collect();
+    assert_eq!(removes, vec![vec!["remove".to_string(), "3".into()], vec!["remove".to_string(), "9".into()]]);
+}
+
+#[test]
+fn a_cancelled_remove_is_an_error() {
+    // Without the `y` cswap prints "Cancelled" and still exits 0; the re-list must catch it.
+    let r = rig(&[]);
+    let o = r.cswap.run(&["remove", "2"]).unwrap();
+    assert_eq!(o.code, Some(0));
+    assert!(o.stdout.contains("Cancelled"));
+    assert!(r.cswap.list().unwrap().get(2).is_some());
+}
+
+#[test]
 fn failures_surface_as_errors() {
     let r = rig(&[("MOCK_CSWAP_FAIL", "list,switch")]);
     assert!(r.cswap.list().unwrap_err().contains("exited"));

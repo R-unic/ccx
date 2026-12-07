@@ -15,6 +15,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 enum Msg {
     List(Result<AccountList, String>),
     Switched(u32, Result<(), String>),
+    Removed(u32, Result<(), String>),
     LoggedIn(Result<(), String>),
 }
 
@@ -22,6 +23,8 @@ enum Msg {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Confirm {
     Switch(u32),
+    /// Remove a stored (non-active) account from cswap.
+    Remove(u32),
     Auto,
 }
 
@@ -103,6 +106,8 @@ pub struct AccountsState {
     /// `claude` moves to the new login at its next request, so a switch mid-turn makes that turn rewrite its whole
     /// context on the new account's cold cache and drop Claude's earlier thinking.
     queued_switch: Option<u32>,
+    /// A `cswap remove` is running for this account.
+    removing: Option<u32>,
     /// A `cswap login` (adding another account) is running.
     logging_in: bool,
     /// Set to abandon the running `cswap login`.
@@ -163,6 +168,7 @@ impl AccountsState {
             confirm: None,
             switching: None,
             queued_switch: None,
+            removing: None,
             logging_in: false,
             login_cancel: Arc::new(AtomicBool::new(false)),
             last_switch: None,
@@ -219,6 +225,25 @@ impl AccountsState {
             .name("ccx-cswap-switch".into())
             .spawn(move || {
                 let _ = tx.send(Msg::Switched(n, c.switch(Target::Number(n))));
+                w.wake();
+            })
+            .ok();
+    }
+
+    /// Remove stored account `n` from cswap. Only offered for an account that is not active, after the user confirmed.
+    fn start_remove(&mut self, n: u32) {
+        let Some(c) = self.cswap.clone() else { return };
+        self.confirm = None;
+        if self.removing.is_some() || self.active_number() == Some(n) {
+            return;
+        }
+        self.removing = Some(n);
+        self.error = None;
+        let (tx, w) = (self.tx.clone(), self.waker.clone());
+        std::thread::Builder::new()
+            .name("ccx-cswap-remove".into())
+            .spawn(move || {
+                let _ = tx.send(Msg::Removed(n, c.remove(Target::Number(n))));
                 w.wake();
             })
             .ok();
@@ -323,6 +348,19 @@ impl AccountsState {
                         Err(e) if e == "cancelled" => self.last_switch = Some(format!("Sign-in cancelled at {}", clock())),
                         Err(e) => self.error = Some(e),
                     }
+                }
+                Msg::Removed(n, r) => {
+                    self.removing = None;
+                    match r {
+                        Ok(()) => {
+                            self.last_switch = Some(format!("Removed account #{n} at {}", clock()));
+                            if self.queued_switch == Some(n) {
+                                self.queued_switch = None;
+                            }
+                        }
+                        Err(e) => self.error = Some(e),
+                    }
+                    self.refresh_force();
                 }
                 Msg::Switched(n, r) => {
                     self.switching = None;

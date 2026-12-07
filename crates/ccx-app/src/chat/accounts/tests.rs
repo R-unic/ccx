@@ -102,6 +102,32 @@ fn a_failed_switch_changes_nothing() {
 }
 
 #[test]
+fn removes_a_stored_account_but_never_the_active_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = AccountsState::with_cswap(Some(mock_cswap(dir.path())), waker());
+    wait(&mut a, |a| a.list.is_some());
+    a.start_remove(1);
+    assert_eq!(a.removing, None, "the active account is not removable from ccx");
+    a.confirm = Some(Confirm::Remove(3));
+    a.start_remove(3);
+    assert!(a.removing == Some(3) && a.confirm.is_none());
+    wait(&mut a, |a| a.removing.is_none() && !a.loading && a.list.as_ref().is_some_and(|l| l.get(3).is_none()));
+    assert_eq!(a.account_count(), 2);
+    assert!(a.error.is_none() && !a.active_changed);
+    assert!(a.last_switch.as_deref().is_some_and(|s| s.contains("Removed account #3")));
+    let calls = std::fs::read_to_string(dir.path().join("calls.jsonl")).unwrap();
+    let removes: Vec<&str> = calls.lines().filter(|l| l.contains("remove")).collect();
+    assert_eq!(removes, [r#"["remove","3"]"#]);
+}
+
+#[test]
+fn remove_text_says_what_goes_and_what_stays() {
+    let t = remove_text(2, Some("a@example.com"));
+    assert!(t.contains("cswap remove 2") && t.contains("#2 (a@example.com)") && t.contains("not affected"));
+    assert!(remove_text(4, None).contains("account #4"));
+}
+
+#[test]
 fn no_cswap_means_no_features() {
     let a = AccountsState::with_cswap(None, waker());
     assert!(a.list.is_none() && !a.loading);

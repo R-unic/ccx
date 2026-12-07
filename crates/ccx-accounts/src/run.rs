@@ -47,10 +47,21 @@ impl Cswap {
 
     /// Run to completion (stdin closed). Killed with its tree after `timeout`.
     pub fn run(&self, args: &[&str]) -> io::Result<Output> {
+        self.run_with_input(args, b"")
+    }
+
+    /// Run to completion with `input` written to stdin, which is then closed. Killed with its tree after `timeout`.
+    pub fn run_with_input(&self, args: &[&str], input: &[u8]) -> io::Result<Output> {
         let started = Instant::now();
         ccx_log::debug!("cswap {} start", args.join(" "));
         let mut child = spawn_hidden(&self.spec(args))?;
-        drop(child.stdin.take());
+        if let Some(mut stdin) = child.stdin.take() {
+            if !input.is_empty() {
+                use std::io::Write;
+                // A child that exits without reading closes the pipe; its exit code tells the story.
+                let _ = stdin.write_all(input);
+            }
+        }
         let (mut so, mut se) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
         let t_out = std::thread::spawn(move || {
             let mut b = Vec::new();
@@ -168,6 +179,29 @@ impl Cswap {
             ccx_log::warn!("cswap switch -> account {n} failed code={:?}", o.code);
             Err(format!("cswap switch exited {:?}: {}", o.code, ccx_log::clip(o.stderr.trim(), 300)))
         }
+    }
+
+    /// `cswap remove <n>`: **permanently removes a stored account** from cswap (its saved login is deleted; the
+    /// Anthropic account itself is untouched). cswap asks `[y/N]` on stdin, so the caller must have asked the user
+    /// first; the `y` is answered here. cswap exits 0 even when it cancels, so success is checked by re-listing.
+    pub fn remove(&self, target: Target) -> Result<(), String> {
+        let Target::Number(n) = target;
+        ccx_log::info!("cswap remove account {n}");
+        let o = self.run_with_input(&["remove", &n.to_string()], b"y\n").map_err(|e| format!("cswap remove: {e}"))?;
+        let why = || {
+            let msg = if o.stderr.trim().is_empty() { o.stdout.trim() } else { o.stderr.trim() };
+            ccx_log::clip(msg, 300).to_string()
+        };
+        if o.code != Some(0) {
+            ccx_log::warn!("cswap remove account {n} failed code={:?}", o.code);
+            return Err(format!("cswap remove exited {:?}: {}", o.code, why()));
+        }
+        if self.list()?.get(n).is_some() {
+            ccx_log::warn!("cswap remove account {n}: still listed afterwards");
+            return Err(format!("cswap did not remove account #{n}: {}", why()));
+        }
+        ccx_log::info!("cswap remove account {n} ok");
+        Ok(())
     }
 }
 

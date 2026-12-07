@@ -1,8 +1,8 @@
-//! A stand-in for `cswap` (list/status/switch/auto). Touches no real account; every call is recorded.
+//! A stand-in for `cswap` (list/status/switch/remove/auto). Touches no real account; every call is recorded.
 //!
 //! Environment:
 //! * `MOCK_CSWAP_STATE`     JSON file holding the fake accounts (copied from `fixtures/cswap/list.json` on first use).
-//!                          `switch` rewrites it, so a later `list` shows the new active account.
+//!                          `switch` and `remove` rewrite it, so a later `list` shows the change.
 //! * `MOCK_CSWAP_LOG`       every argv is appended here as one JSON array per line (tests assert on it).
 //! * `MOCK_CSWAP_FAIL`      comma list of subcommands that exit 1 (`switch`, `list`, ...).
 //! * `MOCK_CSWAP_AUTO_EVENTS` JSONL replayed by `auto --json` (default: fixtures/cswap/auto_once_dry_run.jsonl).
@@ -85,6 +85,32 @@ fn main() {
             }
             save_state(&s);
             println!("Switched to account {n}");
+        }
+        "remove" => {
+            let Some(n) = args.get(1).and_then(|s| s.parse::<u64>().ok()) else {
+                eprintln!("mock-cswap: remove needs an account number");
+                std::process::exit(64);
+            };
+            let mut s = load_state();
+            let Some(accs) = s["accounts"].as_array_mut() else { std::process::exit(1) };
+            let Some(i) = accs.iter().position(|a| a["number"] == n) else {
+                eprintln!("mock-cswap: no account {n}");
+                std::process::exit(1);
+            };
+            // Like the real one: asks `[y/N]` on stdin and exits 0 when the answer is not `y`.
+            print!("Are you sure you want to permanently remove Account-{n}? [y/N] ");
+            let mut answer = String::new();
+            let _ = std::io::stdin().read_line(&mut answer);
+            if answer.trim().to_lowercase() != "y" {
+                println!("Cancelled");
+                return;
+            }
+            accs.remove(i);
+            if s["activeAccountNumber"] == n {
+                s["activeAccountNumber"] = Value::Null;
+            }
+            save_state(&s);
+            println!("Removed Account-{n}");
         }
         "auto" if json_flag => auto(&args),
         _ => {

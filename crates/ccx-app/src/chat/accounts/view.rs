@@ -177,6 +177,9 @@ impl ChatView {
         if let Some(n) = a.switching {
             page = page.child(pages::banner("↻", theme::accent(), format!("Switching to #{n}…")));
         }
+        if let Some(n) = a.removing {
+            page = page.child(pages::banner("↻", theme::accent(), format!("Removing #{n}…")));
+        }
         if !a.needs_restart.is_empty() {
             page = page.child(pages::banner("ℹ", theme::warn(), "Running sessions restart on their next message (a working one finishes first)."));
         }
@@ -320,7 +323,16 @@ impl ChatView {
                         cx.notify();
                     }))
                     .into_any_element()
-            });
+            })
+            // The active account cannot be removed here: switch away first.
+            .children((!acc.active).then(|| {
+                ui::icon_button(("acc-remove", n as usize), "✕", self.accounts.removing.is_some())
+                    .tooltip(ui::tip("Remove this account from cswap (asks first)"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.accounts.confirm = Some(Confirm::Remove(n));
+                        cx.notify();
+                    }))
+            }));
         let meters: Vec<Div> = [meter("5-hour window", pick(FIVE_HOUR, acc.five_hour.as_ref())), meter("Weekly window", pick(SEVEN_DAY, acc.seven_day.as_ref()))].into_iter().flatten().collect();
         pages::card()
             .gap_2()
@@ -335,7 +347,11 @@ impl ChatView {
     /// The "are you sure?" modal for a pending switch / auto-switch: a centred card over a scrim, above every page.
     pub(in crate::chat) fn confirm_modal(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let c = self.accounts.confirm?;
-        let title = if matches!(c, Confirm::Auto) { "Turn on auto-switch?" } else { "Switch account?" };
+        let title = match c {
+            Confirm::Auto => "Turn on auto-switch?",
+            Confirm::Switch(_) => "Switch account?",
+            Confirm::Remove(_) => "Remove account?",
+        };
         let scrim = if theme::mode() == theme::Mode::Dark { hsla(0., 0., 0., 0.5) } else { hsla(0., 0., 0., 0.22) };
         Some(
             div()
@@ -383,6 +399,10 @@ impl ChatView {
                 switch_text(n, self.live_session_count(), self.live_context_tokens(), self.mid_turn_count()),
                 Box::new(move |this: &mut ChatView| this.accounts.start_switch(n)),
             ),
+            Confirm::Remove(n) => (
+                remove_text(n, self.accounts.list.as_ref().and_then(|l| l.get(n)).map(|a| a.email.as_str())),
+                Box::new(move |this: &mut ChatView| this.accounts.start_remove(n)),
+            ),
             Confirm::Auto => (
                 "Auto-switch is experimental: a real switch has not been verified end to end. It runs `cswap auto --json` and can change your active account by itself when one nears its limit. Rotating accounts around usage limits may put the accounts at risk under Anthropic's terms. \"Watch only\" evaluates and reports but never switches.".into(),
                 Box::new(|this: &mut ChatView| {
@@ -408,6 +428,7 @@ impl ChatView {
             Confirm::Auto => "Turn on",
             Confirm::Switch(_) if wait.is_some() => "Switch now",
             Confirm::Switch(_) => "Switch",
+            Confirm::Remove(_) => "Remove",
         };
         row = row.child(ui::button("acc-confirm", label, Kind::Danger).on_click(cx.listener(move |this, _, _, cx| {
             yes(this);
@@ -491,6 +512,12 @@ pub(in crate::chat) fn step_cooldown(o: &mut AutoOptions, up: bool) {
 /// working or waiting for a permission. Each process moves to the new login at its next request (seen in transcripts:
 /// a `credential_org` change seconds after `cswap switch`, mid-turn, with "can't use thinking from another
 /// organization"), not when ccx restarts it.
+/// The remove confirmation: what goes (cswap's stored login) and what stays (the account itself).
+pub(super) fn remove_text(n: u32, email: Option<&str>) -> String {
+    let who = email.filter(|e| !e.is_empty()).map_or(format!("account #{n}"), |e| format!("#{n} ({e})"));
+    format!("Runs `cswap remove {n}`: cswap forgets {who} and deletes its saved login. The account itself is not affected; you can add it again with \"Log in another account\".")
+}
+
 pub(super) fn switch_text(n: u32, live: usize, context: u64, mid_turn: usize) -> String {
     let mut s = format!("Switch the active account to #{n}? This runs `cswap switch {n}` and changes the login for every terminal and every ccx session, not just this window.");
     if live > 0 {
