@@ -144,7 +144,7 @@ The installer ships the built `ccx.exe` and a copy of the source beside it. Rebu
 
 ### Hot reload
 
-Run `ccx.exe --hot` from a build of this checkout and ask Claude to change the app. When a turn that edited the source ends, ccx builds in the background and reopens once no turn is running. The `claude` processes are not restarted, so background tasks carry on; only quitting ccx stops them. `Ctrl+Shift+R` rebuilds on demand.
+Run `ccx.exe --hot` from a build of this checkout and ask Claude to change the app. When a turn that edited the source ends, ccx builds in the background and reopens into the new build, even while other turns are running. The `claude` processes are not restarted, so running turns and background tasks carry on; only quitting ccx stops them. `Ctrl+Shift+R` rebuilds on demand.
 
 ## Requirements
 

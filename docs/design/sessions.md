@@ -13,7 +13,8 @@ Leaving a session parks it instead of killing it. The per-session fields are a `
 - Two live sessions in one folder get a warning (no locking). Worktree sessions are the real isolation.
 - Live sessions are not persisted. After quitting and starting ccx again they show as saved sessions.
 - A rebuild is not a quit. The new build takes over every running `claude` process, so nothing is `--resume`d and
-  background tasks keep running. The restart waits only for running turns and pending permissions. If the new build
+  background tasks and running turns keep going (a turn that was mid-way ends in the new build). The restart waits only
+  for pending permission requests and queued messages due to send when a turn ends. If the new build
   cannot take over, the old one stays open with its sessions. Sessions without a process come back as before, with
   their history, and resume on the next message. Quitting, a crash, idle exit, the session cap and closing a session
   still stop processes. How it works: [../architecture.md](../architecture.md).
