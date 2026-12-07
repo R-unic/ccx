@@ -32,6 +32,10 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
 - `ok`, `warn` and `danger` are locked, so a restyle cannot make a permission card look harmless.
 - Animation runs only while something is happening and the window is active. No performance target may regress for
   looks.
+- Nothing is cut off for good. A line cut with "…" (`ui::ellipsis`) shows its whole text on hover. Values you check
+  before acting (hook commands, permission rules, instruction file paths) wrap in full, and long tool input or output
+  has a "Show N more lines" toggle.
+- Button and menu labels have no trailing "…": it read as cut-off text. Only progress labels ("Drafting…") keep it.
 
 ## Edit, cancel and rewind
 
