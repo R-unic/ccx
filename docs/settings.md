@@ -70,6 +70,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `efficiency` | bool | true | Code | Short efficiency guide appended to Claude's system prompt (`efficiency.rs`); new sessions |
 | `terse_output` | bool | false | Code | Ask Claude for shorter replies (no restating or recapping); new sessions |
 | `fast_chip` | bool | true | Code | Show the fast-mode chip |
+| `session_messaging` | bool | true | Code | Messages between local Claude sessions: shown as rows, sessions named after their titles, held messages wait for Deliver or Drop. Off: sessions refuse messages (`crossSessionInbound: "refuse"`); new sessions |
 | `thinking_summaries` | bool | true | Code | `--thinking-display summarized`, so "Thought" rows have text; new sessions |
 | `turn_timing` | bool | true | Code | Record where each turn's time went (V0.3) in `turns.jsonl`: numbers and tool names, kept on this PC. Read it with `ccx speed-report` |
 | `output_filter` | bool | true | Code | Route simple `git` and `cargo` Bash calls through `ccx filter` to cut output tokens |

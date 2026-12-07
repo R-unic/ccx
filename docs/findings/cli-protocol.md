@@ -190,6 +190,26 @@ per call of measured miss cost.
   there was no login and no turn. Fixture: `fixtures/mcp_toggle.jsonl`. Not yet checked on claude.ai connectors,
   which need a logged-in account.
 
+## Messages between sessions (CLI 2.1.337, 2026-12-07)
+
+From `tools/spike_messaging.py`: real `claude -p` sessions on haiku with ccx's arguments, messaging only each other (a
+hook refused any other recipient). Fixtures: `fixtures/claude/peer_receive.jsonl`, `peer_send.jsonl`, `peer_hold.jsonl`.
+
+- A received message reaches stdout only with `--replay-user-messages`; without it the model sees it but the host does
+  not. It is a `user` line with `origin.kind: "peer"` and the text wrapped in `<cross-session-message from=… from-name=…>`.
+- An idle session wakes by itself: `command_lifecycle` `state: "started"` comes first, then `init`, the message and a
+  normal turn ending in `result`, then `command_lifecycle` `completed`.
+- Saved sessions record it as an `isMeta` user turn when the receiver was idle, and as a `queued_command` attachment
+  when it arrived mid-turn.
+- `--name` sets the name peers see and emits `session_title_changed`: the CLI keeps it as the session's title.
+  `rename_session` renames a running session the same way.
+- Held messages: `set_peer_delivery` with `shows_held_messages: true` makes a held message arrive as
+  `system/peer_message_hold` `state: "held"` with `hold_id`, `from_name`, `cause`, `can_deliver` and a `preview`.
+  `decide_held_peer_message` (`deliver`/`drop`) answers it; the CLI follows with a `released` or `dropped` frame (with
+  `outcome`). A message held by `crossSessionInbound` (`cause: "explicit-setting"`) has `can_deliver: false`.
+- `crossSessionInbound: "refuse"` in `--settings` makes the session refuse messages.
+- Not checked: whether idle exit removes a session from `ListAgents` at once.
+
 ## cswap (1.4.0)
 
 - `cswap list --json` and `cswap status --json` (`schemaVersion: 1`) give, per account: `number`, `email`, `active`,

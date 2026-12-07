@@ -1,4 +1,4 @@
-# Session messaging and shared checkouts (planned)
+# Session messaging and shared checkouts (messaging built, rest planned)
 
 **Gain:** fewer turns lost to "another session has …": waiting on a locked build, debugging someone else's half-finished
 edit, untangling a commit, or leaving finished work uncommitted. Parallel sessions can also be seen talking to each
@@ -21,40 +21,14 @@ Most mentions are from one Java project, not from ccx, so nothing below may be s
 
 ## What exists today
 
-- The CLI (2.1.337) has `ListAgents` and `SendMessage` between local sessions, and ccx's stream-json sessions register
-  for it (`~/.claude/sessions/<pid>.json` and a named pipe). Transcripts show it in use. **ccx writes no transport.**
-- ccx does not show it. A received message is a `user` turn marked `isMeta` with `origin.kind: "peer"`: history drops it
-  (`is_meta`), and live `Event::User` reads only tool results. Claude's reply appears to come from nowhere.
-- ccx passes no `--name`, so peers see derived names such as `ccx-d2`.
+- Step 0 (spike) and step 1 (messaging in ccx) are built: see [design](../design/sessions.md#messages-between-sessions)
+  and [findings](../findings/cli-protocol.md#messages-between-sessions-cli-21337-2026-12-07). Not yet checked: whether
+  idle exit removes a session from `ListAgents` at once.
 - Two sessions in one folder get a warning. The worktree toggle is the only isolation.
 - `.cargo/config.toml` here sets an absolute `target-dir`, so even worktrees of ccx share one build output.
 
 Messaging alone will not remove most of the table above: a session has to know there is a conflict before it can ask
-about it. Steps 2 and 3 deal with the conflicts; step 1 makes the conversations visible.
-
-## Step 0: spike (owner's OK first)
-
-Active account, haiku, about 6 turns, about 5 minutes. Two sessions with ccx's exact arguments. Record fixtures
-(scrubbed) and answer:
-
-- Does the received message appear on the receiver's stdout, with and without `--replay-user-messages`?
-- Does an idle `-p` session wake and run a turn when a message arrives? What does ccx see first?
-- Different permission modes hold a message for the user's approval. How does that reach a stream-json host? If it does
-  not reach it at all, ccx says so in the UI and does not guess.
-- Does `--name` set the peer name, and can a running session be renamed?
-- Does ccx's idle exit remove the session from `ListAgents`?
-
-## Step 1: messaging in ccx
-
-- Parse peer turns (live and from history) into an item showing sender and text, kept apart from the user's own
-  messages. Copy and search include it.
-- `SendMessage` and `ListAgents` get their own tool cards: recipient and first line.
-- Spawn with `--name` taken from the session title, so peers are recognisable.
-- Sidebar: mark a parked session that has received a message; follow the existing permission and busy states.
-- Held messages: a click to deliver or drop, if the spike finds a channel for it. Nothing is auto-approved.
-- Idle exit and `max_live`: a stopped session cannot be messaged. Say so; do not keep processes alive for it.
-
-Tests: fixture replay for the live and history items; argument list with `--name`.
+about it. Steps 2 and 3 deal with the conflicts.
 
 ## Step 2: tell a session about a conflict before it hits it
 
@@ -100,6 +74,6 @@ work across accounts regardless, because they live in ccx.
 
 ## Order and measurement
 
-0, 1, 2, 3, 4, then 5 with X8. Each step has an off switch. After steps 2 and 3, rerun the scan on two weeks of new
+2, 3, 4, then 5 with X8. Each step has an off switch. After steps 2 and 3, rerun the scan on two weeks of new
 transcripts and record it in [measurements](../findings/measurements.md) next to the baseline, with the hooks' added
 latency per call. Remove what does not move the numbers.

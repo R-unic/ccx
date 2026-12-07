@@ -31,6 +31,30 @@ phone can only reach a running process.
 **Sleep.** While ccx runs, window shown or in the tray, it asks Windows not to sleep the PC
 (`ES_SYSTEM_REQUIRED`); the display may still turn off. Sleep chosen by hand (Start menu, power button) still happens.
 
+## Messages between sessions
+
+Claude Code sessions on this PC can message each other (`SendMessage`, `ListAgents`). The CLI carries the messages;
+ccx only shows them and passes on the person's answers. Setting `session_messaging` (Settings > Code, on by default,
+new sessions):
+
+- **Shown.** Sessions start with `--replay-user-messages`, so a received message reaches stdout. It shows as its own
+  row with the sender's name, kept apart from the user's messages, live and when a saved session is reopened; search
+  finds it. The CLI's notices (a peer went idle, a message of ours was not delivered) are rows too. `SendMessage`
+  cards show the recipient and the whole message.
+- **A turn of its own.** A message that arrives while the session is idle starts a turn nobody typed. ccx treats it like
+  any other: busy until its result, with its own checkpoint so its edits can be undone. A parked session that receives
+  one gets the sidebar's unread dot.
+- **Named after the title.** Peers see a session by its title once it has one (ccx's rename or the CLI's generated
+  title), set with `--name` on resume and `rename_session` while running. Never the first prompt, which the CLI would
+  then keep as the title.
+- **Held messages wait for a click.** ccx tells the CLI it shows held messages, so a message the CLI parks (for example
+  from a sender with different permissions) waits with a preview instead of expiring. A card shows sender, reason and
+  text with **Deliver to Claude** and **Drop**; Claude has not seen it. Nothing is answered automatically. A held
+  message counts as needing permission: the sidebar, the tray notification and idle exit treat it so.
+- **Off:** sessions start with `crossSessionInbound: "refuse"`, so they refuse messages.
+- Only a running session can receive a message. Idle exit and the `max_live` cap still stop processes; ccx keeps none
+  alive for messaging.
+
 ## Background efficiency
 
 - Parked sessions apply events to their transcript but skip markdown refresh, row measuring and list splicing; that
