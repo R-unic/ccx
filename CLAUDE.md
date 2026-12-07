@@ -18,7 +18,7 @@ Read [docs/handoff.md](docs/handoff.md) before changing code; its "Hard rules" a
 - Other sessions may be editing or staging. Never `git add -A`. Check `git diff <paths>` and `git diff --cached` first. If the files hold only your changes: `git add <paths>`, then `git commit -- <paths>`. To commit only some hunks (`git add -p` is interactive, so unusable): `git apply --cached <patch>`, then plain `git commit` once `git diff --cached` shows only your changes (`git commit -- <paths>` would take the whole file).
 - Commit on the current branch. Never switch branches in the shared checkout.
 - Before ending a turn run `git status --short`. Leave none of your files modified or untracked; name in your final message anything you can't commit (failing tests, unfinished work).
-- Push once 5+ commits are unpushed (`git rev-list --count @{u}..HEAD`; with no upstream, count against `origin/<branch>`), with plain `git push`, never force. Below 5, only if the owner asks. If rejected (often the release bot's `chore(release)` commit on `master`), report it; don't rebase or force.
+- Push once 5+ commits are unpushed (`git rev-list --count @{u}..HEAD`; with no upstream, count against `origin/<branch>`), with plain `git push`, never force. Below 5, only if the owner asks. Pull first with `git pull --no-rebase --no-edit`: the remote often has the release bot's `chore(release)` commits that local `master` lacks. If the pull refuses or conflicts, or the push is rejected, report it; don't rebase, stash or force.
 - Before committing a fixture, replace emails (`<email>`), account names, user names in paths and tokens.
 - New build artifacts (`__pycache__`, logs, `target/`) go in `.gitignore`, not into commits.
 
