@@ -2,8 +2,8 @@
 
 ## Token saving
 
-- More filters, each from recorded output: `ls`/`find`, `grep`/`rg`, npm and pnpm, jest, vitest, pytest,
-  `dotnet test`, docker, curl JSON. Only native programs can be wrapped.
+- More filters, each from recorded output: `rg`, npm and pnpm install, docker, curl JSON. Git Bash's own `ls`, `find`
+  and `grep` cannot be wrapped.
 - Pipelines and `&&` chains (per segment), and user-defined filter files.
 - Filtering calls allowed only by "allow for this session".
 - Composer usage meter and savings popover; tool-output share by tool.

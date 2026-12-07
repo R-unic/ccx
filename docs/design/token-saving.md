@@ -24,13 +24,19 @@ Open items are in [../roadmap/features.md](../roadmap/features.md#token-saving).
 | `git diff`, `git show` | `index` lines |
 | `cargo build`, `check`, `clippy` | progress lines |
 | `cargo test` | passing-test lines and empty test binaries |
+| `dotnet build` | restore lines, the preview-SDK notice, the second copy of each diagnostic |
+| `dotnet test` | the above, the runner preamble, passing tests, reflection stack frames, xunit's early `[FAIL]` line |
+| `pytest`, `python -m pytest` | dot progress lines and `-v` passing lines |
+| `vitest`, `jest`, `npx …`, `npm test`, `pnpm test` | passing (`✓`, `√`) lines |
 | all of the above | ANSI codes, `\r` redraws, duplicate lines (`line (×N)`), long middles (every error-like line is kept) |
 
 `cargo` output that has errors or failed tests starts with an exact summary, counted on the raw lines
 (`ccx: 2 errors, 1 warning; first error at src/main.rs:42:9`, `ccx: 41 passed, 2 failed (a::b, c::d)`). A clean run
 gets no extra line.
 
-Only native programs are wrapped: Git Bash rewrites POSIX-looking arguments when it starts a native exe, so wrapping
+Debugger flags (`--pdb`, `--trace`) and watch mode are never wrapped, because a filtered run shows nothing until it ends.
+
+Only native programs and `.cmd` shims such as `npm` are wrapped: Git Bash rewrites POSIX-looking arguments when it starts a native exe, so wrapping
 its own `grep`, `find` or `ls` would change their arguments.
 
 **Safety**
@@ -45,7 +51,7 @@ its own `grep`, `find` or `ls` would change their arguments.
 allow rules. The hook therefore wraps only what would be allowed anyway, and answers `allow` for exactly that:
 read-only git (`status`, `log`, `diff`, `show`, listing-only `branch`; no global options, `--output`, `--ext-diff` or
 `--textconv`), or a command matching one of the user's allow rules with no deny or ask rule that could match.
-Everything else is untouched. So `cargo` without an allow rule, and calls allowed only by "allow for this session",
+Everything else is untouched. So `cargo`, `dotnet` or a test runner without an allow rule, and calls allowed only by "allow for this session",
 are not filtered.
 
 **Settings.** `output_filter` (on) and `filter_over_rtk` (off). When the global `rtk` hook is installed, ccx leaves
