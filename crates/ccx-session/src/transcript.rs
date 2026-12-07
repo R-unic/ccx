@@ -23,6 +23,8 @@ pub use limits::{limit_failure, LimitHit};
 pub use remote::RemoteControl;
 pub use usage::{ContextUsage, RowKind, UsageRow};
 
+use crate::timing::TurnClock;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolStatus {
     /// Input still streaming or the tool is executing.
@@ -163,6 +165,8 @@ pub struct Transcript {
     pub bad_lines: usize,
     /// Remote Control (continue this session from claude.ai or the phone app).
     pub remote: RemoteControl,
+    /// Times the turn in progress (V0.3). The app starts it and feeds it events.
+    pub clock: TurnClock,
     highlighter: Option<Highlighter>,
     blocks: HashMap<usize, BlockRef>,
     streamed: HashSet<String>,
@@ -198,6 +202,7 @@ impl Transcript {
             title_requested: false,
             bad_lines: 0,
             remote: RemoteControl::default(),
+            clock: TurnClock::default(),
             highlighter,
             blocks: HashMap::new(),
             streamed: HashSet::new(),
@@ -611,6 +616,7 @@ impl Transcript {
     pub fn resolve_permission(&mut self, request_id: &str) -> Option<PendingPermission> {
         let pos = self.permissions.iter().position(|p| p.request_id == request_id)?;
         let p = self.permissions.remove(pos);
+        self.clock.answered(request_id, std::time::Instant::now());
         if let Some(&ix) = self.tools.get(&p.tool_use_id) {
             if let Item::Tool(t) = &mut self.items[ix] {
                 t.status = ToolStatus::Running;

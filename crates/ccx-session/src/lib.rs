@@ -1,9 +1,11 @@
 //! One live `claude` process (`Session`) and the pure reducer that turns its events into transcript rows.
 
 pub mod session;
+pub mod timing;
 pub mod transcript;
 
 pub use session::{EventQueue, PermissionMode, Session, SessionConfig, SessionEvent};
+pub use timing::{TurnClock, TurnTimes};
 pub use transcript::{memory_op, memory_title, MemoryOp};
 pub use transcript::{ContextUsage, RowKind, UsageRow};
 pub use transcript::{Item, Notice, PendingPermission, RemoteControl, Splice, ToolItem, ToolStatus, Transcript};

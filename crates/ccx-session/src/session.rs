@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::process::ChildStdin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Modes the picker offers. `bypassPermissions` is deliberately not here (hard rule 5).
 /// `Auto` is the CLI's classifier-checked mode: it is not a bypass, actions it judges risky still come back as
@@ -221,7 +221,7 @@ pub enum SessionEvent {
 /// Events from the reader threads. The UI calls [`EventQueue::drain`] once per frame; the `waker` fires only for the
 /// first push after a drain, so a burst of deltas costs one wake-up.
 pub struct EventQueue {
-    inner: Mutex<(Vec<SessionEvent>, bool)>,
+    inner: Mutex<(Vec<(Instant, SessionEvent)>, bool)>,
     waker: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -232,7 +232,7 @@ impl EventQueue {
     pub fn push(&self, ev: SessionEvent) {
         let wake = {
             let mut g = self.inner.lock().unwrap();
-            g.0.push(ev);
+            g.0.push((Instant::now(), ev));
             !std::mem::replace(&mut g.1, true)
         };
         if wake {
@@ -240,6 +240,10 @@ impl EventQueue {
         }
     }
     pub fn drain(&self) -> Vec<SessionEvent> {
+        self.drain_timed().into_iter().map(|(_, ev)| ev).collect()
+    }
+    /// `drain`, with the time each event was read. A drain can be much later than that, so timings use these.
+    pub fn drain_timed(&self) -> Vec<(Instant, SessionEvent)> {
         let mut g = self.inner.lock().unwrap();
         g.1 = false;
         std::mem::take(&mut g.0)
