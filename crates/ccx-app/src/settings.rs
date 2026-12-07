@@ -72,8 +72,8 @@ pub struct Settings {
     pub discord_app_id: String,
     /// Tell Claude how to restyle ccx and rebuild it (`customize.rs`), so "make my theme pink" works.
     pub claude_customize: bool,
-    /// Last model, effort, Ultracode and permission mode picked in the composer, used for every new session and
-    /// window (whichever account is active). `None` = the CLI's default. `--model` / `--mode` override them.
+    /// Model, effort, Ultracode and permission mode every new session and window starts with (whichever account is
+    /// active): set in Settings > Code, or by the last composer pick of each. `None` = the CLI's default. `--model` / `--mode` override them.
     pub model: Option<String>,
     pub effort: Option<String>,
     pub ultracode: bool,

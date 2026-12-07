@@ -214,13 +214,11 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Save the composer's model / effort / Ultracode / mode so new sessions and the next launch start with them.
-    pub(super) fn remember_choices(&mut self) {
-        let s = &mut self.settings;
-        (s.model, s.effort, s.ultracode, s.mode) = (self.model.map(str::to_owned), self.effort.map(str::to_owned), self.ultracode, self.mode);
-        if !cfg!(test) {
-            self.settings.save();
-        }
+    /// A mode picked for a session (not in Settings) becomes the default for new ones.
+    fn remember_mode(&mut self, m: PermissionMode) {
+        self.settings.mode = m;
+        self.launch.mode = None;
+        self.settings.save();
     }
 
     /// Model and permission mode are spawn-time flags: change them by restarting with `--resume` on the next send.
@@ -239,7 +237,9 @@ impl ChatView {
             return;
         }
         self.model = m;
-        self.remember_choices();
+        self.settings.model = m.map(str::to_owned);
+        self.launch.model = None;
+        self.settings.save();
         // Live change when possible (no restart); "default" has no alias to send, so that one respawns.
         let live = match (m, self.session.as_ref().filter(|s| s.is_alive())) {
             (Some(name), Some(s)) => s.set_model(name).is_ok(),
@@ -259,7 +259,8 @@ impl ChatView {
             return;
         }
         self.effort = e;
-        self.remember_choices();
+        self.settings.effort = e.map(str::to_owned);
+        self.settings.save();
         self.restart_for_settings(cx);
     }
 
@@ -293,7 +294,8 @@ impl ChatView {
             return;
         }
         self.ultracode = !self.ultracode;
-        self.remember_choices();
+        self.settings.ultracode = self.ultracode;
+        self.settings.save();
         self.restart_for_settings(cx);
     }
 
@@ -312,7 +314,7 @@ impl ChatView {
             return;
         }
         self.mode = m;
-        self.remember_choices();
+        self.remember_mode(m);
         if live {
             cx.notify();
         } else {
@@ -344,7 +346,7 @@ impl ChatView {
         if let Decision::AllowSetMode(m) = d {
             // Plan approved: the CLI leaves plan mode for the chosen one; keep the picker (and the remembered choice) in step.
             self.mode = m;
-            self.remember_choices();
+            self.remember_mode(m);
         }
         if matches!(d, Decision::AllowForSession) {
             // The CLI now runs in the mode the user just chose; show it rather than let the picker disagree.

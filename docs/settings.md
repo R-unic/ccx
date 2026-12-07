@@ -62,7 +62,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `notify_done` | bool | false | Notifications | Notify when a turn ends while you are elsewhere. Permission requests always notify |
 | `loud_alerts` | bool | true | Notifications | While a session waits for you: flash the taskbar button until you return, and put a dot on the tray icon |
 | `auto_update` | bool | true | About | `claude update` and `cswap upgrade` in the background every 12 h, plus new ccx releases from GitHub for installed copies ([releases](releases.md)) |
-| `model`, `effort`, `ultracode`, `mode` | strings, bool, `default` / `acceptEdits` / `plan` / `auto` | CLI default | the composer chips | Defaults for every new session. `--model` / `--mode` override. No skip-permissions mode is ever accepted |
+| `model`, `effort`, `ultracode`, `mode` | strings, bool, `default` / `acceptEdits` / `plan` / `auto` | CLI default | Code, and the composer chips | What every new session starts with. A composer pick replaces that one default. `--model` / `--mode` override for one launch. Changing them in Settings also updates the session on screen if nothing was sent in it. No skip-permissions mode is ever accepted |
 | `max_live` | 1 to 8 | 4 | Code | Most `claude` processes alive at once; the least recently used idle one is stopped after a confirming second send. `CCX_MAX_LIVE` overrides |
 | `context_limit` | 100000, 200000, 400000, 600000, or null | null (model's own) | Code | Caps the context window and the meter; applies to new sessions |
 | `efficiency` | bool | true | Code | Short efficiency guide appended to Claude's system prompt (`efficiency.rs`); new sessions |
@@ -102,7 +102,7 @@ without switching.
 | Plugins | Read-only: plugins, MCP servers, skills, agents, tools, slash commands, output style, from `system/init` |
 | Permissions | Rule list across user, project and local scope, shadowed and redundant badges, hygiene warnings, add, delete, move, "Test a call" (X5) |
 | Extensions | CLAUDE.md files, skills, hooks and project MCP servers with load-cost estimates, editors and "Apply and restart session" (X6) |
-| Code | New-session defaults, live session limit, context cap, efficiency guide, thinking summaries, env var names |
+| Code | New-session defaults (model, effort, Ultracode, mode), live session limit, context cap, efficiency guide, thinking summaries, env var names |
 | Help | Shortcuts and feature overview |
 | About | Claude Code version, auto-update, paths of the settings file and log, legal notices (same as the README) |
 

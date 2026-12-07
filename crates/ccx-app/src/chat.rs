@@ -373,6 +373,8 @@ pub struct ChatView {
     /// Fast mode picked in the Fast chip for this session; `None` = whatever the CLI reports (its own settings).
     fast: Option<bool>,
     mode: PermissionMode,
+    /// `--model` / `--mode` of this launch (`defaults.rs`).
+    launch: defaults::LaunchFlags,
     /// When the turn in flight was sent (for the elapsed time on the activity card).
     turn_started: Option<Instant>,
     /// Panel edge being dragged, if any.
@@ -566,6 +568,7 @@ macro_rules! swap_live {
 
 // After `swap_live!`, which they use (macro_rules scoping is textual).
 mod session_ctl;
+mod defaults;
 mod remote;
 mod attachments;
 mod dictation;
@@ -1030,11 +1033,12 @@ impl ChatView {
             branches: Default::default(),
             worktree: false,
             waker,
-            model: MODELS.iter().find(|(_, m)| *m == opts.model.as_deref()).and_then(|(_, m)| *m),
+            model: defaults::model_id(opts.model.as_deref()),
             effort: None,
             ultracode: false,
             fast: None,
             mode: opts.mode,
+            launch: Default::default(),
             turn_started: None,
             resizing: None,
             scrolls: Scrolls::default(),
@@ -1156,9 +1160,10 @@ impl ChatView {
         };
         if !cfg!(test) {
             // Model and mode come in through `opts` (main.rs applies the saved ones unless flags override them).
-            this.effort = EFFORTS.iter().find_map(|(_, e, _)| e.filter(|e| this.settings.effort.as_deref() == Some(*e)));
+            this.effort = defaults::effort_id(this.settings.effort.as_deref());
             this.ultracode = this.settings.ultracode;
         }
+        this.launch = defaults::LaunchFlags::of(&this.opts, &this.settings);
         this.refresh_saved(cx);
         if !cfg!(test) && !this.opts.claude.file_stem().is_some_and(|s| s == "mock-claude") {
             if let Some(dir) = crate::new_session::default_dir() {

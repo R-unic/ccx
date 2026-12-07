@@ -286,6 +286,32 @@ fn composer_choices_are_remembered(cx: &mut TestAppContext) {
     });
 }
 
+/// Settings > Code changes the defaults: an untouched session follows, and a composer pick only replaces its own field.
+#[gpui::test]
+fn session_defaults_can_be_changed(cx: &mut TestAppContext) {
+    let opts = Arc::new(Options { claude: "unused".into(), cwd: std::env::temp_dir(), env: vec![], model: Some("haiku".into()), mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    view.update(cx, |v, cx| {
+        v.new_session(std::env::temp_dir(), cx);
+        assert_eq!(v.model, Some("haiku"), "--model holds until a default is picked");
+        v.set_default_model(Some("claude-opus-5-5"), cx);
+        v.set_default_effort(Some("high"), cx);
+        v.set_default_ultracode(true, cx);
+        v.set_default_mode(PermissionMode::Plan, cx);
+        assert_eq!((v.model, v.effort, v.ultracode, v.mode), (Some("claude-opus-5-5"), Some("high"), true, PermissionMode::Plan));
+        // A session with a conversation keeps its own choices; picking its mode leaves the other defaults alone.
+        v.turns = 1;
+        v.set_default_model(Some("sonnet"), cx);
+        assert_eq!(v.model, Some("claude-opus-5-5"));
+        v.set_mode(PermissionMode::AcceptEdits, cx);
+        assert_eq!((v.settings.model.as_deref(), v.settings.mode), (Some("sonnet"), PermissionMode::AcceptEdits));
+        v.new_session(std::env::temp_dir(), cx);
+        assert_eq!((v.model, v.mode), (Some("sonnet"), PermissionMode::AcceptEdits));
+        v.reset_session_defaults(cx);
+        assert_eq!((v.model, v.effort, v.ultracode, v.mode), (None, None, false, PermissionMode::Default));
+    });
+}
+
 #[test]
 fn pruning_never_cuts_off_running_work() {
     let mut t = Transcript::new(None);

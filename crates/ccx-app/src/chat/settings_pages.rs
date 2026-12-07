@@ -108,14 +108,6 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Forget the composer's remembered model, effort, Ultracode and mode, so new sessions use the CLI's defaults.
-    pub(super) fn reset_session_defaults(&mut self, cx: &mut Context<Self>) {
-        let s = &mut self.settings;
-        (s.model, s.effort, s.ultracode, s.mode) = (None, None, false, PermissionMode::Default);
-        s.save();
-        cx.notify();
-    }
-
     /// Sizes of what ccx stores and the old log files, read on a worker thread: the first frame shows "…" rows, the
     /// next shows the numbers (walking `checkpoints\` can take long on a big folder or a slow disk).
     fn stored(&self) -> (Vec<StoredItem>, Vec<PathBuf>) {
@@ -329,27 +321,6 @@ impl ChatView {
         let bghint = switch("set-bghint", self.settings.bg_hint, |s| s.bg_hint = !s.bg_hint, cx);
         let think = switch("set-think", self.settings.thinking_summaries, |s| s.thinking_summaries = !s.thinking_summaries, cx);
         let s = &self.settings;
-        let remembered = s.model.is_some() || s.effort.is_some() || s.ultracode || s.mode != PermissionMode::Default;
-        let defaults = div()
-            .flex()
-            .flex_col()
-            .items_end()
-            .gap_1()
-            .child(Self::info(vec![
-                format!("Model: {}", s.model.as_deref().map_or("CLI default".into(), crate::cli_defaults::model_name)),
-                format!("Effort: {}{}", s.effort.as_deref().map_or("model default".into(), effort_name), if s.ultracode { "  ·  Ultracode" } else { "" }),
-                format!("Mode: {}", s.mode.label()),
-            ]))
-            .child(
-                ui::button("set-code-reset", "Use CLI defaults", ui::Kind::Ghost)
-                    .text_xs()
-                    .when(!remembered, |b| b.opacity(0.5).cursor_default())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if remembered {
-                            this.reset_session_defaults(cx)
-                        }
-                    })),
-            );
         let fixed = max_live_env();
         let cap = s.max_live;
         let (lo, hi) = (crate::settings::MAX_LIVE.0, crate::settings::MAX_LIVE.2);
@@ -388,8 +359,8 @@ impl ChatView {
                     Self::reveal(&p);
                 }
             })));
-        vec![
-            ("New session defaults", "The last model, effort and mode picked in the composer start every new session. --model / --mode override them.", defaults.into_any_element()),
+        let mut rows = self.session_default_rows(cx);
+        rows.extend([
             ("Live session limit", "Most claude processes at once (1-8). Starting another stops the least recently used idle one.", stepper),
             ("Context window limit", "Caps the context window Claude Code works with (it compacts near the cap) and the meter. New sessions; Model = the model's own window.", limit_ctl.into_any_element()),
             ("Efficiency guidance", "A short guide in Claude's system prompt: trust output over misleading exit codes, fetch cut-off output, get line ranges right. New sessions.", eff),
@@ -398,7 +369,8 @@ impl ChatView {
             ("Background button", "Shows Run in background on a command that has run for 20 seconds, so Claude carries on while it finishes. Claude is told where the output file is.", bghint),
             ("Thinking summaries", "Show what Claude thought in the Thought rows (otherwise the API sends no thinking text). New sessions.", think),
             ("Environment variables", "For every session, from \"env\" in settings.json (values not shown). Per-folder variables are in the context panel.", env.into_any_element()),
-        ]
+        ]);
+        rows
     }
 
     /// Settings > About.
