@@ -70,6 +70,26 @@ pub fn line_end(s: &str, ix: usize) -> usize {
     s[ix..].find('\n').map_or(s.len(), |i| ix + i)
 }
 
+/// What a click at `ix` selects: nothing (a caret), the word on a double click, the line on a triple.
+pub fn click_range(s: &str, ix: usize, clicks: usize) -> std::ops::Range<usize> {
+    match clicks {
+        0 | 1 => ix..ix,
+        2 => {
+            // Hit-testing rounds to the nearest boundary, so the right half of a word's last letter (or the space past
+            // the end of a line) lands just after the word: take the word before.
+            let is_word = |c: char| c.is_alphanumeric() || c == '_';
+            let at = match (s[..ix].chars().next_back(), s[ix..].chars().next()) {
+                (Some(p), n) if p != '\n' && n.is_none_or(|n| n == '\n' || (is_word(p) && !is_word(n))) => ix - p.len_utf8(),
+                (_, Some('\n')) => return ix..ix,
+                _ => ix,
+            };
+            let (a, b) = crate::select::word_at(s, at);
+            a..b
+        }
+        _ => line_start(s, ix)..line_end(s, ix),
+    }
+}
+
 pub fn offset_to_utf16(s: &str, offset: usize) -> usize {
     s[..offset.min(s.len())].chars().map(char::len_utf16).sum()
 }
@@ -123,6 +143,21 @@ mod text_tests {
         assert_eq!(word_left(s, 5), 0);
         assert_eq!(word_left(s, 0), 0);
         assert_eq!(word_right("", 0), 0);
+    }
+
+    #[test]
+    fn double_click_takes_the_word_and_triple_the_line() {
+        let s = "foo bar, baz\n\nqux";
+        assert_eq!(click_range(s, 5, 1), 5..5);
+        assert_eq!(click_range(s, 4, 2), 4..7);
+        assert_eq!(click_range(s, 7, 2), 4..7); // right half of the last letter
+        assert_eq!(click_range(s, 8, 2), 8..9); // the space itself
+        assert_eq!(click_range(s, 12, 2), 9..12); // past the end of a line
+        assert_eq!(click_range(s, 13, 2), 13..13); // empty line
+        assert_eq!(click_range(s, s.len(), 2), 14..17);
+        assert_eq!(click_range("", 0, 2), 0..0);
+        assert_eq!(click_range(s, 5, 3), 0..12);
+        assert_eq!(click_range(s, 15, 4), 14..17);
     }
 
     #[test]

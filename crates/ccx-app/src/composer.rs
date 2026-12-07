@@ -119,7 +119,9 @@ pub struct Composer {
     marked: Option<Range<usize>>,
     goal_x: Option<Pixels>,
     layout: Option<Layout>,
-    selecting: bool,
+    /// A mouse drag in progress: the click count and what the press selected, so a drag after a double or triple click
+    /// grows by whole words or lines.
+    selecting: Option<(usize, Range<usize>)>,
     scroll_y: Pixels,
     placeholder: SharedString,
     history: ed::History,
@@ -160,7 +162,7 @@ impl Composer {
             marked: None,
             goal_x: None,
             layout: None,
-            selecting: false,
+            selecting: None,
             scroll_y: px(0.),
             placeholder: placeholder.to_owned().into(),
             history: ed::History::default(),
@@ -510,21 +512,31 @@ impl Composer {
 
     fn on_mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle);
-        self.selecting = true;
         let ix = self.mouse_index(e.position);
+        let clicks = if e.modifiers.shift { 1 } else { e.click_count };
+        let hit = ed::click_range(&self.content, ix, clicks);
+        self.selecting = Some((clicks, hit.clone()));
         if e.modifiers.shift {
             self.select_to(ix, cx);
         } else {
-            self.move_to(ix, cx);
+            self.move_to(hit.start, cx);
+            self.sel = hit;
         }
     }
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
-        self.selecting = false;
+        self.selecting = None;
     }
     fn on_mouse_move(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.selecting {
-            let ix = self.mouse_index(e.position);
+        let Some((clicks, anchor)) = self.selecting.clone() else { return };
+        let ix = self.mouse_index(e.position);
+        if clicks < 2 {
             self.select_to(ix, cx);
+        } else if self.content.get(anchor.clone()).is_some() {
+            // (The guard covers text replaced while the button is held.)
+            let unit = ed::click_range(&self.content, ix, clicks);
+            self.reversed = unit.start < anchor.start;
+            self.sel = unit.start.min(anchor.start)..unit.end.max(anchor.end);
+            cx.notify();
         }
     }
     fn on_scroll(&mut self, e: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {

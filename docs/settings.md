@@ -179,6 +179,7 @@ id is `APP_ID` in `discord.rs`, or set `CCX_DISCORD_APP_ID` when building.
 | Ctrl+Q | Quit (even with close-to-tray on) |
 
 In the composer, `/` at the start of a message opens the slash command list and `@` mentions a file (gitignore-aware).
+Double-click selects a word and triple-click a line; dragging after either extends by whole words or lines.
 
 ## Command line
 
