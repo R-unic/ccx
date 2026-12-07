@@ -5,8 +5,7 @@ them.
 
 ## Why
 
-The roadmap's rule is "do not claim a gain from under 200 events or 30 sessions"
-([quality.md](../roadmap/quality.md)). Today every figure in [measurements.md](../findings/measurements.md) comes from
+The rule is "do not claim a gain from under 200 events or 30 sessions". Today every figure in [measurements.md](../findings/measurements.md) comes from
 one owner's machine. Several shipped features have no field evidence: the output filter, read-dedup, terse output,
 prewarm, "Run in background" ([V4.2](../roadmap/speed.md)). Telemetry exists to answer a few fixed questions about
 those features across many installs, so we keep what pays and drop what does not. It is not for tracking people.
@@ -17,7 +16,7 @@ those features across many installs, so we keep what pays and drop what does not
 | Does read-dedup help or annoy? | Refusals per 1,000 reads, and refusals followed by a forced re-read |
 | Is "Run in background" used? | Offers shown, accepted, dismissed |
 | Does prewarm cut first-reply time? | First-reply latency with and without a warm process |
-| Are quality events rare everywhere, as measured here? | The [quality-report](../roadmap/quality.md) event kinds per 1,000 tool calls |
+| Are quality events rare everywhere, as measured here? | The `ccx quality-report` event kinds per 1,000 tool calls |
 | Which features do people turn off? | Per-feature on/off flags (the Settings keys) |
 | Where does ccx crash or stall? | Panic count by source location, startup time, UI frame stalls over 100 ms |
 

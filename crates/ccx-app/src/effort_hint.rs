@@ -2,7 +2,7 @@
 //!
 //! Advice only. Nothing here changes the effort; the user picks a level (which restarts the session on the next send).
 //! Lower when recent turns were small edits with little thinking and no failures; raise when the same call keeps
-//! failing at a low level (the `repeat_fail` event of `docs/roadmap/quality.md`).
+//! failing at a low level (the `repeat_fail` event of `ccx quality-report`).
 
 use ccx_session::transcript::{Item, ToolStatus};
 

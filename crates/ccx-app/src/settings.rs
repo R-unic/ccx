@@ -60,7 +60,7 @@ pub struct Settings {
     pub output_filter: bool,
     /// Refuse a `Read` of lines the model already has and that have not changed (X9.1, `read_dedup.rs`).
     pub read_dedup: bool,
-    /// Start an idle `claude` for a new, empty session before the first message (V3.1): the first reply comes about 1.5 s sooner. Costs no tokens.
+    /// Start an idle `claude` for a new, empty session before the first message (V3.1): the first reply comes 0.6 to 1.5 s sooner. Costs no tokens.
     pub prewarm: bool,
     /// Filter even when the global `rtk` hook is on (otherwise Bash is left to rtk; two rewriting hooks would race).
     pub filter_over_rtk: bool,

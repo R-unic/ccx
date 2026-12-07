@@ -10,17 +10,18 @@
 | [parallel-sessions.md](parallel-sessions.md) | M9: sessions that do not slow each other down; M9.1 built, rest planned |
 | [accounts.md](accounts.md) | X8: sessions on different accounts at once, planned |
 | [multi-session.md](multi-session.md) | Session messaging and shared checkouts, planned |
-| [quality.md](quality.md) | Q-series: parked after measurement |
 | [../design/telemetry.md](../design/telemetry.md) | T-series: optional, off-by-default telemetry with a first-start prompt, planned |
 
 ## Suggested order
 
 1. **Verify what is already built** and cheap to check: Remote Control from a phone, a self-update from a real release.
-2. **Speed**, the largest measured opportunity: model generation is 52 % of wall time and tools 27 %. Pre-warming (V3.1)
-   has a measured 1.46 s saving; background-running long commands (V4.2) is proven feasible.
+2. **Speed**, the largest measured opportunity: model generation is 52 % of wall time and tools 27 %. The live turn
+   breakdown (V0.3) comes first, to split permission wait from tool time.
 3. **Performance:** idle CPU, then the unmeasured switch and fps targets.
 4. **Feature gaps** as they are wanted.
-5. **Quality** only if a new measurement shows an event worth removing.
+
+The output quality series (Q) was dropped after measurement: every event it targeted was 2 per 1,000 tool calls or less
+([figures](../findings/measurements.md)). `ccx quality-report` stays.
 
 ## Done for every item
 
