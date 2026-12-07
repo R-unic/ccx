@@ -136,6 +136,21 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Every changed file is ticked, including any past the end of the shown list.
+    fn git_all_selected(&self) -> bool {
+        self.git.status.as_ref().is_some_and(|s| !s.entries.is_empty() && s.entries.iter().all(|e| self.git.selected.contains(&e.path)))
+    }
+
+    /// Tick every changed file, or clear the ticks when they are all ticked already.
+    pub(super) fn git_toggle_all(&mut self, cx: &mut Context<Self>) {
+        if self.git_all_selected() {
+            self.git.selected.clear();
+        } else if let Some(s) = &self.git.status {
+            self.git.selected.extend(s.entries.iter().map(|e| e.path.clone()));
+        }
+        cx.notify();
+    }
+
     fn git_select_edited(&mut self, cx: &mut Context<Self>) {
         let edited: Vec<PathBuf> = self.changed_files().into_iter().map(|(p, _, _)| p).collect();
         if let Some(s) = &self.git.status {
@@ -393,6 +408,7 @@ impl ChatView {
             .child(div().font_weight(FontWeight::SEMIBOLD).child("Changes"))
             .child(pages::chip(s.entries.len().to_string(), theme::dim()))
             .child(div().flex_1())
+            .child(ui::button("git-sel-all", if self.git_all_selected() { "Deselect all" } else { "Select all" }, ui::Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.git_toggle_all(cx))))
             .child(ui::button("git-sel-edited", "Select Claude's edits", ui::Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.git_select_edited(cx))))
             .child(ui::button("git-commit", match picked {
                 0 => "Commit".to_owned(),
