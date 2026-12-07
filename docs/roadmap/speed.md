@@ -48,6 +48,8 @@ against a real long command, so its time saved is unmeasured), and a pre-warmed 
 
 ## Measurement gaps
 
+- **Parity with the desktop app after the hook changes** (2026-12-07): re-run `tools/usage_audit/speed.py` once a few
+  days of ccx transcripts exist; expect ccx's median `Read` back near the app's 84 ms.
 - **V0.3 has no data yet.** Rank V1.2, V1.3 and V1.5 once `turns.jsonl` holds 200 turns or more.
 - The breakdown is only in `ccx speed-report`, not in the window.
 - The speed report has no section on the Token history page.

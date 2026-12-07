@@ -80,10 +80,11 @@ use a smaller model. A folder can have a preferred account, asked once at sessio
 
 ## X9. Cache and context savings
 
-- **X9.1 Read-dedup** (`read_dedup.rs`, `read_dedup`, on): refuses a repeat Read of lines the model was already shown
+- **X9.1 Read-dedup** (`read_dedup.rs`, `read_dedup`, off by default since 2026-12-07): refuses a repeat Read of lines the model was already shown
   that are unchanged on disk, once; repeating the same call gets through. It lets through after a compaction or edit,
   for sub-agents, small or non-text reads, and anything it does not recognise. `CCX_NO_READ_DEDUP=1` bypasses it. Worth
-  about 0.6 % of read tokens, so not a headline.
+  about 0.6 % of read tokens, so not a headline, while its hook adds about 80 ms to every Read
+  ([measurements](../findings/measurements.md#ccx-against-the-desktop-app-claudes-speed-2026-12-07)), hence off.
 - **X9.2 Cache-cost warnings:** the model picker says what a switch costs; the `cache_cold` tip.
 - **X9.3 Keep-warm:** removed. The tip fired before the user had done anything wrong, and tips are for user error only.
 - **X9.4 Hand off, experimental** (`handoff.rs`): starts a new session whose message box holds a seed built from the

@@ -71,7 +71,10 @@ No MCP tool is used, because its schema would cost tokens every turn.
 
 The new session inherits the parent's permission mode, has Remote Control on, and is parked so it does not steal the
 window. At the live cap it refuses and stops nothing. If the hook cannot reach ccx, the prompt passes through
-unchanged. Off by default (`rc_new_session`).
+unchanged. Off by default (`rc_new_session`). The hook starts a process before every prompt (about 90 ms through the
+CLI's shell), so it is added only to processes with Remote Control on. Turning Remote Control on for an idle process
+started without it restarts that process with `--resume` (same session); a busy one, or one with a permission card or
+background tasks, keeps Remote Control without the hook until it next starts.
 
 ## WSL folders (unverified)
 

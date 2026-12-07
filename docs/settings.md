@@ -58,7 +58,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `discord_details` | bool | false | Window | Show the session on screen in the presence |
 | `discord_app_id` | 15 to 22 digits | empty | Window | Application id for the presence; pasted in the Window page. Invalid values are dropped |
 | `commit_trailer` | one line, up to 200 characters | empty | settings.json only | Trailer line added to commits made from the Git page (for example `Co-Authored-By: Name <mail>`); shown in the confirmation |
-| `rc_new_session` | bool | false | Window | A Remote Control prompt starting with `rc_prefix` opens a new session (M7) |
+| `rc_new_session` | bool | false | Window | A Remote Control prompt starting with `rc_prefix` opens a new session (M7). Its hook runs only in sessions with Remote Control on |
 | `rc_prefix` | non-blank string | `ccx new ` | settings.json only | The prefix above. `CCX_NEW_PREFIX` also exists |
 | `notify_done` | bool | false | Notifications | Notify when a turn ends while you are elsewhere. Permission requests always notify |
 | `loud_alerts` | bool | true | Notifications | While a session waits for you: flash the taskbar button until you return, and put a dot on the tray icon |
@@ -78,7 +78,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `density` | `compact`, `normal`, `roomy` | `normal` | Appearance | Spacing scale |
 | `corner_radius` | 0, 50, 100, 150, 200 (percent) | 100 | Appearance | Roundness of cards and buttons |
 | `animations` | bool | true | Appearance | Spinners and glow; off removes motion |
-| `read_dedup` | bool | true | Code | Refuse a repeat read of an unchanged file range ([X9.1](design/features.md#x9-cache-and-context-savings)) |
+| `read_dedup` | bool | false | Code | Refuse a repeat read of an unchanged file range ([X9.1](design/features.md#x9-cache-and-context-savings)). Off by default: its hook adds about 80 ms to every Read |
 | `prewarm` | bool | true | Code | Start an idle `claude` for a new empty session before the first message (V3.1). 0.6 to 1.5 s faster first reply, no tokens spent until you send |
 | `index_tool_results` | bool | true | Usage | Also index tool results in the search index (`ccx-index`) |
 | `route_rules` | list of rule objects | empty | settings.json only | Account-routing rules over folder, model, effort and tag; first match wins, only ever asks (X10) |

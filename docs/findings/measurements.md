@@ -57,6 +57,39 @@ does not show; the cap of 4 and idle-exit stay the guard. Not measured: session-
 no I/O, but unmeasured) and total memory with real `claude` children. The idle CPU of this run (5%) was taken while
 another build was running and must not be compared with the 1.46% above; repeat on a quiet machine.
 
+## ccx against the desktop app: Claude's speed (2026-12-07)
+
+Both apps drive the same `claude` CLI (ccx: `~/.local/bin/claude.exe` 2.1.337; the app bundles 2.1.335), so
+generation speed is the server's. The question was whether ccx's spawn flags, hooks or event path slow Claude down.
+
+**Transcripts** (`python -I tools/usage_audit/speed.py 2026-11-29`): main-thread responses, grouped by `entrypoint`
+(`claude-desktop` vs `sdk-cli`, sessions with 2+ typed prompts), only on days both groups have data (2026-12-05 and
+12-06), Sonnet 5.5. Observational: the work differs.
+
+| Median | Desktop app | ccx |
+|---|---|---|
+| Output tokens/s (responses of 200+ tokens, incl. time to first token) | 116 (n=2,251) | 113 (n=1,442) |
+| Typed prompt to first content block | 2.56 s (n=177) | 2.59 s (n=170) |
+| `Read` call (tool_use to tool_result) | 0.084 s (n=221) | **0.162 s** (n=293) |
+| `Grep` call | 0.204 s | 0.147 s |
+| `Bash` call | 1.144 s | 1.086 s |
+
+Generation and first-block time are the same within noise. The one measurable ccx cost was `Read`: about 80 ms more,
+from the read-dedup `PreToolUse` hook.
+
+**Hook cost, direct** (no tokens; .NET `Process` start with piped stdin, 15 runs, release build):
+`ccx.exe hook new-session` median 24.8 ms, `ccx.exe hook read-dedup` 23.5 ms, `findstr.exe` 28.5 ms, Git
+`bash.exe -c true` 68.6 ms. Through Git Bash as the CLI runs them: 88 to 92 ms each. So the binary is not the cost
+(it starts as fast as a system tool); the CLI's shell wrapper is, and a hook can only be made cheaper by not running.
+
+**ccx's event path**: stdout is read on its own thread in 64 KB reads, one wake per burst, drained on the next frame;
+nothing the CLI waits on (permission answers) is delayed by the 150 ms background-wake limit, since every answer is the
+user's click.
+
+**Changes made:** read-dedup off by default (it cost ~80 ms per Read to save 0.6% of Read tokens), and the
+new-session hook (~90 ms before every prompt) only in sessions with Remote Control on. Not re-measured after the
+change: needs a few days of ccx transcripts, then re-run the script.
+
 ## Where session time goes (V0.2, 2026-12-06)
 
 Produced by `ccx speed-report`; raw output in `speed-report-2026-12-06.txt`.
@@ -186,7 +219,8 @@ from the raw fixtures (1 error, 1 warning, first at `src\lib.rs:1:43`; 2 passed,
   the 88 was within 240,000 characters of the first read. `cargo test replay_recorded_sessions -- --ignored` (env
   `CCX_REPLAY_DIR`) replays transcripts through the real `decide`. Conclusion: safe, but worth about 0.6% of Read tokens
   in this usage, so it is not a headline saving; keep it on (no regressions seen) but do not expect X9.1 to move the
-  numbers. Edit-then-reread (2,294) and ranged re-reads are the bigger pattern and are not served by this hook.
+  numbers. (Superseded 2026-12-07: its hook adds about 80 ms per Read, so it is now off by default; see "ccx against the
+  desktop app" above.) Edit-then-reread (2,294) and ranged re-reads are the bigger pattern and are not served by this hook.
 
 ## Handoff against /compact (X9.4)
 
