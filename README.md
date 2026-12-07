@@ -91,7 +91,7 @@ Savings are only worth having if the model still sees what it needs.
 | **Workflows** | Runner with triggers and a budget guard; runs are sessions |
 | **Retro** | Improvement loop that feeds an inbox |
 | **Remote Control** | Start a new session from a phone prompt |
-| **Hot reload** | Ask Claude to change ccx; it rebuilds and reopens on the same session, and a failed build sends the errors back |
+| **Hot reload** | Ask Claude to change ccx; it rebuilds and reopens with your sessions still running, and a failed build sends the errors back |
 
 ### Desktop
 
@@ -144,7 +144,7 @@ The installer ships the built `ccx.exe` and a copy of the source beside it. Rebu
 
 ### Hot reload
 
-Run `ccx.exe --hot` from a build of this checkout and ask Claude to change the app. When a turn that edited the source ends, ccx builds in the background and reopens on the same session. `Ctrl+Shift+R` rebuilds on demand.
+Run `ccx.exe --hot` from a build of this checkout and ask Claude to change the app. When a turn that edited the source ends, ccx builds in the background and reopens once no turn is running. The `claude` processes are not restarted, so background tasks carry on; only quitting ccx stops them. `Ctrl+Shift+R` rebuilds on demand.
 
 ## Requirements
 

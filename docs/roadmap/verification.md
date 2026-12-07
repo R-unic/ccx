@@ -15,6 +15,8 @@
 
 - `AskUserQuestion` and a real usage-limit failure: neither has a fixture from a real run.
 - **WSL sessions:** run on a real distro and record a fixture (WSL is not installed on the dev machine).
+- **Rebuild hand-over with a real `claude`:** checked with `mock-claude` only. Rebuild while a background task runs,
+  then send a message: same process, task still listed, reply streams. Also with Remote Control on.
 - **Self-update:** "Check now" on an installed copy older than the latest release.
 - Live turn breakdown (V0.3): seen on a mock turn and in unit tests. Check the figures after real turns with approvals,
   questions and sub-agents.

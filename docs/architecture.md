@@ -4,11 +4,15 @@ The crate list is in [handoff.md](handoff.md#repository-layout).
 
 ## Process model
 
-- **One `claude` process per live session** (`claude -p … stream-json`). `Session` uses three std threads (stdout,
-  stderr, exit watch) and an `EventQueue`. There is no async runtime. The queue wakes the UI only for the first push
+- **One `claude` process per live session** (`claude -p … stream-json`). `Session` uses two std threads (stdout,
+  which also watches for the exit, and stderr) and an `EventQueue`. There is no async runtime. The queue wakes the UI only for the first push
   after a drain, and the UI never blocks on I/O.
 - **Spawn** goes through `ccx-proc`: `CREATE_NO_WINDOW`, a Job Object with `KILL_ON_JOB_CLOSE`, `.exe`/`.cmd`
   resolution and quoting. WSL folders are wrapped in `wsl.exe` (see [design/sessions.md](design/sessions.md)).
+- **Rebuild hand-over.** The old `ccx` stops its reader threads (`CancelIoEx`; the bytes of an unfinished line go
+  along), duplicates each process, job and pipe handle into the new exe and sends them with the session state as one
+  JSON line on its stdin (`--adopt`). The new exe acknowledges through a temp file; only then does the old one close
+  its handles and quit. Without an acknowledgement within 30 s it ends the new exe and reads the processes again.
 - **Environment** = a project folder, identified by its canonical absolute path (this avoids the 8.3 against long-path
   duplicate). The `Backend` trait lives in `ccx-history`; only the local backend exists.
 - **Idle exit.** A session with no turn in flight, no pending permission, no background task and Remote Control off is

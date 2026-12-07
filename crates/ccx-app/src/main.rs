@@ -3,7 +3,7 @@
 //!
 //! Usage: ccx [--cwd DIR] [--claude PATH] [--env KEY=VALUE]... [--model haiku|sonnet|opus] [--mode default|acceptEdits|plan|auto]
 //!            [--mock [--scenario NAME[,NAME...]] [--delay-ms N]]
-//!            [--hot] [--resume-session ID] [--bounds X,Y,W,H] [--new-instance (skip handing off to a running ccx)] [--single-instance (with --mock)]
+//!            [--hot] [--resume-session ID] [--bounds X,Y,W,H] [--adopt (set by a relaunch)] [--new-instance (skip handing off to a running ccx)] [--single-instance (with --mock)]
 //!            [--log SPEC (e.g. debug or info,ccx_session=trace; same as CCX_LOG)]
 //!            [--idle-exit SECS (default 600, 0 = never)] [--auto-prompt TEXT] [--load N] [--stats] [--exit-after SECS]
 //! `--mock` runs tools/mock-claude instead of the real CLI (no tokens). `--load N` pre-fills N synthetic rows (benchmark).

@@ -190,6 +190,7 @@ ccx [--cwd DIR] [--claude PATH] [--env KEY=VALUE]... [--model haiku|sonnet|opus]
 ```
 
 `--mock` runs `mock-claude` and `mock-cswap` (no tokens, no real account). `--hot` enables rebuild-and-relaunch.
+A relaunch adds `--adopt` itself (running sessions arrive on stdin); do not pass it by hand.
 `--idle-exit` defaults to 600 s (0 = never) and skips sessions with Remote Control on. The full list with comments is the header of `crates/ccx-app/src/main.rs`.
 `ccx speed-report [DIR]` prints where time went: from past transcripts (`DIR`, default `~/.claude/projects`), then from the
 turns ccx timed itself.

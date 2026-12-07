@@ -11,7 +11,12 @@ Leaving a session parks it instead of killing it. The per-session fields are a `
   badges. Closing a busy or waiting session takes a second press.
 - Opening a saved session that is already live switches to it.
 - Two live sessions in one folder get a warning (no locking). Worktree sessions are the real isolation.
-- Live sessions are not persisted. After a restart they show as saved sessions.
+- Live sessions are not persisted. After quitting and starting ccx again they show as saved sessions.
+- A rebuild is not a quit. The new build takes over every running `claude` process, so nothing is `--resume`d and
+  background tasks keep running. The restart waits only for running turns and pending permissions. If the new build
+  cannot take over, the old one stays open with its sessions. Sessions without a process come back as before, with
+  their history, and resume on the next message. Quitting, a crash, idle exit, the session cap and closing a session
+  still stop processes. How it works: [../architecture.md](../architecture.md).
 
 **Resource limits.** `max_live` processes (default 4, 1 to 8); starting another stops the least recently active idle
 one, and refuses when every other is busy or waiting. The stop is never silent: the first send only names the session
