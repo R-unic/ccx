@@ -13,7 +13,7 @@ impl ChatView {
             // Control on as it starts. `resume` stays unset: our own process just wrote the transcript, and the
             // "written elsewhere" check would take that for another app; the spawn resumes the transcript's session id.
             ccx_log::info!("remote control: restarting uid={} to add the new-session hook", self.uid);
-            self.session = None;
+            self.stop_session();
             self.transcript.remote.wanted = true;
             self.transcript.remote.error = None;
             self.ensure_session();

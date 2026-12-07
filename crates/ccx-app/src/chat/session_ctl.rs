@@ -8,6 +8,23 @@ impl ChatView {
         self.session.as_ref().is_some_and(|s| s.is_busy())
     }
 
+    /// Stop the process on purpose (drop kills its tree). The queue is replaced too, so the exit and anything else the
+    /// old process still reports never reaches the transcript as a crash.
+    pub(super) fn stop_session(&mut self) -> bool {
+        if self.session.take().is_none() {
+            return false;
+        }
+        self.fresh_queue();
+        self.transcript.process_stopped();
+        true
+    }
+
+    fn fresh_queue(&mut self) {
+        let w = self.waker.clone();
+        let uid = self.uid;
+        self.queue = EventQueue::new(move || w.wake_for(uid));
+    }
+
     pub(super) fn ensure_session(&mut self) -> bool {
         if self.session.as_ref().is_some_and(|s| s.is_alive()) {
             return true;
@@ -62,9 +79,7 @@ impl ChatView {
             cfg.env.push((crate::new_session::PREFIX_ENV.into(), self.settings.rc_prefix.clone().into()));
         }
         // A fresh queue per process: late events from a replaced process can never reach the new transcript.
-        let w = self.waker.clone();
-        let uid = self.uid;
-        self.queue = EventQueue::new(move || w.wake_for(uid));
+        self.fresh_queue();
         match Session::start(cfg, self.queue.clone()) {
             Ok(s) => {
                 let _ = s.initialize(); // slash command list for the `/` menu
@@ -232,9 +247,8 @@ impl ChatView {
     /// Model and permission mode are spawn-time flags: change them by restarting with `--resume` on the next send.
     pub(super) fn restart_for_settings(&mut self, cx: &mut Context<Self>) {
         let id = self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty());
-        if self.session.take().is_some() {
+        if self.stop_session() {
             self.resume = id;
-            self.transcript.permissions.clear();
             self.outbox.prewarm_seen = false; // a new chat's warm process was spawned with the old settings: warm a new one
         }
         cx.notify();

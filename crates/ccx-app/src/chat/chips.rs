@@ -138,7 +138,7 @@ impl ChatView {
     fn toggle_worktree(&mut self, cx: &mut Context<Self>) {
         self.worktree = !self.worktree;
         // A warm process was started for the other choice: drop it, and warm again when the worktree is off.
-        self.session = None;
+        self.stop_session();
         self.outbox.prewarm_seen = false;
         ccx_log::info!("worktree toggle -> {}", self.worktree);
         cx.notify();
@@ -311,6 +311,10 @@ mod tests {
             assert!(v.session.is_some());
             assert!(v.worktree_chip(cx).is_some());
             v.toggle_worktree(cx);
+            // The killed process still reports its exit from its reader thread: that must not reach the chat.
+            std::thread::sleep(Duration::from_secs(1));
+            v.pump_apply();
+            assert!(v.transcript.items.is_empty(), "stopping the warm process is not an error");
             v.prewarm();
             assert!(v.worktree && v.session.is_none(), "a worktree chat is not pre-warmed");
             assert!(v.worktree_chip(cx).is_some());

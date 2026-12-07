@@ -330,11 +330,7 @@ impl Transcript {
             }
             SessionEvent::Exited { code } => {
                 ccx_log::info!("session process exited code={code:?} (pending permissions dropped: {})", self.permissions.len());
-                self.close_open_blocks();
-                self.abort_running_tools();
-                self.permissions.clear();
-                self.background.clear(); // the process tree is gone, and its tasks with it
-                self.remote.process_ended();
+                self.process_stopped();
                 let msg = match code {
                     Some(0) => "Session process ended.".to_owned(),
                     Some(c) => format!("Session process exited with code {c}."),
@@ -343,6 +339,16 @@ impl Transcript {
                 self.push(Item::Notice(Notice::Error(msg)));
             }
         }
+    }
+
+    /// Drop what only lived as long as the process. Called directly when ccx stops a process on purpose, which is not
+    /// an error to report.
+    pub fn process_stopped(&mut self) {
+        self.close_open_blocks();
+        self.abort_running_tools();
+        self.permissions.clear();
+        self.background.clear(); // the process tree is gone, and its tasks with it
+        self.remote.process_ended();
     }
 
     fn apply_proto(&mut self, ev: &Event) {
