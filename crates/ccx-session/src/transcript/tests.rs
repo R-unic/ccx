@@ -45,6 +45,22 @@ fn background_tasks_listed_under_a_sub_agent_still_count() {
 }
 
 #[test]
+fn an_error_result_repeating_the_streamed_reply_is_not_shown_twice() {
+    let mut t = Transcript::new(None);
+    t.push_user("hi");
+    feed(&mut t, r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}"#);
+    feed(&mut t, r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"All done."}}}"#);
+    feed(&mut t, r#"{"type":"stream_event","event":{"type":"content_block_stop","index":0}}"#);
+    feed(&mut t, r#"{"type":"result","subtype":"success","is_error":true,"result":"All done.","terminal_reason":"api_error","api_error_status":529,"session_id":"s"}"#);
+    assert!(!t.items.iter().any(|i| matches!(i, Item::Notice(Notice::Error(_)))));
+    assert!(matches!(t.items.last(), Some(Item::Notice(Notice::Info(s))) if s.contains("terminal_reason=api_error, api_error_status=529") && !s.contains("All done")));
+
+    // A different error text is still shown as an error.
+    feed(&mut t, r#"{"type":"result","subtype":"success","is_error":true,"result":"API Error: 500","session_id":"s"}"#);
+    assert!(matches!(t.items.last(), Some(Item::Notice(Notice::Error(s))) if s == "API Error: 500"));
+}
+
+#[test]
 fn a_rejected_window_marks_the_turn_as_limited() {
     let mut t = Transcript::new(None);
     t.push_user("hi");

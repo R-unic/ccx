@@ -186,6 +186,8 @@ pub struct TurnResult {
     pub fast_mode_state: Option<String>,
     /// Why fast mode cannot serve (`extra_usage_disabled`, ...); absent when nothing blocks it.
     pub fast_mode_disabled_reason: Option<String>,
+    /// What the CLI says went wrong (`terminal_reason`, `api_error_status`, ...), as `key=value` pairs.
+    pub error_detail: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -276,6 +278,7 @@ pub fn parse_line(line: &str) -> Result<Option<Parsed>, ParseError> {
             api_ms: v["duration_api_ms"].as_u64().unwrap_or(0),
             fast_mode_state: v["fast_mode_state"].as_str().map(str::to_owned),
             fast_mode_disabled_reason: v["fast_mode_disabled_reason"].as_str().map(str::to_owned),
+            error_detail: error_detail(&v),
         }),
         "control_request" => parse_control_request(&v),
         "control_response" => {
@@ -467,6 +470,18 @@ fn flatten_result_content(c: &Value) -> String {
         out.push_str("\n… (truncated)");
     }
     out
+}
+
+fn error_detail(result: &Value) -> Option<String> {
+    let parts: Vec<String> = ["terminal_reason", "api_error_status", "api_error_type", "api_error_code"]
+        .iter()
+        .filter_map(|&k| match &result[k] {
+            Value::String(t) => Some(format!("{k}={t}")),
+            Value::Number(n) => Some(format!("{k}={n}")),
+            _ => None,
+        })
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
 }
 
 fn parse_control_request(v: &Value) -> Event {

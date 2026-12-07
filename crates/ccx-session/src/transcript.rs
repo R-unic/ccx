@@ -170,6 +170,8 @@ pub struct Transcript {
     highlighter: Option<Highlighter>,
     blocks: HashMap<usize, BlockRef>,
     streamed: HashSet<String>,
+    /// Source of the last streamed text block, to spot an error result that only repeats it.
+    last_reply: String,
     tools: HashMap<String, usize>,
     frame_start: usize,
     dirty_from: Option<usize>,
@@ -206,6 +208,7 @@ impl Transcript {
             highlighter,
             blocks: HashMap::new(),
             streamed: HashSet::new(),
+            last_reply: String::new(),
             tools: HashMap::new(),
             frame_start: 0,
             dirty_from: None,
@@ -375,7 +378,10 @@ impl Transcript {
             }
             Event::BlockStart { index, block } => {
                 let r = match block {
-                    BlockStart::Text => BlockRef::Text(self.push(Item::Text { md: IncrementalMd::new(self.highlighter.clone()), streaming: true, nested: false })),
+                    BlockStart::Text => {
+                        self.last_reply.clear();
+                        BlockRef::Text(self.push(Item::Text { md: IncrementalMd::new(self.highlighter.clone()), streaming: true, nested: false }))
+                    }
                     BlockStart::Thinking => BlockRef::Thinking(self.push(Item::Thinking { text: String::new() })),
                     BlockStart::ToolUse { id, name } => BlockRef::Tool(self.push_tool(id, name, None, false)),
                     BlockStart::Other(_) => BlockRef::Ignore,
@@ -387,6 +393,7 @@ impl Transcript {
                     if let Item::Text { md, .. } = &mut self.items[ix] {
                         md.push(text);
                     }
+                    self.last_reply.push_str(text);
                     self.touch(ix);
                 }
             }
@@ -505,20 +512,28 @@ impl Transcript {
             Event::Result(r) => {
                 ccx_log::info!("turn result subtype={} error={} turns={} cost=${:.4} {}ms in={} out={}", r.subtype, r.is_error, r.num_turns, r.total_cost_usd, r.duration_ms, r.input_tokens, r.output_tokens);
                 if r.is_error {
-                    ccx_log::warn!("turn failed: {}", ccx_log::clip(r.result.as_deref().unwrap_or(""), 300));
+                    ccx_log::warn!("turn failed ({}): {}", r.error_detail.as_deref().unwrap_or("no detail"), ccx_log::clip(r.result.as_deref().unwrap_or(""), 300));
                 }
+                // The CLI can flag a turn whose reply streamed in full; its `result` is then that reply, not an error.
+                let reply = std::mem::take(&mut self.last_reply);
+                let repeats_reply = !reply.trim().is_empty() && r.result.as_deref().is_some_and(|t| t.trim() == reply.trim());
                 self.close_open_blocks();
                 self.abort_running_tools();
                 self.permissions.clear();
                 let interrupted = self.items.iter().rev().take(4).any(|i| matches!(i, Item::Notice(Notice::Info(s)) if s == "Interrupted"));
-                if r.is_error && !interrupted {
+                if r.is_error && !interrupted && repeats_reply {
+                    let why = r.error_detail.as_ref().map(|d| format!(" ({d})")).unwrap_or_default();
+                    self.push(Item::Notice(Notice::Info(format!("Claude Code marked this turn as failed{why}, after the reply above."))));
+                } else if r.is_error && !interrupted {
                     let msg = r.result.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| format!("Turn failed ({}).", r.subtype));
                     self.push(Item::Notice(Notice::Error(msg)));
                 }
                 if r.context_window > 0 {
                     self.context_window = r.context_window;
                 }
-                self.limit_hit = limit_failure(r, self.rejected.take().as_ref(), &self.rate_limits);
+                let rejected = self.rejected.take();
+                // A limit card replaces the error notice, and a repeated reply has none.
+                self.limit_hit = if repeats_reply { None } else { limit_failure(r, rejected.as_ref(), &self.rate_limits) };
                 if let Some(l) = &self.limit_hit {
                     ccx_log::info!("turn ended on a usage limit kind={} resets_at={:?}", l.kind, l.resets_at);
                 }
