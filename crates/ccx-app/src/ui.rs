@@ -379,7 +379,7 @@ const SPIN: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"
 /// Braille spinner (live only).
 pub fn spinner(_id: impl Into<ElementId>, color: Hsla) -> impl IntoElement {
     let d = phase(900);
-    div().flex_none().w(px(12.)).text_color(color).font_family(MONO).child(SPIN[((d * SPIN.len() as f32) as usize).min(SPIN.len() - 1)])
+    div().flex_none().w(px(12.)).text_center().text_color(color).font_family(MONO).child(SPIN[((d * SPIN.len() as f32) as usize).min(SPIN.len() - 1)])
 }
 
 /// Text that gently breathes while something is in progress (live only).
