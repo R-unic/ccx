@@ -339,7 +339,7 @@ impl ChatView {
         let (mut live, mut failed) = (false, 0);
         for it in &self.transcript.items[a..=b] {
             let Item::Tool(t) = it else { continue };
-            live |= matches!(t.status, ToolStatus::Running) && self.busy();
+            live |= matches!(t.status, ToolStatus::Running) && self.tools_in_flight();
             failed += usize::from(t.status == ToolStatus::Error);
             match t.name.as_str() {
                 "Read" => reads += 1,
@@ -467,6 +467,12 @@ impl ChatView {
         (self.transcript.context_tokens > 0).then(|| (self.transcript.context_tokens as f32 / self.context_window() as f32).min(1.0))
     }
 
+    /// A Running tool is really in flight while the process is alive: `result` aborts leftovers, and turns the process
+    /// starts itself (background-task wake-ups) never set `busy`, so `busy()` alone shows a live command as finished.
+    pub(super) fn tools_in_flight(&self) -> bool {
+        self.busy() || self.session.as_ref().is_some_and(|s| s.is_alive())
+    }
+
     pub(super) fn tool_row(&self, item_ix: usize, t: &ToolItem, preview: Option<&EditPreview>, cx: &mut Context<Self>) -> AnyElement {
         let (label, color) = match t.status {
             ToolStatus::Running => ("Running", theme::accent()),
@@ -479,7 +485,7 @@ impl ChatView {
         };
         let (glyph, gcolor) = tool_glyph(&t.name);
         let status: AnyElement = match t.status {
-            ToolStatus::Running if self.busy() => div().flex().flex_none().items_center().gap_1().text_xs().text_color(color).child(ui::spinner(("tool-spin", item_ix), color)).child(label).into_any_element(),
+            ToolStatus::Running if self.tools_in_flight() => div().flex().flex_none().items_center().gap_1().text_xs().text_color(color).child(ui::spinner(("tool-spin", item_ix), color)).child(label).into_any_element(),
             ToolStatus::AwaitingPermission => div().flex_none().text_xs().text_color(color).child(label).into_any_element(),
             ToolStatus::Done => div().flex_none().child(ui::glyph("✓", 12., color)).into_any_element(),
             _ => div().flex_none().px_1p5().rounded(ui::radius(6.)).bg(color.opacity(0.12)).text_xs().text_color(color).child(label).into_any_element(),
