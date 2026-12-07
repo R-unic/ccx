@@ -60,7 +60,8 @@ pub struct Settings {
     pub auto_update: bool,
     /// Built-in output filter: route simple `git` / `cargo` Bash calls through `ccx filter` (`filter_cmd.rs`).
     pub output_filter: bool,
-    /// Refuse a `Read` of lines the model already has and that have not changed (X9.1, `read_dedup.rs`).
+    /// Refuse a `Read` of lines the model already has and that have not changed (X9.1, `read_dedup.rs`). Off by
+    /// default: its hook adds about 80 ms to every `Read` and saves about 0.6% of Read tokens.
     pub read_dedup: bool,
     /// Start an idle `claude` for a new, empty session before the first message (V3.1): the first reply comes 0.6 to 1.5 s sooner. Costs no tokens.
     pub prewarm: bool,
@@ -172,7 +173,7 @@ pub const CONTEXT_W: (f32, f32, f32) = (220.0, 280.0, 520.0);
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, ui_font: 14, code_font: 14, density: 1, corner_radius: 100, animations: true, fps: 60, efficiency: true, terse_output: false, fast_chip: true, bg_hint: true, turn_timing: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, notify_done: false, loud_alerts: true, auto_update: true, output_filter: true, read_dedup: true, prewarm: true, filter_over_rtk: false, discord_rpc: true, discord_details: false, discord_app_id: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true, commit_trailer: String::new(), auto_retro: vec![] }
+        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, ui_font: 14, code_font: 14, density: 1, corner_radius: 100, animations: true, fps: 60, efficiency: true, terse_output: false, fast_chip: true, bg_hint: true, turn_timing: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, notify_done: false, loud_alerts: true, auto_update: true, output_filter: true, read_dedup: false, prewarm: true, filter_over_rtk: false, discord_rpc: true, discord_details: false, discord_app_id: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true, commit_trailer: String::new(), auto_retro: vec![] }
     }
 }
 
