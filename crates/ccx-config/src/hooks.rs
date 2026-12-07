@@ -125,11 +125,16 @@ pub struct DryRun {
 
 fn shell() -> Command {
     if cfg!(windows) {
-        // Hooks run through a POSIX shell on Windows too (Git Bash); fall back to cmd.
-        if Command::new("bash").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok() {
-            let mut c = Command::new("bash");
-            c.arg("-c");
-            return c;
+        // Hooks run through a POSIX shell on Windows too (Git Bash); fall back to cmd. Git's own bash comes first: the
+        // `bash` on PATH can be the WSL launcher, which starts but exits 1 without a distro (and runs Linux with one).
+        // A candidate counts only if `--version` succeeds, not merely if it starts.
+        let git = ["ProgramFiles", "ProgramW6432"].iter().filter_map(|v| std::env::var_os(v)).map(|p| std::path::PathBuf::from(p).join("Git").join("bin").join("bash.exe"));
+        for bash in git.filter(|p| p.is_file()).chain(std::iter::once("bash".into())) {
+            if Command::new(&bash).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success()) {
+                let mut c = Command::new(&bash);
+                c.arg("-c");
+                return c;
+            }
         }
         let mut c = Command::new("cmd");
         c.arg("/C");
