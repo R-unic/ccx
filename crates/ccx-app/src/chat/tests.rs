@@ -630,6 +630,37 @@ fn remote_prompt_starts_a_parked_session_with_the_parents_mode(cx: &mut TestAppC
     view.read_with(cx, |v, _| assert!(v.parked.len() == 1 && v.parked[0].alive() && v.session.is_some()));
 }
 
+/// The new-session hook costs a process start before every prompt, so it rides only in processes with Remote Control
+/// on. Turning Remote Control on for an idle process started without it restarts that process (same session) with it.
+#[gpui::test]
+fn new_session_hook_only_with_remote_control(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", Some("hi"))));
+    view.update(cx, |v, _| v.settings.rc_new_session = true);
+    wait_for(&view, cx, "first turn", |v| v.turns == 1 && !v.turn_active && !v.busy());
+    let (sid, old_pid) = view.read_with(cx, |v, _| {
+        let s = v.session.as_ref().unwrap();
+        assert!(s.config.prompt_hook.is_none(), "Remote Control off: no hook");
+        (v.current_session_id().unwrap(), s.pid())
+    });
+    view.update(cx, |v, cx| v.toggle_remote(cx));
+    view.read_with(cx, |v, _| {
+        let s = v.session.as_ref().expect("restarted at once");
+        assert_ne!(s.pid(), old_pid, "a new process");
+        assert!(s.config.prompt_hook.is_some(), "the new process carries the hook");
+        assert_eq!(s.config.resume.as_deref(), Some(sid.as_str()), "same session, resumed");
+        assert!(v.transcript.remote.wanted);
+        assert_eq!(v.turns, 1, "history kept");
+    });
+    wait_for(&view, cx, "remote on", |v| v.transcript.remote.url.is_some());
+    // Off and on again: the process already has the hook, so no restart.
+    view.update(cx, |v, cx| v.toggle_remote(cx));
+    wait_for(&view, cx, "remote off", |v| v.transcript.remote.pending.is_none() && !v.transcript.remote.wanted);
+    let pid = view.read_with(cx, |v, _| v.session.as_ref().unwrap().pid());
+    view.update(cx, |v, cx| v.toggle_remote(cx));
+    view.read_with(cx, |v, _| assert_eq!(v.session.as_ref().unwrap().pid(), pid, "no second restart"));
+}
+
 #[gpui::test]
 fn pasting_an_image_queues_an_attachment(cx: &mut TestAppContext) {
     cx.update(crate::composer::bind_keys);

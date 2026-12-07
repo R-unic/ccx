@@ -38,7 +38,9 @@ impl ChatView {
         cfg.append_system_prompt = crate::customize::system_prompt(self.settings.efficiency, self.settings.terse_output, self.settings.claude_customize);
         cfg.bash_hook = crate::filter_cmd::hook_command(&self.settings);
         cfg.read_hook = crate::read_dedup::hook_command(&self.settings);
-        cfg.prompt_hook = crate::new_session::hook_command(&self.settings);
+        // Only where a phone prompt can arrive: the hook starts a process (about 90 ms) before every prompt reaches the
+        // model. Turning Remote Control on later restarts an idle process to add it (`toggle_remote`).
+        cfg.prompt_hook = crate::new_session::hook_command(&self.settings).filter(|_| self.transcript.remote.wanted);
         // Real sessions only: mock runs and tests must not add lines to the user's ledger.
         let mock = self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude");
         cfg.ledger = ccx_usage::default_path().filter(|_| !cfg!(test) && !mock);

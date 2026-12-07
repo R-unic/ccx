@@ -7,6 +7,19 @@ impl ChatView {
     /// (the process is spawned on the first message), and again whenever it is respawned.
     pub(super) fn toggle_remote(&mut self, cx: &mut Context<Self>) {
         let on = !self.transcript.remote.wanted;
+        if on && self.lacks_prompt_hook() {
+            // Started without the new-session hook (it only rides along while Remote Control is on): restart the idle
+            // process with `--resume` so a `ccx new` prompt from the phone is caught. The new process turns Remote
+            // Control on as it starts. `resume` stays unset: our own process just wrote the transcript, and the
+            // "written elsewhere" check would take that for another app; the spawn resumes the transcript's session id.
+            ccx_log::info!("remote control: restarting uid={} to add the new-session hook", self.uid);
+            self.session = None;
+            self.transcript.remote.wanted = true;
+            self.transcript.remote.error = None;
+            self.ensure_session();
+            cx.notify();
+            return;
+        }
         match self.session.as_ref().filter(|s| s.is_alive()) {
             Some(s) => match s.set_remote_control(on) {
                 Ok(id) => self.transcript.remote.requested(id, on),
@@ -18,6 +31,16 @@ impl ChatView {
             }
         }
         cx.notify();
+    }
+
+    /// A live process without the new-session hook while that setting is on, and safe to restart: not working, no
+    /// permission card open, and no background shell or agent (a restart would kill them). A busy process keeps Remote
+    /// Control without the hook until its next start.
+    fn lacks_prompt_hook(&self) -> bool {
+        self.settings.rc_new_session
+            && self.transcript.permissions.is_empty()
+            && self.transcript.background.is_empty()
+            && self.session.as_ref().is_some_and(|s| s.is_alive() && !s.is_busy() && s.config.prompt_hook.is_none())
     }
 
     /// Environment card row: Remote Control switch, its state, the link to continue elsewhere and any error.
