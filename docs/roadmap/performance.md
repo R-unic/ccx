@@ -21,11 +21,11 @@ focused, the blink still redraws the whole window twice a second.
 Goal: less cost with several live sessions, same output and speed. Already built: parked sessions apply without
 splicing, background wakes are coalesced, no redraws while unfocused
 ([../design/sessions.md](../design/sessions.md#background-efficiency)). **None of it is measured**, so measure first.
+Speed and responsiveness with several sessions are [M9](parallel-sessions.md); its measurements (M9.0) also gate the
+cost items here. `CCX_BENCH_SESSIONS=N` with `tools/measure.ps1` already starts N sessions and reports memory.
 
-1. **Measure** (gate for the rest): `CCX_BENCH_SESSIONS=N` with `tools/measure.ps1` at 1, 2 and 4 sessions: CPU, frame
-   time, wakes per second, pump time per parked session, memory, switch latency.
-2. **Poll threads:** make Discord, lazy loading, outbox and auto-switch polling event-driven, or slower while hidden.
-3. **Share per-folder work:** one git and index refresh per folder per turn end.
-4. **Memory per parked session:** drop thumbnails; consider a shorter idle exit for parked sessions.
+1. **Poll threads:** make Discord, lazy loading, outbox and auto-switch polling event-driven, or slower while hidden.
+2. **Share per-folder work:** one git and index refresh per folder per turn end.
+3. **Memory per parked session:** drop thumbnails; consider a shorter idle exit for parked sessions.
 
 Verify that the transcript is identical after switching back and that background permission prompts still surface.
