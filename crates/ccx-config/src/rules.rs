@@ -413,7 +413,8 @@ impl RuleSet {
             .iter()
             .map(|e| {
                 let r = e.rule.as_ref().ok()?;
-                calls.iter().filter(|(c, _)| matches(r, c, e.behavior, ctx)).map(|(_, t)| *t).max()
+                // The index lists calls oldest first: walking backwards, nothing older than a match is checked.
+                calls.iter().rev().fold(None, |best, (c, t)| if Some(*t) > best && matches(r, c, e.behavior, ctx) { Some(*t) } else { best })
             })
             .collect()
     }
