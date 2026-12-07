@@ -609,6 +609,34 @@ mod tests {
         assert_eq!(text(cx), "first box");
     }
 
+    /// Moving to another folder closes a new session with nothing sent, process and all; its draft stays with the folder.
+    #[gpui::test]
+    fn switching_folders_closes_an_unsent_session(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts("simple")));
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let composer = view.read_with(cx, |v, _| v.composer.clone());
+        view.update(cx, |v, cx| v.new_session(a.path().to_path_buf(), cx));
+        composer.update(cx, |c, cx| c.set_text("draft for A", cx));
+        view.update(cx, |v, _| v.prewarm());
+        let first = view.read_with(cx, |v, _| {
+            assert!(v.session.is_some(), "prewarmed");
+            v.uid
+        });
+        view.update(cx, |v, cx| v.new_session(b.path().to_path_buf(), cx));
+        view.read_with(cx, |v, _| assert!(v.parked.iter().all(|p| p.uid != first), "closed, not parked"));
+        view.update(cx, |v, cx| v.new_session(a.path().to_path_buf(), cx));
+        assert_eq!(composer.read_with(cx, |c, _| c.text().to_owned()), "draft for A");
+        // With Remote Control on it may be in use from a phone, so it stays.
+        view.update(cx, |v, _| {
+            v.transcript.remote.wanted = true;
+            v.prewarm();
+        });
+        let remote = view.read_with(cx, |v, _| v.uid);
+        view.update(cx, |v, cx| v.new_session(b.path().to_path_buf(), cx));
+        view.read_with(cx, |v, _| assert!(v.parked.iter().any(|p| p.uid == remote)));
+    }
+
     /// A live session's draft survives switching to another live session and back.
     #[gpui::test]
     fn live_session_draft_survives_a_switch(cx: &mut TestAppContext) {

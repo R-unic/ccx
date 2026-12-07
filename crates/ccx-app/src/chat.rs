@@ -673,6 +673,10 @@ impl LiveSession {
     fn worth_keeping(&self) -> bool {
         self.alive() || self.turns > 0
     }
+    /// A new session the user has sent nothing from: not a saved one that was opened, and not reachable from a phone.
+    fn unsent(&self) -> bool {
+        self.turns == 0 && self.resume.is_none() && self.live_from == 0 && !self.transcript.remote.wanted
+    }
     fn session_id(&self) -> Option<String> {
         self.resume.clone().or_else(|| self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()))
     }

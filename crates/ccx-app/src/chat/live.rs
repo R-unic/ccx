@@ -4,7 +4,8 @@ use super::*;
 
 impl ChatView {
     /// Start over with an empty conversation in `cwd` (the next message spawns claude there). The session being left is
-    /// parked, not killed, when it has a process or conversation of its own.
+    /// parked, not killed, when it has a process or conversation of its own. One exception: moving to another folder
+    /// closes a new session with nothing sent, whose only process is the idle one started ahead of time.
     pub(super) fn new_session(&mut self, cwd: PathBuf, cx: &mut Context<Self>) {
         let cwd = ccx_history::canonical(&cwd);
         self.worktree = false;
@@ -12,7 +13,13 @@ impl ChatView {
         let mut fresh = self.blank_live(cwd.clone());
         fresh.outbox.new_slot = self.free_new_slot(&cwd);
         swap_live!(self, fresh);
-        self.park(fresh);
+        let old = fresh;
+        // The folder ccx was launched in may be stored as typed, so compare canonical paths.
+        if old.unsent() && ccx_history::canonical(&old.cwd) != self.cwd {
+            drop(old); // kills its process before the next pump prewarms one in the new folder
+        } else {
+            self.park(old);
+        }
         self.after_switch(cx);
         cx.notify();
     }
