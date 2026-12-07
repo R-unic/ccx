@@ -50,3 +50,7 @@ ccx must give noticeable throughput, efficiency, quality or usage gains over pla
 - If `cargo test`/`--no-run` fails to link because a test exe is locked, another session is running it: don't debug or kill it. Retry later, or build into your own dir with `CARGO_TARGET_DIR=D:/ccx-target-<name>` and delete it when done. Keep builds on D: (C: is nearly full).
 - Never put `rm` in the same Bash call as `git add`/`git commit` or other work. Delete in its own call, using literal paths (no shell variables), so a blocked removal doesn't block the rest.
 - `grep` with no match exits 1 and marks the whole call as failed. In exploratory chains, end optional searches with `|| true`, and prefer the Grep tool for searches.
+- In a worktree, spell file paths exactly as the session's working directory does, including letter case (`\dev\rust\ccx`, not `\Dev\...`), for Read and Edit. Otherwise Edit is refused as a shared-checkout path.
+- In a worktree-isolated session, run `git` as its own plain Bash call, not chained with other commands. Change files with Edit/Write, not heredoc scripts; the isolation guard refuses commands it can't verify.
+- In a worktree-isolated session, run git as plain single commands, with no `for` loops or `$(...)` around git; use `git for-each-ref` format fields (e.g. `%(upstream:track)`) for per-branch info.
+- If the safety check blocks removing your `D:/ccx-target-<name>` dir, don't try to get around it; name the leftover dir in your final message so the owner can delete it.
