@@ -21,16 +21,15 @@ const MIN_COVERED_DAYS: i64 = 7;
 /// Re-query the index for tool calls at most this often.
 const CALLS_TTL: Duration = Duration::from_secs(60);
 
-/// Tool calls of the last [`UNUSED_DAYS`] days from the index, and which rules they matched.
+/// When each rule last matched an indexed tool call. Matching a month of history takes seconds, so it is made on a
+/// worker thread, never in a frame.
+#[derive(Clone, PartialEq)]
 struct Used {
-    /// The query result `calls` was built from; a new one rebuilds it.
-    src: Option<Shared<(Vec<(String, String, i64)>, i64)>>,
-    calls: Vec<(Call, i64)>,
-    /// How many days back the indexed history reaches (0 = no index or no calls).
-    covered_days: i64,
-    /// The rules `last` was computed for, so an edit recomputes it.
+    /// The rules and folder this was made for: `last` is indexed like those rules.
     key: Vec<String>,
     last: Vec<Option<i64>>,
+    /// How many days back the indexed history reaches (0 = no index or no calls).
+    covered_days: i64,
 }
 const LIST_W: f32 = 440.;
 
@@ -47,8 +46,7 @@ pub(super) struct ConfigUi {
     /// Read from disk on worker threads (`lazy.rs`); a frame only ever takes the last result.
     rules: Lazy<PathBuf, Shared<RuleSet>>,
     inv: Lazy<PathBuf, Shared<Inventory>>,
-    calls: Lazy<(), Shared<(Vec<(String, String, i64)>, i64)>>,
-    used: std::cell::RefCell<Option<Used>>,
+    used: Lazy<Vec<String>, Used>,
     /// Tool calls that raised a permission card; every other tool call ran because a rule or the mode allowed it.
     prompted: std::collections::HashSet<String>,
     /// The rule being edited: saving replaces it.
@@ -66,7 +64,7 @@ impl ConfigUi {
             }
         })
         .detach();
-        ConfigUi { input, scope: Scope::Local, behavior: Behavior::Allow, msg: None, tested: None, confirm_user: None, rules: Default::default(), inv: Default::default(), calls: Default::default(), used: Default::default(), prompted: Default::default(), replacing: None, ext: ext::ExtUi::new(cx) }
+        ConfigUi { input, scope: Scope::Local, behavior: Behavior::Allow, msg: None, tested: None, confirm_user: None, rules: Default::default(), inv: Default::default(), used: Default::default(), prompted: Default::default(), replacing: None, ext: ext::ExtUi::new(cx) }
     }
 }
 
@@ -98,14 +96,16 @@ impl ChatView {
     }
 
     /// Per rule, when a call last matched it within [`UNUSED_DAYS`] days, and how many days of history that covers. Calls
-    /// come from the index (as of its last run, queried on a worker thread) plus this session's own, which the history
-    /// file may not have yet.
-    fn rule_usage(&self, set: &RuleSet) -> (Vec<Option<i64>>, i64) {
+    /// come from the index (as of its last run, matched on a worker thread) plus this session's own, which the history
+    /// file may not have yet. No history is reported until the index has been matched against these rules.
+    fn rule_usage(&self, set: &Arc<RuleSet>) -> (Vec<Option<i64>>, i64) {
         let now = super::usage_view::now_secs();
         let ctx = self.rule_ctx();
-        let key: Vec<String> = set.entries.iter().map(|e| format!("{}:{}", e.behavior.key(), e.raw)).collect();
+        let mut key: Vec<String> = set.entries.iter().map(|e| format!("{}:{}", e.behavior.key(), e.raw)).collect();
+        key.push(self.cwd.to_string_lossy().into_owned());
         let (db, w) = (self.idx.db.clone(), self.waker.clone());
-        let src = self.cfg.calls.get(&(), CALLS_TTL, move || w.wake(), move || {
+        let (made_for, rules, rule_ctx) = (key.clone(), set.clone(), self.rule_ctx());
+        let made = self.cfg.used.get(&key, CALLS_TTL, move || w.wake(), move || {
             let (mut calls, mut covered_days) = (Vec::new(), 0);
             if db.exists() {
                 if let Ok(ix) = ccx_index::Index::open(&db) {
@@ -113,27 +113,28 @@ impl ChatView {
                     covered_days = ix.oldest_call().ok().flatten().map_or(0, |t| (now - t) / 86_400);
                 }
             }
-            Shared(Arc::new((calls, covered_days)))
+            let calls: Vec<(Call, i64)> = calls.iter().map(|(t, a, ts)| (Call::new(t, a), *ts)).collect();
+            Used { key: made_for, last: rules.last_matched(&calls, &rule_ctx), covered_days }
         });
-        let mut c = self.cfg.used.borrow_mut();
-        if c.as_ref().is_none_or(|u| u.src != src) {
-            let (calls, covered_days) = src.as_ref().map_or((Vec::new(), 0), |s| (s.0 .0.iter().map(|(t, a, ts)| (Call::new(t, a), *ts)).collect(), s.0 .1));
-            *c = Some(Used { src, calls, covered_days, key: Vec::new(), last: Vec::new() });
-        }
-        let u = c.as_mut().expect("just filled");
-        if u.key != key {
-            let mut all = u.calls.clone();
-            for it in &self.transcript.items {
-                if let Item::Tool(t) = it {
-                    if let Some(i) = &t.input {
-                        all.push((Call::from_input(&t.name, i), now));
-                    }
+        let Some(mut used) = made.filter(|u| u.key == key) else { return (vec![None; set.entries.len()], 0) };
+        // Only the rules history calls unused need this session's calls.
+        if used.last.contains(&None) {
+            let session: Vec<Call> = self
+                .transcript
+                .items
+                .iter()
+                .filter_map(|it| match it {
+                    Item::Tool(t) => t.input.as_ref().map(|i| Call::from_input(&t.name, i)),
+                    _ => None,
+                })
+                .collect();
+            for (e, last) in set.entries.iter().zip(&mut used.last).filter(|(_, l)| l.is_none()) {
+                if let Ok(r) = &e.rule {
+                    *last = session.iter().any(|c| rules::matches(r, c, e.behavior, &ctx)).then_some(now);
                 }
             }
-            u.last = set.last_matched(&all, &ctx);
-            u.key = key;
         }
-        (u.last.clone(), u.covered_days)
+        (used.last, used.covered_days)
     }
 
     fn inventory(&self) -> Arc<Inventory> {
