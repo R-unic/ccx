@@ -10,6 +10,7 @@ Several sessions may share this checkout. Uncommitted work piles up and can be o
 - Commit on the current branch. Never switch branches in the shared checkout.
 - Never commit failing work. Fixtures stay scrubbed (`<email>` placeholder).
 - Push automatically once 5 or more commits are sitting unpushed (check with `git rev-list --count @{u}..HEAD`; if no upstream is set, count against `origin/<branch>`). Push the current branch with a plain `git push`, never force. Below 5 unpushed commits, don't push unless the owner asks. If the push is rejected, report it instead of rebasing or forcing.
+- Don't let docs drift from code. When a change alters behavior, settings, UI or commands, update the matching docs (`docs/`, `README.md`) in the same turn, as its own `docs` commit if the code commit is already made.
 - New build artifacts (`__pycache__`, logs, `target/`) go in `.gitignore`, not into commits.
 
 ## Conventional commits (mandatory)
