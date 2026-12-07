@@ -2,6 +2,22 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.7.0] - 2026-12-07
+
+### Features
+
+- chat: Context breakdown card, compaction notices, and confirm before stopping an idle session (`2fa420c`)
+- retro: Confirm before running a retro and let accepted proposals expand (`3ca5272`)
+- settings: Add legal notices, per-page Docs button and a descriptive window title (`f6571f6`)
+- session: Parse compaction events, track baseline context and label memory operations (`c5e7edc`)
+- chat: Offer Run in background on a shell call after 20 s (V4.2) (`744154a`)
+- tasks: Show a background task's full command in its view and row tooltip (`4669fe0`)
+
+### Fixes
+
+- accounts: Open Settings > Accounts from the auto-switch chip (`9d163f8`)
+- session: Reap the process off the UI thread so closing a session no longer freezes (`4df23fd`)
+
 ## [0.6.0] - 2026-12-07
 
 ### Features
