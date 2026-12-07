@@ -463,15 +463,29 @@ impl Session {
     /// Close stdin (clean EOF), then kill the whole tree. Idempotent.
     pub fn shutdown(&self) {
         ccx_log::info!("pid={} shutdown", self.pid);
-        self.shared.stdin.lock().unwrap().take();
-        self.shared.alive.store(false, Ordering::SeqCst);
-        self.shared.child.lock().unwrap().kill_tree();
+        Self::shutdown_shared(&self.shared);
+    }
+
+    /// Kill first: a writer blocked on a full pipe holds the stdin lock, and only the kill unblocks it.
+    fn shutdown_shared(shared: &Shared) {
+        shared.alive.store(false, Ordering::SeqCst);
+        shared.child.lock().unwrap().kill_tree();
+        shared.stdin.lock().unwrap().take();
     }
 }
 
 impl Drop for Session {
+    /// Runs on the UI thread when a session is closed, so the kill and the wait for the process happen off it.
     fn drop(&mut self) {
-        self.shutdown();
+        ccx_log::info!("pid={} shutdown (drop)", self.pid);
+        let shared = self.shared.clone();
+        shared.alive.store(false, Ordering::SeqCst);
+        if std::thread::Builder::new().name("ccx-reap".into()).spawn({
+            let shared = shared.clone();
+            move || Self::shutdown_shared(&shared)
+        }).is_err() {
+            Self::shutdown_shared(&shared);
+        }
     }
 }
 
