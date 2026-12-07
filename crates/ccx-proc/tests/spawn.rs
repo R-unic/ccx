@@ -91,24 +91,23 @@ fn own_process_has_private_bytes() {
 }
 
 #[test]
-fn background_mode_lowers_the_whole_tree_and_restores() {
+fn raising_our_priority_leaves_children_at_normal() {
     use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{GetPriorityClass, OpenProcess, BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::System::Threading::{GetPriorityClass, OpenProcess, ABOVE_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, PROCESS_QUERY_LIMITED_INFORMATION};
     let class = |pid: u32| unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         let c = GetPriorityClass(h);
         CloseHandle(h);
         c
     };
+    raise_own_priority();
+    assert_eq!(class(std::process::id()), ABOVE_NORMAL_PRIORITY_CLASS);
     let spec = SpawnSpec::new(r"C:\Windows\System32\cmd.exe").args(["/d", "/c", "ping -n 30 127.0.0.1 >nul"]);
     let mut p = spawn_hidden(&spec).unwrap();
     let root = p.id();
     assert!(wait_until(|| !tree::descendants(root).is_empty(), 5000), "ping never started");
     let mut all = tree::descendants(root);
     all.push(root);
-    assert!(tree::set_background(root, true) >= 2);
-    assert!(all.iter().all(|&x| class(x) == BELOW_NORMAL_PRIORITY_CLASS));
-    tree::set_background(root, false);
     assert!(all.iter().all(|&x| class(x) == NORMAL_PRIORITY_CLASS));
     p.kill_tree();
 }

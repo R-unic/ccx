@@ -74,24 +74,12 @@ impl ChatView {
     /// Keep a session the user just left, or drop it (killing its process) when it has nothing of its own.
     pub(super) fn park(&mut self, old: LiveSession) {
         if old.worth_keeping() {
-            old.set_background(true);
             self.parked.push(old);
-        }
-    }
-
-    fn set_background_of_active(&self) {
-        if let Some(s) = self.session.as_ref().filter(|s| s.is_alive()) {
-            let pid = s.pid();
-            std::thread::spawn(move || {
-                ccx_proc::tree::set_background(pid, false);
-            });
         }
     }
 
     /// Window-level follow-up after the visible session changed.
     pub(super) fn after_switch(&mut self, cx: &mut Context<Self>) {
-        // The session on screen gets full priority back; parked ones run in the background class (see `park`).
-        self.set_background_of_active();
         self.waker.visible.store(self.uid, Ordering::Relaxed);
         self.unread = false;
         select::clear();

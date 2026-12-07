@@ -661,16 +661,6 @@ impl LiveSession {
     fn alive(&self) -> bool {
         self.session.as_ref().is_some_and(|s| s.is_alive())
     }
-    /// Run this session's process tree at background priority (below normal + EcoQoS) or normal. Off the UI thread
-    /// because it walks a process snapshot. A parked session keeps working, it just stops competing with the foreground.
-    fn set_background(&self, background: bool) {
-        if let Some(s) = self.session.as_ref().filter(|s| s.is_alive()) {
-            let pid = s.pid();
-            std::thread::spawn(move || {
-                ccx_proc::tree::set_background(pid, background);
-            });
-        }
-    }
     /// Worth keeping when the user leaves it: a process is running, or the user has sent something from here.
     fn worth_keeping(&self) -> bool {
         self.alive() || self.turns > 0

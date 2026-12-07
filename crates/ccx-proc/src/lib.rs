@@ -207,7 +207,14 @@ pub fn resolve_program_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
     dirs.iter().find_map(|d| candidates(&d.join(name)))
 }
 
-/// `resolve_program_in` over PATH, then the usual per-user install dir of the Claude CLI (`~/.local/bin`).
+/// Run this process above normal priority, so the window stays responsive while sessions use the machine. Children
+/// do not inherit it: Windows starts them at normal unless the parent is below normal or idle.
+pub fn raise_own_priority() {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetPriorityClass, ABOVE_NORMAL_PRIORITY_CLASS};
+    // SAFETY: the pseudo-handle of the current process is always valid and needs no closing.
+    unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) };
+}
+
 /// Stop Windows sleeping the machine (which would suspend running sessions) while this process lives. The display
 /// may still turn off. The execution state is per thread, so a dedicated thread holds it and parks forever.
 pub fn keep_system_awake() {
@@ -221,6 +228,7 @@ pub fn keep_system_awake() {
     });
 }
 
+/// `resolve_program_in` over PATH, then the usual per-user install dir of the Claude CLI (`~/.local/bin`).
 pub fn resolve_program(name: &str) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     if let Some(home) = std::env::var_os("USERPROFILE") {

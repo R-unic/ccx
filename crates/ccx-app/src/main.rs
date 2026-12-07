@@ -197,6 +197,9 @@ fn main() {
     // A black screen must not end sessions: keep the machine from sleeping while ccx runs.
     #[cfg(windows)]
     ccx_proc::keep_system_awake();
+    // Sessions run at normal priority whether visible or not; only the window itself goes ahead of them.
+    #[cfg(windows)]
+    ccx_proc::raise_own_priority();
     let started = Instant::now();
     let args: Vec<String> = std::env::args().skip(1).collect();
     // `--log` is applied while parsing arguments, so initialise the logger after that.
