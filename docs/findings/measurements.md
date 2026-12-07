@@ -69,6 +69,33 @@ Produced by `ccx speed-report`; raw output in `speed-report-2026-12-06.txt`.
 
 The scan takes 7 s (release build; acceptance was under 60 s). **The plan's prior is not confirmed: human wait is the smallest bucket, generation is the largest.** About 14 h of the tool bucket is `AskUserQuestion` (310 calls, median 1.3 min) and `ExitPlanMode` (47 calls), which are also human waits, so human time is about 151 h (23%) and real tool time about 161 h (25%). Bash is 136 h of the tool time: `python` 34 h (p95 1.8 min), `gradlew` 9 h, `dotnet test` 5.8 h, `cargo test` 3.6 h (p95 2.9 min). 4,517 adjacent single read-only calls could have been one turn; 13,200 of 77,694 tool turns were already parallel. Not recoverable from transcripts: permission wait (no request record), time to first token (the model bucket includes it). Both need a live recorder (V0.3).
 
+## Claude's speed with overlapping sessions (M9, 2026-12-06)
+
+A one-off scan of every transcript in `~/.claude/projects` (about 94,000 responses, 116,000 tool calls), mostly from the
+official desktop app. "Overlap" is the number of transcripts, subagents included, busy at the middle of the response or
+call. It is observational: the work differs between the groups.
+
+| Median | 1 | 2 | 3 | 4-5 |
+|---|---|---|---|---|
+| Output tokens/s, Sonnet 5.5 (responses of 200+ tokens) | 120 | 121 | 121 | 119 |
+| Output tokens/s, Opus 5.5 | 96 | 98 | 96 | 98 |
+| API errors per 100 responses | 0.06 | 0.07 | 0.03 | 0.17 |
+| `Read` seconds | 0.02 | 0.04 | 0.06 | 0.02 |
+| `Grep` seconds | 0.10 | 0.12 | 0.14 | 0.13 |
+
+- `Edit` and `Write` in auto mode (main session): median 0.11 s alone, 0.80 s overlapping (p75 2.15 and 2.86 s). In
+  bypass mode: 0.02 and 0.03 s. So it is not disk or CPU contention; the cause is not known.
+- The `Bash` PreToolUse hook (`rtk`): median 80 ms alone, 110 ms overlapping (p90 123 and 314 ms).
+
+**Priority**, a CPU-bound Python loop, five runs each, with the machine already busy (load 100 % after the run), so
+treat it as rough:
+
+| Priority | Median | Best |
+|---|---|---|
+| Normal | 5.65 s | 5.21 s |
+| Below normal | 6.99 s | 5.48 s |
+| Below normal and EcoQoS (a parked session) | 7.45 s | 6.24 s |
+
 ## Speed spikes (2026-12-06)
 
 - **S-V2 (Enter to first token), 3 runs each, haiku, empty temp folder:** cold process (spawn then send at once) median 2.94 s; pre-warmed (initialized and idle) median 1.48 s. **Saving 1.46 s, far above the 300 ms bar, so V3.1 stays.** Spawn to `initialize` reply is 1.7 s. The temp folder has no project MCP servers or memory files, so a real project's saving is larger, not smaller.
