@@ -86,6 +86,13 @@ use a smaller model. A folder can have a preferred account, asked once at sessio
 - **X9.4 Hand off, experimental** (`handoff.rs`): starts a new session whose message box holds a seed built from the
   first and latest requests, open todos, files touched and the last failure. It is never sent automatically and the
   original stays. Much cheaper than `/compact` to make, but the outcome is not compared.
+- **M10.1 Offer at task boundaries, experimental:** when a turn ends a task (it ran `git commit` with no open task-list
+  items, or it finished the list) and the context is 200K or more (3/4 of a smaller window, such as 150K under a 200K
+  cap), a card above the message box offers a handoff. Accepting asks the old session for a note under 200 words
+  (decisions, rejected approaches, the user's constraints, next step), one turn that costs usage. "Open new session"
+  then puts the seed and note in the message box, unsent. After "Not now" it asks again only once the context has
+  grown by 50K. Sending anything else in the old session drops the offer. Not yet compared with `/compact` or with
+  carrying on (needs M10.0).
 - **X9.6 Rewind nudge:** the failed-call tip offers "Rewind and add note".
 
 ## X10. Accounts at a glance
