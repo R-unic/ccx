@@ -414,7 +414,6 @@ fn on_stdout_line(sh: &Shared, pid: u32, ledger: Option<&PathBuf>, buf: &[u8]) {
                 // A turn this host did not start: another session's message, or a Remote Control prompt.
                 Event::CommandStarted => sh.busy.store(true, Ordering::SeqCst),
                 Event::Result(r) => {
-                    sh.busy.store(false, Ordering::SeqCst);
                     if let Some(path) = ledger {
                         let (session, model) = sh.identity.lock().unwrap().clone();
                         let e = ccx_usage::Entry::Turn { ts: ccx_usage::now(), session, model, usage: crate::turn_usage(r) };
@@ -425,7 +424,12 @@ fn on_stdout_line(sh: &Shared, pid: u32, ledger: Option<&PathBuf>, buf: &[u8]) {
                 }
                 _ => {}
             }
+            // Not busy only once the result is queued: a host that reads "not busy" and then drains the queue gets it.
+            let ended = matches!(p.event, Event::Result(_));
             sh.queue.push(SessionEvent::Proto(p));
+            if ended {
+                sh.busy.store(false, Ordering::SeqCst);
+            }
         }
         Err(e) => {
             ccx_log::warn!("pid={pid} bad stdout line: {e}; head={}", ccx_log::clip(line.trim_end(), 200));

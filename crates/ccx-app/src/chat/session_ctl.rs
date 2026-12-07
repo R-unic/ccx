@@ -458,6 +458,9 @@ impl ChatView {
     /// row measuring wait (the transcript keeps its dirty mark) until the session is shown again and `splice_list` runs.
     pub(super) fn pump_apply(&mut self) {
         let had_id = self.transcript.init.as_ref().is_some_and(|i| !i.session_id.is_empty());
+        // Read before draining and kept in step with what is drained. The session clears busy only after queueing the
+        // result, so a turn never ends on "not busy" before its result has been applied.
+        let mut busy = self.busy();
         for (at, ev) in self.queue.drain_timed() {
             if let Some(turn) = self.transcript.clock.observe(&ev, at) {
                 crate::turn_log::record(&turn);
@@ -475,8 +478,16 @@ impl ChatView {
                     }
                 }
             }
-            if matches!(&ev, SessionEvent::Proto(p) if p.event == Event::CommandStarted) && !self.turn_active && !self.preparing {
-                self.begin_outside_turn();
+            match &ev {
+                SessionEvent::Proto(p) if p.event == Event::CommandStarted => {
+                    busy = true;
+                    if !self.turn_active && !self.preparing {
+                        self.begin_outside_turn();
+                    }
+                }
+                SessionEvent::Proto(p) if matches!(p.event, Event::Result(_)) => busy = false,
+                SessionEvent::Exited { .. } => busy = false,
+                _ => {}
             }
             self.outbox_observe(&ev);
             self.transcript.apply(&ev);
@@ -485,7 +496,7 @@ impl ChatView {
             self.saved_new = true;
         }
         self.sync_checkpoints();
-        if self.turn_active && !self.preparing && !self.busy() {
+        if self.turn_active && !self.preparing && !busy {
             self.finalize_turn();
             self.outbox.ended = true;
             if let Some(s) = &self.session {
