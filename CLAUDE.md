@@ -3,12 +3,13 @@
 Several sessions may share this checkout. Uncommitted work piles up and can be overwritten, so follow these rules.
 
 ## Commit as you go (mandatory)
-- After each finished change, run `cargo test --workspace`. If it passes, commit it right away. Don't ask first and don't leave it for later.
-- Before ending a turn, run `git status --short`. Your own files must not be left modified or untracked. Anything you can't commit (failing tests, unfinished work) must be named in your final message.
+- Commit small and atomic: one logical change per commit (one fix, one feature step, one refactor, one doc update). Split a large diff into several commits by file or hunk (`git add -p <paths>`) instead of one big commit.
+- After each finished change, run `cargo test --workspace`. If it passes, commit it right away. Don't ask first and don't leave it for later. Docs-only changes need no test run.
+- Before ending a turn, run `git status --short`. Your own files must not be left modified or untracked. Anything you can't commit (failing tests, unfinished work) must be named in your final message. Leaving your work uncommitted is the failure this section exists to prevent.
 - Stage only the files you changed (`git add <paths>`, never `git add -A` on the whole repo). Other sessions may be editing at the same time.
 - Commit on the current branch. Never switch branches in the shared checkout.
 - Never commit failing work. Fixtures stay scrubbed (`<email>` placeholder).
-- Pushing needs the owner's explicit OK.
+- Push automatically once 5 or more commits are sitting unpushed (check with `git rev-list --count @{u}..HEAD`; if no upstream is set, count against `origin/<branch>`). Push the current branch with a plain `git push`, never force. Below 5 unpushed commits, don't push unless the owner asks. If the push is rejected, report it instead of rebasing or forcing.
 - New build artifacts (`__pycache__`, logs, `target/`) go in `.gitignore`, not into commits.
 
 ## Conventional commits (mandatory)
@@ -24,3 +25,4 @@ ccx must give noticeable throughput, efficiency, quality or usage gains over pla
 
 - Before a live trial that spends real turns on a stored account, state the account, the number of turns and the expected run time, then wait for the owner's OK.
 - Don't chain several `cat`/`sed -n` ranges into one Bash call. Search for the symbol first, then Read only the ranges needed, keeping each result under about 10k characters.
+- If `cargo test`/`--no-run` fails to link because a test exe is locked, another session is running it: don't debug or kill it. Build into your own dir with `CARGO_TARGET_DIR=target-<name>` (gitignored) or retry later.
