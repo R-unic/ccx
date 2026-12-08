@@ -165,11 +165,13 @@ pub struct Peer {
 
 pub struct Store {
     dir: PathBuf,
+    /// Sessions can message each other, so a line about another session's work may also say to wait for it.
+    wait_advice: bool,
 }
 
 impl Store {
     pub fn new(dir: impl Into<PathBuf>) -> Store {
-        Store { dir: dir.into() }
+        Store { dir: dir.into(), wait_advice: false }
     }
     /// `%APPDATA%\ccx\guard`.
     pub fn default_dir() -> Option<PathBuf> {
@@ -301,6 +303,16 @@ fn describe_all(os: &[Other], peers: &HashMap<String, Peer>, now: u64) -> String
     os.iter().filter(|o| seen.insert(o.sid.clone())).map(|o| describe(o, peers, now)).collect::<Vec<_>>().join("; ")
 }
 
+/// How to wait for another session instead of working around it, or nothing: when messaging is off, or none of those
+/// sessions has a name to subscribe to.
+fn wait_advice(store: &Store, os: &[Other], peers: &HashMap<String, Peer>) -> &'static str {
+    if store.wait_advice && os.iter().any(|o| peers.get(&o.sid).is_some_and(|p| p.name.is_some())) {
+        " If you are blocked on this, subscribe (SendMessage to that name with `notify_when_idle: true` and no message) and end your turn: the notice starts your next one. Do not poll or fix their files."
+    } else {
+        ""
+    }
+}
+
 fn context(text: String) -> Value {
     context_for("PreToolUse", text)
 }
@@ -367,9 +379,11 @@ pub fn check_edit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
     }
     store.add(&Rec { ts: now, sid: sid.to_owned(), kind: Kind::Warned, path: k });
     let shown = repo_root(&path).and_then(|r| rel(&r, &path)).unwrap_or_else(|| path.to_string_lossy().into_owned());
-    let who = describe_all(&os, &store.peers(), now);
+    let peers = store.peers();
+    let who = describe_all(&os, &peers, now);
+    let wait = wait_advice(store, &os, &peers);
     Some(context(format!(
-        "{MARKER} {shown} has uncommitted changes from another session: {who}. It may be partway through them: keep your change apart from theirs, and when committing take only your own hunks."
+        "{MARKER} {shown} has uncommitted changes from another session: {who}. It may be partway through them: keep your change apart from theirs, and when committing take only your own hunks.{wait}"
     )))
 }
 
@@ -708,6 +722,8 @@ pub fn check_failed_build(store: &Store, payload: &Value, now: u64) -> Option<Va
     let mut order: Vec<_> = by.into_iter().collect();
     order.sort_by(|a, b| b.1 .1.cmp(&a.1 .1).then(a.0.cmp(b.0)));
     let peers = store.peers();
+    let named: Vec<Other> = order.iter().map(|(s, (_, ts))| Other { sid: (*s).to_owned(), ts: *ts }).collect();
+    let wait = wait_advice(store, &named, &peers);
     let parts: Vec<String> = order
         .iter()
         .map(|(s, (fs, ts))| {
@@ -721,7 +737,7 @@ pub fn check_failed_build(store: &Store, payload: &Value, now: u64) -> Option<Va
     Some(context_for(
         "PostToolUseFailure",
         format!(
-            "{MARKER} Other sessions have uncommitted edits in this checkout: {}. If the errors are in or caused by those files, they may be partway through a change: leave them to that session (or ask it) instead of fixing them as your own.",
+            "{MARKER} Other sessions have uncommitted edits in this checkout: {}. If the errors are in or caused by those files, they may be partway through a change: leave them to that session (or ask it) instead of fixing them as your own.{wait}",
             parts.join("; ")
         ),
     ))
@@ -770,6 +786,9 @@ fn outcome(v: &Option<Value>) -> (&'static str, usize) {
     }
 }
 
+/// Appended to the hook command when `session_messaging` is on.
+const WAIT_ARG: &str = "--wait-advice";
+
 /// `ccx hook guard`: always exits 0; any failure prints nothing.
 pub fn run_hook() -> i32 {
     let t = Instant::now();
@@ -779,7 +798,8 @@ pub fn run_hook() -> i32 {
     }
     let Ok(v) = serde_json::from_str::<Value>(&s) else { return 0 };
     let Some(dir) = Store::default_dir() else { return 0 };
-    let store = Store::new(dir);
+    let mut store = Store::new(dir);
+    store.wait_advice = std::env::args().any(|a| a == WAIT_ARG);
     let (hook, out) = std::panic::catch_unwind(|| decide(&store, &v, now())).unwrap_or(("panic", None));
     if let Some(o) = &out {
         let mut so = std::io::stdout();
@@ -826,7 +846,8 @@ pub fn hook_command(s: &crate::settings::Settings) -> Option<String> {
     if !s.conflict_guard {
         return None;
     }
-    Some(format!("{} hook guard", crate::filter_cmd::sh_quote(&crate::hot::exe_path()?)?))
+    let wait = if s.session_messaging { format!(" {WAIT_ARG}") } else { String::new() };
+    Some(format!("{} hook guard{wait}", crate::filter_cmd::sh_quote(&crate::hot::exe_path()?)?))
 }
 
 #[cfg(test)]
@@ -1006,6 +1027,30 @@ mod tests {
         assert!(check_failed_build(&store, &esc, t0 + 90).is_none());
         assert!(check_failed_build(&store, &fail("D", root, "git status"), t0 + 90).is_none());
         assert!(check_failed_build(&store, &fail("D", root, "cargo test"), t0 + 90).is_some());
+    }
+
+    #[test]
+    fn says_to_wait_only_for_a_session_it_can_subscribe_to() {
+        let (r, s) = (repo(), tempfile::tempdir().unwrap());
+        let mut store = Store::new(s.path());
+        let root = r.path();
+        let t0 = now() + 10;
+        edits(&store, "B", root, "b.rs", t0);
+        let named = BTreeMap::from([("B".to_owned(), Peer { name: Some("parser-fix".into()) })]);
+        store.publish_peers(&named).unwrap();
+        let fail = |sid: &str| json!({ "session_id": sid, "cwd": root.to_string_lossy(), "hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "tool_input": { "command": "cargo test" } });
+        let edit_warning = |store: &Store, sid: &str| text(&check_edit(store, &edit(sid, root, "b.rs", "PreToolUse"), t0).unwrap());
+        // Messaging off: the lines are as without it.
+        assert!(!edit_warning(&store, "A").contains("notify_when_idle"));
+        assert!(!text(&check_failed_build(&store, &fail("A"), t0).unwrap()).contains("notify_when_idle"));
+        store.wait_advice = true;
+        assert!(edit_warning(&store, "C").contains("notify_when_idle"));
+        assert!(text(&check_failed_build(&store, &fail("C"), t0).unwrap()).contains("notify_when_idle"));
+        // A session with no name, or one no longer running, cannot be subscribed to.
+        store.publish_peers(&BTreeMap::from([("B".to_owned(), Peer { name: None })])).unwrap();
+        assert!(!edit_warning(&store, "D").contains("notify_when_idle"));
+        store.publish_peers(&BTreeMap::new()).unwrap();
+        assert!(!text(&check_failed_build(&store, &fail("E"), t0).unwrap()).contains("notify_when_idle"));
     }
 
     #[test]
