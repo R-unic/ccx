@@ -279,9 +279,12 @@ No MCP tool is used, because its schema would cost tokens every turn.
 The new session inherits the parent's permission mode, has Remote Control on, and is parked so it does not steal the
 window. At the live cap it refuses and stops nothing. If the hook cannot reach ccx, the prompt passes through
 unchanged. Off by default (`rc_new_session`). The hook starts a process before every prompt (about 90 ms through the
-CLI's shell), so it is added only to processes with Remote Control on. Turning Remote Control on for an idle process
-started without it restarts that process with `--resume` (same session); a busy one, or one with a permission card or
-background tasks, keeps Remote Control without the hook until it next starts.
+CLI's shell), so it is added only to processes with Remote Control on. Turning Remote Control on for a process started
+without the hook restarts it with `--resume` (same session) so that `ccx new` works. An idle process restarts at once.
+A process that is mid-turn, has a permission card open or runs background tasks restarts as soon as none of that is
+true, parked or not. So the turn is never cut off. Turning Remote Control off again before then cancels the restart.
+Whether the Remote Control link stays the same across that restart is not verified, so a phone that connected during
+the turn may need the new link.
 
 ## WSL folders (unverified)
 

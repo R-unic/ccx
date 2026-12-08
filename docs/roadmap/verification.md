@@ -9,6 +9,7 @@
 | Handoff outcome against `/compact` (X9.4) | Paired runs of the same task; spends tokens |
 | Whether a keep-alive refreshes the cache without adding a turn (X9.3) | Small haiku trial |
 | Disconnecting a claude.ai connector (Gmail, Docs...) from Settings > Plugins, and how many tokens it saves | Disconnect one in a logged-in session, compare the context panel before and after, start a new session and check it stays off |
+| Remote Control turned on mid-turn: after the turn the process restarts with the `ccx new` hook (mock-tested). Check that `ccx new` from the phone then starts a session, and whether the link the phone opened during the turn still works or changed | Phone; one short turn |
 | A session on a second account through `cswap run`, including `--resume` | Step 0 of [accounts.md](accounts.md); spends a few tokens |
 
 ## Needs a recording or a real run
