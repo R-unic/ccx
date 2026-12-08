@@ -24,6 +24,7 @@ The headline goal is a measurable difference against plain Claude Code in throug
 
 | Feature | What it does | Measured result |
 |---|---|---|
+| **Short skill list** | Lists 12 bundled skills by name only; Claude can still use them. A switch also leaves out the claude.ai connectors | **2,607 tokens** off every request (haiku; about 2.6 % of recorded weighted usage, estimated), **5,410** with connectors off |
 | **Output filter** (`ccx-filter`) | Rewrites simple `git`, `cargo`, `dotnet`, pytest, Vitest and Jest Bash calls so ANSI codes, progress lines, passing-test lines, duplicate lines and hints never reach the model | On the recorded real-output fixtures: `git log` **-65 %** bytes, `cargo test` (all pass) **-71 %**, `git status` -24 %, `cargo build` with errors -32 %, `cargo test` with failures -27 %, `git diff` -1 %. Total across the six fixtures: **11,788 to 7,842 bytes (-33 %)**. On small purpose-built projects: `pytest -v` -95 %, `dotnet build` -61 %, `dotnet test` -57 %, Vitest verbose -44 %, Jest with a failure -42 %, `pytest` -40 % |
 | **Token ledger** (`ccx-usage`) | Per-turn and per-session tokens by category, cache hit rate and exact cost from the stream's own `usage` fields; filter savings as a labelled estimate (bytes / 4) | Uses data the CLI already emits, with no extra calls |
 | **Efficiency guide** | A short guide appended to the system prompt: no re-reads after an off-by-one range, no identical retries, check exit codes | On by default, switchable in Settings > Code |

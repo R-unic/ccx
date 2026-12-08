@@ -197,6 +197,45 @@ because git commit times are whole seconds. It now counts such an edit.
 Not measured yet: the real firing rate and the episodes avoided. Both come from `tools/usage_audit/guard_report.py`
 and a re-run of `interference.py` after two weeks of use.
 
+## Starting context: skill list and connectors (2026-12-08)
+
+**What ccx's own savings had been.** Its ledger held 501 turns but only 4 output-filter runs and 5 read-dedup refusals
+(from test folders): the filter leaves Bash to a global `rtk` hook, and read dedup is off.
+
+**What a session starts with.** 302 recorded ccx sessions: the skill list is the largest removable part (19.6K
+characters). Skills were invoked 13 times, all the project's own except one `claude-api`; claude.ai connectors loaded in
+301 sessions and none of their tools was ever called.
+
+Measured on haiku, CLI 2.1.339, input plus cache tokens of the first request:
+
+| Variant (this repository, `claude -p`) | Tokens | Saved |
+|---|---|---|
+| Default | 30,084 | |
+| All skills name-only | 23,826 | 6,258 |
+| Descriptions capped at 250 / 400 characters | 26,049 / 27,155 | 4,035 / 2,929 |
+| 12 chosen skills name-only (built) | 27,477 | 2,607 |
+| No claude.ai connectors (with `MCP_CONNECTION_NONBLOCKING=false`) | | 1,801 here, 2,803 in a new folder |
+
+Checked with the built app, one haiku turn each, new folder: 32,816 with the switch off, 30,209 with the short list,
+27,406 with connectors off too.
+
+**Does Claude still pick the skill?** One prompt per skill that should invoke it, counted over `claude -p` runs:
+
+- All skills name-only: 8 of 24 against 17 of 24 with descriptions. Rejected.
+- Name-only loses `learn`, `run`, `plugin-authoring`, `claude-api` and `dataviz` completely (3 of 3 to 0 of 3).
+- Caps: at 250 characters `update-config` went to 0 of 3; at 400, with 12 skills also name-only, it was 3 of 12 against
+  12 of 12. Rejected.
+- The built list: `xlsx` 3/3 and 2/3 (two rounds), `docx` 2/3, `pptx` 3/3, against 3/3, 3/3 and 2/3 with descriptions;
+  `schedule`, `fewer-permission-prompts`, `keybindings-help`, `google-workspace`, `claude-approvals` 3/3 both ways;
+  `simplify` 1/3 both ways. `update-config`, not on the list, 11/12 with it and 9/12 without.
+
+**What it is worth.** Over 6,982 requests in those sessions (mean context 90.6K; weighted usage 48 % cache read, 33 %
+cache write, 18 % output), 2,607 tokens per request is about 2.6 % of weighted usage, and 5,400 about 5 %. This is an
+estimate from those two numbers, not a before-and-after measurement.
+
+**Not a lever.** At most 284 of those requests (4 %) were single read-only calls that could have been batched with the
+one before, an upper bound that counts dependent calls too.
+
 ## Where tokens go by context size (M10, 2026-12-06)
 
 A one-off scan of every transcript in `~/.claude/projects` (2,104 files, sub-agents included, 94,289 responses), counting

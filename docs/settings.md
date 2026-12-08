@@ -16,7 +16,7 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `state.json` | Folder names, pins, archived sessions, per-folder environment variables | the app |
 | `drafts.json` | Unsent drafts and the message queue | the app |
 | `checkpoints\` | File snapshots behind Rewind (content-addressed, size-capped) | the app |
-| `ledger.jsonl` | Token ledger for the output filter ([token saving](design/token-saving.md)) | the app |
+| `ledger.jsonl` | Token ledger: turn usage and what ccx kept out of the context ([token saving](design/token-saving.md)) | the app |
 | `tee\` | Raw output saved when the filter trims a command (pruned) | `ccx filter` |
 | `improvements.json`, `backups\`, `runs\` | Retro inbox, backups of files it edits, workflow run records ([automation](design/automation.md)) | the app |
 | `prompts\`, `workflows\` | Prompt library and global workflow files | you; the app |
@@ -68,6 +68,8 @@ The Settings modal (Ctrl+,) writes the same file.
 | `idle_exit_mins` | 0 to 1440 (UI: 0, 5, 10, 15, 30, 60) | 15 | Code | Minutes a quiet `claude` process is kept before it is stopped (resumed with `--resume` on the next message); 0 = never. Applies at once. Never stops a session that is busy, waiting on a permission, running a background task or has Remote Control on. `--idle-exit` overrides it for one run |
 | `max_live` | 1 to 8 | 4 | Code | Most `claude` processes alive at once; the least recently used idle one is stopped after a confirming second send. `CCX_MAX_LIVE` overrides |
 | `context_limit` | 100000, 200000, 400000, 600000, or null | null (model's own) | Code | Caps the context window and the meter; applies to new sessions |
+| `short_skill_list` | bool | true | Code | List 12 bundled skills by name only (`skillOverrides` in `--settings`, `lean.rs`): about 2,600 tokens less on every request, and Claude can still use them. Skills you wrote or configured are left alone; new sessions, not WSL |
+| `claude_connectors` | bool | true | Code | Load the claude.ai connectors. Off passes `disableClaudeAiConnectors`: sessions cannot use them, and each request is about 1,800 to 2,800 tokens smaller; new sessions |
 | `efficiency` | bool | true | Code | Short efficiency guide appended to Claude's system prompt (`efficiency.rs`); new sessions |
 | `terse_output` | bool | false | Code | Ask Claude for shorter replies (no restating or recapping); new sessions |
 | `fast_chip` | bool | true | Code | Show the fast-mode chip |

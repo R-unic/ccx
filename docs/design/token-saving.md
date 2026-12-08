@@ -11,7 +11,22 @@ Open items are in [../roadmap/features.md](../roadmap/features.md#token-saving).
 - Anything that changes what the model sees is visible, reversible, has a test of a case where it must **not** fire,
   and is checked on recorded sessions before it is called a gain.
 
-## 2. Output filter
+## 2. Starting context
+
+Every request carries what the session started with, so a smaller start saves on all of them. `lean.rs` builds this into
+the inline `--settings`; figures and method are in
+[../findings/measurements.md](../findings/measurements.md#starting-context-skill-list-and-connectors-2026-12-08).
+
+- **Short skill list** (`short_skill_list`, on): 12 bundled and claude.ai-synced skills are listed by name only
+  (`skillOverrides: name-only`). Claude can still use them and `/name` still works. A skill is on the list only if haiku
+  picked it as often without its description, or if it needs desktop-app tools a ccx session does not have. Unknown
+  skills keep their descriptions.
+- **Must not fire:** for a skill the user's settings mention, for a name the user has a skill or command for, in WSL, or
+  when a settings file is not valid JSON or sets its own `skillListingMaxDescChars`.
+- **claude.ai connectors** (`claude_connectors`, on): a switch, off by the user's choice only, since it removes tools.
+- The ledger gets one `skill_list` line per new session that answers, and Usage shows it under "Saved by ccx".
+
+## 3. Output filter
 
 `ccx-filter` (pure) plus `ccx.exe filter -- <argv>` and `ccx.exe hook pre-tool` (`filter_cmd.rs`).
 
@@ -57,14 +72,15 @@ are not filtered.
 **Settings.** `output_filter` (on) and `filter_over_rtk` (off). When the global `rtk` hook is installed, ccx leaves
 Bash to it, because two rewriting hooks would race.
 
-## 3. Token ledger
+## 4. Token ledger
 
 `ccx-usage` writes `%APPDATA%\ccx\ledger.jsonl` (rotated past 4 MB): `turn` lines from each `result` (input, cache
-write, cache read, output, cost, duration; real sessions only) and `filter` lines from each `ccx filter` run. The
+write, cache read, output, cost, duration; real sessions only), `filter` lines from each `ccx filter` run,
+`read_dedup` lines and `skill_list` lines. The
 Context card shows session tokens, cache hits, session cost and the filter's savings over 24 h. Savings are
 `bytes / 4`, always labelled an estimate. The historical view is X4 in [features.md](features.md).
 
-## 4. Tips
+## 5. Tips
 
 Rules in `crates/ccx-app/src/tips.rs`, listed in a "Usage tips" card at the top of the context panel, each with a Dismiss that
 sticks per rule and subject (`dismissed-tips.json`). While any are waiting, the context chip below the composer carries
@@ -83,7 +99,7 @@ and settings picked on purpose are not mistakes.
 | `unused_mcp` | connected MCP servers never used | Disable them |
 | `failed_run` | 3 or more tool calls in a row failed | Rewind (the exception: only the user can) |
 
-## 5. Other savings
+## 6. Other savings
 
 - **Efficiency guide** (`efficiency.rs`, setting `efficiency`, on): a short system-prompt addition about exit codes,
   cut output, line ranges, batching independent calls, not polling with `sleep`, keeping output small and not retrying
