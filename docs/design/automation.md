@@ -78,9 +78,11 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    instructions across sessions. Oversized outputs and repeated reads count as waste, not friction.
    Claude reporting that another session got in the way (its edits, build or commit) is its own signal, in neither. Output a filter held back that a later
    call had to fetch (`recovery`: an unfiltered re-run, a saved full output opened, a refused read done anyway) counts
-   as waste.
+   as waste. Failures of the tooling itself (auto mode giving no verdict because a hook rewrote a call) are skipped: a
+   project's CLAUDE.md cannot prevent them, so they are ccx's to fix, not the user's.
 2. **Retro** (`retro`): one capped `claude -p` run on sonnet with no tools and no saved session, answering a JSON
-   schema (`fixtures/claude/retro_json_schema.json`). A session with enough friction suggests one, until a retro has run on it (recorded in `improvements.json`): after that it is never suggested again and gets no automatic one, though the session menu can still run one. Clicking the "Retro suggested" chip asks "Run a retro?" first (Run or Cancel). Run it from the session menu, or automatically per folder
+   schema (`fixtures/claude/retro_json_schema.json`). Its proposals are only about the project: it is told never to
+   advise changing hooks, filters, rtk or how tool calls are batched. A session with enough friction suggests one, until a retro has run on it (recorded in `improvements.json`): after that it is never suggested again and gets no automatic one, though the session menu can still run one. Clicking the "Retro suggested" chip asks "Run a retro?" first (Run or Cancel). Run it from the session menu, or automatically per folder
    (`auto_retro`, off by default, only when the signals justify it, at most hourly).
    A git worktree counts as its project throughout: proposals are filed under (and applied to) the main checkout, and
    the Improvements card, trend, friction before and after and `auto_retro` include its worktrees' sessions, also
