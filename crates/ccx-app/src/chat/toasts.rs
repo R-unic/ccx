@@ -105,9 +105,10 @@ impl ChatView {
                 let full = text.clone();
                 ui::icon_button(("toast-copy", id as usize), "⧉", false).tooltip(ui::tip("Copy")).on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(full.clone())))
             });
-            // A spinner while the build runs; it is only built then, so an idle toast asks for no frames.
+            // A spinner while the build runs; it is only built then, so an idle toast asks for no frames. Its braille
+            // frames use only the top three of the cell's four dot rows, so it is nudged down to look centred.
             let tile = if rebuild && self.hot.building {
-                div().flex().flex_none().items_center().justify_center().size(px(30.)).rounded(px(9.)).bg(color.opacity(0.1)).child(ui::spinner(("toast-spin", id as usize), color))
+                div().flex().flex_none().items_center().justify_center().size(px(30.)).rounded(px(9.)).bg(color.opacity(0.1)).child(div().relative().top(px(2.)).child(ui::spinner(("toast-spin", id as usize), color)))
             } else {
                 ui::glyph_tile(glyph, color, 30.)
             };
