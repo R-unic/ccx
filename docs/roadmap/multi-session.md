@@ -1,4 +1,4 @@
-# Session messaging and shared checkouts (steps 0 to 3 and 7a built; the rest of 4 to 9 planned)
+# Session messaging and shared checkouts (steps 0 to 3, 6 and 7a built; the rest of 4 to 9 planned)
 
 **Gain:** fewer turns lost to "another session has …": waiting on a locked build, debugging someone else's half-finished
 edit, untangling a commit, or leaving finished work uncommitted. Parallel sessions can also be seen talking to each
@@ -70,54 +70,26 @@ the default one. Sessions on different accounts therefore probably cannot see ea
 may be all that is missing. Spike before building, since it edits cswap's folder and cswap may undo it. Steps 2 to 4
 work across accounts regardless, because they live in ccx.
 
-## Step 6: commit only my changes (planned)
+## Step 6: commit only my changes (built)
 
-**Gain:** no hand-built patches in a shared file, and no race on the shared index. Commit and staging interference is the
+Built 2026-12-08: see [design](../design/sessions.md#commit-only-my-changes). Commit and staging interference was the
 largest category since ccx became the daily driver (296 of 594 flagged responses,
 [figures](../findings/measurements.md#what-other-sessions-work-costs-conflict-guard-baseline-2026-12-08)). How much of
-it this removes is not known.
+it this removes is not known. Still open:
 
-Today the guard can only say that a file holds another session's hunks. Claude then has to write a patch for
-`git apply --cached` itself, and anything it stages can be taken by another session's commit.
-
-**Record.** The edit hooks already run before and after each edit. They also keep the file's content before and after, in
-`%APPDATA%\ccx\guard\blobs\`, named by content hash, and the ledger line points to both. No git call is added at edit
-time. Blobs are pruned with the ledger. Files over a size cap are not kept.
-
-**Command.** `ccx commit-mine -m <message> -- <paths>`:
-
-1. A file only this session claims is taken whole from the working tree, shell edits and formatting included.
-2. A shared file is rebuilt: start from `HEAD`, and for each of this session's edits since the file's last commit, merge
-   its change in (three-way: base = before, theirs = after). Snapshots and `HEAD` are compared in git's stored form, so
-   line-ending and other filters do not show as changes.
-3. A merge conflict (this session changed or touched lines another one wrote) refuses that file, names the other session
-   and commits nothing.
-4. The commit is made from a private index (`GIT_INDEX_FILE`), so nothing another session staged goes in, and
-   `git commit` hooks run as usual. The shared index is then brought up to the new `HEAD` for those paths, keeping
-   whatever another session had staged there.
-5. The output lists what stayed uncommitted in each file and whose it is. Changes no session claims are called out,
-   because they may be this session's own shell edits.
-
-The working tree is never changed.
-
-**How Claude learns of it.** The guard's two messages about shared files (before an edit, and on `git add`/`git commit`)
-name the command instead of `git apply --cached`. Nothing is added to context otherwise.
-
-**Limits.** Shell edits in a shared file cannot be split. Tests run on the working tree, so a commit of one session's
-hunks is not proven to build alone. Deleting or renaming a shared file is refused. The command runs under the normal
-permission rules, so it prompts unless allowed.
-
-**Spike first:**
-
-- How the command learns its session id: an environment variable in the shell tool, or a `PreToolUse` hook that adds
-  it. A rewrite must not fight the output filter's or `rtk`'s.
-- Whether the Post hook's `tool_response` carries the original content. If so, use it: another session can edit between
-  the Pre and Post hooks.
-- The added time per edit.
-
-**Done when:** tests cover two sessions with separate hunks, overlapping hunks, a new file, CRLF files, another
-session's staged change surviving, and a rejecting `commit-msg` hook leaving everything as it was. Off with
-`conflict_guard`.
+- **Run it with a real `claude`:** whether Claude takes up the command when the guard names it, and whether the edit
+  hook's `tool_response.originalFile` is present for large files (saved transcripts often drop it; the hooks' own copy
+  covers that).
+- **A plain `git commit` of a shared file is only warned about, as it runs**, so the advice arrives after the commit.
+  Refusing it once, like a commit of another session's files, would reach Claude in time. Decide after seeing
+  `commit` and `commit_mine` rows in `guard\log.jsonl`.
+- **PowerShell:** the command works there only if its output is piped (`ccx.exe` is a windowed program, which
+  PowerShell does not wait for otherwise). Not checked; the guard names the Bash form.
+- **Speed:** 1.6 s for one shared file, 3.6 s once 30 of another session's edits are pending
+  ([figures](../findings/measurements.md#cost-of-the-guard-and-build-lock-2026-12-08)). Not broken down; fewer git
+  process starts per merge is the likely cut, if the wait is felt.
+- **Measure:** commit and staging episodes in `interference.py`, before and after. It went in before the two-week
+  measurement of steps 2 and 3 was done, so their effects cannot be told apart.
 
 ## Step 7: wait for the other session (7a built)
 
@@ -211,6 +183,6 @@ after each ending event, and the advice for both shells; and a live check shows 
 
 ## Order and measurement
 
-9 first (it closes a gap in what is already shipped), then 6 and 4. Step 8 only if its count justifies it,
+9 first (it closes a gap in what is already shipped), then 4. Step 8 only if its count justifies it,
 and 5 with X8. Each step has an off switch and logs its runs to `guard\log.jsonl`. Steps 2 and 3 are measured as
-described above; run that measurement before shipping 6, so their effects can be told apart (7a is already in).
+described above (6 and 7a are already in).

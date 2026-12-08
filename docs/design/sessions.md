@@ -110,7 +110,8 @@ setting `conflict_guard`, on by default, new sessions). It is four hooks, all `c
   command would stage or commit: named paths and folders, `-A`, `-a`, or what is staged (including what an earlier
   `git add` in the chain stages). Files that only another session changed are **refused once** with their names. The
   same command again goes through, because the user may want them. Files both sessions changed get a warning that
-  a path commit takes all their hunks.
+  a path commit takes all their hunks, naming [`ccx commit-mine`](#commit-only-my-changes) as the way to take only
+  one session's.
 - **After a failed build or test.** On `PostToolUseFailure`, with the build lock's `if` rules (it runs whether or not
   the lock is on), Claude gets one line naming the other sessions with uncommitted edits in the checkout, and their
   files (six each, then a count). The line says that if the errors are in those files, they may be partway through a
@@ -123,6 +124,42 @@ setting `conflict_guard`, on by default, new sessions). It is four hooks, all `c
 Limits: sessions started outside ccx, and the shell edits left out above, are not in the ledger. The guard then says
 nothing and never guesses. Any failure prints nothing, so the call goes ahead as without ccx. `CCX_NO_GUARD=1` turns it off
 for one session.
+
+## Commit only my changes
+
+`ccx commit-mine -m <message> -- <paths>` (`commit_mine.rs`) commits the calling session's part of the named files,
+so a shared file needs no hand-built patch. Claude hears of it from the guard's two messages about shared files (before
+an edit, and on `git add`/`git commit`), which name it with ccx's full path. Nothing else is added to context. It runs
+under the normal permission rules, so it prompts unless allowed.
+
+**What is recorded** (`guard_snap.rs`). The guard's edit hooks keep each edited file's content before and after in
+`guard\blobs\`, and the ledger line names both. No git call is added. The "after" is the tool's own input applied to
+the "before" when the disk says otherwise, so another session's write while a permission prompt waits is not taken as
+this one's. Files outside a repository or over 2 MB are not kept.
+
+**What goes in**, per file (a folder takes the changed files under it):
+
+| File | Taken |
+|---|---|
+| No other session has a pending edit in it | The whole working-tree file or deletion, shell edits and formatting included. Called out if no session has it on record at all |
+| Shared | `HEAD` plus each of this session's pending edits, merged three ways (base = before, theirs = after) in git's stored form, so line endings do not show as changes |
+| Only another session changed it | Refused if named; left out if it came in through a folder |
+
+- **Nothing is committed** if a named file's changes touch lines another session wrote, if this session's part of a
+  shared file was all made by shell commands, if a shared file was deleted or renamed, or while a merge, rebase,
+  cherry-pick or revert is in progress.
+- **Private index.** The commit is built on its own index (`GIT_INDEX_FILE`), so nothing another session staged goes
+  in, and git's commit hooks run as usual. If `HEAD` moves meanwhile it is built again. The shared index is then
+  brought up to the new commit for those paths, keeping what was staged there; a staged change that clashes is
+  unstaged and said so.
+- **The working tree is never written.** The report lists what stayed uncommitted in each shared file, whose it is, and
+  whether some of it is on no session's record.
+- **Pending** means not yet committed: since the file's last commit that was not a partial `commit-mine`, and, for the
+  session that made one, since that. So the other session's claim survives the commit, and it can take the rest.
+
+Limits: shell edits in a shared file cannot be split. Tests run on the working tree, so a commit of one session's hunks
+is not proven to build alone. Amending or rebasing a partial commit makes it count as a full one. Not yet checked: that
+Claude takes up the command when the guard names it ([roadmap](../roadmap/multi-session.md#step-6-commit-only-my-changes-built)).
 
 ## Build lock
 

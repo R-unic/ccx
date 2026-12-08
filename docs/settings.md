@@ -21,6 +21,7 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `improvements.json`, `backups\`, `runs\` | Retro inbox, backups of files it edits, workflow run records ([automation](design/automation.md)) | the app |
 | `prompts\`, `workflows\` | Prompt library and global workflow files | you; the app |
 | `index.db`, `usage-series.json` | Search and token-history index; usage samples for the forecast | the app |
+| `guard\blobs\`, `guard\pre\` | File content before and after each edit in a git checkout, for [`ccx commit-mine`](design/sessions.md#commit-only-my-changes). Files over 2 MB are not kept; blobs go after a week, or oldest first past 100 MB | `ccx hook guard` |
 | `guard\edits.jsonl`, `guard\peers.json`, `guard\locks\`, `guard\bash\`, `guard\log.jsonl` | Conflict guard and build lock ([sessions](design/sessions.md#conflict-guard)): which session edited which file (pruned to a week past 1 MB), the running sessions' names, build locks, shell calls' time windows (kept 10 min after the call), and one line per hook run for the cost report | `ccx hook guard`, `ccx hook guard-bash`, `ccx hook build-lock`, the app |
 | `turns.jsonl` | One line per turn: time in the model, tools and waiting for you (`turn_timing`) | the app |
 | `dismissed-tips.json`, `updates.json` | Dismissed tips, last update check | the app |
@@ -84,7 +85,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `corner_radius` | 0, 50, 100, 150, 200 (percent) | 100 | Appearance | Roundness of cards and buttons |
 | `animations` | bool | true | Appearance | Spinners and glow; off removes motion |
 | `read_dedup` | bool | false | Code | Refuse a repeat read of an unchanged file range ([X9.1](design/features.md#x9-cache-and-context-savings)). Off by default: its hook adds about 80 ms to every Read |
-| `conflict_guard` | bool | true | Code | Tell a session about another session's uncommitted edits before it edits the same file, and refuse once a `git add`/`git commit` of files only another session changed ([sessions](design/sessions.md#conflict-guard)). New sessions |
+| `conflict_guard` | bool | true | Code | Tell a session about another session's uncommitted edits before it edits the same file, and refuse once a `git add`/`git commit` of files only another session changed ([sessions](design/sessions.md#conflict-guard)), and keep edited files' content so [`ccx commit-mine`](design/sessions.md#commit-only-my-changes) can split a shared file. New sessions |
 | `build_lock` | bool | true | Code | One build or test at a time per checkout across sessions ([sessions](design/sessions.md#build-lock)). New sessions |
 | `prewarm` | bool | true | Code | Start an idle `claude` for a new empty session before the first message (V3.1). 0.6 to 1.5 s faster first reply, no tokens spent until you send |
 | `index_tool_results` | bool | true | Usage | Also index tool results in the search index (`ccx-index`) |
@@ -202,6 +203,11 @@ ccx [--cwd DIR] [--claude PATH] [--env KEY=VALUE]... [--model haiku|sonnet|opus]
 `--mock` runs `mock-claude` and `mock-cswap` (no tokens, no real account). `--hot` enables rebuild-and-relaunch.
 A relaunch adds `--adopt` itself (running sessions arrive on stdin); do not pass it by hand.
 `--idle-exit SECS` overrides Settings > Code (`idle_exit_mins`, default 15 min) for that run (0 = never); changing the setting while running replaces it and skips sessions with Remote Control on. The full list with comments is the header of `crates/ccx-app/src/main.rs`.
+`ccx commit-mine -m <message> [-m <paragraph>] [-F <file>|-] [--session <id>] -- <paths>...` commits only the calling
+Claude session's changes ([sessions](design/sessions.md#commit-only-my-changes)). It exits 0 when it committed, 1 when
+it committed nothing, 2 for a usage error. The session comes from `CLAUDE_CODE_SESSION_ID`, which Claude Code sets for
+its shell tools.
+
 `ccx speed-report [DIR]` prints where time went: from past transcripts (`DIR`, default `~/.claude/projects`), then from the
 turns ccx timed itself.
 `ccx.exe` also has hidden subcommands that `claude` calls: `hook ...` (the Bash and new-session hooks) and `filter`.

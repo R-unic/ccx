@@ -225,6 +225,14 @@ with `"async": true`, then without as a control, around three commands that each
   were missed and up to 23 of 40 windows were left open. With the Post hook waiting for the window, both counts were 0
   at every gap, idle and busy.
 
+## What `commit-mine` relies on (CLI 2.1.339, 2026-12-08)
+
+- **Shell tools carry the session id.** `CLAUDE_CODE_SESSION_ID` is set in both the Bash and PowerShell tools, with the
+  id the hooks receive. Seen by printing it inside a running session.
+- **`originalFile` is often null in saved results.** In the `toolUseResult` of `Edit` calls in 40 saved ccx sessions,
+  it was null in 123 of 150, and the longest one present was under 10,000 characters. Whether a hook's `tool_response`
+  carries it for larger files was not checked.
+
 ## Detaching a running Bash call (CLI 2.1.337)
 
 - **S-V1 (detach a running Bash call): yes.** Control request `{"subtype":"background_tasks","tool_use_id":"..."}` (omit the id for Ctrl+B on everything) answers `{"backgrounded":true}`; the Bash call then returns a normal `tool_result` ("Command was manually backgrounded by user with ID ... output is written to <path>") within 0.2 s and the turn ended 2.4 s later. The tool result contract is intact, so V4.2 is feasible with no workaround. Tested with `tail -f` on a file in the session folder.

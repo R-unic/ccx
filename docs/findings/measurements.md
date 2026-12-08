@@ -182,6 +182,20 @@ process time, and no tokens. In that
 bench, 24 of 30 closing runs recorded their file. The other 6 came within a second of another session's shell call
 in the same checkout closing, and were left out as ambiguous, as designed.
 
+`ccx commit-mine` rows, same command and PC, after the stored-form change (`e17038a`):
+
+| Path | Median | p90 |
+|---|---|---|
+| Process start only | 25 ms | 28 ms |
+| Edit, copy the file aside (before), 30 KB | 25 ms | 26 ms |
+| Edit, record its content (after), 30 KB | 28 ms | 30 ms |
+| `commit-mine`, one shared 30 KB file | 1.6 s (first run) to 3.6 s (median of 30) | 4.3 s |
+
+Keeping the content therefore adds at most about 3 ms per edit. `commit-mine` runs once per commit, not per edit. In
+the bench, each run adds one more of the other session's edits, and none of them get committed. The report on what
+stayed uncommitted merges all of them, so later runs are slower: 1.6 s with 1 pending, 2.2 s median over 10, 3.6 s
+over 30. Where that time goes was not broken down.
+
 How often the hooks would have run in the 282 ccx transcripts since 2026-12-06: 1,939 edits (two hooks each), 284
 `git add`/`git commit` calls and 730 builds, out of 4,416 Bash calls. The other 3,400 Bash calls start no hook
 (`if` filters). That is 5,622 hook runs, about 3.3 min of ccx time at the medians above. With the CLI's own hook
