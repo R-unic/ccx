@@ -487,3 +487,30 @@ fn a_pinned_session_runs_through_cswap_and_stops_before_a_switch_to_its_account(
         assert_eq!(v.accounts.evicting, None);
     });
 }
+
+#[gpui::test]
+fn a_pinned_session_is_advised_about_its_own_account(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = mock_view(cx);
+    view.update(cx, |v, _| {
+        v.accounts.list = Some(two_accounts(20.0, 80.0)); // #1 active with room, #2 at 80%
+        v.accounts.fetched_at = Some(SystemTime::now());
+        v.accounts.set_pin(v.uid, Some(2));
+        let env = ccx_history::Environment::from_path(&v.cwd);
+        v.state.set_preferred_account(&env, Some(2));
+        assert!(v.route_advice(10).is_none(), "already pinned to the folder's preferred account");
+        v.turns = 1;
+        let (msg, target, _, _) = v.route_advice(5000).expect("heavy prompt on the pinned account at 80%");
+        assert!(msg.contains("80%"), "{msg}");
+        assert_eq!(target, Some(1), "the roomier account is the active one");
+        assert_eq!(v.accounts.limit(v.uid, FIVE_HOUR).map(|l| l.pct), Some(80.0), "usage shown is the pinned account's");
+        assert!(v.accounts.switching.is_none() && v.accounts.confirm.is_none());
+    });
+}
+
+#[test]
+fn the_switch_box_names_the_sessions_pinned_to_the_target() {
+    let one = pinned_stop_text(2, &["Fix the parser".to_owned()]);
+    assert!(one.contains("Pinned to #2: \u{201c}Fix the parser\u{201d}") && one.contains("This session stops first") && one.contains("sign each other out"), "{one}");
+    let two = pinned_stop_text(3, &["a".to_owned(), "b".to_owned()]);
+    assert!(two.contains("These sessions stop first") && two.contains("They come back on #3"), "{two}");
+}

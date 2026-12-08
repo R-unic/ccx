@@ -448,6 +448,8 @@ impl ChatView {
                         // X8.1: which account this session ran under (numbers only), once there is more than one to tell apart.
                         let acct = (self.accounts.account_count() > 1).then(|| self.state.session_accounts(&s.id)).filter(|l| !l.is_empty());
                         let acct_label = acct.as_ref().map(|l| l.iter().map(|n| format!("#{n}")).collect::<Vec<_>>().join("→"));
+                        // X8: pinned to an account, whatever account is active.
+                        let pin = self.state.account_pin(&s.id).filter(|_| self.accounts.account_count() > 1);
                         div()
                             .id(("saved", i))
                             .group(format!("saved-row-{i}"))
@@ -466,7 +468,7 @@ impl ChatView {
                                     .py_1()
                                     .cursor_pointer()
                                     .active(|d| d.opacity(0.7))
-                                    .child(div().flex().items_center().gap_1p5().min_w_0().children(dot.map(|(c, pulse, tip)| div().id(("saved-dot", i)).flex_none().tooltip(ui::tip(tip)).child(ui::dot(("saved-dot-in", i), c, pulse)))).child(div().flex_1().min_w_0().truncate().text_sm().child(ui::ellipsis(title))).children(acct_label.map(|l| div().id(("saved-acct", i)).flex_none().text_xs().text_color(theme::sidebar_dim()).tooltip(ui::tip("Account this session ran under")).child(l))).children(has_draft.then(|| div().id(("saved-draft", i)).flex_none().text_xs().text_color(theme::sidebar_dim()).tooltip(ui::tip("Has an unsent draft")).child("✎"))))
+                                    .child(div().flex().items_center().gap_1p5().min_w_0().children(dot.map(|(c, pulse, tip)| div().id(("saved-dot", i)).flex_none().tooltip(ui::tip(tip)).child(ui::dot(("saved-dot-in", i), c, pulse)))).child(div().flex_1().min_w_0().truncate().text_sm().child(ui::ellipsis(title))).children(acct_label.map(|l| div().id(("saved-acct", i)).flex_none().text_xs().text_color(theme::sidebar_dim()).tooltip(ui::tip("Account this session ran under")).child(l))).children(pin.map(|n| div().id(("saved-pin", i)).flex_none().text_xs().text_color(theme::accent()).tooltip(ui::tip_owned(format!("Pinned to account #{n}: runs on it whatever account is active"))).child(format!("◉{n}")))).children(has_draft.then(|| div().id(("saved-draft", i)).flex_none().text_xs().text_color(theme::sidebar_dim()).tooltip(ui::tip("Has an unsent draft")).child("✎"))))
                                     .children(extra.map(|e| div().truncate().text_xs().text_color(theme::sidebar_dim()).child(ui::ellipsis(e))))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.search.update(cx, |c, cx| c.clear(cx));

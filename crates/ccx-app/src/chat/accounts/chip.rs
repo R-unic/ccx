@@ -26,15 +26,19 @@ impl ChatView {
         a.cswap.as_ref()?;
         let acc = a.session_account(self.uid)?;
         let old = a.restart_due(self.uid);
+        let pinned = a.pin(self.uid);
+        let failed = a.pin_failed.contains_key(&self.uid);
         let on = self.pop == Some(Pop::Account);
         let (label, color, tip) = match (a.switching, old) {
-            (Some(n), _) => (format!("#{} → #{n}…", acc.number), theme::accent(), "Switching account".to_owned()),
-            (None, true) => (
-                format!("#{} → #{}", acc.number, a.active_number().unwrap_or(acc.number)),
+            (_, _) if failed => (format!("#{} pinned", acc.number), theme::danger(), format!("This session's launch on account #{} failed; open to choose \"Follow active\"", acc.number)),
+            (Some(n), _) if pinned.is_none() => (format!("#{} → #{n}…", acc.number), theme::accent(), "Switching account".to_owned()),
+            (_, true) => (
+                format!("#{} → #{}", acc.number, a.wanted(self.uid).map_or(acc.number, |w| w.account)),
                 theme::warn(),
-                format!("This session still runs on account #{} ({}) and moves to the active account on its next message", acc.number, acc.email),
+                format!("This session still runs on account #{} ({}) and moves on its next message", acc.number, acc.email),
             ),
-            (None, false) => (format!("#{}", acc.number), theme::ok(), format!("Running on account #{} ({})  ·  click to switch", acc.number, acc.email)),
+            _ if pinned.is_some() => (format!("#{} pinned", acc.number), theme::accent(), format!("Pinned to account #{} ({}): a switch of the active account leaves this session alone  ·  click to change", acc.number, acc.email)),
+            _ => (format!("#{}", acc.number), theme::ok(), format!("Running on account #{} ({})  ·  click to switch", acc.number, acc.email)),
         };
         let chip = self.chip("chip-account", "◉", color, label, on, true).tooltip(ui::tip_owned(tip)).on_click(cx.listener(|this, _, _, cx| {
             this.pop = if this.pop == Some(Pop::Account) { None } else { Some(Pop::Account) };
@@ -53,7 +57,9 @@ impl ChatView {
         }
         let a = &self.accounts;
         let list = a.list.as_ref()?;
-        let mine = a.session_account(self.uid).map(|x| x.number);
+        let mine = a.session_number(self.uid);
+        let pinned = a.pin(self.uid);
+        let can_pin = self.can_pin();
         let rows = list.accounts.iter().map(|acc| {
             let n = acc.number;
             let (five, week) = if acc.active || a.live.contains_key(&n) {
@@ -74,6 +80,7 @@ impl ChatView {
             }
             let is_best = a.best().is_some_and(|b| b.number == n) && list.accounts.len() > 1;
             let tag = match (acc.active, mine == Some(n)) {
+                _ if pinned == Some(n) => "Pinned here",
                 (true, true) => "Active",
                 (true, false) => "Active · next message",
                 (false, _) if a.queued_switch == Some(n) => "After running turns",
@@ -118,14 +125,29 @@ impl ChatView {
                                 .child(div().flex_none().text_color(if acc.active { theme::ok() } else { theme::warn() }).child(tag))
                         })),
                 )
+                // X8: "This session" pins only this session here; "Everything" switches the active account.
+                .children((can_pin && pinned != Some(n) && !(acc.active && pinned.is_none())).then(|| {
+                    ui::button(("acc-pop-pin", n as usize), "This session", Kind::Ghost).text_xs().tooltip(ui::tip("Run only this session on this account (through `cswap run`). The active account and other sessions stay; this session restarts on its next message with a cold prompt cache.")).on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_session_pin(Some(n));
+                        cx.notify();
+                    }))
+                }))
                 .children((!acc.active && a.switching.is_none()).then(|| {
-                    ui::button(("acc-pop-switch", n as usize), "Switch", Kind::Ghost).text_xs().tooltip(ui::tip("Switch the active account to this one (asks first)")).on_click(cx.listener(move |this, _, _, cx| {
+                    ui::button(("acc-pop-switch", n as usize), if can_pin { "Everything" } else { "Switch" }, Kind::Ghost).text_xs().tooltip(ui::tip("Switch the active account to this one for every terminal and every session that is not pinned (asks first)")).on_click(cx.listener(move |this, _, _, cx| {
                         this.accounts.confirm = Some(Confirm::Switch(n));
                         cx.notify();
                     }))
                 }))
         }).collect::<Vec<_>>();
         let status = a.switching.map(|n| format!("Switching to #{n}…")).or_else(|| a.restart_due(self.uid).then(|| "This session moves to the active account on its next message (a working turn finishes first).".to_owned())).or_else(|| a.last_switch.clone());
+        // A pinned session can go back to following the active account.
+        let follow = pinned.map(|p| {
+            let note = if a.isolated_on(p).is_empty() { String::new() } else { "  cswap's auto-switch skips an account a pinned session runs on.".to_owned() };
+            div().px_2().pt_1().flex().items_center().gap_2().text_xs().text_color(theme::dim()).child(div().flex_1().min_w_0().child(format!("This session is pinned to #{p}: switching the active account leaves it alone.{note}"))).child(ui::button("acc-pop-follow", "Follow active", Kind::Secondary).text_xs().on_click(cx.listener(|this, _, _, cx| {
+                this.set_session_pin(None);
+                cx.notify();
+            })))
+        });
         let login = ui::button("acc-pop-login", if a.logging_in { "Cancel sign-in (waiting…)" } else { "+ Log in another account" }, Kind::Secondary)
             .tooltip(ui::tip("Runs `cswap login` and opens the sign-in page in your browser: sign in to another account and add it. The active account stays. Click again while waiting to cancel."))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -178,6 +200,7 @@ impl ChatView {
                         .child(div().flex_none().px_2().pb_1().child(ui::label("Account")))
                         .children(a.error.as_ref().map(|e| div().px_2().pb_1().text_xs().text_color(theme::danger()).child(ccx_log::clip(e, 160))))
                         .children(rows)
+                        .children(follow)
                         .children(status.map(|s| div().px_2().pt_1().text_xs().text_color(if a.restart_due(self.uid) { theme::warn() } else { theme::dim() }).child(s)))
                         .child(div().px_2().pt_1().child(login))
                         .child(manage)

@@ -404,10 +404,16 @@ impl ChatView {
 
     fn confirm_box(&self, c: Confirm, cx: &mut Context<Self>) -> impl IntoElement {
         let (text, yes): (String, Box<dyn Fn(&mut ChatView)>) = match c {
-            Confirm::Switch(n) => (
-                switch_text(n, self.live_session_count(), self.live_context_tokens(), self.mid_turn_count()),
-                Box::new(move |this: &mut ChatView| this.accounts.start_switch(n)),
-            ),
+            Confirm::Switch(n) => {
+                let mut text = switch_text(n, self.live_session_count(), self.live_context_tokens(), self.mid_turn_count());
+                let pinned = self.pinned_titles(n);
+                if !pinned.is_empty() {
+                    text = format!("{text}\n\n{}", pinned_stop_text(n, &pinned));
+                }
+                // Sessions pinned to `n` stop first, so the switch waits for them (`pump_accounts`).
+                let wait = !pinned.is_empty();
+                (text, Box::new(move |this: &mut ChatView| if wait { this.accounts.queue_switch(n) } else { this.accounts.start_switch(n) }))
+            }
             Confirm::Remove(n) => (
                 remove_text(n, self.accounts.list.as_ref().and_then(|l| l.get(n)).map(|a| a.email.as_str())),
                 Box::new(move |this: &mut ChatView| this.accounts.start_remove(n)),
@@ -525,6 +531,17 @@ pub(in crate::chat) fn step_cooldown(o: &mut AutoOptions, up: bool) {
 pub(super) fn remove_text(n: u32, email: Option<&str>) -> String {
     let who = email.filter(|e| !e.is_empty()).map_or(format!("account #{n}"), |e| format!("#{n} ({e})"));
     format!("Runs `cswap remove {n}`: cswap forgets {who} and deletes its saved login. The account itself is not affected; you can add it again with \"Log in another account\".")
+}
+
+/// What a switch to `n` does to the sessions pinned to it: they stop first (a working one finishes its turn).
+pub(super) fn pinned_stop_text(n: u32, titles: &[String]) -> String {
+    let names = titles.iter().map(|t| format!("\u{201c}{}\u{201d}", ccx_log::clip(t, 40))).collect::<Vec<_>>().join(", ");
+    let one = titles.len() == 1;
+    format!(
+        "Pinned to #{n}: {names}. {} first (a working one finishes its turn), because two copies of one login can sign each other out. {} back on #{n} as the active account on the next message.",
+        if one { "This session stops" } else { "These sessions stop" },
+        if one { "It comes" } else { "They come" }
+    )
 }
 
 pub(super) fn switch_text(n: u32, live: usize, context: u64, mid_turn: usize) -> String {

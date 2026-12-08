@@ -8,16 +8,12 @@ use super::*;
 use ccx_session::Pin;
 
 impl ChatView {
-    fn pin_session_id(&self) -> Option<String> {
-        self.resume.clone().or_else(|| self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()))
-    }
-
     /// The session's pin: as chosen in this window, else as saved for its session id. `None` follows the active account.
     pub(in crate::chat) fn session_pin(&self) -> Option<u32> {
         if self.accounts.has_pin_entry(self.uid) {
             return self.accounts.pin(self.uid);
         }
-        self.pin_session_id().and_then(|id| self.state.account_pin(&id))
+        self.current_session_id().and_then(|id| self.state.account_pin(&id))
     }
 
     /// Pinning is offered: cswap is there with more than one account, the folder is not in WSL (cswap's profiles do not
@@ -27,6 +23,18 @@ impl ChatView {
             && self.accounts.account_count() > 1
             && ccx_proc::wsl::distro_of(&self.cwd).is_none()
             && self.transcript.init.as_ref().is_none_or(|i| matches!(i.api_key_source.as_str(), "" | "none"))
+    }
+
+    /// Titles of the live sessions running through `cswap run` on account `n`, in sidebar order.
+    pub(in crate::chat) fn pinned_titles(&self, n: u32) -> Vec<String> {
+        let uids = self.accounts.isolated_on(n);
+        self.live_rows().into_iter().filter(|r| uids.contains(&r.0)).map(|r| r.2).collect()
+    }
+
+    /// Where "Move this session" goes: the account with the most room, when it is not the one this session is on.
+    pub(in crate::chat) fn move_target(&self) -> Option<u32> {
+        let mine = self.accounts.session_number(self.uid);
+        self.accounts.best().map(|b| b.number).filter(|n| self.can_pin() && Some(*n) != mine)
     }
 
     /// Pin this session to account `pin`, or with `None` let it follow the active account. A live process moves at its
@@ -44,7 +52,7 @@ impl ChatView {
         if !self.accounts.has_pin_entry(self.uid) {
             return;
         }
-        let Some(id) = self.pin_session_id() else { return };
+        let Some(id) = self.current_session_id() else { return };
         if self.state.set_account_pin(&id, self.accounts.pin(self.uid)) {
             self.save_state();
         }

@@ -109,12 +109,12 @@ impl ChatView {
         }
     }
 
-    /// X10.3: whether the queued messages fit in the active account's windows at the current pace. Advisory text for
+    /// X10.3: whether the queued messages fit in this session's account's windows at the current pace. Advisory text for
     /// the queue card; `None` without a forecast, a turn-length estimate (the last turn) or a queue. A warning from
     /// either window wins over a "fits".
     pub(in crate::chat) fn queue_fit_note(&self) -> Option<String> {
         let a = &self.accounts;
-        let active = a.list.as_ref()?.active_account()?;
+        let active = a.session_account(self.uid)?;
         let turn_min = self.transcript.last_result.as_ref()?.duration_ms as f64 / 60_000.0;
         let now = epoch(SystemTime::now());
         let notes: Vec<String> = [Window::FiveHour, Window::SevenDay].into_iter().filter_map(|w| ccx_accounts::queue_fit(&a.series.forecast(active, w, now), self.outbox.items.len(), turn_min)).collect();
@@ -129,7 +129,8 @@ impl ChatView {
     pub(in crate::chat) fn route_advice(&self, draft_chars: usize) -> Option<(String, Option<u32>, Hsla, Option<u64>)> {
         let a = &self.accounts;
         let list = a.list.as_ref()?;
-        let active = list.active_account()?;
+        // The account this session runs on (its pin, else the active one): pre-flight and forecasts are about it.
+        let active = a.session_account(self.uid)?;
         if list.accounts.len() < 2 {
             return None; // nowhere to go: a warning with no option is just noise
         }
@@ -142,13 +143,22 @@ impl ChatView {
         // Routing rules run when a session starts and before heavy prompts; they only ask.
         if self.turns == 0 || heavy {
             let ctx = Ctx { folder: &self.cwd.to_string_lossy(), model: &model, effort: &effort, tags: &tags, folder_preference: pref };
-            if let Decision::Ask { account, rule } = ccx_accounts::evaluate(&self.settings.route_rules, &ctx, list, now) {
+            let ask = match ccx_accounts::evaluate(&self.settings.route_rules, &ctx, list, now) {
+                Decision::Ask { account, .. } if account == active.number => None, // pinned there already
+                d => Some(d),
+            };
+            if let Some(Decision::Ask { account, rule }) = ask {
                 let why = match rule {
                     Some(i) => format!("your routing rule {}", i + 1),
                     None => "this folder's preferred account".to_owned(),
                 };
-                let live = self.live_session_count();
-                let mut m = format!("By {why}, account #{account} is the one to use here (you are on #{}). Switching restarts {live} running session{}.", active.number, if live == 1 { "" } else { "s" });
+                let mut m = format!("By {why}, account #{account} is the one to use here (this session is on #{}).", active.number);
+                if self.can_pin() {
+                    m = format!("{m} Moving this session leaves the others alone.");
+                } else {
+                    let live = self.live_session_count();
+                    m = format!("{m} Switching restarts {live} running session{}.", if live == 1 { "" } else { "s" });
+                }
                 if let Some(c) = ccx_accounts::cold_cache_note((self.turns > 0).then_some(self.transcript.context_tokens)) {
                     m = format!("{m} {c}");
                 }
@@ -166,7 +176,7 @@ impl ChatView {
                 m = format!("{m}. {t}");
             }
         }
-        let best = a.best().filter(|b| !b.is_active);
+        let best = a.best().filter(|b| b.number != active.number);
         if let Some(b) = &best {
             m = format!("{m}. Account #{} has {}.", b.number, b.reason.replace("most room left: ", "room: "));
         }
@@ -182,8 +192,16 @@ impl ChatView {
         let chars = self.composer.read(cx).text().chars().count();
         let (msg, target, color, reset) = self.route_advice(chars)?;
         let mut row = div().flex().flex_wrap().items_center().gap_2();
+        // X8: moving only this session comes first; switching moves every session.
+        if let Some(n) = target.filter(|_| self.can_pin()) {
+            row = row.child(ui::button("route-move", format!("Move this session to #{n}"), Kind::Secondary).tooltip(ui::tip("Pins this session to that account (it runs through `cswap run`); other sessions and the active account stay")).on_click(cx.listener(move |this, _, _, cx| {
+                this.set_session_pin(Some(n));
+                this.accounts.route_dismissed.insert(this.uid);
+                cx.notify();
+            })));
+        }
         if let Some(n) = target {
-            row = row.child(ui::button("route-switch", format!("Switch to #{n}"), Kind::Secondary).on_click(cx.listener(move |this, _, _, cx| {
+            row = row.child(ui::button("route-switch", format!("Switch everything to #{n}"), Kind::Ghost).on_click(cx.listener(move |this, _, _, cx| {
                 // Opens the account popover with the confirmation box already asking; nothing switches until it is confirmed.
                 this.pop = Some(Pop::Account);
                 this.accounts.confirm = Some(Confirm::Switch(n));

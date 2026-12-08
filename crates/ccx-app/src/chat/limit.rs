@@ -278,6 +278,13 @@ impl ChatView {
                                 .flex()
                                 .items_center()
                                 .gap_2()
+                                // X8: the account with the most room takes only this session; the others stay.
+                                .children(self.move_target().map(|n| {
+                                    ui::button("limit-move", format!("Move this session to #{n}"), Kind::Primary).tooltip(ui::tip("Pins this session to that account (it runs through `cswap run`); the active account and other sessions stay")).on_click(cx.listener(move |this, _, _, cx| {
+                                        this.set_session_pin(Some(n));
+                                        this.limit_close(cx);
+                                    }))
+                                }))
                                 .children((accounts > 1).then(|| {
                                     ui::button("limit-switch", "Switch account", Kind::Secondary).tooltip(ui::tip("Opens the Accounts card in the side panel")).on_click(cx.listener(|this, _, _, cx| {
                                         this.limit_close(cx);
