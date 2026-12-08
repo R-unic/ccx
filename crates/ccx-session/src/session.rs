@@ -95,6 +95,9 @@ pub struct SessionConfig {
     /// A `UserPromptSubmit` hook command (ccx's "new session from Remote Control" hook, M7). It runs locally before a
     /// prompt reaches the model and can block it; same inline `--settings` object as `bash_hook`. `None` = none.
     pub prompt_hook: Option<String>,
+    /// More hook groups for the same inline `--settings`, as `(event, group)` with the group in the CLI's own shape
+    /// (`{"matcher": ..., "hooks": [...]}`): ccx's conflict guard and build lock. Appended after the hooks above.
+    pub hooks: Vec<(String, serde_json::Value)>,
     /// Append each turn's usage to this token ledger (`ccx-usage`, `%APPDATA%\ccx\ledger.jsonl`). `None` = no file.
     pub ledger: Option<PathBuf>,
     /// `--allowedTools`: tools (and patterns such as `Bash(cargo test:*)`) pre-approved for this process. Workflows
@@ -117,7 +120,7 @@ impl Default for SessionConfig {
 
 impl SessionConfig {
     pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
-        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, ledger: None, allowed_tools: Vec::new(), messaging: None, name: None }
+        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None }
     }
 
     /// The exact argument list. There is no code path that adds `--dangerously-skip-permissions`.
@@ -218,6 +221,11 @@ impl SessionConfig {
         if let Some(cmd) = prompt_hook {
             // The hook may wait for the new session's Remote Control URL, so it gets more than the default time.
             hooks.insert("UserPromptSubmit".into(), serde_json::json!([{ "hooks": [{ "type": "command", "command": cmd, "timeout": 60 }] }]));
+        }
+        for (event, group) in self.hooks.iter().filter(|_| !wsl) {
+            if let Some(a) = hooks.entry(event.clone()).or_insert_with(|| serde_json::Value::Array(Vec::new())).as_array_mut() {
+                a.push(group.clone());
+            }
         }
         if !hooks.is_empty() {
             s.insert("hooks".into(), hooks.into());
@@ -820,6 +828,20 @@ mod tests {
     }
 
     #[test]
+    fn extra_hook_groups_append_to_their_events() {
+        let mut c = SessionConfig::new("claude", ".");
+        c.bash_hook = Some("pre".into());
+        let g = |m: &str, cmd: &str| serde_json::json!({ "matcher": m, "hooks": [{ "type": "command", "command": cmd, "if": "Bash(cargo *)" }] });
+        c.hooks = vec![("PreToolUse".into(), g("Bash", "lock")), ("PostToolUse".into(), g("Bash", "unlock")), ("PostToolUse".into(), g("Edit", "rec"))];
+        let a: Vec<String> = c.args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        let v: serde_json::Value = serde_json::from_str(&a[a.iter().position(|x| x == "--settings").unwrap() + 1]).unwrap();
+        let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!((pre.len(), pre[0]["hooks"][0]["command"].as_str(), pre[1]["hooks"][0]["command"].as_str()), (2, Some("pre"), Some("lock")));
+        assert_eq!(pre[1]["hooks"][0]["if"], "Bash(cargo *)");
+        assert_eq!(v["hooks"]["PostToolUse"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
     fn allowed_tools_are_one_flag_and_absent_by_default() {
         let mut c = SessionConfig::new("claude", ".");
         assert!(!c.args().iter().any(|x| x == "--allowedTools"));
@@ -838,6 +860,7 @@ mod wsl_tests {
     fn a_wsl_folder_runs_in_the_distro_without_ccx_hooks() {
         let mut c = SessionConfig::new(r"C:\tools\claude.exe", r"\\wsl.localhost\Ubuntu\home\me\proj");
         c.bash_hook = Some("ccx.exe hook bash".into());
+        c.hooks = vec![("PostToolUse".into(), serde_json::json!({ "matcher": "Edit", "hooks": [] }))];
         c.ultracode = true;
         let spec = c.spec();
         assert_eq!(spec.program, std::path::PathBuf::from("wsl.exe"));
