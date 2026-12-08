@@ -193,6 +193,14 @@ in total. The global `rtk` PreToolUse hook was on, as it is on this machine.
 - `--allowedTools "Bash(cargo *)"` (and `Bash(cargo:*)`) still answered "This command requires approval" for
   `cargo build` in `-p` mode; `--allowedTools Bash` ran it. Not looked into further.
 
+## One Bash call can run every `if`-filtered hook (2026-12-08)
+
+Seen in a live ccx session, not a probe. One Bash call (`cargo test --workspace 2>&1 | grep ...; echo "exit
+${PIPESTATUS[0]}"; grep ...; git diff --stat`) that had to wait for the build lock brought 13 identical `[ccx lock]`
+lines into context, one per hook run. Simpler commands before and after brought one. The likely reason, not checked,
+is that the CLI could not parse the command and so let every `if` rule match. A hook with several `if` entries must
+therefore expect parallel runs for the same `tool_use_id`.
+
 ## Async hooks do not hold up a Bash call (CLI 2.1.339, 2026-12-08)
 
 Two real haiku runs (`-p` stream-json, inline `--settings`, the global `rtk` hook on), about $0.02 in total. A probe
