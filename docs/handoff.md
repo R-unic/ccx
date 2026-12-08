@@ -113,7 +113,7 @@ Details in [findings/measurements.md](findings/measurements.md).
 | M8 | [Side terminal](roadmap/terminal.md): Claude can read and write it; one click runs a command and sends the output | planned |
 | M9 | [Parallel sessions](roadmap/parallel-sessions.md): several sessions in flight do not slow each other or the window down | M9.1 and M9.2 built, rest planned |
 | M10 | [Smaller contexts, checked results](roadmap/context-and-quality.md): fewer tokens per task and more tasks right the first time | M10.1 built but not measured, rest planned |
-| M11 | [Agent crews](roadmap/crews.md): agents with their own role, model and effort, and a room where they and you talk | planned |
+| M11 | [Agent crews](roadmap/crews.md): a group chat of agents with their own role, model and effort, where they and you mention each other | planned |
 
 Feature work after the milestones (X, W, Q, V series) is described in `design/`, and what is left in `roadmap/`.
 

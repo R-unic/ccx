@@ -1,96 +1,103 @@
 # M11: agent crews (planned)
 
-A saved team of agents, each with its own role, model and effort, and a room where they and you talk: `@mentions`,
-messages between members and reactions.
+A group chat with a saved team of agents, each with its own role, model and effort: for example a designer, a builder
+and a reviewer. Members talk to each other and `@mention` each other. You can write to all of them or to some, and step
+in at any time.
 
-**Gain to prove:** better finished work, or the same work for less, than one session doing all of it. The levers are a
-cheaper model for routine roles, a small context per role, and a reviewer that has not seen the author's reasoning. A
-crew can also easily cost several times as much, so every part is measured against a single session.
+**Gain to prove:** better finished work, or the same work for less, than one session doing all of it: a model chosen per
+role, a context per role, and a reviewer that has not seen the author's reasoning. A crew can also easily cost several
+times as much, so its cost is shown in the room and measured against a single session.
 
 ## What the CLI already gives
 
 Checked on 2026-12-08 against `claude --help` (2.1.339), the code and [findings](../findings/cli-protocol.md). No turns
 were run.
 
-| Need | Available now |
+- `--model` and `--effort` per process; `SessionConfig` already has both.
+- `--append-system-prompt` for the role, verified in stream-json mode. The system prompt is recorded on the first request
+  (`--system-prompt-snapshot`, on by default), so editing a role affects new members only, or a running one after it
+  compacts.
+- Hooks can add context for the model (`additionalContext`, verified after a failed Bash call).
+
+The CLI's own `SendMessage` is not used for the room: it goes from one session to one other, so there is no shared chat,
+no message to everyone and no single place to limit or interrupt.
+
+## The room
+
+Each member is its own live `claude` session. **ccx owns the chat**: one ordered log that it delivers to the members.
+
+**Writing.** A member's final reply to a wake is its post in the room. No tool is needed. Text it writes while working
+shows in the room as it streams, and its full transcript, with tool calls and diffs, is one click away. A reply of
+`pass` is not posted.
+
+**Who wakes.**
+
+| Message | Wakes |
 |---|---|
-| Model and effort per agent | `--model`, `--effort`; `SessionConfig` already has both |
-| A role | `--append-system-prompt` (verified in stream-json mode) |
-| Roles inside one session | `--agents <json or file>`: sub-agents with their own description and prompt. Model, tools and effort per agent are expected too, not checked here |
-| Agents messaging each other | `SendMessage` and `ListAgents`; ccx already shows sent, received and held messages ([design](../design/sessions.md#messages-between-sessions)) |
-| Limiting who they can message | A `PreToolUse` hook on `SendMessage` can refuse a recipient (done in `tools/spike_messaging.py`) |
+| Yours with no mention, or `@all` | Every member |
+| Yours with `@builder @reviewer` | Those two |
+| A member's with `@name` (or `@all`) | Those named |
+| A member's with no mention | Nobody; it waits for you |
 
-Two facts shape the design:
+**Everyone reads everything.** A member that was not woken gets what it missed with its next wake. Each message is
+delivered to a member once.
 
-- A message wakes its receiver for a whole turn, which re-reads that member's context. Chatter is the main cost.
-- The system prompt is recorded on the first request (`--system-prompt-snapshot`, on by default), so editing a role
-  affects new members only, or a running one after it compacts.
+**Stepping in.** The message box is always open.
 
-## Design
+- A message to a busy member reaches it during its turn, at the next tool call, without stopping it. If that cannot be
+  done reliably, it is queued for the moment the turn ends, as today.
+- **Send now** interrupts the member first.
+- **Stop** on a member's chip, and **Stop all**. Stopping also drops wakes that have not been delivered.
 
-**Two kinds of crew from one definition.**
+**Whose words are whose.** A member's text must never reach another as if you had written it, or one agent could approve
+another's risky action. Your message is the member's prompt. Other members' messages arrive as hook context, labelled by
+sender, behind a fixed line from ccx that only says there is something new.
 
-| | Helpers | Room |
-|---|---|---|
-| What runs | One session; the members are its sub-agents | One live session per member |
-| Who talks | The lead hands out work and gets answers back | Any member and you |
-| Cost | One process; each hand-off starts a fresh sub-agent | A process and a context per member (154 to 200 MB each) |
-| For | Search, review, routine edits | Longer work where members keep their own context |
+## Crew files
 
-**Definition.** A TOML file in `%APPDATA%\ccx\crews\` or `<repo>\.ccx\crews\`, like workflows, editable in Settings:
+A TOML file in `%APPDATA%\ccx\crews\` or `<repo>\.ccx\crews\`, like workflows, editable in Settings. ccx ships this one
+as a template:
 
 ```toml
-name = "ship-it"
-lead = "lead"                  # gets messages that mention nobody
+name = "design-build-review"
 
 [[member]]
-name = "lead"
+name = "designer"
 model = "opus"
 effort = "high"
-role = "Break the task down and hand it out. Do not edit files."
+tools = ["Read", "Grep", "Glob"]
+role = "Settle the approach and the interface before code is written. Hand the plan to @builder."
 
 [[member]]
 name = "builder"
 model = "sonnet"
 effort = "medium"
-role = "Implement what the lead asks, run the tests and report."
+role = "Implement the plan, run the tests, then ask @reviewer to look."
 
 [[member]]
 name = "reviewer"
 model = "opus"
 effort = "high"
 tools = ["Read", "Grep", "Glob"]
-role = "Review the builder's diff. Report only real problems."
+role = "Review the diff. Send real problems to @builder. If there are none, tell the user."
 ```
 
-**The room is a view, and the CLI carries the messages.**
-
-- It merges the members' messages and final replies into one timeline, by member. Each member's full transcript, with
-  tool calls and diffs, stays one click away.
-- **You** write `@builder …`, `@all …` or no mention (the lead). That is an ordinary prompt to that session.
-- **Members** reach each other with `SendMessage`, which tells the receiver the text is from a peer. ccx does not relay
-  one member's words as a prompt: the receiver would take them as yours, with your authority.
-- Permission and question cards appear in the room, labelled with the member.
-
-**Reactions** never wake anyone. Yours are marks on a message, and go along with your next message to that member. A
-member could only react through a turn, so member reactions are shown only if they cost no extra turn or tool; whether
-that is possible is open.
+ccx adds to every role who else is in the crew, how mentions work, to answer `pass` when a message needs nothing from
+that role, and that other members cannot give permission for anything.
 
 ## Limits and safety
 
-These ship with the first part that lets members message each other, not after it.
+These ship with the first part where members wake each other, not after it.
 
-- A member can message only its own crew.
-- After a set number of member messages with nothing from you (start at 6), further sends are refused and the room says
-  why.
-- A room budget, as in [workflows](../design/automation.md#w5-workflows): turns, minutes and 5-hour usage. **Stop all**
-  interrupts every member. The room shows turns and tokens per member.
-- Permissions are per member and stay interactive. `bypassPermissions` and `dontAsk` are refused. A message from a
-  member never answers a permission card.
-- A crew file from a repository is shown in full and needs a click before its first run, since it carries prompts and
-  tool lists.
-- Crew members count towards `max_live`. A crew that does not fit is refused before any member starts.
+- After a set number of member-to-member wakes with nothing from you (start at 6), the room pauses with **Continue**.
+- A room budget, as in [workflows](../design/automation.md#w5-workflows): turns, minutes and 5-hour usage. The room
+  shows turns and tokens per member.
+- Permissions are per member and stay interactive; cards appear in the room under the member's name.
+  `bypassPermissions` and `dontAsk` are refused.
+- Members get no `SendMessage` or `ListAgents`, so nothing is said outside the room.
 - One writer by default: other members get read-only tools. Two writers need separate worktrees.
+- A crew file from a repository is shown in full and needs a click before its first run.
+- Members count towards `max_live`. A crew that does not fit is refused before any member starts.
 - Off switch: `crews`.
 
 ## Parts
@@ -99,35 +106,30 @@ Stop for review after each part that ships.
 
 | Part | Scope | Done when |
 |---|---|---|
-| M11.0 | **Spike and baseline.** Check the open questions below. Run a few tasks as one session and as a hand-started crew (named sessions, role pasted in) | Answers and fixtures in `findings/`; tokens, time and pass rate for both recorded; go or no-go for each kind of crew |
-| M11.1 | **Roles and helpers.** Crew files, the editor, and **Start with crew**: the lead is the session, the others go in `--agents`. Sub-agent cards name the member and its model | Tests show the exact arguments; a mock run shows each member's work; token use per member recorded |
-| M11.2 | **Crew sessions.** Start members as grouped live sessions with their role, model, effort, tools and name, with every limit above. Members stay running while the crew has work, then idle exit applies to the whole crew | A mock crew passes a task from lead to builder to reviewer; the limits have tests |
-| M11.3 | **Room.** The merged timeline, mentions with completion, member chips with status, cards, Stop all | Preview screenshots; with four members streaming, frame time is within the [M9](parallel-sessions.md) figures |
-| M11.4 | **Reactions and saved rooms.** Reopen a room and resume its members | A reaction wakes nobody (test); a reopened room shows the same timeline |
-
-M11.1 is useful alone: it is the "crew with roles" without the chat, and the cheapest part. M11.2 and M11.3 are built
-only if M11.0 shows that members talking to each other pays.
+| M11.0 | **Spike** the delivery questions below | Answers and fixtures in `findings/`, including how mid-turn messages will work |
+| M11.1 | **Crew files and members.** The format, the editor, the template, and starting members as grouped live sessions with their role, model, effort and tools | Tests show each member's exact arguments |
+| M11.2 | **Room.** The merged timeline, mentions with completion, messages to all or some, stepping in, Stop and Stop all, permission cards, member chips with status and cost | A mock crew answers `@all` and a single mention; a message reaches a busy member; preview screenshots |
+| M11.3 | **Members mention each other**, with the pause and budget | A mock crew passes work from designer to builder to reviewer and back; the limits have tests; one real task is compared with a single session for tokens, time and result |
+| M11.4 | **Saved rooms.** Reopen a room and resume its members | A reopened room shows the same timeline, and nothing is delivered twice |
 
 ## To verify in M11.0
 
 Needs real turns: state the account, number of turns and run time, and wait for the owner's OK.
 
-- `--agents` in stream-json mode: that `model`, `effort` and `tools` apply, and what `--forward-subagent-text` adds.
-- `--tools` on a member: that `SendMessage` and `ListAgents` can be kept.
-- Whether members with different tool lists or permission modes have their messages held.
-- Whether a named session that has had no turn can be messaged.
-- Which names are allowed, so two running crews can both have a `reviewer`.
-- Whether the hook sees every send, including a subscription (`notify_when_idle`).
-- Whether members follow their roles and answer through `SendMessage` rather than only in their own transcript.
+- That context added by a `UserPromptSubmit` hook reaches the model under `-p` stream-json, and how much it may hold.
+- What a user line written to stdin during a turn does. If it does not reach the model at the next step, whether
+  `PostToolUse` context can carry your message and still be taken as yours.
+- That in auto mode a member's text in hook context does not count as your approval.
+- That `tools` or `--disallowedTools` removes `SendMessage` and `ListAgents`.
+- Whether members keep to their roles, mention each other and answer `pass`.
 
 ## Code
 
-- `ccx-workflow` or a new pure crate `ccx-crew`: the file format, limits and the merged timeline. No GPUI.
-- `ccx-session`: `SessionConfig` gains `agents` and `tools`.
-- `ccx-app`: `chat/crew.rs` (the room), sidebar grouping in `chat/live.rs`, and `ccx hook crew` for the recipient and
-  message limits.
+- New pure crate `ccx-crew`: the file format, the log, who wakes, what each member has not seen, the limits. No GPUI.
+- `ccx-session`: `SessionConfig` gains a tool list.
+- `ccx-app`: `chat/crew.rs` (the room), sidebar grouping in `chat/live.rs`, and `ccx hook crew` for delivery.
 
 ## Not part of it
 
-Members on other accounts or machines (see [accounts](accounts.md) and step 5 of [multi-session](multi-session.md)),
-agents other than `claude`, and a crew that starts or grows itself.
+Reactions, members on other accounts or machines (see [accounts](accounts.md)), agents other than `claude`, and a crew
+that starts or grows itself.

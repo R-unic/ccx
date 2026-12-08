@@ -9,7 +9,7 @@
 | [terminal.md](terminal.md) | M8: side terminal, planned |
 | [parallel-sessions.md](parallel-sessions.md) | M9: sessions that do not slow each other down; M9.1 and M9.2 built, rest planned |
 | [context-and-quality.md](context-and-quality.md) | M10: smaller contexts, checked results; M10.1 built, rest planned |
-| [crews.md](crews.md) | M11: agent crews with roles, models and a shared room, planned |
+| [crews.md](crews.md) | M11: a group chat of agents with their own roles and models, planned |
 | [accounts.md](accounts.md) | X8: sessions on different accounts at once, planned |
 | [multi-session.md](multi-session.md) | Shared checkouts: messaging, conflict guard, build lock and waiting for another session built (waiting not yet run with a real `claude`); isolation, committing only your changes, a server registry and a PowerShell build lock planned |
 | [../design/telemetry.md](../design/telemetry.md) | T-series: optional, off-by-default telemetry with a first-start prompt, planned |
