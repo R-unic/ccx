@@ -4,7 +4,7 @@ pub mod session;
 pub mod timing;
 pub mod transcript;
 
-pub use session::{Detached, EventQueue, Exported, PermissionMode, Session, SessionConfig, SessionEvent};
+pub use session::{Detached, EventQueue, Exported, PermissionMode, Pin, Session, SessionConfig, SessionEvent};
 pub use timing::{TurnClock, TurnTimes};
 pub use transcript::{memory_op, memory_title, MemoryOp};
 pub use transcript::{Carried, ContextUsage, RowKind, UsageRow};

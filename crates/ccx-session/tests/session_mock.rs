@@ -197,6 +197,50 @@ fn args_are_exactly_the_documented_invocation() {
     std::fs::remove_file(log).ok();
 }
 
+/// `mock-cswap`, built next to `mock-claude`.
+fn mock_cswap() -> PathBuf {
+    static BUILD: Once = Once::new();
+    BUILD.call_once(|| {
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+        assert!(std::process::Command::new(cargo).args(["build", "-p", "mock-cswap"]).status().expect("cargo build mock-cswap").success());
+    });
+    mock_exe().with_file_name(format!("mock-cswap{}", std::env::consts::EXE_SUFFIX))
+}
+
+#[test]
+fn a_pinned_session_runs_its_turns_through_cswap_run() {
+    let tag = format!("{}-pin", std::process::id());
+    let (state, log) = (std::env::temp_dir().join(format!("ccx-cswap-{tag}.json")), log_path(&tag));
+    let _ = std::fs::remove_file(&state);
+    let cswap = mock_cswap();
+    let mut h = start("simple", &[("MOCK_CSWAP_STATE", state.to_str().unwrap()), ("MOCK_CLAUDE_ARGS_LOG", log.to_str().unwrap())], |c| {
+        c.pin = Some(Pin { cswap, account: 2 }); // the fixture's active account is #1
+        c.model = Some("haiku".into());
+    });
+    h.s.send_user_text("x").unwrap();
+    h.until("result", |t| t.last_result.is_some());
+    let args: Vec<String> = serde_json::from_str(std::fs::read_to_string(&log).unwrap().lines().next().unwrap()).unwrap();
+    assert!(args.join(" ").starts_with("-p --input-format stream-json"), "claude gets only its own arguments: {args:?}");
+    assert!(h.s.stderr_tail().iter().any(|l| l.contains("Launching Account-2")), "cswap's notice goes to stderr, not the protocol");
+    let pid = h.s.pid();
+    let mut pids = ccx_proc::tree::descendants(pid);
+    pids.push(pid);
+    drop(h);
+    assert!(wait_dead(&pids), "the wrapper and claude both end with the session");
+    std::fs::remove_file(state).ok();
+}
+
+#[test]
+fn a_pin_to_the_active_account_fails_with_cswaps_message() {
+    let state = std::env::temp_dir().join(format!("ccx-cswap-{}-active.json", std::process::id()));
+    let _ = std::fs::remove_file(&state);
+    let cswap = mock_cswap();
+    let mut h = start("simple", &[("MOCK_CSWAP_STATE", state.to_str().unwrap())], |c| c.pin = Some(Pin { cswap, account: 1 }));
+    h.until("exit", |t| t.items.iter().any(|i| matches!(i, Item::Notice(Notice::Error(_)))));
+    assert!(h.s.stderr_tail().iter().any(|l| l.contains("require-session")), "{:?}", h.s.stderr_tail());
+    std::fs::remove_file(state).ok();
+}
+
 #[test]
 fn no_mode_can_skip_permissions() {
     for m in PermissionMode::ALL {

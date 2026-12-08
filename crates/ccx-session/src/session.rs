@@ -114,6 +114,17 @@ pub struct SessionConfig {
     /// `--name`: what other sessions call this one. Only with `messaging` on; the CLI also saves it as the title, so
     /// give it only a title the session already has.
     pub name: Option<String>,
+    /// X8: run on a stored account other than the active one, through `cswap run` (its own profile; the default
+    /// login is untouched). `None` = plain `claude` on the active account. Ignored for WSL folders.
+    pub pin: Option<Pin>,
+}
+
+/// `cswap run <account> --require-session --share-history -- <claude args>`: `claude` is then whatever cswap finds on
+/// PATH, not `SessionConfig::program`. Verified with stream-json, permission prompts, interrupt and resume (2026-12-08).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Pin {
+    pub cswap: PathBuf,
+    pub account: u32,
 }
 
 impl Default for SessionConfig {
@@ -125,7 +136,7 @@ impl Default for SessionConfig {
 
 impl SessionConfig {
     pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
-        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false }
+        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false, pin: None }
     }
 
     /// The exact argument list. There is no code path that adds `--dangerously-skip-permissions`.
@@ -246,8 +257,21 @@ impl SessionConfig {
         (!s.is_empty()).then(|| serde_json::Value::Object(s).to_string())
     }
 
+    /// The account pin that applies: none for a WSL folder, where cswap's profiles do not reach.
+    pub fn effective_pin(&self) -> Option<&Pin> {
+        self.pin.as_ref().filter(|_| self.wsl_distro().is_none())
+    }
+
     fn spec(&self) -> SpawnSpec {
-        let mut s = SpawnSpec::new(&self.program).args(self.args()).cwd(&self.cwd);
+        let mut s = match self.effective_pin() {
+            Some(p) => {
+                let n = p.account.to_string();
+                let head = ["run", n.as_str(), "--require-session", "--share-history", "--"].map(OsString::from);
+                SpawnSpec::new(&p.cswap).args(head.into_iter().chain(self.args()))
+            }
+            None => SpawnSpec::new(&self.program).args(self.args()),
+        }
+        .cwd(&self.cwd);
         s.env = self.env.clone();
         match self.wsl_distro() {
             // `claude` is found on the distro's own PATH; a mock (tests) keeps its program name.
@@ -958,5 +982,36 @@ mod wsl_tests {
         let c = SessionConfig::new(r"C:\tools\claude.exe", r"C:\proj");
         assert!(c.wsl_distro().is_none());
         assert_eq!(c.spec().program, std::path::PathBuf::from(r"C:\tools\claude.exe"));
+    }
+
+    fn strings(s: &SpawnSpec) -> Vec<String> {
+        s.args.iter().map(|x| x.to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn a_pinned_session_runs_through_cswap_with_the_same_claude_args() {
+        let mut c = SessionConfig::new(r"C:\tools\claude.exe", r"C:\proj");
+        c.ultracode = true;
+        let plain = c.spec();
+        c.pin = Some(Pin { cswap: r"C:\bin\cswap.exe".into(), account: 2 });
+        let s = c.spec();
+        assert_eq!(s.program, std::path::PathBuf::from(r"C:\bin\cswap.exe"));
+        let a = strings(&s);
+        assert_eq!(&a[..5], ["run", "2", "--require-session", "--share-history", "--"]);
+        assert_eq!(a[5..], strings(&plain)[..], "claude's arguments pass through unchanged");
+        assert_eq!(s.cwd, plain.cwd);
+        assert!(!a.contains(&"--dangerously-skip-permissions".to_owned()));
+    }
+
+    #[test]
+    fn an_unpinned_spec_is_unchanged_and_wsl_ignores_the_pin() {
+        let c = SessionConfig::new(r"C:\tools\claude.exe", r"C:\proj");
+        assert!(c.pin.is_none() && c.effective_pin().is_none());
+        let mut w = SessionConfig::new(r"C:\tools\claude.exe", r"\\wsl.localhost\Ubuntu\home\me\proj");
+        w.pin = Some(Pin { cswap: "cswap".into(), account: 2 });
+        assert!(w.effective_pin().is_none());
+        let s = w.spec();
+        assert_eq!(s.program, std::path::PathBuf::from("wsl.exe"));
+        assert!(!strings(&s).iter().any(|x| x == "--require-session"));
     }
 }

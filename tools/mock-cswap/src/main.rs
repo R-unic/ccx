@@ -1,4 +1,4 @@
-//! A stand-in for `cswap` (list/status/switch/remove/auto). Touches no real account; every call is recorded.
+//! A stand-in for `cswap` (list/status/switch/remove/auto/run). Touches no real account; every call is recorded.
 //!
 //! Environment:
 //! * `MOCK_CSWAP_STATE`     JSON file holding the fake accounts (copied from `fixtures/cswap/list.json` on first use).
@@ -113,11 +113,42 @@ fn main() {
             println!("Removed Account-{n}");
         }
         "auto" if json_flag => auto(&args),
+        "run" => run(&args),
         _ => {
             eprintln!("mock-cswap: unsupported command {args:?}");
             std::process::exit(64);
         }
     }
+}
+
+/// `run <n> [--require-session] [--share-history] -- <claude args>`: starts `mock-claude` (next to this exe, or
+/// `MOCK_CSWAP_CLAUDE`) with the arguments after `--` and the same stdio, and exits with its code. Like the real one,
+/// notices go to stderr, and `--require-session` refuses the active account (it would be plain `claude`).
+fn run(args: &[String]) {
+    let Some(n) = args.get(1).and_then(|s| s.parse::<u64>().ok()) else {
+        eprintln!("mock-cswap: run needs an account number");
+        std::process::exit(64);
+    };
+    let s = load_state();
+    if !s["accounts"].as_array().is_some_and(|a| a.iter().any(|x| x["number"] == n)) {
+        eprintln!("mock-cswap: no account {n}");
+        std::process::exit(1);
+    }
+    if args.iter().any(|a| a == "--require-session") && s["activeAccountNumber"] == n {
+        eprintln!("Account-{n} is the active default login; refusing to launch without a session profile (--require-session).");
+        std::process::exit(1);
+    }
+    let rest: Vec<&String> = args.iter().skip_while(|a| *a != "--").skip(1).collect();
+    let claude = std::env::var_os("MOCK_CSWAP_CLAUDE").map(PathBuf::from).unwrap_or_else(|| {
+        let me = std::env::current_exe().expect("own path");
+        me.with_file_name(if cfg!(windows) { "mock-claude.exe" } else { "mock-claude" })
+    });
+    eprintln!("Launching Account-{n} [session mode]");
+    let code = std::process::Command::new(&claude).args(rest).status().map(|st| st.code().unwrap_or(1)).unwrap_or_else(|e| {
+        eprintln!("mock-cswap: could not start {}: {e}", claude.display());
+        1
+    });
+    std::process::exit(code);
 }
 
 fn auto(args: &[String]) {
