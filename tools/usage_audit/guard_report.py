@@ -6,7 +6,7 @@ Usage: python -I tools/usage_audit/guard_report.py [SINCE] [--spawn-ms N]
              CLI's shell; default 80, the measured total for the rtk hook (docs/findings/measurements.md).
 
 The log has one line per hook run: hook (edit_pre, edit_post, commit, lock), outcome (pass, warn, deny, held, waited,
-gave_up, released), time spent inside the hook in microseconds (a lock wait included) and characters added to
+advised, gave_up, released), time spent inside the hook in microseconds (a lock wait included) and characters added to
 Claude's context. Cost per run = process start + time inside. Tokens added = characters / 4, read once and then
 carried in context: each one is re-read on every later call of that session.
 
@@ -56,11 +56,11 @@ for (h, o), us in sorted(runs.items()):
     us_sorted = sorted(us)
     med, p90 = statistics.median(us_sorted) / 1000, us_sorted[max(int(len(us_sorted) * 0.9) - 1, 0)] / 1000
     total = len(us) * spawn_ms / 1000 + sum(us) / 1e6
-    if h == "lock" and o in ("waited", "gave_up"):
+    if h == "lock" and o in ("waited", "gave_up", "advised"):
         tot_wait += sum(us) / 1e6
     tot_s += total
     print(f"{h:10} {o:9} {len(us):6} {med:9.1f}ms {p90:9.1f}ms {total:10.1f}s {chars[(h, o)]:7}")
-fired = {k: len(v) for k, v in runs.items() if k[1] in ("warn", "deny", "waited", "gave_up")}
+fired = {k: len(v) for k, v in runs.items() if k[1] in ("warn", "deny", "waited", "gave_up", "advised")}
 c = sum(chars.values())
 print(f"\ntime in hooks: {tot_s/60:.1f} min in all, of which lock waits {tot_wait/60:.1f} min (the time a colliding build would have run alongside)")
 print(f"times it told Claude something: {sum(fired.values())} ({', '.join(f'{h} {o} {k}' for (h, o), k in sorted(fired.items()))})")
