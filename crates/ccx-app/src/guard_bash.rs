@@ -7,6 +7,9 @@
 //!   checkouts the command touches (its folder, `cd` targets and absolute paths). A file whose modification time
 //!   falls inside the window is recorded for the session.
 //!
+//! Nothing orders two async hooks: on a busy machine the Post hook of a short command can run before the Pre hook has
+//! written the window, so it waits for it.
+//!
 //! It never guesses between sessions: a file changed while another session's command window was also open, or that
 //! another session's `Edit` recorded in the window, is left out. Build and test commands (the build lock's tools) are
 //! not tracked: they run long, rarely write tracked files, and their windows would hide other sessions' edits.
@@ -15,7 +18,7 @@
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
@@ -37,6 +40,9 @@ const BASH_MAX_MS: u64 = 600_000;
 const MAX_FILES: usize = 200;
 /// Checkouts looked at per command.
 const MAX_ROOTS: usize = 4;
+/// How long a Post hook that overtook its Pre hook waits for the window.
+const LATE_PRE: Duration = Duration::from_secs(5);
+const LATE_PRE_POLL: Duration = Duration::from_millis(20);
 
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -226,9 +232,30 @@ pub fn finish(store: &Store, store_dir: &Path, payload: &Value, now: u64) -> (&'
     }
 }
 
+/// [`finish`], first waiting up to `wait` for a window the Pre hook has not written yet. `now` is when the Post hook
+/// started, so the wait does not stretch the window. Without a window the call would be missed, and the one written
+/// later would stay open and make other sessions' changes ambiguous until it expired.
+fn finish_when_open(store: &Store, store_dir: &Path, payload: &Value, now: u64, wait: Duration) -> (&'static str, usize) {
+    // Only a call the Pre hook opens a window for is worth waiting on.
+    if let (Some(file), Some((cmd, cwd))) = (window_file(store_dir, payload), tracked_command(payload)) {
+        if !roots(cmd, &cwd).is_empty() {
+            let t = Instant::now();
+            // A half-written file does not parse yet either.
+            while std::fs::read_to_string(&file).ok().and_then(|s| Window::parse(&s)).is_none() {
+                if t.elapsed() >= wait {
+                    return ("no_window", 0);
+                }
+                std::thread::sleep(LATE_PRE_POLL);
+            }
+        }
+    }
+    finish(store, store_dir, payload, now)
+}
+
 /// `ccx hook guard-bash`: always exits 0 and prints nothing.
 pub fn run_hook() -> i32 {
-    let t = Instant::now();
+    // The clock is read before anything else: this is the window's start or end.
+    let (t, now) = (Instant::now(), now_ms());
     let mut s = String::new();
     if std::io::stdin().read_to_string(&mut s).is_err() || std::env::var_os("CCX_NO_GUARD").is_some() {
         return 0;
@@ -237,9 +264,9 @@ pub fn run_hook() -> i32 {
     let Some(dir) = Store::default_dir() else { return 0 };
     let store = Store::new(&dir);
     let (hook, outcome, n) = std::panic::catch_unwind(|| match v["hook_event_name"].as_str() {
-        Some("PreToolUse") => ("bash_pre", start(&dir, &v, now_ms()), 0),
+        Some("PreToolUse") => ("bash_pre", start(&dir, &v, now), 0),
         Some("PostToolUse" | "PostToolUseFailure") => {
-            let (o, n) = finish(&store, &dir, &v, now_ms());
+            let (o, n) = finish_when_open(&store, &dir, &v, now, LATE_PRE);
             ("bash_post", o, n)
         }
         _ => ("bash_other", "pass", 0),
@@ -371,6 +398,30 @@ mod tests {
         guard::record_edit(&store, &edit, now_ms() / 1000).unwrap();
         assert_eq!(finish(&store, s.path(), &call("A", "a1", "PostToolUse", root, "sed -i x a.rs"), now_ms()), ("recorded", 1));
         assert!(edits_of(&store, "A")[0].ends_with("/a.rs"));
+    }
+
+    #[test]
+    fn a_post_hook_that_overtakes_its_pre_hook_waits_for_the_window() {
+        let (r, s) = (repo(), tempfile::tempdir().unwrap());
+        let store = Store::new(s.path());
+        let root = r.path();
+        let (cmd, t0) = ("sed -i x a.rs", now_ms());
+        std::fs::write(root.join("a.rs"), "A\n").unwrap();
+        let post = call("A", "a1", "PostToolUse", root, cmd);
+        let out = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                start(s.path(), &call("A", "a1", "PreToolUse", root, cmd), t0);
+            });
+            finish_when_open(&store, s.path(), &post, now_ms(), Duration::from_secs(30))
+        });
+        assert_eq!(out, ("recorded", 1));
+        assert!(windows(s.path(), now_ms()).iter().all(|w| w.end.is_some()));
+        // A Pre hook that never comes is given up on; a call that gets no window is not waited for.
+        let lost = call("A", "a2", "PostToolUse", root, cmd);
+        assert_eq!(finish_when_open(&store, s.path(), &lost, now_ms(), Duration::ZERO), ("no_window", 0));
+        let build = call("A", "a3", "PostToolUse", root, "cargo test");
+        assert_eq!(finish_when_open(&store, s.path(), &build, now_ms(), Duration::ZERO), ("pass", 0));
     }
 
     #[test]
