@@ -6,7 +6,8 @@
 //!
 //! * **PreToolUse:** while another session holds the checkout's lock, wait (polling twice a second, at most
 //!   [`MAX_WAIT`]). Then take it and let the command run. A wait of a second or more is reported to Claude in one line,
-//!   so a slow call is not mistaken for a slow build.
+//!   so a slow call is not mistaken for a slow build. A `cargo` build still waiting after [`ADVISE_AFTER`] is instead
+//!   refused, once per blocking build, with a command that narrows it to a separate target dir and so skips the lock.
 //! * **PostToolUse, PostToolUseFailure, PermissionDenied:** release it.
 //!
 //! The lock lives in `%APPDATA%\ccx\guard\locks\<checkout>.json` as a list of holders. A holder whose release never
@@ -27,6 +28,11 @@ pub const MARKER: &str = "[ccx lock]";
 pub const MAX_WAIT: Duration = Duration::from_secs(600);
 pub const HOOK_TIMEOUT_SECS: u64 = 660;
 const POLL: Duration = Duration::from_millis(500);
+/// A cargo build blocked this long is told how to go around the lock. A multiple of [`POLL`].
+const ADVISE_AFTER: Duration = Duration::from_secs(30);
+/// The separate target dir it is offered, inside the shared one: ignored by git, removed by `cargo clean`, and kept
+/// between sessions, so only its first build is cold.
+const SIDE_TARGET: &str = "ccx-side";
 /// A wait shorter than this is not worth a line of context.
 const REPORT_AFTER: Duration = Duration::from_secs(1);
 /// The CLI's default and maximum Bash timeouts, in ms.
@@ -193,6 +199,24 @@ fn lock_dir(builds: &[Build]) -> Option<PathBuf> {
     }
 }
 
+/// The narrower command to offer a build that is blocked on the checkout, if it is one `cargo` can run elsewhere.
+fn side_command(builds: &[Build]) -> Option<String> {
+    let checkout = &builds.first()?.dir;
+    if lock_dir(builds).as_ref() != Some(checkout) {
+        return None;
+    }
+    let sub = builds.iter().filter(|b| is_cargo(&b.words)).find_map(|b| match b.words[1..].iter().find(|a| !a.starts_with(['-', '+']))?.as_str() {
+        "build" | "b" => Some("build"),
+        "test" | "t" => Some("test"),
+        "check" | "c" => Some("check"),
+        "clippy" => Some("clippy"),
+        "nextest" => Some("nextest run"),
+        _ => None,
+    })?;
+    let dir = session_target(checkout).join(SIDE_TARGET).to_string_lossy().replace('\\', "/");
+    Some(format!("CARGO_TARGET_DIR='{dir}' cargo {sub} -p <your crate>"))
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Holder {
     pub sid: String,
@@ -201,14 +225,16 @@ pub struct Holder {
     pub cmd: String,
     pub since: u64,
     pub until: u64,
+    /// Sessions already refused once for waiting on this call.
+    pub told: Vec<String>,
 }
 
 impl Holder {
     fn to_json(&self) -> Value {
-        json!({ "sid": self.sid, "id": self.id, "cmd": self.cmd, "since": self.since, "until": self.until })
+        json!({ "sid": self.sid, "id": self.id, "cmd": self.cmd, "since": self.since, "until": self.until, "told": self.told })
     }
     fn from_json(v: &Value) -> Option<Holder> {
-        Some(Holder { sid: v["sid"].as_str()?.to_owned(), id: v["id"].as_str()?.to_owned(), cmd: v["cmd"].as_str().unwrap_or("").to_owned(), since: v["since"].as_u64()?, until: v["until"].as_u64()? })
+        Some(Holder { sid: v["sid"].as_str()?.to_owned(), id: v["id"].as_str()?.to_owned(), cmd: v["cmd"].as_str().unwrap_or("").to_owned(), since: v["since"].as_u64()?, until: v["until"].as_u64()?, told: v["told"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect()).unwrap_or_default() })
     }
 }
 
@@ -274,6 +300,18 @@ impl Lock {
         });
     }
 
+    /// Note that `sid` is being told about holder `id`; `false` if it already was.
+    pub fn tell(&self, sid: &str, id: &str) -> bool {
+        self.with(|hs| match hs.iter_mut().find(|h| h.id == id) {
+            Some(h) if !h.told.iter().any(|t| t == sid) => {
+                h.told.push(sid.to_owned());
+                true
+            }
+            _ => false,
+        })
+        .unwrap_or(false)
+    }
+
     pub fn release(&self, sid: &str, id: &str) -> bool {
         self.with(|hs| {
             let n = hs.len();
@@ -299,7 +337,7 @@ fn holder(payload: &Value, now: u64) -> Option<(PathBuf, Holder, bool)> {
     let timeout = i["timeout"].as_u64().unwrap_or(BASH_DEFAULT_MS).min(BASH_MAX_MS);
     let bg = i["run_in_background"].as_bool() == Some(true);
     let short: String = cmd.trim().chars().take(80).collect();
-    Some((dir, Holder { sid, id, cmd: short, since: now, until: now + timeout / 1000 + EXPIRY_MARGIN }, !bg))
+    Some((dir, Holder { sid, id, cmd: short, since: now, until: now + timeout / 1000 + EXPIRY_MARGIN, told: Vec::new() }, !bg))
 }
 
 fn who(hs: &[Holder], peers: &std::collections::HashMap<String, guard::Peer>) -> String {
@@ -322,6 +360,14 @@ pub fn acquire(store_dir: &Path, payload: &Value, max_wait: Duration, mut sleep:
         let Some(others) = lock.try_take(&me, hold, clock()) else { return ("pass", None) };
         if others.is_empty() {
             break;
+        }
+        if waited == ADVISE_AFTER {
+            let cmd = payload["tool_input"]["command"].as_str().unwrap_or("");
+            let side = side_command(&builds(cmd, Path::new(payload["cwd"].as_str().unwrap_or(""))));
+            if let Some(side) = side.filter(|_| lock.tell(&me.sid, &others[0].id)) {
+                let w = who(&others, &Store::new(store_dir).peers());
+                return ("advised", Some(refusal(format!("{MARKER} Not run: {w} is still building in this checkout after {} s. Don't wait it out if your own crate is enough: run only that, in a separate target dir, which skips the lock: `{side}` (the first build there is cold). To wait for the shared build instead, send the same command again.", waited.as_secs()))));
+            }
         }
         first.get_or_insert(others);
         if waited >= max_wait {
@@ -346,6 +392,10 @@ pub fn acquire(store_dir: &Path, payload: &Value, max_wait: Duration, mut sleep:
 
 fn context(text: String) -> Value {
     json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "additionalContext": text } })
+}
+
+fn refusal(text: String) -> Value {
+    json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": text } })
 }
 
 /// After the call (done, failed or refused): release.
@@ -373,7 +423,7 @@ pub fn run_hook() -> i32 {
         _ => ("pass", None),
     })
     .unwrap_or(("panic", None));
-    let chars = out.as_ref().and_then(|o| o["hookSpecificOutput"]["additionalContext"].as_str().map(str::len)).unwrap_or(0);
+    let chars = out.as_ref().and_then(|o| o["hookSpecificOutput"]["additionalContext"].as_str().or(o["hookSpecificOutput"]["permissionDecisionReason"].as_str()).map(str::len)).unwrap_or(0);
     if let Some(o) = &out {
         let mut so = std::io::stdout();
         let _ = so.write_all(o.to_string().as_bytes());
@@ -489,6 +539,34 @@ target-dir = \"out\"
         for shared in ["cargo test --target-dir out", "CARGO_TARGET_DIR=side4 cargo build && cargo test", "cargo test -- --target-dir side5"] {
             assert_eq!(run("D", shared, shared), "gave_up", "{shared}");
         }
+    }
+
+    #[test]
+    fn a_long_blocked_cargo_build_is_offered_a_separate_target_dir_once() {
+        let (s, repo) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (d, r) = (s.path(), repo.path());
+        let run = |sid: &str, id: &str, cmd: &str, max: u64| {
+            let slept = Cell::new(Duration::ZERO);
+            let (outcome, out) = acquire(d, &call(sid, id, "PreToolUse", r, cmd), Duration::from_secs(max), |p| slept.set(slept.get() + p), || 1_000);
+            (outcome, out, slept.get())
+        };
+        run("A", "a1", "cargo test --workspace", 0);
+        // A short wait is left alone.
+        assert_eq!(run("B", "b0", "cargo test", 29).0, "gave_up");
+        release(d, &call("B", "b0", "PostToolUse", r, "cargo test"));
+        let (outcome, out, slept) = run("B", "b1", "cargo t --workspace", 600);
+        assert_eq!((outcome, slept), ("advised", ADVISE_AFTER));
+        let out = out.unwrap();
+        assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
+        let t = out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
+        assert!(t.contains("`cargo test --workspace`") && t.contains("ccx-side' cargo test -p <your crate>`"), "{t}");
+        // Sent again, it waits for the lock.
+        assert_eq!(run("B", "b2", "cargo t --workspace", 60).0, "gave_up");
+        release(d, &call("B", "b2", "PostToolUse", r, "cargo test"));
+        // Nothing to offer a build that is not cargo's, or one that cannot be narrowed.
+        assert_eq!(run("C", "c1", "npm test", 60).0, "gave_up");
+        release(d, &call("C", "c1", "PostToolUse", r, "npm test"));
+        assert_eq!(run("C", "c2", "cargo run", 60).0, "gave_up");
     }
 
     #[test]
