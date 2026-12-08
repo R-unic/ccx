@@ -14,6 +14,9 @@
 //! came (a crash, a missed event) expires when its call's own timeout has passed, plus a minute. One session's own
 //! parallel builds never wait for each other. A command run in the background waits but does not hold the lock: the
 //! CLI reports it finished as soon as it starts. Any failure lets the command run as without ccx.
+//!
+//! One call can run several of these hooks at once (every `if` rule, for a command the CLI cannot parse), so only the
+//! hook that enters the call in the lock reports its wait, and all of them refuse it together.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -225,7 +228,7 @@ pub struct Holder {
     pub cmd: String,
     pub since: u64,
     pub until: u64,
-    /// Sessions already refused once for waiting on this call.
+    /// Calls refused for waiting on this one, as `<session> <call>`: one per session.
     pub told: Vec<String>,
 }
 
@@ -279,35 +282,44 @@ impl Lock {
         Some(out)
     }
 
-    /// Take the lock unless another session holds it; returns the other holders (empty = taken, or not needed).
-    pub fn try_take(&self, me: &Holder, hold: bool, now: u64) -> Option<Vec<Holder>> {
+    /// Take the lock unless another session holds it. Returns the other holders (empty = taken, or not needed), and
+    /// whether this call was already entered by another of its hooks.
+    pub fn try_take(&self, me: &Holder, hold: bool, now: u64) -> Option<(Vec<Holder>, bool)> {
         self.with(|hs| {
             hs.retain(|h| h.until >= now);
             let others: Vec<Holder> = hs.iter().filter(|h| h.sid != me.sid).cloned().collect();
-            if others.is_empty() && hold && !hs.iter().any(|h| h.id == me.id) {
+            let entered = hs.iter().any(|h| h.id == me.id);
+            if others.is_empty() && hold && !entered {
                 hs.push(me.clone());
             }
-            others
+            (others, entered)
         })
     }
 
     /// Hold it regardless (after giving up on waiting), so later sessions still see this build.
-    pub fn force(&self, me: &Holder) {
+    /// `false` if another of this call's hooks had already entered it.
+    pub fn force(&self, me: &Holder) -> bool {
         self.with(|hs| {
-            if !hs.iter().any(|h| h.id == me.id) {
+            let new = !hs.iter().any(|h| h.id == me.id);
+            if new {
                 hs.push(me.clone());
             }
-        });
+            new
+        })
+        .unwrap_or(true)
     }
 
-    /// Note that `sid` is being told about holder `id`; `false` if it already was.
-    pub fn tell(&self, sid: &str, id: &str) -> bool {
-        self.with(|hs| match hs.iter_mut().find(|h| h.id == id) {
-            Some(h) if !h.told.iter().any(|t| t == sid) => {
-                h.told.push(sid.to_owned());
-                true
+    /// Should `me` be refused for waiting on holder `id`? Yes unless an earlier call of its session was.
+    pub fn tell(&self, me: &Holder, id: &str) -> bool {
+        self.with(|hs| {
+            let Some(h) = hs.iter_mut().find(|h| h.id == id) else { return false };
+            match h.told.iter().find_map(|t| t.strip_prefix(me.sid.as_str())?.strip_prefix(' ')) {
+                Some(call) => call == me.id,
+                None => {
+                    h.told.push(format!("{} {}", me.sid, me.id));
+                    true
+                }
             }
-            _ => false,
         })
         .unwrap_or(false)
     }
@@ -357,22 +369,25 @@ pub fn acquire(store_dir: &Path, payload: &Value, max_wait: Duration, mut sleep:
     let mut waited = Duration::ZERO;
     let mut first: Option<Vec<Holder>> = None;
     loop {
-        let Some(others) = lock.try_take(&me, hold, clock()) else { return ("pass", None) };
+        let Some((others, entered)) = lock.try_take(&me, hold, clock()) else { return ("pass", None) };
         if others.is_empty() {
+            if entered {
+                return ("held", None);
+            }
             break;
         }
         if waited == ADVISE_AFTER {
             let cmd = payload["tool_input"]["command"].as_str().unwrap_or("");
             let side = side_command(&builds(cmd, Path::new(payload["cwd"].as_str().unwrap_or(""))));
-            if let Some(side) = side.filter(|_| lock.tell(&me.sid, &others[0].id)) {
+            if let Some(side) = side.filter(|_| lock.tell(&me, &others[0].id)) {
                 let w = who(&others, &Store::new(store_dir).peers());
                 return ("advised", Some(refusal(format!("{MARKER} Not run: {w} is still building in this checkout after {} s. Don't wait it out if your own crate is enough: run only that, in a separate target dir, which skips the lock: `{side}` (the first build there is cold). To wait for the shared build instead, send the same command again.", waited.as_secs()))));
             }
         }
         first.get_or_insert(others);
         if waited >= max_wait {
-            if hold {
-                lock.force(&me);
+            if hold && !lock.force(&me) {
+                return ("held", None);
             }
             let w = who(first.as_deref().unwrap_or_default(), &Store::new(store_dir).peers());
             return ("gave_up", Some(context(format!("{MARKER} Waited {} s for {w} in this checkout, then ran anyway alongside it. If this failed on a locked file, run it again.", waited.as_secs()))));
@@ -510,6 +525,10 @@ mod tests {
         assert_eq!((outcome, polls.get()), ("waited", 2));
         let t = out.unwrap()["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_owned();
         assert!(t.starts_with(MARKER) && t.contains("`cargo test`") && t.contains("session A"), "{t}");
+        // Another hook of B's same call, finding it entered, says nothing.
+        let again = Cell::new(false);
+        let (outcome, out) = acquire(d, &call("B", "b1", "PreToolUse", r, "cargo test"), MAX_WAIT, |_| again.set(true), clock);
+        assert_eq!((outcome, out, again.get()), ("held", None, false));
         // Now A waits for B; a refused call releases too.
         assert_eq!(acquire(d, &call("A", "a3", "PreToolUse", r, "cargo test"), Duration::ZERO, |_| {}, clock).0, "gave_up");
         assert_eq!(release(d, &call("B", "b1", "PermissionDenied", r, "cargo test")), "released");
@@ -560,6 +579,8 @@ target-dir = \"out\"
         assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
         let t = out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
         assert!(t.contains("`cargo test --workspace`") && t.contains("ccx-side' cargo test -p <your crate>`"), "{t}");
+        // The same call's other hooks refuse it too, instead of waiting on.
+        assert_eq!(run("B", "b1", "cargo t --workspace", 600).0, "advised");
         // Sent again, it waits for the lock.
         assert_eq!(run("B", "b2", "cargo t --workspace", 60).0, "gave_up");
         release(d, &call("B", "b2", "PostToolUse", r, "cargo test"));
