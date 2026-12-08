@@ -202,10 +202,12 @@ default timeout is taken to be the Bash tool's.
   also builds there, locks the checkout.
 - One call can run several of the hooks at once: only one reports the wait, and all refuse together
   ([finding](../findings/cli-protocol.md#one-bash-call-can-run-every-if-filtered-hook-2026-12-08)).
-- **PostToolUse, PostToolUseFailure and PermissionDenied** release it. An interrupted call, and one another hook
-  refused after the lock was taken, get none of these, so the app also releases every lock a session holds when its
-  turn ends (logged as `turn_end`). A holder whose release never came (sessions outside ccx, a crash) expires when its
-  call's own timeout has passed, plus a minute.
+- **PostToolUse, PostToolUseFailure and PermissionDenied** release it. An interrupted call, and one refused after
+  the lock was taken (by another hook, or by you at the permission prompt), get none of these. So the app also
+  releases a build's lock when that call's `tool_result` arrives, which every call gets however it ended (logged as
+  `call_end` when it found a holder), and every lock a session still holds when its turn ends (`turn_end`). A holder
+  whose release never came (sessions outside ccx, a crash) expires when its call's own timeout has passed, plus a
+  minute.
 - A session's own parallel builds never wait for each other. A background build waits but holds nothing: the CLI
   reports it finished as soon as it starts.
 - Locks are in `%APPDATA%\ccx\guard\locks\`, one file per checkout. `CCX_NO_BUILD_LOCK=1` turns it off for one

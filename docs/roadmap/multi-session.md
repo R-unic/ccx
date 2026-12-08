@@ -149,13 +149,14 @@ through PowerShell is not counted.
 The spike and a live check with a real `claude` are done
 ([finding](../findings/cli-protocol.md#hooks-on-the-powershell-tool-cli-21339-2026-12-08)): the PowerShell rules
 filter, and a PowerShell build waited for another session. They also showed that an interrupted call, and one another
-hook refuses, get no Post event, so the app now releases a session's locks at the end of its turn. Still open:
+hook refuses, get no Post event, so the app now releases a build's lock when the call's result arrives, and a
+session's remaining locks at the end of its turn. Still open:
 
 - **The PowerShell tool's default timeout** was not seen; it is taken to be the Bash tool's. It only sets when a
   holder whose release never came expires.
-- **Whether an interrupted Bash call** also gets no Post event (the turn-end release covers it either way).
-- **Measure:** `lock` rows in `guard\log.jsonl`, which now record the tool (`"tool"`), and `turn_end` rows, which
-  count locks left by interrupted or refused builds.
+- **Whether an interrupted Bash call** also gets no Post event (the app's releases cover it either way).
+- **Measure:** `lock` rows in `guard\log.jsonl`, which now record the tool (`"tool"`), and `call_end` and `turn_end`
+  rows, which count locks left by interrupted or refused builds.
 - **Follow-up:** the commit guard (`git add`, `git commit`) is still Bash only. `shell::simple_commands` would serve it
   too; add it with its own tests.
 
