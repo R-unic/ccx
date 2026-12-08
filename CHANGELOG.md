@@ -2,6 +2,18 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.20.0] - 2026-12-08
+
+### Features
+
+- sessions: Start sessions with less context by listing some skills by name only, with a switch for claude.ai connectors (`2c8be68`)
+- sessions: Hand any long-blocked build back, with separate output for .NET as well as cargo (`04037a2`)
+
+### Fixes
+
+- sessions: Stop a shell edit being missed when the after-command hook runs first (`5fa4a4b`)
+- sessions: Report a build lock wait once when the CLI runs several of its hooks for one call (`e5256cf`)
+
 ## [0.19.0] - 2026-12-08
 
 ### Features
