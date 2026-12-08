@@ -514,6 +514,7 @@ impl ChatView {
             self.read_idle_notices();
             self.finalize_turn();
             self.outbox.ended = true;
+            self.release_build_locks();
             if let Some(s) = &self.session {
                 let _ = s.request_context_usage(); // refresh the context panel's breakdown
                 let _ = s.request_mcp_status(); // servers that finished connecting during the turn

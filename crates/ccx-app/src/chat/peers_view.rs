@@ -23,6 +23,19 @@ impl ChatView {
         self.publish_peers();
     }
 
+    /// At the end of this session's turn, let go of any build lock it still holds (`build_lock::release_session`): an
+    /// interrupted build gets no Post hook to release it. Never from tests or mock runs.
+    pub(super) fn release_build_locks(&self) {
+        let mock = self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude");
+        if cfg!(test) || mock || !self.settings.build_lock {
+            return;
+        }
+        // The id the hooks were given is the running process's own, from its `init`.
+        if let Some(id) = self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()) {
+            crate::build_lock::release_at_turn_end(id);
+        }
+    }
+
     /// Tell the conflict guard's hooks which sessions are running and what to message them by (`guard.rs`). Written
     /// only when that changes; never from tests or mock runs, which must not touch the user's files.
     fn publish_peers(&self) {

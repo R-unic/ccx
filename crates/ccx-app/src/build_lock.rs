@@ -9,7 +9,8 @@
 //!   so a slow call is not mistaken for a slow build. A build still waiting after [`ADVISE_AFTER`] is instead refused,
 //!   once per blocking build, so Claude can do something else: `cargo` and `dotnet` are given a command that builds into
 //!   separate output and so skips the lock, other tools are told to do work that needs no build first.
-//! * **PostToolUse, PostToolUseFailure, PermissionDenied:** release it.
+//! * **PostToolUse, PostToolUseFailure, PermissionDenied:** release it. An interrupted call gets none of these, so the
+//!   app also releases a session's locks when its turn ends ([`release_session`]).
 //!
 //! The lock lives in `%APPDATA%\ccx\guard\locks\<checkout>.json` as a list of holders. A holder whose release never
 //! came (a crash, a missed event) expires when its call's own timeout has passed, plus a minute. One session's own
@@ -367,6 +368,42 @@ fn locks_dir(store_dir: &Path) -> PathBuf {
     store_dir.join("locks")
 }
 
+/// Release every lock `sid` holds. The app calls this when a turn of that session ends: no call of it can still be
+/// running then (a background build holds nothing). It covers calls that end with no Post event at all, as an
+/// interrupted call and a call another hook refused after this one took the lock do (checked on CLI 2.1.339); without
+/// it their lock would stay until it expired, up to 11 minutes. Returns the number of holders released.
+pub fn release_session(store_dir: &Path, sid: &str) -> usize {
+    let Ok(rd) = std::fs::read_dir(locks_dir(store_dir)) else { return 0 };
+    let needle = format!("\"sid\":{}", json!(sid));
+    let mut n = 0;
+    for e in rd.flatten() {
+        let file = e.path();
+        if file.extension().is_none_or(|x| x != "json") || !std::fs::read_to_string(&file).is_ok_and(|t| t.contains(&needle)) {
+            continue;
+        }
+        let lock = Lock { section: file.with_extension("lck"), file };
+        n += lock
+            .with(|hs| {
+                let before = hs.len();
+                hs.retain(|h| h.sid != sid);
+                before - hs.len()
+            })
+            .unwrap_or(0);
+    }
+    n
+}
+
+/// [`release_session`] from the app at the end of a turn, off the UI thread, logged as a `lock` row (`turn_end`).
+pub fn release_at_turn_end(sid: String) {
+    let Some(dir) = Store::default_dir() else { return };
+    std::thread::spawn(move || {
+        let t = Instant::now();
+        if release_session(&dir, &sid) > 0 {
+            Store::new(&dir).log(&sid, "lock", "turn_end", t, 0);
+        }
+    });
+}
+
 /// The shell tool of a hook payload.
 fn tool(payload: &Value) -> &str {
     payload["tool_name"].as_str().unwrap_or("Bash")
@@ -587,6 +624,23 @@ mod tests {
             assert_eq!(acquire(d, &call("D", &id, "PreToolUse", r, "cargo test"), MAX_WAIT, |_| panic!("released on {event}"), clock).0, "held");
             release(d, &call("D", &id, "PostToolUse", r, "cargo test"));
         }
+    }
+
+    /// An interrupted build gets no Post event: the end of its session's turn lets go of every lock the session holds,
+    /// in every checkout, and of nobody else's.
+    #[test]
+    fn the_end_of_a_turn_releases_what_no_post_event_did() {
+        let (s, r1, r2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let d = s.path();
+        let clock = || 1_000;
+        assert_eq!(acquire(d, &ps_call("A", "a1", "PreToolUse", r1.path(), "cargo build"), MAX_WAIT, |_| {}, clock).0, "held");
+        assert_eq!(acquire(d, &call("A", "a2", "PreToolUse", r2.path(), "cargo test"), MAX_WAIT, |_| {}, clock).0, "held");
+        assert_eq!(acquire(d, &call("A2", "x1", "PreToolUse", r2.path(), "cargo test"), Duration::ZERO, |_| {}, clock).0, "gave_up");
+        assert_eq!(release_session(d, "A"), 2);
+        assert_eq!(release_session(d, "A"), 0);
+        assert_eq!(acquire(d, &call("B", "b1", "PreToolUse", r1.path(), "cargo test"), MAX_WAIT, |_| panic!("A let go"), clock).0, "held");
+        // A2 (whose id starts like A's) still holds r2.
+        assert_eq!(acquire(d, &call("C", "c1", "PreToolUse", r2.path(), "cargo test"), Duration::ZERO, |_| {}, clock).0, "gave_up");
     }
 
     /// The offer of separate output is the same text in both shells, and taking it skips the lock in either.
