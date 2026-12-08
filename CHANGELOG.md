@@ -2,6 +2,18 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.19.0] - 2026-12-08
+
+### Features
+
+- sessions: Offer a long-blocked cargo build a separate target dir instead of waiting (`c563e10`)
+
+### Fixes
+
+- updates: Run the uv or pipx upgrade that cswap hands back on Windows instead of reporting a failure (`c624c0c`)
+- sessions: Stop a build with its own cargo target dir waiting for the checkout's build lock (`4a333bf`)
+- sessions: Let only commands in the same checkout make a shell edit ambiguous (`59f0ce6`)
+
 ## [0.18.0] - 2026-12-08
 
 ### Features
