@@ -135,12 +135,9 @@ impl Git {
         Ok(self.ok(&["cat-file", "blob", id])?.stdout)
     }
 
-    /// The content of `file` as git would store it at `rel` (line endings and filters applied), unless `raw`.
-    fn stored(&self, file: &Path, rel: &str, raw: bool) -> Result<Vec<u8>, String> {
-        let f = file.to_string_lossy();
-        let path = format!("--path={rel}");
-        let how = if raw { "--no-filters" } else { path.as_str() };
-        let id = self.ok(&["hash-object", "-w", how, "--", &f])?.text();
+    /// The content of `file` as git would store it at `rel` (line endings and filters applied).
+    fn stored(&self, file: &Path, rel: &str) -> Result<Vec<u8>, String> {
+        let id = self.ok(&["hash-object", "-w", &format!("--path={rel}"), "--", &file.to_string_lossy()])?.text();
         self.blob(&id)
     }
 
@@ -185,6 +182,74 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Stored form
+
+/// How git stores what is written at a path. Worked out once per file: asking git for every stored version costs two
+/// processes each.
+enum Form {
+    AsIs,
+    CrlfToLf,
+    /// A filter or encoding is set for the path, so git is asked each time.
+    Git(String),
+}
+
+impl Form {
+    /// `committed` is the file as `HEAD` has it: git leaves a file committed with CRLF as it is.
+    fn of(git: &Git, scratch: &Scratch, rel: &str, committed: &[u8]) -> Result<Form, String> {
+        let o = git.ok(&["check-attr", "-z", "filter", "ident", "working-tree-encoding", "--", rel])?;
+        // Triples of path, attribute and value.
+        if String::from_utf8_lossy(&o.stdout).split('\0').skip(2).step_by(3).any(|v| v != "unspecified" && v != "unset") {
+            return Ok(Form::Git(rel.to_owned()));
+        }
+        if committed.windows(2).any(|w| w == b"\r\n") {
+            return Ok(Form::AsIs);
+        }
+        let probe = scratch.file("probe", b"a\r\nb\r\n")?;
+        Ok(match git.stored(&probe, rel)?.as_slice() {
+            b"a\nb\n" => Form::CrlfToLf,
+            b"a\r\nb\r\n" => Form::AsIs,
+            _ => Form::Git(rel.to_owned()),
+        })
+    }
+
+    /// The content of `file` as it would be committed.
+    fn read(&self, git: &Git, file: &Path) -> Result<Vec<u8>, String> {
+        if let Form::Git(rel) = self {
+            return git.stored(file, rel);
+        }
+        let b = std::fs::read(file).map_err(|e| format!("could not read {}: {e}", file.display()))?;
+        if matches!(self, Form::AsIs) {
+            return Ok(b);
+        }
+        let mut out = Vec::with_capacity(b.len());
+        let mut it = b.iter().peekable();
+        while let Some(&c) = it.next() {
+            if !(c == b'\r' && it.peek() == Some(&&b'\n')) {
+                out.push(c);
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// The stored before and after of `edits`, those that continue one another joined into one change, and how many edits
+/// have no stored content.
+fn changes(store: &Store, edits: &[&Rec]) -> (Vec<(PathBuf, PathBuf)>, usize) {
+    let mut runs: Vec<(&str, &str)> = Vec::new();
+    let mut missing = 0;
+    for r in edits {
+        let kept = r.snap.as_ref().filter(|(b, a)| guard_snap::path_of(store.dir(), b).is_some() && guard_snap::path_of(store.dir(), a).is_some());
+        match (kept, runs.last_mut()) {
+            (None, _) => missing += 1,
+            (Some((b, a)), Some(last)) if last.1 == b => last.1 = a,
+            (Some((b, a)), _) => runs.push((b, a)),
+        }
+    }
+    let paths = runs.into_iter().filter_map(|(b, a)| guard_snap::path_of(store.dir(), b).zip(guard_snap::path_of(store.dir(), a))).collect();
+    (paths, missing)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -289,19 +354,12 @@ fn plan(store: &Store, git: &Git, scratch: &Scratch, head: Option<&str>, sid: &s
             Some((_, id)) => git.blob(&id)?,
             None => Vec::new(),
         };
-        // Git leaves a file that is committed with CRLF as it is.
-        let raw = head_bytes.windows(2).any(|w| w == b"\r\n");
+        let form = Form::of(git, scratch, &rel, &head_bytes)?;
         let mut content = head_bytes.clone();
-        let (mut split, mut unsplit, mut conflict) = (0usize, 0usize, false);
-        for r in &mine {
-            let snap = r.snap.as_ref().and_then(|(b, a)| guard_snap::path_of(store.dir(), b).zip(guard_snap::path_of(store.dir(), a)));
-            let Some((before, after)) = snap else {
-                unsplit += 1;
-                continue;
-            };
-            split += 1;
-            let (before, after) = (git.stored(&before, &rel, raw)?, git.stored(&after, &rel, raw)?);
-            match scratch.merge(git, &content, &before, &after)? {
+        let (runs, unsplit) = changes(store, &mine);
+        let mut conflict = false;
+        for (before, after) in &runs {
+            match scratch.merge(git, &content, &form.read(git, before)?, &form.read(git, after)?)? {
                 Some(m) => content = m,
                 None => {
                     conflict = true;
@@ -311,7 +369,7 @@ fn plan(store: &Store, git: &Git, scratch: &Scratch, head: Option<&str>, sid: &s
         }
         if conflict {
             refused.push(format!("{rel}: your changes touch lines that {others} wrote, so they cannot be separated. Message that session, or commit the file together with its changes."));
-        } else if split == 0 {
+        } else if runs.is_empty() {
             refused.push(format!("{rel}: your changes to it were made through a shell command (or were not kept), so they cannot be separated from those of {others}."));
         } else {
             if unsplit > 0 {
@@ -321,7 +379,7 @@ fn plan(store: &Store, git: &Git, scratch: &Scratch, head: Option<&str>, sid: &s
                 out.notes.push(format!("{rel}: nothing of yours left to commit."));
                 continue;
             }
-            let partial = content != git.stored(&on_disk, &rel, raw)?;
+            let partial = content != form.read(git, &on_disk)?;
             out.files.push(File { rel, key, take: Take::Rebuilt { content, partial }, pending: owned });
         }
     }
@@ -420,7 +478,7 @@ fn leftover(store: &Store, git: &Git, scratch: &Scratch, new: &str, sid: &str, f
         Some((_, id)) => git.blob(&id)?,
         None => Vec::new(),
     };
-    let raw = committed.windows(2).any(|w| w == b"\r\n");
+    let form = Form::of(git, scratch, &f.rel, &committed)?;
     let numstat = git.ok(&["diff", "--no-color", "--numstat", new, "--", &f.rel])?.text();
     let mut n = numstat.split_whitespace();
     let size = match (n.next(), n.next()) {
@@ -429,14 +487,14 @@ fn leftover(store: &Store, git: &Git, scratch: &Scratch, new: &str, sid: &str, f
     };
     let theirs: Vec<&Rec> = f.pending.iter().filter(|r| r.sid != sid).collect();
     // Add every other session's edits to what was committed: whatever the working tree has beyond that is unclaimed.
-    let mut all = Some(committed);
-    for r in &theirs {
-        let snap = r.snap.as_ref().and_then(|(b, a)| guard_snap::path_of(store.dir(), b).zip(guard_snap::path_of(store.dir(), a)));
-        let (Some(content), Some((before, after))) = (all.take(), snap) else { break };
-        all = scratch.merge(git, &content, &git.stored(&before, &f.rel, raw)?, &git.stored(&after, &f.rel, raw)?)?;
+    let (runs, missing) = changes(store, &theirs);
+    let mut all = (missing == 0).then_some(committed);
+    for (before, after) in &runs {
+        let Some(content) = all.take() else { break };
+        all = scratch.merge(git, &content, &form.read(git, before)?, &form.read(git, after)?)?;
     }
     let unclaimed = match all {
-        Some(all) if all == git.stored(&git.root.join(&f.rel), &f.rel, raw)? => "",
+        Some(all) if all == form.read(git, &git.root.join(&f.rel))? => "",
         _ => " Some of it may be on no session's record: check it is not your own shell edits or formatting.",
     };
     Ok(format!("{}: left uncommitted {size}, changed by {}.{unclaimed}", f.rel, who(store, &theirs, now)))
@@ -697,6 +755,19 @@ mod tests {
         f.commit("A", &["a.txt"]).unwrap();
         assert_eq!(f.committed("a.txt"), BASE.replace("two", "TWO"));
         assert!(f.read("a.txt").contains("SEVEN\r\n"));
+    }
+
+    #[test]
+    fn a_path_with_a_filter_is_merged_as_git_stores_it() {
+        let f = Fixture::new("false");
+        f.write(".gitattributes", "a.txt filter=up\n");
+        f.git(&["config", "filter.up.clean", "tr a-z A-Z"]);
+        f.git(&["add", "--renormalize", ".gitattributes", "a.txt"]);
+        f.git(&["commit", "-q", "-m", "filter"]);
+        f.edit("A", "a.txt", "two", "alpha");
+        f.edit("B", "a.txt", "seven", "beta");
+        f.commit("A", &["a.txt"]).unwrap();
+        assert_eq!(f.committed("a.txt"), BASE.to_uppercase().replace("TWO", "ALPHA"));
     }
 
     #[test]
