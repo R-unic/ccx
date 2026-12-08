@@ -99,13 +99,49 @@ pub fn is_build(words: &[String]) -> bool {
     }
 }
 
-/// The folder whose lock a command needs (its checkout, after any `cd`), or `None` if it runs no build.
-pub fn build_dir(cmd: &str, cwd: &Path) -> Option<PathBuf> {
+/// One build or test in a command.
+struct Build {
+    /// Its checkout, after any `cd`.
+    dir: PathBuf,
+    words: Vec<String>,
+    /// The cargo target dir the command names for itself (`CARGO_TARGET_DIR=`, `--target-dir`).
+    target: Option<PathBuf>,
+}
+
+fn is_cargo(words: &[String]) -> bool {
+    words.first().is_some_and(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).trim_end_matches(".exe").eq_ignore_ascii_case("cargo"))
+}
+
+/// The value of `--target-dir` among cargo's own arguments (those before `--`).
+fn target_flag(words: &[String]) -> Option<&str> {
+    let mut it = words.iter().take_while(|a| *a != "--");
+    while let Some(a) = it.next() {
+        if a == "--target-dir" {
+            return it.next().map(String::as_str);
+        }
+        if let Some(v) = a.strip_prefix("--target-dir=") {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// Every build or test the command runs, in order.
+fn builds(cmd: &str, cwd: &Path) -> Vec<Build> {
+    const VAR: &str = "CARGO_TARGET_DIR=";
     let mut dir = cwd.to_path_buf();
+    let mut exported: Option<String> = None;
+    let mut out = Vec::new();
     for seg in guard::segments(cmd) {
         let Some(mut w) = ccx_filter::split_words(&seg) else { continue };
+        if w.first().is_some_and(|x| x == "export") {
+            exported = w.iter().find_map(|a| a.strip_prefix(VAR)).map(str::to_owned).or(exported);
+            continue;
+        }
+        let mut env = exported.clone();
         while w.first().is_some_and(|x| x.contains('=') && !x.starts_with('-')) {
-            w.remove(0);
+            let a = w.remove(0);
+            env = a.strip_prefix(VAR).map(str::to_owned).or(env);
         }
         unwrap(&mut w);
         if w.first().is_some_and(|x| x == "cd") {
@@ -115,10 +151,46 @@ pub fn build_dir(cmd: &str, cwd: &Path) -> Option<PathBuf> {
             continue;
         }
         if is_build(&w) {
-            return Some(guard::repo_root(&dir).unwrap_or(dir));
+            let target = if is_cargo(&w) { target_flag(&w).map(str::to_owned).or(env).filter(|t| !t.is_empty()).map(|t| guard::absolute(&dir, &t)) } else { None };
+            out.push(Build { dir: guard::repo_root(&dir).unwrap_or_else(|| dir.clone()), words: w, target });
         }
     }
-    None
+    out
+}
+
+/// The checkout a command builds in (after any `cd`), or `None` if it runs no build.
+pub fn build_dir(cmd: &str, cwd: &Path) -> Option<PathBuf> {
+    builds(cmd, cwd).into_iter().next().map(|b| b.dir)
+}
+
+/// Where cargo builds of `checkout` go when the command names no target dir: `env` (`CARGO_TARGET_DIR` as the session
+/// has it), else `target-dir` from the nearest `.cargo/config.toml`, else `target`.
+fn shared_target(checkout: &Path, env: Option<&str>) -> PathBuf {
+    if let Some(e) = env.filter(|e| !e.is_empty()) {
+        return guard::absolute(checkout, e);
+    }
+    for a in checkout.ancestors() {
+        let text = ["config.toml", "config"].iter().find_map(|f| std::fs::read_to_string(a.join(".cargo").join(f)).ok());
+        let set = text.as_deref().and_then(|t| t.lines().find_map(|l| l.trim().strip_prefix("target-dir")?.trim_start().strip_prefix('=')));
+        if let Some(v) = set.and_then(|v| v.trim().split(['"', '\'']).nth(1)) {
+            return guard::absolute(a, v);
+        }
+    }
+    checkout.join("target")
+}
+
+fn session_target(checkout: &Path) -> PathBuf {
+    shared_target(checkout, std::env::var("CARGO_TARGET_DIR").ok().as_deref())
+}
+
+/// What the lock guards: the checkout, or the separate target dir every build in the command writes to.
+fn lock_dir(builds: &[Build]) -> Option<PathBuf> {
+    let first = builds.first()?;
+    let k = |p: &Path| guard::key(&p.to_string_lossy());
+    match &first.target {
+        Some(t) if builds.iter().all(|b| b.target.as_deref().map(k) == Some(k(t))) && k(t) != k(&session_target(&first.dir)) => Some(t.clone()),
+        _ => Some(first.dir.clone()),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -221,7 +293,7 @@ fn holder(payload: &Value, now: u64) -> Option<(PathBuf, Holder, bool)> {
     let i = &payload["tool_input"];
     let cmd = i["command"].as_str()?;
     let cwd = PathBuf::from(payload["cwd"].as_str()?);
-    let dir = build_dir(cmd, &cwd)?;
+    let dir = lock_dir(&builds(cmd, &cwd))?;
     let sid = payload["session_id"].as_str().filter(|s| !s.is_empty())?.to_owned();
     let id = payload["tool_use_id"].as_str().map(str::to_owned).unwrap_or_else(|| format!("cmd:{}", guard::fingerprint(cmd)));
     let timeout = i["timeout"].as_u64().unwrap_or(BASH_DEFAULT_MS).min(BASH_MAX_MS);
@@ -393,6 +465,30 @@ mod tests {
         assert_eq!(release(d, &call("B", "b1", "PermissionDenied", r, "cargo test")), "released");
         // Non-builds never touch the lock.
         assert_eq!(acquire(d, &call("C", "c1", "PreToolUse", r, "cargo fmt"), MAX_WAIT, |_| panic!(), clock), ("pass", None));
+    }
+
+    #[test]
+    fn a_build_with_its_own_target_dir_does_not_wait_for_the_checkout() {
+        let (s, repo) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (d, r) = (s.path(), repo.path());
+        std::fs::create_dir_all(r.join(".cargo")).unwrap();
+        std::fs::write(r.join(".cargo/config.toml"), "[build]
+target-dir = \"out\"
+").unwrap();
+        assert_eq!(shared_target(r, None), r.join("out"));
+        assert_eq!(shared_target(r, Some("env-dir")), r.join("env-dir"));
+        let run = |sid: &str, id: &str, cmd: &str| acquire(d, &call(sid, id, "PreToolUse", r, cmd), Duration::ZERO, |_| {}, || 1_000).0;
+        assert_eq!(run("A", "a1", "cargo test --workspace"), "held");
+        for (id, own) in [("b1", "CARGO_TARGET_DIR=side cargo test -p x"), ("b2", "cargo test --target-dir=side2"), ("b3", "export CARGO_TARGET_DIR=side3 && cargo check")] {
+            assert_eq!(run("B", id, own), "held", "{own}");
+        }
+        // Two sessions in the same separate dir still take turns, and a release finds its lock.
+        assert_eq!(run("C", "c1", "CARGO_TARGET_DIR=side rtk cargo build"), "gave_up");
+        assert_eq!(release(d, &call("B", "b1", "PostToolUse", r, "CARGO_TARGET_DIR=side rtk cargo test -p x")), "released");
+        // Naming the shared dir, or building there later in the chain, is no way around the lock.
+        for shared in ["cargo test --target-dir out", "CARGO_TARGET_DIR=side4 cargo build && cargo test", "cargo test -- --target-dir side5"] {
+            assert_eq!(run("D", shared, shared), "gave_up", "{shared}");
+        }
     }
 
     #[test]
