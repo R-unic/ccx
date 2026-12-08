@@ -39,9 +39,11 @@ new sessions):
 
 - **Shown.** Sessions start with `--replay-user-messages`, so a received message reaches stdout. It shows as its own
   row with the sender's name, kept apart from the user's messages, live and when a saved session is reopened; search
-  finds it. The CLI's notices (a peer went idle, a message of ours was not delivered) are rows too. `SendMessage`
+  finds it. The CLI's notices (a peer went idle, a message of ours was not delivered) are rows too; the idle one is read
+  from the session file ([below](#waiting-for-another-session)). `SendMessage`
   cards show the recipient and the whole message.
-- **A turn of its own.** A message that arrives while the session is idle starts a turn nobody typed. ccx treats it like
+- **A turn of its own.** A message that arrives while the session is idle starts a turn nobody typed, as do an idle
+  notice and a finished background task. ccx treats it like
   any other: busy until its result, with its own checkpoint so its edits can be undone. A parked session that receives
   one gets the sidebar's unread dot.
 - **Named after the title.** Peers see a session by its title once it has one (ccx's rename or the CLI's generated
@@ -67,6 +69,8 @@ that session able to receive it (`transcript/peers.rs`):
 - **Counted as pending work.** A subscription is read from the `SendMessage` result (a refused call, or a recipient
   subscriptions do not reach, makes none). While one is outstanding the session is not stopped by idle exit, and the
   `max_live` cap picks it last; the cap's confirmation then says it will not carry on by itself.
+- **Read from the file.** The CLI saves the notice and sends nothing of it to stdout, so while a wait is outstanding
+  ccx looks at the end of the session file as each reply starts and as the turn ends. The row stands above the reply.
 - **Shown.** Its sidebar row says **Waiting for <name>**, with **Stop waiting** under it.
 - **Stop waiting.** The CLI has no way to cancel a subscription, so a quiet process is stopped (the next message resumes
   it). A session that is mid-turn, has background tasks or has Remote Control on keeps running, and the notice may
@@ -74,9 +78,10 @@ that session able to receive it (`transcript/peers.rs`):
 - **Ends** with the notice (idle, exited, expired or refused), with the process, or after an hour, so that a notice
   that never comes does not hold the process for good. A rebuild hands the wait over with the process.
 
-Idle does not mean fixed: the other session may end its turn with the files still broken. The notice shapes come from
-saved sessions and the CLI binary ([finding](../findings/cli-protocol.md#idle-subscriptions-cli-21330-to-21339-2026-12-08));
-the whole round trip has not been run with a real `claude` under ccx ([roadmap](../roadmap/multi-session.md#step-7-wait-for-the-other-session-7a-built)).
+Idle does not mean fixed: the other session may end its turn with the files still broken. A session that is killed
+(closed in ccx, or by a crash) sends no notice, so its waiter holds until the hour is up. The CLI's side is checked
+with a real `claude` ([finding](../findings/cli-protocol.md#idle-subscriptions-cli-21330-to-21339-2026-12-08)); the whole
+round trip in the ccx window is not ([roadmap](../roadmap/multi-session.md#step-7-wait-for-the-other-session-7a-built)).
 
 ## Conflict guard
 

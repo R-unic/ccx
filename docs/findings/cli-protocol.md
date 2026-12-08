@@ -266,7 +266,7 @@ hook refused any other recipient). Fixtures: `fixtures/claude/peer_receive.jsonl
 
 ## Idle subscriptions (CLI 2.1.330 to 2.1.339, 2026-12-08)
 
-No turns were run for this. The call, its results and the idle notice are from saved sessions in `~/.claude/projects`
+First without running a turn: the call, its results and the idle notice are from saved sessions in `~/.claude/projects`
 (written by the Claude desktop app, not ccx); the other notice wordings are strings in the 2.1.339 `claude.exe`; the
 rest is the `SendMessage` tool's own description.
 
@@ -281,7 +281,20 @@ rest is the `SendMessage` tool's own description.
   notice ...`. 27 seen, all this form. It started a turn in the idle receiver.
 - Strings in the binary also report a target that exited, one not holding the subscription, and a subscription that
   expired unanswered. Their exact frames and the lifetime were not seen.
-- Not checked: the stdout frame of a notice under `-p`.
+
+Then with `tools/spike_messaging.py <out> idle` on 2.1.339: haiku `claude -p` sessions, the waiting one with
+`--replay-user-messages`. Fixtures: `fixtures/claude/idle_wake.jsonl` (its stdout), `idle_notice_saved.jsonl` (its
+session file).
+
+- The notice wakes an idle `-p` session. Subscribing asked for no permission in `default` mode, and a target in
+  `acceptEdits` answered a waiter in `default` too.
+- **The notice never reaches stdout**, replay or not, and no `command_lifecycle` frame comes. The woken turn opens
+  with `system/init` and is otherwise an ordinary turn. The session file has a `queue-operation` line and then the
+  `isMeta` user line.
+- A target whose process was killed mid-turn sent nothing in the 90 s watched.
+- `system/init` comes at the start of a turn only: `initialize`, `set_permission_mode`, `set_model`,
+  `get_context_usage`, `mcp_status`, `rename_session` and `set_peer_delivery` produced none (control requests only,
+  no turn). A turn started by a finished background task also opens with it alone (`background_task.jsonl`).
 
 ## cswap (1.4.0)
 

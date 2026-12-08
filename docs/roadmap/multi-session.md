@@ -124,11 +124,12 @@ session's staged change surviving, and a rejecting `commit-msg` hook leaving eve
 7a (2026-12-08) is built: see [design](../design/sessions.md#waiting-for-another-session). A mock scenario (`wait`)
 shows the waiting session surviving idle exit and resuming on the notice. Still open:
 
-- **Run it with a real `claude`:** `python -I tools/spike_messaging.py <out dir> idle` (haiku, about 8 turns, a few
-  minutes; state the account first). It answers: that the notice reaches and wakes an idle `-p` session started with
-  `--replay-user-messages`, what the stdout frame looks like (the `wait` mock assumes a synthetic `user` line), what a
-  target in another permission mode does, and whether subscribing asks for permission. Record the frames as a fixture.
+- **Run it in ccx with a real `claude`:** two sessions, one blocked by the other's edit. The CLI's side is
+  [checked](../findings/cli-protocol.md#idle-subscriptions-cli-21330-to-21339-2026-12-08); ccx's reading of the notice
+  is tested against the mock only.
 - **How long a subscription lasts** is not known. ccx stops counting one after an hour.
+- **A closed session sends no notice**, because ccx kills the process. If waiters are often left this way, ccx could
+  tell them itself.
 - **Whether Claude takes the advice** to subscribe and end its turn is not checked.
 - **Measure:** broken-build episodes in `interference.py`, before and after. 7a went in before the two-week measurement
   of steps 2 and 3, so that one now includes it and their effects cannot be told apart.
