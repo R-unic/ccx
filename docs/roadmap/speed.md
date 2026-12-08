@@ -33,7 +33,10 @@ against a real long command, so its time saved is unmeasured), and a pre-warmed 
 ### 3. Serial round trips
 
 - **V5.1 check:** compare the serial-pair count (4,517 at baseline) now that the guide asks for batching.
-- **V5.2 Prefetch:** append the likely follow-up excerpt to a result (a failing test's file and line).
+- **V5.2 Prefetch:** measured and not built. A replay found 11 turns saved over 10,743 build results, at about 30k
+  tokens of excerpt per turn saved
+  ([measurements](../findings/measurements.md#prefetch-after-a-failed-build-or-test-replay-v52-2026-12-08)).
+  Reopen only with a different trigger that the replay shows Claude reads next.
 - **V5.3 Fan-out:** run independent subtasks in separate worktrees with a conflict check. Spike first.
 
 ### 4. Human wait

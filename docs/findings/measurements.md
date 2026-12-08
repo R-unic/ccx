@@ -267,6 +267,30 @@ warnings with the first error's location, and `N passed, M failed (names)`. It a
 failed test, or warnings in output over 40 lines; a green run gets no extra line. Checked against independent counts
 from the raw fixtures (1 error, 1 warning, first at `src\lib.rs:1:43`; 2 passed, 1 failed).
 
+## Prefetch after a failed build or test: replay (V5.2, 2026-12-08)
+
+Question: if a build or test result names a source location (`--> src/a.rs:12:5`, `panicked at`, Python `File "x",
+line N`, `File.cs(12,5): error`, `in X.cs:line 12`, `path.ext:12:`), how often is the next step a Read of that
+place, so that appending an excerpt to the result would remove that turn? `python -I tools/usage_audit/prefetch.py`
+went over every recorded local session, main chain only, with Bash and PowerShell build or test calls only.
+
+- 10,743 build or test results. 1,260 (12 %) name a location in the project, 2,156 locations in all.
+- The next batch of calls after those (1,227) was mostly Bash (902 calls, 318 of them re-running a build or test),
+  then Edit (145), Read (69), Grep (37) and Write (23). The Edits need no excerpt: the file was already read and the
+  compiler output already shows the line.
+- 51 batches (4 %) Read a named file. 32 of those Reads span the named line within 60 lines. 11 fit a −6/+10 line
+  excerpt, and in 11 batches every call was such a Read. **That is 11 turns saved, 0.9 % of the results that name a
+  location, or 0.1 % of all build results.**
+- Cost of the excerpt on every located result: about 1,000 characters each, 1.3M characters (around 300k tokens)
+  over those 1,260 results. That is roughly 30k tokens of added context per turn saved, before counting how each
+  excerpt is carried through the rest of its session.
+
+Conclusion: not worth building as specified. As with the Edit-miss guard (see
+[cli-protocol.md](cli-protocol.md#hooks-do-not-fire-on-failed-edit-validation-cli-21337)), the model's next step after
+a located failure is to re-run or edit, not to look. The location rules are written for this replay only, so formats
+they miss (jest stack frames, vitest arrows) are undercounted. But only 69 Read calls of any kind came in those 1,227
+batches, which caps the gain even with perfect parsing.
+
 ## Read-dedup: live A/B and replay (X9.1)
 
 - Outcome comparison (2026-12-06). Live A/B, same task (find and fix a bug, with a deliberate second read of the same
