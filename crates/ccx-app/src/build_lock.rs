@@ -373,24 +373,62 @@ fn locks_dir(store_dir: &Path) -> PathBuf {
 /// interrupted call and a call another hook refused after this one took the lock do (checked on CLI 2.1.339); without
 /// it their lock would stay until it expired, up to 11 minutes. Returns the number of holders released.
 pub fn release_session(store_dir: &Path, sid: &str) -> usize {
+    release_matching(store_dir, &format!("\"sid\":{}", json!(sid)), |h| h.sid == sid)
+}
+
+/// Release the lock call `id` of session `sid` holds, if any. The app calls this when the call's `tool_result`
+/// arrives, which every call gets, however it ended: a refused or interrupted call releases at once instead of at the
+/// end of the turn. Normally the Post hook has already released it, and this finds nothing.
+pub fn release_call(store_dir: &Path, sid: &str, id: &str) -> usize {
+    release_matching(store_dir, &format!("\"id\":{}", json!(id)), |h| h.sid == sid && h.id == id)
+}
+
+/// Remove the holders `gone` picks from every lock file that contains `needle` (files without it are not locked or
+/// rewritten).
+fn release_matching(store_dir: &Path, needle: &str, gone: impl Fn(&Holder) -> bool) -> usize {
     let Ok(rd) = std::fs::read_dir(locks_dir(store_dir)) else { return 0 };
-    let needle = format!("\"sid\":{}", json!(sid));
     let mut n = 0;
     for e in rd.flatten() {
         let file = e.path();
-        if file.extension().is_none_or(|x| x != "json") || !std::fs::read_to_string(&file).is_ok_and(|t| t.contains(&needle)) {
+        if file.extension().is_none_or(|x| x != "json") || !std::fs::read_to_string(&file).is_ok_and(|t| t.contains(needle)) {
             continue;
         }
         let lock = Lock { section: file.with_extension("lck"), file };
         n += lock
             .with(|hs| {
                 let before = hs.len();
-                hs.retain(|h| h.sid != sid);
+                hs.retain(|h| !gone(h));
                 before - hs.len()
             })
             .unwrap_or(0);
     }
     n
+}
+
+/// Can this shell command take the lock (does it run a build or test)? No file system access, so the app can ask for
+/// every call.
+pub fn runs_build(tool: &str, cmd: &str) -> bool {
+    crate::shell::simple_commands(tool, cmd).into_iter().any(|mut w| {
+        while w.first().is_some_and(|x| x.contains('=') && !x.starts_with('-')) {
+            w.remove(0);
+        }
+        unwrap(&mut w);
+        is_build(&w)
+    })
+}
+
+/// [`release_call`] from the app for finished calls, off the UI thread; a release that found a holder is logged as a
+/// `lock` row (`call_end`): a call whose Post hook never came.
+pub fn release_at_call_end(sid: String, ids: Vec<String>) {
+    let Some(dir) = Store::default_dir() else { return };
+    std::thread::spawn(move || {
+        for id in ids {
+            let t = Instant::now();
+            if release_call(&dir, &sid, &id) > 0 {
+                Store::new(&dir).log(&sid, "lock", "call_end", t, 0);
+            }
+        }
+    });
 }
 
 /// [`release_session`] from the app at the end of a turn, off the UI thread, logged as a `lock` row (`turn_end`).
@@ -641,6 +679,33 @@ mod tests {
         assert_eq!(acquire(d, &call("B", "b1", "PreToolUse", r1.path(), "cargo test"), MAX_WAIT, |_| panic!("A let go"), clock).0, "held");
         // A2 (whose id starts like A's) still holds r2.
         assert_eq!(acquire(d, &call("C", "c1", "PreToolUse", r2.path(), "cargo test"), Duration::ZERO, |_| {}, clock).0, "gave_up");
+    }
+
+    /// A refused or interrupted build is released as soon as its result arrives, by its call id, leaving the session's
+    /// other builds and other sessions' holders alone.
+    #[test]
+    fn a_finished_call_releases_its_own_lock_only() {
+        let (s, r1, r2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let d = s.path();
+        let clock = || 1_000;
+        acquire(d, &ps_call("A", "a1", "PreToolUse", r1.path(), "cargo build"), MAX_WAIT, |_| {}, clock);
+        acquire(d, &call("A", "a2", "PreToolUse", r2.path(), "cargo test"), MAX_WAIT, |_| {}, clock);
+        // Another session's call with the same id (ids are per session) is not touched.
+        assert_eq!(release_call(d, "B", "a1"), 0);
+        assert_eq!(release_call(d, "A", "a1"), 1);
+        assert_eq!(release_call(d, "A", "a1"), 0, "already gone, as after a Post hook");
+        assert_eq!(acquire(d, &call("B", "b1", "PreToolUse", r1.path(), "cargo test"), MAX_WAIT, |_| panic!("a1 let go"), clock).0, "held");
+        assert_eq!(acquire(d, &call("C", "c1", "PreToolUse", r2.path(), "cargo test"), Duration::ZERO, |_| {}, clock).0, "gave_up", "a2 still holds");
+    }
+
+    #[test]
+    fn tells_which_commands_can_hold_the_lock() {
+        for (tool, c) in [("Bash", "CARGO_TARGET_DIR=x rtk cargo test"), ("Bash", "cd a && make"), ("PowerShell", r#"& "C:\x\cargo.exe" build"#), ("PowerShell", "Set-Location a; npm test")] {
+            assert!(runs_build(tool, c), "{tool}: {c}");
+        }
+        for (tool, c) in [("Bash", "cargo fmt"), ("Bash", "git status"), ("PowerShell", "cargo --version"), ("PowerShell", "Start-Process cargo")] {
+            assert!(!runs_build(tool, c), "{tool}: {c}");
+        }
     }
 
     /// The offer of separate output is the same text in both shells, and taking it skips the lock in either.

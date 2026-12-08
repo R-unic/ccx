@@ -500,6 +500,7 @@ impl ChatView {
                 _ => {}
             }
             self.outbox_observe(&ev);
+            self.release_finished_builds(&ev);
             self.transcript.apply(&ev);
             // The reply is starting, so the prompt it answers is saved: a notice there goes above the reply.
             if matches!(&ev, SessionEvent::Proto(p) if matches!(p.event, Event::MessageStart { .. })) {

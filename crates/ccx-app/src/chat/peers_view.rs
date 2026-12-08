@@ -36,6 +36,36 @@ impl ChatView {
         }
     }
 
+    /// When a build's `tool_result` arrives, let go of the lock that call holds (`build_lock::release_call`): a call
+    /// refused by another hook or by the person at the permission prompt, or interrupted, gets no Post hook, and would
+    /// otherwise hold the lock until its turn ends. Call before the event is applied. Never from tests or mock runs.
+    pub(super) fn release_finished_builds(&self, ev: &SessionEvent) {
+        let SessionEvent::Proto(p) = ev else { return };
+        let Event::User(u) = &p.event else { return };
+        if u.tool_results.is_empty() || cfg!(test) || !self.settings.build_lock || self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude") {
+            return;
+        }
+        let Some(sid) = self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()) else { return };
+        let ids: Vec<String> = u.tool_results.iter().map(|r| r.tool_use_id.clone()).filter(|id| self.holds_build_lock(id)).collect();
+        if !ids.is_empty() {
+            crate::build_lock::release_at_call_end(sid, ids);
+        }
+    }
+
+    /// Could tool call `id` hold a build lock: a shell build run in the foreground. Results come soon after their call,
+    /// so only the latest rows are looked at.
+    fn holds_build_lock(&self, id: &str) -> bool {
+        let tool = self.transcript.items.iter().rev().take(500).find_map(|i| match i {
+            Item::Tool(t) if t.id == id => Some(t),
+            _ => None,
+        });
+        tool.is_some_and(|t| {
+            let input = t.input.as_ref();
+            crate::build_lock::TOOLS.contains(&t.name.as_str())
+                && input.is_some_and(|v| v["run_in_background"].as_bool() != Some(true) && v["command"].as_str().is_some_and(|c| crate::build_lock::runs_build(&t.name, c)))
+        })
+    }
+
     /// Tell the conflict guard's hooks which sessions are running and what to message them by (`guard.rs`). Written
     /// only when that changes; never from tests or mock runs, which must not touch the user's files.
     fn publish_peers(&self) {
