@@ -338,8 +338,8 @@ Verified (read-only or help output only; nothing that switches, adds, removes or
 - Other commands worth knowing: `disable/enable <n>` (hold an account out of auto-rotation), `threshold`, `priority`,
   `alias`, `map <n> [path]` + `run` (see below). None are wired yet.
 - **`cswap run [NUM|EMAIL]` is EXPERIMENTAL**: "launch Claude Code as a stored account in this terminal only (the default
-  login and other terminals are unaffected)". `claude` arguments go after `--` (cswap 1.4.0 help and source; not yet run
-  with stream-json). An earlier note here said they could not be passed. Plan: [../roadmap/accounts.md](../roadmap/accounts.md).
+  login and other terminals are unaffected)". `claude` arguments go after `--`. Run with stream-json on 2026-12-08, see
+  "Sessions on another account through `cswap run`" below.
 - Unverified: the event name `cswap auto --json` emits for a real switch (only `poll` and `no-switch` are recorded). The
   app therefore detects a switch from the account list (active number changed) and from `poll` events, and treats any other
   event as "noteworthy, re-list". `mock-cswap` emits `switched` as its own guess; no code depends on that name.
@@ -361,6 +361,26 @@ Live switch check (2026-12-05, owner-approved; ran `cswap auto --once --json --d
 - Still unverified: the real auto-switch event name. A real `cswap auto --once` did not switch (active usage reading was stale, 429), and ccx
   must not force one. `--dry-run` printed `poll` with `threshold`, `headroomPct`, `windowsPct`, `fetchErrors`, then `no-switch`.
 - cswap ranges (from `--help`): threshold 40-99.9, weekly 50-99.9, interval min 15, cooldown default 300. Settings > Accounts clamps to these.
+
+## Sessions on another account through `cswap run` (spike, 2026-12-08)
+
+`tools/spike_accounts.py <n>` with cswap 1.5.0 and `claude` 2.1.339 on haiku, owner-approved. The pinned account was not
+the active one. ccx's exact arguments (`SessionConfig::args`) went after `cswap run <n> --require-session --share-history --`,
+with a `--settings` JSON holding quotes and spaces. Six turns: four through the wrapper, two on the default login.
+
+- **Protocol:** stream-json passes through untouched: no non-JSON stdout lines. cswap prints its three notices to stderr
+  (a `share-history` warning and `Launching Account-N (<email>) [session mode]`). `initialize`, the `interrupt` control
+  request (`error_during_execution` 1.8 s later) and a `can_use_tool` prompt with its answer all work. The `--settings`
+  JSON arrives intact: its `UserPromptSubmit` hook's text reached the model.
+- **Account:** `initialize`'s `account` differs from the default login's, and the default login is unchanged.
+- **Resume works both ways:** a session started through the wrapper resumes on the default login with the same id and
+  remembers its tool call, and the reverse also works. `projects/` is shared on Windows even without Developer Mode.
+- **Config:** both sides list the same 70 commands, 6 agents, output styles and models. Without Developer Mode
+  `history.jsonl` stays per account (cswap says so on stderr). The plugins, memory files and MCP servers were not compared one by one.
+- **Cost:** `--version` takes 1.32 s wrapped against 0.16 s direct (median of 3, +1.15 s). `initialize` answers 2.28 s after
+  spawn against 0.77 s. The resident wrapper is `cswap` 0.9 MB + `python` 0.9 + 24.8 MB + `conhost` 1.2 MB, about 28 MB of
+  private memory beside `claude` (342 MB). With `CREATE_NO_WINDOW` on `cswap`, no process in the tree had a window.
+- The wrapper exits with code 1 when stdin closes after an interrupted turn (stderr shows nothing more).
 
 ## Separate accounts through CLAUDE_CONFIG_DIR (spike, 2.1.337)
 

@@ -28,17 +28,11 @@ hand-made config dir of the [spike](../findings/cli-protocol.md): history is jun
 
 ## Steps
 
-**0. Spike (owner's OK first: it writes a credential copy for a second account and spends a few tokens).** With #B
-not active, run one haiku turn through `cswap run`, using ccx's exact arguments, and record:
-
-- stdin/stdout stream-json, permission prompts and interrupt work through the wrapper; the `--settings` JSON arrives intact;
-- `--resume` of a session started on the default login, and the reverse;
-- which user config loads. Known risks: `plugins/` is not shared; files imported by `CLAUDE.md` (here `@RTK.md`) are not
-  shared; local-scope MCP servers and folder trust live in `.claude.json`; without Developer Mode `settings.json` and
-  `CLAUDE.md` are copies, so writes made inside the session are lost at the next launch;
-- added launch time and memory of the resident wrapper.
-
-Stop here if resume or the protocol fails.
+**0. Spike: done 2026-12-08, passed** ([findings](../findings/cli-protocol.md), `tools/spike_accounts.py`). Protocol,
+permission prompts, interrupt, `--settings` and resume both ways work through the wrapper; it adds about 1.2 s to launch
+and 28 MB. Still open: whether `plugins/`, files imported by `CLAUDE.md` (here `@RTK.md`) and the local-scope MCP
+servers and folder trust in `.claude.json` load in the profile. Also, without Developer Mode `settings.json` and
+`CLAUDE.md` are copies, so writes made inside the session are lost at the next launch.
 
 **1. Spawn.** `SessionConfig` gets `account: Option<u32>`; `spec()` wraps program and arguments as above. `claude` is
 then whatever cswap finds on PATH, not `opts.claude`. `mock-cswap` gets a `run` subcommand that starts `mock-claude`.
