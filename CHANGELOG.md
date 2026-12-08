@@ -2,6 +2,17 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.18.0] - 2026-12-08
+
+### Features
+
+- sessions: Name other sessions' uncommitted files when a build or test fails (`7867a95`)
+- sessions: Track edits made through Bash and PowerShell in the conflict guard's ledger (`c0db5b0`)
+
+### Fixes
+
+- sessions: Release the build lock after a build that rtk or the output filter rewrote (`1375e42`)
+
 ## [0.17.0] - 2026-12-08
 
 ### Features
