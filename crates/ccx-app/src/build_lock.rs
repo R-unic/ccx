@@ -6,8 +6,9 @@
 //!
 //! * **PreToolUse:** while another session holds the checkout's lock, wait (polling twice a second, at most
 //!   [`MAX_WAIT`]). Then take it and let the command run. A wait of a second or more is reported to Claude in one line,
-//!   so a slow call is not mistaken for a slow build. A `cargo` build still waiting after [`ADVISE_AFTER`] is instead
-//!   refused, once per blocking build, with a command that narrows it to a separate target dir and so skips the lock.
+//!   so a slow call is not mistaken for a slow build. A build still waiting after [`ADVISE_AFTER`] is instead refused,
+//!   once per blocking build, so Claude can do something else: `cargo` and `dotnet` are given a command that builds into
+//!   separate output and so skips the lock, other tools are told to do work that needs no build first.
 //! * **PostToolUse, PostToolUseFailure, PermissionDenied:** release it.
 //!
 //! The lock lives in `%APPDATA%\ccx\guard\locks\<checkout>.json` as a list of holders. A holder whose release never
@@ -31,10 +32,10 @@ pub const MARKER: &str = "[ccx lock]";
 pub const MAX_WAIT: Duration = Duration::from_secs(600);
 pub const HOOK_TIMEOUT_SECS: u64 = 660;
 const POLL: Duration = Duration::from_millis(500);
-/// A cargo build blocked this long is told how to go around the lock. A multiple of [`POLL`].
+/// A build blocked this long is handed back to Claude with what to do instead. A multiple of [`POLL`].
 const ADVISE_AFTER: Duration = Duration::from_secs(30);
-/// The separate target dir it is offered, inside the shared one: ignored by git, removed by `cargo clean`, and kept
-/// between sessions, so only its first build is cold.
+/// The separate output dir it is offered, inside one the project already ignores (cargo's target dir, `bin` for
+/// .NET), and kept between sessions, so only its first build is cold.
 const SIDE_TARGET: &str = "ccx-side";
 /// A wait shorter than this is not worth a line of context.
 const REPORT_AFTER: Duration = Duration::from_secs(1);
@@ -88,16 +89,17 @@ fn unwrap(w: &mut Vec<String>) {
 
 /// Does this simple command build or test (and so touch shared build output)? Version and help queries do not.
 pub fn is_build(words: &[String]) -> bool {
-    let Some(first) = words.first() else { return false };
-    let base = first.rsplit(['/', '\\']).next().unwrap_or(first).to_ascii_lowercase();
-    let prog = base.trim_end_matches(".exe").trim_end_matches(".bat").trim_end_matches(".cmd");
+    if words.is_empty() {
+        return false;
+    }
+    let prog = program(words);
     let mut args = words[1..].iter().filter(|a| !a.starts_with('+'));
     let sub = args.clone().find(|a| !a.starts_with('-')).map(String::as_str);
     let first_arg = args.next().map(String::as_str);
     if matches!(first_arg, Some("--version" | "-V" | "-v" | "--help" | "-h" | "--info" | "--list-sdks")) {
         return false;
     }
-    match prog {
+    match prog.as_str() {
         "cargo" => matches!(sub, Some("build" | "b" | "test" | "t" | "check" | "c" | "clippy" | "run" | "r" | "bench" | "nextest" | "doc" | "install" | "fix" | "clean")),
         "dotnet" => matches!(sub, Some("build" | "test" | "run" | "publish" | "pack" | "restore" | "clean" | "msbuild")),
         "go" => matches!(sub, Some("build" | "test" | "run" | "vet" | "install" | "generate")),
@@ -113,22 +115,26 @@ struct Build {
     /// Its checkout, after any `cd`.
     dir: PathBuf,
     words: Vec<String>,
-    /// The cargo target dir the command names for itself (`CARGO_TARGET_DIR=`, `--target-dir`).
+    /// The output dir the command names for itself: cargo's `CARGO_TARGET_DIR=` or `--target-dir`, .NET's
+    /// `--artifacts-path`.
     target: Option<PathBuf>,
 }
 
-fn is_cargo(words: &[String]) -> bool {
-    words.first().is_some_and(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).trim_end_matches(".exe").eq_ignore_ascii_case("cargo"))
+/// The program a command runs, without folder or extension, in lower case.
+fn program(words: &[String]) -> String {
+    let Some(first) = words.first() else { return String::new() };
+    let base = first.rsplit(['/', '\\']).next().unwrap_or(first).to_ascii_lowercase();
+    base.trim_end_matches(".exe").trim_end_matches(".bat").trim_end_matches(".cmd").to_owned()
 }
 
-/// The value of `--target-dir` among cargo's own arguments (those before `--`).
-fn target_flag(words: &[String]) -> Option<&str> {
+/// The value of `flag` among the program's own arguments (those before `--`).
+fn flag_value<'a>(words: &'a [String], flag: &str) -> Option<&'a str> {
     let mut it = words.iter().take_while(|a| *a != "--");
     while let Some(a) = it.next() {
-        if a == "--target-dir" {
+        if a == flag {
             return it.next().map(String::as_str);
         }
-        if let Some(v) = a.strip_prefix("--target-dir=") {
+        if let Some(v) = a.strip_prefix(flag).and_then(|v| v.strip_prefix('=')) {
             return Some(v);
         }
     }
@@ -160,7 +166,12 @@ fn builds(cmd: &str, cwd: &Path) -> Vec<Build> {
             continue;
         }
         if is_build(&w) {
-            let target = if is_cargo(&w) { target_flag(&w).map(str::to_owned).or(env).filter(|t| !t.is_empty()).map(|t| guard::absolute(&dir, &t)) } else { None };
+            let own = match program(&w).as_str() {
+                "cargo" => flag_value(&w, "--target-dir").map(str::to_owned).or(env),
+                "dotnet" => flag_value(&w, "--artifacts-path").map(str::to_owned),
+                _ => None,
+            };
+            let target = own.filter(|t| !t.is_empty()).map(|t| guard::absolute(&dir, &t));
             out.push(Build { dir: guard::repo_root(&dir).unwrap_or_else(|| dir.clone()), words: w, target });
         }
     }
@@ -192,32 +203,52 @@ fn session_target(checkout: &Path) -> PathBuf {
     shared_target(checkout, std::env::var("CARGO_TARGET_DIR").ok().as_deref())
 }
 
-/// What the lock guards: the checkout, or the separate target dir every build in the command writes to.
+/// What the lock guards: the checkout, or the separate output dir every build in the command writes to.
 fn lock_dir(builds: &[Build]) -> Option<PathBuf> {
     let first = builds.first()?;
     let k = |p: &Path| guard::key(&p.to_string_lossy());
+    // Where the tool writes anyway: naming it is no separation.
+    let shared = || if program(&first.words) == "dotnet" { first.dir.join("artifacts") } else { session_target(&first.dir) };
     match &first.target {
-        Some(t) if builds.iter().all(|b| b.target.as_deref().map(k) == Some(k(t))) && k(t) != k(&session_target(&first.dir)) => Some(t.clone()),
+        Some(t) if builds.iter().all(|b| b.target.as_deref().map(k) == Some(k(t))) && k(t) != k(&shared()) => Some(t.clone()),
         _ => Some(first.dir.clone()),
     }
 }
 
-/// The narrower command to offer a build that is blocked on the checkout, if it is one `cargo` can run elsewhere.
+/// The command that builds one part of this into separate output, for the tools that can.
 fn side_command(builds: &[Build]) -> Option<String> {
     let checkout = &builds.first()?.dir;
-    if lock_dir(builds).as_ref() != Some(checkout) {
+    let slashed = |p: PathBuf| p.to_string_lossy().replace('\\', "/");
+    builds.iter().find_map(|b| {
+        let prog = program(&b.words);
+        let sub = b.words[1..].iter().find(|a| !a.starts_with(['-', '+']))?.as_str();
+        let sub = match (prog.as_str(), sub) {
+            ("cargo", "b") => "build",
+            ("cargo", "t") => "test",
+            ("cargo", "c") => "check",
+            ("cargo", "nextest") => "nextest run",
+            ("cargo", "build" | "test" | "check" | "clippy") | ("dotnet", "build" | "test" | "publish" | "pack") => sub,
+            _ => return None,
+        };
+        Some(if prog == "cargo" {
+            let dir = slashed(session_target(checkout).join(SIDE_TARGET));
+            format!("`CARGO_TARGET_DIR='{dir}' cargo {sub} -p <your crate>`")
+        } else {
+            let dir = slashed(checkout.join("bin").join(SIDE_TARGET));
+            format!("`dotnet {sub} <your project> --artifacts-path '{dir}'` (.NET 8 SDK or later)")
+        })
+    })
+}
+
+/// What to tell a build blocked on the checkout to do instead of waiting. `None` when it waits on a separate output dir.
+fn advice(builds: &[Build]) -> Option<String> {
+    if lock_dir(builds)? != builds.first()?.dir {
         return None;
     }
-    let sub = builds.iter().filter(|b| is_cargo(&b.words)).find_map(|b| match b.words[1..].iter().find(|a| !a.starts_with(['-', '+']))?.as_str() {
-        "build" | "b" => Some("build"),
-        "test" | "t" => Some("test"),
-        "check" | "c" => Some("check"),
-        "clippy" => Some("clippy"),
-        "nextest" => Some("nextest run"),
-        _ => None,
-    })?;
-    let dir = session_target(checkout).join(SIDE_TARGET).to_string_lossy().replace('\\', "/");
-    Some(format!("CARGO_TARGET_DIR='{dir}' cargo {sub} -p <your crate>"))
+    Some(match side_command(builds) {
+        Some(side) => format!("Don't wait it out if your own part is enough: build only that into separate output, which skips the lock: {side}; the first build there is a full one. To wait for the shared build instead, send the same command again."),
+        None => "Don't wait it out: do any work that needs no build first. Send the same command again when you are ready to wait for it.".to_owned(),
+    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -378,10 +409,10 @@ pub fn acquire(store_dir: &Path, payload: &Value, max_wait: Duration, mut sleep:
         }
         if waited == ADVISE_AFTER {
             let cmd = payload["tool_input"]["command"].as_str().unwrap_or("");
-            let side = side_command(&builds(cmd, Path::new(payload["cwd"].as_str().unwrap_or(""))));
-            if let Some(side) = side.filter(|_| lock.tell(&me, &others[0].id)) {
+            let advice = advice(&builds(cmd, Path::new(payload["cwd"].as_str().unwrap_or(""))));
+            if let Some(advice) = advice.filter(|_| lock.tell(&me, &others[0].id)) {
                 let w = who(&others, &Store::new(store_dir).peers());
-                return ("advised", Some(refusal(format!("{MARKER} Not run: {w} is still building in this checkout after {} s. Don't wait it out if your own crate is enough: run only that, in a separate target dir, which skips the lock: `{side}` (the first build there is cold). To wait for the shared build instead, send the same command again.", waited.as_secs()))));
+                return ("advised", Some(refusal(format!("{MARKER} Not run: {w} is still building in this checkout after {} s. {advice}", waited.as_secs()))));
             }
         }
         first.get_or_insert(others);
@@ -561,7 +592,7 @@ target-dir = \"out\"
     }
 
     #[test]
-    fn a_long_blocked_cargo_build_is_offered_a_separate_target_dir_once() {
+    fn a_long_blocked_build_is_handed_back_once() {
         let (s, repo) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (d, r) = (s.path(), repo.path());
         let run = |sid: &str, id: &str, cmd: &str, max: u64| {
@@ -584,10 +615,21 @@ target-dir = \"out\"
         // Sent again, it waits for the lock.
         assert_eq!(run("B", "b2", "cargo t --workspace", 60).0, "gave_up");
         release(d, &call("B", "b2", "PostToolUse", r, "cargo test"));
-        // Nothing to offer a build that is not cargo's, or one that cannot be narrowed.
-        assert_eq!(run("C", "c1", "npm test", 60).0, "gave_up");
-        release(d, &call("C", "c1", "PostToolUse", r, "npm test"));
-        assert_eq!(run("C", "c2", "cargo run", 60).0, "gave_up");
+        // .NET gets its own separate output; a tool without any is told to work on something else meanwhile.
+        let reason = |sid: &str, id: &str, cmd: &str| {
+            let (outcome, out, _) = run(sid, id, cmd, 600);
+            assert_eq!(outcome, "advised", "{cmd}");
+            out.unwrap()["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().to_owned()
+        };
+        let t = reason("C", "c1", "dotnet test -c Release");
+        assert!(t.contains("`dotnet test <your project> --artifacts-path '") && t.contains("/bin/ccx-side'`"), "{t}");
+        for (sid, cmd) in [("D", "npm test"), ("E", "./gradlew build"), ("F", "cargo run"), ("G", "make")] {
+            let t = reason(sid, sid, cmd);
+            assert!(t.contains("work that needs no build") && !t.contains("ccx-side"), "{t}");
+        }
+        // Taking the .NET offer skips the lock; naming the shared artifacts dir does not.
+        assert_eq!(run("H", "h1", "dotnet test x --artifacts-path bin/ccx-side", 0).0, "held");
+        assert_eq!(run("I", "i1", "dotnet build --artifacts-path=artifacts", 0).0, "gave_up");
     }
 
     #[test]
