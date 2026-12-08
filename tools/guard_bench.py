@@ -56,6 +56,22 @@ def main():
     cases.append(("commit, another's file (refuses)", lambda i: hook("guard", bash(f"D{i}", "git commit -am x"), env)))
     cases.append(("build lock, take (uncontended)", lambda i: hook("build-lock", bash("A", "cargo test", tid=f"l{i}"), env)))
     cases.append(("build lock, release", lambda i: hook("build-lock", bash("A", "cargo test", "PostToolUse", tid=f"l{i}"), env)))
+    # Shell edits (async hooks, so the call never waits): open a window, then close it with one file changed in it.
+    def shell_pre(i):
+        out = hook("guard-bash", bash("E", "sed -i x a.rs", tid=f"o{i}"), env)
+        # Closed untimed: a window left open makes every later change ambiguous.
+        hook("guard-bash", bash("E", "sed -i x a.rs", "PostToolUse", tid=f"o{i}"), env)
+        return out
+
+    cases.append(("shell call, open window (pre)", shell_pre))
+
+    def shell_post(i):
+        hook("guard-bash", bash("F", "sed -i x a.rs", tid=f"p{i}"), env)
+        # A new file each time: one already recorded in the window would be skipped as known.
+        open(os.path.join(repo, f"new{i}.txt"), "w").write(f"F{i}\n")
+        return hook("guard-bash", bash("F", "sed -i x a.rs", "PostToolUse", tid=f"p{i}"), env)
+
+    cases.append(("shell call, close and record (post)", shell_post))
 
     # One warm-up run so the first, antivirus-scanned start is not counted.
     hook("none", {}, env)
