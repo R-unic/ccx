@@ -2,6 +2,17 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.17.0] - 2026-12-08
+
+### Features
+
+- sessions: Warn about other sessions' uncommitted edits and run one build at a time per checkout (`c3176a9`)
+- session: Pass extra hook groups in the inline settings (`345dfd4`)
+
+### Fixes
+
+- sessions: Count another session's edit made in the same second as the file's last commit (`6559a8b`)
+
 ## [0.16.0] - 2026-12-07
 
 ### Features
