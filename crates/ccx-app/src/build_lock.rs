@@ -1,7 +1,8 @@
 //! Build lock (docs/design/sessions.md#build-lock): one build or test at a time per checkout, across sessions.
 //!
-//! `ccx hook build-lock` runs only for build tools (each hook entry carries an `if` rule such as `Bash(cargo *)`, so
-//! no process starts for other commands):
+//! `ccx hook build-lock` runs only for build tools (each hook entry carries an `if` rule such as `Bash(*cargo *)`, so
+//! no process starts for other commands; the leading `*` matches the command rewritten by `rtk` or ccx's own output
+//! filter, which is what the Post hooks see):
 //!
 //! * **PreToolUse:** while another session holds the checkout's lock, wait (polling twice a second, at most
 //!   [`MAX_WAIT`]). Then take it and let the command run. A wait of a second or more is reported to Claude in one line,
@@ -35,22 +36,46 @@ const EXPIRY_MARGIN: u64 = 60;
 /// A critical-section file older than this was left by a crashed hook.
 const STALE_SECTION: Duration = Duration::from_secs(10);
 
-/// The `if` rules of the hook entries: one per build tool (an `if` holds a single rule).
-pub const RULES: [&str; 13] = [
-    "Bash(cargo *)",
-    "Bash(dotnet *)",
+/// The `if` rules of the hook entries (an `if` holds a single rule). Post hooks see the command after a PreToolUse
+/// hook rewrote it (`rtk cargo test`, `'<ccx.exe>' filter -- cargo test`; verified on CLI 2.1.339), so each rule starts
+/// with `*`, which also matches nothing (`cargo test`). `*npm *` covers `pnpm`, `*gradlew *` covers `./gradlew`;
+/// `go` needs two rules, as `*go *` would match every `cargo` call.
+pub const RULES: [&str; 12] = [
+    "Bash(*cargo *)",
+    "Bash(*dotnet *)",
     "Bash(go *)",
-    "Bash(npm *)",
-    "Bash(pnpm *)",
-    "Bash(yarn *)",
-    "Bash(./gradlew *)",
-    "Bash(gradlew *)",
-    "Bash(mvn *)",
-    "Bash(./mvnw *)",
-    "Bash(make *)",
-    "Bash(msbuild *)",
-    "Bash(gradle *)",
+    "Bash(* go *)",
+    "Bash(*npm *)",
+    "Bash(*yarn *)",
+    "Bash(*gradlew *)",
+    "Bash(*gradle *)",
+    "Bash(*mvn *)",
+    "Bash(*mvnw *)",
+    "Bash(*make *)",
+    "Bash(*msbuild *)",
 ];
+
+/// Drop the wrappers a rewriting hook puts in front of a command: `rtk`, `rtk proxy`, `'<ccx.exe>' filter --`.
+fn unwrap(w: &mut Vec<String>) {
+    loop {
+        let base = w.first().map(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).to_ascii_lowercase());
+        match base.as_deref() {
+            Some("rtk" | "rtk.exe") => {
+                w.remove(0);
+                if w.first().is_some_and(|x| x == "proxy") {
+                    w.remove(0);
+                }
+            }
+            Some("ccx" | "ccx.exe") if w.get(1).is_some_and(|x| x == "filter") => {
+                w.drain(..2);
+                if w.first().is_some_and(|x| x == "--") {
+                    w.remove(0);
+                }
+            }
+            _ => return,
+        }
+    }
+}
 
 /// Does this simple command build or test (and so touch shared build output)? Version and help queries do not.
 pub fn is_build(words: &[String]) -> bool {
@@ -82,6 +107,7 @@ pub fn build_dir(cmd: &str, cwd: &Path) -> Option<PathBuf> {
         while w.first().is_some_and(|x| x.contains('=') && !x.starts_with('-')) {
             w.remove(0);
         }
+        unwrap(&mut w);
         if w.first().is_some_and(|x| x == "cd") {
             if let Some(d) = w.get(1) {
                 dir = guard::absolute(&dir, d);
@@ -317,6 +343,22 @@ mod tests {
         let cwd = Path::new(r"C:\nowhere-repo");
         assert_eq!(build_dir("cd sub && cargo test 2>&1 | tail", cwd), Some(cwd.join("sub")));
         assert_eq!(build_dir("cargo fmt && git diff", cwd), None);
+        // What PostToolUse sees after rtk or ccx's output filter rewrote the command.
+        for wrapped in ["rtk cargo test", "rtk proxy cargo test", "'C:/x y/ccx.exe' filter -- cargo test", "/c/x/rtk.exe cargo build"] {
+            assert_eq!(build_dir(wrapped, cwd), Some(cwd.to_path_buf()), "{wrapped}");
+        }
+        assert_eq!(build_dir("rtk git status", cwd), None);
+        assert_eq!(build_dir("ccx.exe filter -- cargo fmt", cwd), None);
+    }
+
+    /// A build the release hook sees rewritten still releases the lock it took under its plain form.
+    #[test]
+    fn a_rewritten_build_releases_its_lock() {
+        let (s, repo) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (d, r) = (s.path(), repo.path());
+        assert_eq!(acquire(d, &call("A", "a1", "PreToolUse", r, "cargo test"), MAX_WAIT, |_| {}, || 1_000).0, "held");
+        assert_eq!(release(d, &call("A", "a1", "PostToolUseFailure", r, "rtk cargo test")), "released");
+        assert_eq!(acquire(d, &call("B", "b1", "PreToolUse", r, "cargo test"), MAX_WAIT, |_| panic!("released"), || 1_001).0, "held");
     }
 
     /// B waits while A builds, takes the lock once A releases, and is told how long it waited.
