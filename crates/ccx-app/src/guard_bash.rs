@@ -222,7 +222,7 @@ pub fn finish(store: &Store, store_dir: &Path, payload: &Value, now: u64) -> (&'
     }
     let ts = now / 1000;
     for k in &found {
-        store.add(&Rec { ts, sid: sid.to_owned(), kind: Kind::Edit, path: k.clone() });
+        store.add(&Rec::new(ts, sid, Kind::Edit, k.clone()));
     }
     if found.is_empty() {
         ("pass", 0)

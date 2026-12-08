@@ -2,7 +2,8 @@
 //! before it collides with it. `ccx hook guard` runs as three hooks, all in the inline `--settings`:
 //!
 //! * **PostToolUse on `Edit|Write|MultiEdit|NotebookEdit`:** append `(session, file)` to the edit ledger
-//!   (`%APPDATA%\ccx\guard\edits.jsonl`).
+//!   (`%APPDATA%\ccx\guard\edits.jsonl`), with the file's content before and after (`guard_snap.rs`) for
+//!   `ccx commit-mine` (`commit_mine.rs`).
 //! * **PreToolUse on the same tools:** if other sessions edited the file, it still has uncommitted changes, and they
 //!   came after its last commit, add one line of context (who, how long ago, the name to message). Once per file per
 //!   session. The edit goes ahead; nothing is refused.
@@ -125,6 +126,9 @@ pub enum Kind {
     Warned,
     /// A command was refused once; `path` holds its key.
     Denied,
+    /// `ccx commit-mine` committed this session's part of the file and left others' changes: its earlier edits are in,
+    /// and the commit is not one that settles theirs.
+    Committed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,16 +137,32 @@ pub struct Rec {
     pub sid: String,
     pub kind: Kind,
     pub path: String,
+    /// An edit's stored content before and after (`guard_snap`), when it was kept.
+    pub snap: Option<(String, String)>,
+    /// The commit a `Committed` record made.
+    pub commit: Option<String>,
 }
 
 impl Rec {
+    pub fn new(ts: u64, sid: &str, kind: Kind, path: String) -> Rec {
+        Rec { ts, sid: sid.to_owned(), kind, path, snap: None, commit: None }
+    }
     fn line(&self) -> String {
         let k = match self.kind {
             Kind::Edit => "e",
             Kind::Warned => "w",
             Kind::Denied => "d",
+            Kind::Committed => "c",
         };
-        json!({ "t": self.ts, "s": self.sid, "k": k, "p": self.path }).to_string()
+        let mut v = json!({ "t": self.ts, "s": self.sid, "k": k, "p": self.path });
+        if let Some((b, a)) = &self.snap {
+            v["b"] = b.as_str().into();
+            v["a"] = a.as_str().into();
+        }
+        if let Some(c) = &self.commit {
+            v["h"] = c.as_str().into();
+        }
+        v.to_string()
     }
     fn parse(l: &str) -> Option<Rec> {
         let v: Value = serde_json::from_str(l.trim()).ok()?;
@@ -150,9 +170,11 @@ impl Rec {
             "e" => Kind::Edit,
             "w" => Kind::Warned,
             "d" => Kind::Denied,
+            "c" => Kind::Committed,
             _ => return None,
         };
-        Some(Rec { ts: v["t"].as_u64()?, sid: v["s"].as_str()?.to_owned(), kind, path: v["p"].as_str()?.to_owned() })
+        let snap = v["b"].as_str().zip(v["a"].as_str()).map(|(b, a)| (b.to_owned(), a.to_owned()));
+        Some(Rec { ts: v["t"].as_u64()?, sid: v["s"].as_str()?.to_owned(), kind, path: v["p"].as_str()?.to_owned(), snap, commit: v["h"].as_str().map(str::to_owned) })
     }
 }
 
@@ -176,6 +198,9 @@ impl Store {
     /// `%APPDATA%\ccx\guard`.
     pub fn default_dir() -> Option<PathBuf> {
         Some(PathBuf::from(std::env::var_os("APPDATA")?).join("ccx").join("guard"))
+    }
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
     }
     fn edits(&self) -> PathBuf {
         self.dir.join("edits.jsonl")
@@ -249,10 +274,29 @@ fn dirty(root: &Path, rel: &str) -> bool {
     ccx_git::run(root, &["status", "--porcelain", "-z", "--untracked-files=normal", "--", rel]).is_ok_and(|o| o.ok && !o.stdout.trim_matches('\0').trim().is_empty())
 }
 
-/// Commit time (seconds) of the last commit touching `rel`, `None` if never committed or git fails.
-fn last_commit(root: &Path, rel: &str) -> Option<u64> {
-    let o = ccx_git::run(root, &["log", "-1", "--format=%ct", "--", rel]).ok()?;
-    o.ok.then(|| o.stdout.trim().parse().ok()).flatten()
+/// Commit time (seconds) of the last commit that settled `rel`: the last one touching it that was not a
+/// `commit-mine` of one session's part. 0 if there is none or git fails.
+pub(crate) fn settled(root: &Path, rel: &str, path_key: &str, recs: &[Rec]) -> u64 {
+    let partial: BTreeSet<&str> = recs.iter().filter(|r| r.kind == Kind::Committed && r.path == path_key).filter_map(|r| r.commit.as_deref()).collect();
+    let n = format!("-{}", partial.len() + 1);
+    let Ok(o) = ccx_git::run(root, &["log", &n, "--format=%H %ct", "--", rel]) else { return 0 };
+    if !o.ok {
+        return 0;
+    }
+    o.stdout.lines().filter_map(|l| l.split_once(' ')).find(|(h, _)| !partial.contains(h)).and_then(|(_, t)| t.trim().parse().ok()).unwrap_or(0)
+}
+
+/// The edits of `path_key` that no `commit-mine` of their session has taken, in ledger order.
+pub(crate) fn pending<'a>(recs: &'a [Rec], path_key: &str) -> Vec<&'a Rec> {
+    let mut out: Vec<&Rec> = Vec::new();
+    for r in recs.iter().filter(|r| r.path == path_key) {
+        match r.kind {
+            Kind::Edit => out.push(r),
+            Kind::Committed => out.retain(|e| e.sid != r.sid),
+            Kind::Warned | Kind::Denied => {}
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -269,7 +313,7 @@ pub struct Other {
 /// The latest edit per other session for `path_key`, newest first.
 fn others(recs: &[Rec], sid: &str, path_key: &str) -> Vec<Other> {
     let mut last: HashMap<&str, u64> = HashMap::new();
-    for r in recs.iter().filter(|r| r.kind == Kind::Edit && r.sid != sid && r.path == path_key) {
+    for r in pending(recs, path_key).into_iter().filter(|r| r.sid != sid) {
         let e = last.entry(r.sid.as_str()).or_insert(0);
         *e = (*e).max(r.ts);
     }
@@ -298,7 +342,7 @@ fn describe(o: &Other, peers: &HashMap<String, Peer>, now: u64) -> String {
 }
 
 /// Sessions named once each, in the order given.
-fn describe_all(os: &[Other], peers: &HashMap<String, Peer>, now: u64) -> String {
+pub(crate) fn describe_all(os: &[Other], peers: &HashMap<String, Peer>, now: u64) -> String {
     let mut seen = BTreeSet::new();
     os.iter().filter(|o| seen.insert(o.sid.clone())).map(|o| describe(o, peers, now)).collect::<Vec<_>>().join("; ")
 }
@@ -311,6 +355,12 @@ fn wait_advice(store: &Store, os: &[Other], peers: &HashMap<String, Peer>) -> &'
     } else {
         ""
     }
+}
+
+/// The command that commits only this session's changes, as typed in Bash.
+fn commit_mine_hint() -> String {
+    let exe = std::env::current_exe().ok().and_then(|p| crate::filter_cmd::sh_quote(&p)).unwrap_or_else(|| "ccx".into());
+    format!("`{exe} commit-mine -m <message> -- <paths>` (Bash)")
 }
 
 fn context(text: String) -> Value {
@@ -328,7 +378,7 @@ fn deny(text: String) -> Value {
 /// Edits by `others` that git still shows as uncommitted: the file is dirty, and they came after its last commit, or
 /// in the same second (commit times are whole seconds, and the file being dirty already rules out most of those).
 /// Outside a repository, edits from the last hour count.
-fn live_claims(path: &Path, mut os: Vec<Other>, now: u64) -> Vec<Other> {
+fn live_claims(path: &Path, mut os: Vec<Other>, now: u64, recs: &[Rec]) -> Vec<Other> {
     if os.is_empty() {
         return os;
     }
@@ -337,7 +387,7 @@ fn live_claims(path: &Path, mut os: Vec<Other>, now: u64) -> Vec<Other> {
             if !dirty(&root, &r) {
                 return Vec::new();
             }
-            let since = last_commit(&root, &r).unwrap_or(0);
+            let since = settled(&root, &r, &key(&path.to_string_lossy()), recs);
             os.retain(|o| o.ts >= since);
         }
         None => os.retain(|o| o.ts + NO_REPO_WINDOW >= now),
@@ -359,8 +409,17 @@ fn edit_target(payload: &Value) -> Option<PathBuf> {
 pub fn record_edit(store: &Store, payload: &Value, now: u64) -> Option<()> {
     let sid = payload["session_id"].as_str().filter(|s| !s.is_empty())?;
     let path = edit_target(payload)?;
-    store.add(&Rec { ts: now, sid: sid.to_owned(), kind: Kind::Edit, path: key(&path.to_string_lossy()) });
+    let mut rec = Rec::new(now, sid, Kind::Edit, key(&path.to_string_lossy()));
+    if repo_root(&path).is_some() {
+        rec.snap = crate::guard_snap::after_edit(&store.dir, payload, &path);
+    }
+    store.add(&rec);
     store.prune(now);
+    if rec.snap.is_some() && crate::guard_snap::sweep_due(&store.dir) {
+        let recs = store.records();
+        let named = recs.iter().filter_map(|r| r.snap.as_ref()).flat_map(|(b, a)| [b.as_str(), a.as_str()]).collect();
+        crate::guard_snap::sweep(&store.dir, &named, std::time::SystemTime::now());
+    }
     Some(())
 }
 
@@ -368,22 +427,26 @@ pub fn record_edit(store: &Store, payload: &Value, now: u64) -> Option<()> {
 pub fn check_edit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
     let sid = payload["session_id"].as_str().filter(|s| !s.is_empty())?;
     let path = edit_target(payload)?;
+    if repo_root(&path).is_some() {
+        crate::guard_snap::before_edit(&store.dir, payload, &path);
+    }
     let k = key(&path.to_string_lossy());
     let recs = store.records();
     if recs.iter().any(|r| r.kind == Kind::Warned && r.sid == sid && r.path == k) {
         return None;
     }
-    let os = live_claims(&path, others(&recs, sid, &k), now);
+    let os = live_claims(&path, others(&recs, sid, &k), now, &recs);
     if os.is_empty() {
         return None;
     }
-    store.add(&Rec { ts: now, sid: sid.to_owned(), kind: Kind::Warned, path: k });
+    store.add(&Rec::new(now, sid, Kind::Warned, k));
     let shown = repo_root(&path).and_then(|r| rel(&r, &path)).unwrap_or_else(|| path.to_string_lossy().into_owned());
     let peers = store.peers();
     let who = describe_all(&os, &peers, now);
     let wait = wait_advice(store, &os, &peers);
     Some(context(format!(
-        "{MARKER} {shown} has uncommitted changes from another session: {who}. It may be partway through them: keep your change apart from theirs, and when committing take only your own hunks.{wait}"
+        "{MARKER} {shown} has uncommitted changes from another session: {who}. It may be partway through them: keep your change apart from theirs, and commit with {cmd}, which takes only your own hunks.{wait}",
+        cmd = commit_mine_hint()
     )))
 }
 
@@ -620,12 +683,12 @@ pub fn check_commit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
         if os.is_empty() {
             continue;
         }
-        let since = last_commit(&root, f).unwrap_or(0);
+        let since = settled(&root, f, &k, &recs);
         let os: Vec<Other> = os.into_iter().filter(|o| o.ts >= since).collect();
         if os.is_empty() {
             continue;
         }
-        let mine = recs.iter().any(|r| r.kind == Kind::Edit && r.sid == sid && r.path == k && r.ts >= since);
+        let mine = pending(&recs, &k).iter().any(|r| r.sid == sid && r.ts >= since);
         if mine {
             shared.push((f.clone(), os));
         } else {
@@ -640,7 +703,7 @@ pub fn check_commit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
         let deny_key = format!("cmd:{}", fingerprint(cmd));
         let refused_before = recs.iter().any(|r| r.kind == Kind::Denied && r.sid == sid && r.path == deny_key);
         if !refused_before {
-            store.add(&Rec { ts: now, sid: sid.to_owned(), kind: Kind::Denied, path: deny_key });
+            store.add(&Rec::new(now, sid, Kind::Denied, deny_key));
             return Some(deny(format!(
                 "{MARKER} Not run: this would {verb} files that only another session changed: {}. Changed by {}. {verb_cap} only your own paths (`git commit -- <paths>`). If these files should go in too, for example because the user asked, run the same command again and it will go through.",
                 names(&foreign),
@@ -657,9 +720,10 @@ pub fn check_commit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
         return None;
     }
     Some(context(format!(
-        "{MARKER} This {verb} takes all hunks of {}, which also hold uncommitted changes from {}. If only your part should go in, stage just your hunks (`git apply --cached` with a patch of them).",
+        "{MARKER} This {verb} takes all hunks of {}, which also hold uncommitted changes from {}. If only your part should go in, use {} instead.",
         names(&warn),
-        whos(&warn)
+        whos(&warn),
+        commit_mine_hint()
     )))
 }
 
@@ -684,10 +748,17 @@ pub fn check_failed_build(store: &Store, payload: &Value, now: u64) -> Option<Va
     let recs = store.records();
     // Latest edit per (other session, file under this checkout); nothing there means no git call at all.
     let mut last: BTreeMap<(&str, &str), u64> = BTreeMap::new();
-    for r in recs.iter().filter(|r| r.kind == Kind::Edit && r.sid != sid) {
-        if let Some(f) = r.path.strip_prefix(&prefix) {
-            let e = last.entry((r.sid.as_str(), f)).or_insert(0);
-            *e = (*e).max(r.ts);
+    for r in recs.iter().filter(|r| r.sid != sid) {
+        let Some(f) = r.path.strip_prefix(&prefix) else { continue };
+        match r.kind {
+            Kind::Edit => {
+                let e = last.entry((r.sid.as_str(), f)).or_insert(0);
+                *e = (*e).max(r.ts);
+            }
+            Kind::Committed => {
+                last.remove(&(r.sid.as_str(), f));
+            }
+            Kind::Warned | Kind::Denied => {}
         }
     }
     if last.is_empty() {
@@ -699,7 +770,7 @@ pub fn check_failed_build(store: &Store, payload: &Value, now: u64) -> Option<Va
     if files.is_empty() || files.len() > MAX_FILES {
         return None;
     }
-    let since: HashMap<String, u64> = files.iter().map(|f| (f.to_lowercase(), last_commit(&root, f).unwrap_or(0))).collect();
+    let since: HashMap<String, u64> = files.iter().map(|f| (f.to_lowercase(), settled(&root, f, &format!("{prefix}{}", f.to_lowercase()), &recs))).collect();
     // Session to (its files, newest edit among them).
     let mut by: BTreeMap<&str, (Vec<&str>, u64)> = BTreeMap::new();
     for ((s, f), ts) in &last {
@@ -718,7 +789,7 @@ pub fn check_failed_build(store: &Store, payload: &Value, now: u64) -> Option<Va
     if recs.iter().any(|r| r.kind == Kind::Warned && r.sid == sid && r.path == seen_key) {
         return None;
     }
-    store.add(&Rec { ts: now, sid: sid.to_owned(), kind: Kind::Warned, path: seen_key });
+    store.add(&Rec::new(now, sid, Kind::Warned, seen_key));
     let mut order: Vec<_> = by.into_iter().collect();
     order.sort_by(|a, b| b.1 .1.cmp(&a.1 .1).then(a.0.cmp(b.0)));
     let peers = store.peers();
@@ -992,7 +1063,7 @@ mod tests {
         edits(&store, "A", root, "b.rs", t0 + 1);
         let w = check_commit(&store, &bash("A", root, "git commit -m x -- b.rs"), t0).expect("warned");
         assert!(w["hookSpecificOutput"].get("permissionDecision").is_none());
-        assert!(text(&w).contains("b.rs") && text(&w).contains("all hunks"));
+        assert!(text(&w).contains("b.rs") && text(&w).contains("all hunks") && text(&w).contains("commit-mine -m"));
         // Only what is staged: B's unstaged files do not count.
         git(root, &["add", "a.rs"]);
         assert!(check_commit(&store, &bash("A", root, "git commit -m only-staged"), t0).is_none());
@@ -1101,7 +1172,7 @@ mod tests {
         let store = Store::new(s.path());
         let pad = "x".repeat(2000);
         for i in 0..600 {
-            store.add(&Rec { ts: if i < 590 { 1 } else { KEEP_SECS * 3 }, sid: "S".into(), kind: Kind::Edit, path: format!("{pad}{i}") });
+            store.add(&Rec::new(if i < 590 { 1 } else { KEEP_SECS * 3 }, "S", Kind::Edit, format!("{pad}{i}")));
         }
         store.prune(KEEP_SECS * 3);
         assert_eq!(store.records().len(), 10);

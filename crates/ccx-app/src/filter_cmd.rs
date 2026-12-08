@@ -27,6 +27,7 @@ pub fn dispatch() -> Option<i32> {
             }
             Some(run_filter(rest))
         }
+        "commit-mine" => Some(crate::commit_mine::run(a.collect())),
         "quality-report" => {
             let dir = a.next().map(PathBuf::from).or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".claude").join("projects")));
             let Some(dir) = dir else { return Some(2) };
