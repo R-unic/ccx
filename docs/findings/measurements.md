@@ -129,6 +129,34 @@ treat it as rough:
 | Below normal | 6.99 s | 5.48 s |
 | Below normal and EcoQoS (a parked session) | 7.45 s | 6.24 s |
 
+## What other sessions' work costs (conflict guard baseline, 2026-12-08)
+
+`python -I tools/usage_audit/interference.py [SINCE]` over the main transcripts in `~/.claude/projects` (`%TEMP%` folders
+left out). A response is flagged when a sentence of its text, thinking or a tool description names another (or a
+parallel, concurrent, different) session, a different Claude instance, or someone else's edits. Its category comes from
+words in that sentence. An episode is a prompt's run from its first flagged response to its last. The bounds: flagged
+responses only (lower), the whole run (upper; it can include real work in between). Weighted tokens are as in the
+[usage audit](usage-audit-2026-12-07.md). A 2026-12-08 read of 8 sample sentences per category found them on topic,
+apart from a few loose "other mention" ones. The scan is a regex, so treat the counts as rough.
+
+| | All history | Since 2026-12-06 (ccx) |
+|---|---|---|
+| Transcripts / responses | 1,868 / 92,344 | 282 / 6,180 |
+| Episodes (transcripts with one) | 995 (519) | 203 (143) |
+| Flagged: commit or staging / same files / broken build / lock or port / other | 791 / 570 / 121 / 65 / 396 | 296 / 146 / 24 / 43 / 85 |
+| Responses per episode, flagged / whole run (mean) | 2.0 / 5.7 | 2.9 / 6.7 |
+| Weighted tokens per episode, flagged / whole run (mean) | 55K / 181K | 57K / 136K |
+| Wall time per episode, median / mean | 7 s / 256 s | 24 s / 229 s |
+| Share of all weighted tokens, flagged / whole run | 1.6 % / 5.2 % | **10.4 % / 24.8 %** |
+
+Collisions seen in tool results since 2026-12-06: 13 `cargo` "Blocking waiting for file lock", 11 files in use (os
+error 32 or 5), 7 edits refused because the file had changed.
+
+Since ccx became the daily driver, with many sessions in one checkout, about half of all transcripts have an
+episode, and between a tenth and a quarter of the weighted tokens go to them. Each episode costs at least about 57K
+weighted tokens, roughly two responses at that context. A guard that removes one episode pays for many hook runs, which
+cost process time but no tokens unless they fire. Re-run the same command after two weeks with the guard on and compare.
+
 ## Where tokens go by context size (M10, 2026-12-06)
 
 A one-off scan of every transcript in `~/.claude/projects` (2,104 files, sub-agents included, 94,289 responses), counting
