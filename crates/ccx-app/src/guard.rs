@@ -14,7 +14,8 @@
 //!   sessions with uncommitted edits in the checkout, and their files, so the failure is not debugged as this
 //!   session's own. Said again only when that set changes.
 //!
-//! Edits made through Bash, and sessions started outside ccx, are not in the ledger: the guard then says nothing. Any
+//! Edits made through Bash or PowerShell reach the ledger through `guard_bash.rs` when they can be told apart; sessions
+//! started outside ccx are not in it, and the guard then says nothing. Any
 //! failure prints nothing, so the call goes ahead as without ccx. Every run appends its in-process time and outcome to
 //! `guard\log.jsonl`, for the cost side of the measurement in docs/findings/measurements.md.
 

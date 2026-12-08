@@ -21,7 +21,7 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `improvements.json`, `backups\`, `runs\` | Retro inbox, backups of files it edits, workflow run records ([automation](design/automation.md)) | the app |
 | `prompts\`, `workflows\` | Prompt library and global workflow files | you; the app |
 | `index.db`, `usage-series.json` | Search and token-history index; usage samples for the forecast | the app |
-| `guard\edits.jsonl`, `guard\peers.json`, `guard\locks\`, `guard\log.jsonl` | Conflict guard and build lock ([sessions](design/sessions.md#conflict-guard)): which session edited which file (pruned to a week past 1 MB), the running sessions' names, build locks, and one line per hook run for the cost report | `ccx hook guard`, `ccx hook build-lock`, the app |
+| `guard\edits.jsonl`, `guard\peers.json`, `guard\locks\`, `guard\bash\`, `guard\log.jsonl` | Conflict guard and build lock ([sessions](design/sessions.md#conflict-guard)): which session edited which file (pruned to a week past 1 MB), the running sessions' names, build locks, shell calls' time windows (kept 10 min after the call), and one line per hook run for the cost report | `ccx hook guard`, `ccx hook guard-bash`, `ccx hook build-lock`, the app |
 | `turns.jsonl` | One line per turn: time in the model, tools and waiting for you (`turn_timing`) | the app |
 | `dismissed-tips.json`, `updates.json` | Dismissed tips, last update check | the app |
 | `<install dir>\installed.json` | Installed ccx version and install time (decides whether self-update may replace `src\`) | `install.ps1`, the updater |

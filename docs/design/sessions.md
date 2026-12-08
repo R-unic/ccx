@@ -63,6 +63,14 @@ setting `conflict_guard`, on by default, new sessions). It is four hooks, all `c
 
 - **Ledger.** After each `Edit`, `Write`, `MultiEdit` or `NotebookEdit`, the session and file go into
   `%APPDATA%\ccx\guard\edits.jsonl` (pruned to a week once it passes 1 MB).
+- **Shell edits** (`guard_bash.rs`, `ccx hook guard-bash`). Files changed through Bash or PowerShell (`sed -i`,
+  redirections, scripts, formatters) go into the same ledger. Two **async** hooks run on every shell call, so the call
+  never waits and nothing reaches the model. Before the call, the hook writes its window (session, start, checkouts
+  from the folder, `cd` targets and absolute paths) to `guard\bash\`, with no git. After it (done or failed), the
+  hook runs `git status` in those checkouts and records each changed or untracked file modified inside the window.
+  It never guesses between sessions. It leaves out a change made while another session's shell call in the same
+  checkout was open, or one whose writer an `Edit` record in the window already names. Builds and tests (the build
+  lock's tools) and background commands are not tracked, and deletions are not seen.
 - **Before an edit.** If another session edited the file, git still shows it changed, and that edit came after the
   file's last commit, Claude gets one line of context: who, how long ago, and the name to message
   (`SendMessage`). Once per file per session. The edit itself goes ahead. Outside a git repository only edits from the
@@ -82,8 +90,8 @@ setting `conflict_guard`, on by default, new sessions). It is four hooks, all `c
 - **Names.** The app writes the running sessions and their peer names to `guard\peers.json` when they change. A
   session ccx no longer runs is named by its id. The file is ignored once the ccx that wrote it has exited.
 
-Limits: edits made through Bash, and sessions started outside ccx, are not in the ledger. The guard then says nothing
-and never guesses. Any failure prints nothing, so the call goes ahead as without ccx. `CCX_NO_GUARD=1` turns it off
+Limits: sessions started outside ccx, and the shell edits left out above, are not in the ledger. The guard then says
+nothing and never guesses. Any failure prints nothing, so the call goes ahead as without ccx. `CCX_NO_GUARD=1` turns it off
 for one session.
 
 ## Build lock

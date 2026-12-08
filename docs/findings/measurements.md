@@ -172,6 +172,15 @@ shell. That part is the same for every hook: the `rtk` hook measured 80 ms media
 | `git commit` of own files, other sessions in the ledger | 85 ms | 94 ms | |
 | `git commit` taking another's file | 223 ms | 273 ms | refusal, once |
 | Build lock, take uncontended / release | 39 / 36 ms | 51 / 43 ms | |
+| Shell edit ledger, open window (before, async) | 35 ms | 55 ms | |
+| Shell edit ledger, `git status` and record one file (after, async) | 112 ms | 154 ms | |
+
+The shell edit rows were added the same day (same command, same PC, a different release build). Both hooks are
+`async`, so they run beside the call instead of before or after it. They run on every Bash and PowerShell call:
+4,416 pairs over the same transcripts. The 730 builds stop without git, so that is roughly 10 min of background
+process time, and no tokens. In that
+bench, 24 of 30 closing runs recorded their file. The other 6 came within a second of another session's shell call
+in the same checkout closing, and were left out as ambiguous, as designed.
 
 How often the hooks would have run in the 282 ccx transcripts since 2026-12-06: 1,939 edits (two hooks each), 284
 `git add`/`git commit` calls and 730 builds, out of 4,416 Bash calls. The other 3,400 Bash calls start no hook

@@ -38,8 +38,11 @@ The ledger, the edit warning, the commit guard and the build lock are built; see
 [design](../design/sessions.md#conflict-guard). They are hooks with `if` filters, so no process starts for Bash
 calls other than `git add`, `git commit` and builds. Still open:
 
-- **Edits made through Bash** (`sed -i`, scripts) are not attributed. ccx could diff `git status` before and after
-  each Bash call, at the cost of a git call per command.
+- **Shell edits** are built ([design](../design/sessions.md#conflict-guard)) but not checked with a real `claude`:
+  that `async: true` hooks (an option the CLI's settings schema lists) keep the call from waiting, and that the
+  PreToolUse one starts before the command writes. Until then a slow start only shrinks the window by up to 2 s of
+  slack. Not measured: how many shell edits are left out as ambiguous in daily use (`bash_post` outcomes in
+  `guard\log.jsonl`).
 - **Verify against the real CLI**: the edit warning's `additionalContext`, and a refused commit
   ([verification](verification.md)). The `if` filters and the context after a failed build are checked
   ([finding](../findings/cli-protocol.md#hooks-after-a-failed-bash-call-cli-21339-2026-12-08)).
