@@ -157,6 +157,37 @@ episode, and between a tenth and a quarter of the weighted tokens go to them. Ea
 weighted tokens, roughly two responses at that context. A guard that removes one episode pays for many hook runs, which
 cost process time but no tokens unless they fire. Re-run the same command after two weeks with the guard on and compare.
 
+### Cost of the guard and build lock (2026-12-08)
+
+`python -I tools/guard_bench.py <release ccx.exe> 30`: 30 runs per path on this PC, a throwaway repo, `APPDATA`
+redirected. Times include ccx's process start and exit, but not the CLI's own cost of starting a hook through its
+shell. That part is the same for every hook: the `rtk` hook measured 80 ms median in all, above.
+
+| Path | Median | p90 | Says |
+|---|---|---|---|
+| Process start only | 30 ms | 35 ms | |
+| Edit, record (after) | 31 ms | 35 ms | |
+| Edit, check, nobody else (before) | 30 ms | 34 ms | |
+| Edit, check, another session's edit (2 git calls) | 152 ms | 188 ms | context, about 60 tokens |
+| `git commit` of own files, other sessions in the ledger | 85 ms | 94 ms | |
+| `git commit` taking another's file | 223 ms | 273 ms | refusal, once |
+| Build lock, take uncontended / release | 39 / 36 ms | 51 / 43 ms | |
+
+How often the hooks would have run in the 282 ccx transcripts since 2026-12-06: 1,939 edits (two hooks each), 284
+`git add`/`git commit` calls and 730 builds, out of 4,416 Bash calls. The other 3,400 Bash calls start no hook
+(`if` filters). That is 5,622 hook runs, about 3.3 min of ccx time at the medians above. With the CLI's own hook
+start (the `rtk` figure less ccx's 30 ms, so about 50 ms more per run), it is about 8 min in all. The episodes in the same transcripts took 12.9 h of wall time.
+
+Tokens are spent only when a hook speaks. A warning adds about 60 tokens, written once and then re-read on each later
+call, which is roughly 400 weighted tokens over 50 calls. About 140 warnings or refusals cost as much as one episode
+at its 57K lower bound. A lock wait is not counted as a cost: the build it waits for would otherwise collide with it.
+
+While writing the bench, the guard was found to drop an edit made in the same second as the file's last commit,
+because git commit times are whole seconds. It now counts such an edit.
+
+Not measured yet: the real firing rate and the episodes avoided. Both come from `tools/usage_audit/guard_report.py`
+and a re-run of `interference.py` after two weeks of use.
+
 ## Where tokens go by context size (M10, 2026-12-06)
 
 A one-off scan of every transcript in `~/.claude/projects` (2,104 files, sub-agents included, 94,289 responses), counting
