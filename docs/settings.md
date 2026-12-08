@@ -21,6 +21,7 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `improvements.json`, `backups\`, `runs\` | Retro inbox, backups of files it edits, workflow run records ([automation](design/automation.md)) | the app |
 | `prompts\`, `workflows\` | Prompt library and global workflow files | you; the app |
 | `index.db`, `usage-series.json` | Search and token-history index; usage samples for the forecast | the app |
+| `guard\edits.jsonl`, `guard\peers.json`, `guard\locks\`, `guard\log.jsonl` | Conflict guard and build lock ([sessions](design/sessions.md#conflict-guard)): which session edited which file (pruned to a week past 1 MB), the running sessions' names, build locks, and one line per hook run for the cost report | `ccx hook guard`, `ccx hook build-lock`, the app |
 | `turns.jsonl` | One line per turn: time in the model, tools and waiting for you (`turn_timing`) | the app |
 | `dismissed-tips.json`, `updates.json` | Dismissed tips, last update check | the app |
 | `<install dir>\installed.json` | Installed ccx version and install time (decides whether self-update may replace `src\`) | `install.ps1`, the updater |
@@ -81,6 +82,8 @@ The Settings modal (Ctrl+,) writes the same file.
 | `corner_radius` | 0, 50, 100, 150, 200 (percent) | 100 | Appearance | Roundness of cards and buttons |
 | `animations` | bool | true | Appearance | Spinners and glow; off removes motion |
 | `read_dedup` | bool | false | Code | Refuse a repeat read of an unchanged file range ([X9.1](design/features.md#x9-cache-and-context-savings)). Off by default: its hook adds about 80 ms to every Read |
+| `conflict_guard` | bool | true | Code | Tell a session about another session's uncommitted edits before it edits the same file, and refuse once a `git add`/`git commit` of files only another session changed ([sessions](design/sessions.md#conflict-guard)). New sessions |
+| `build_lock` | bool | true | Code | One build or test at a time per checkout across sessions ([sessions](design/sessions.md#build-lock)). New sessions |
 | `prewarm` | bool | true | Code | Start an idle `claude` for a new empty session before the first message (V3.1). 0.6 to 1.5 s faster first reply, no tokens spent until you send |
 | `index_tool_results` | bool | true | Usage | Also index tool results in the search index (`ccx-index`) |
 | `route_rules` | list of rule objects | empty | settings.json only | Account-routing rules over folder, model, effort and tag; first match wins, only ever asks (X10) |
@@ -212,6 +215,7 @@ turns ccx timed itself.
 | `CCX_DISCORD_APP_ID` | Discord application id, used only when none is set in Settings > Window |
 | `CCX_NEW_PREFIX` | Overrides the Remote Control new-session prefix |
 | `CCX_RAW` | Set to make `ccx filter` pass output through unfiltered |
+| `CCX_NO_GUARD`, `CCX_NO_BUILD_LOCK` | Set (in a session's environment) to make the conflict guard or the build lock hook do nothing |
 | `CCX_STATS`, `CCX_BENCH_SESSIONS` | Benchmark and measurement output |
 
 ## Logging

@@ -23,6 +23,10 @@
 - **Rebuild hand-over with a real `claude`:** checked with `mock-claude` only. Rebuild while a background task runs,
   then send a message: same process, task still listed, reply streams. Also with Remote Control on.
 - **Self-update:** "Check now" on an installed copy older than the latest release.
+- **Conflict guard and build lock with a real `claude`:** only unit-tested against real git. Check that the `if`
+  filters start no hook for other Bash calls, that the edit warning reaches the model as context, that a refused
+  commit shows its reason and the repeat goes through, and that a waiting build reports its wait. Needs two sessions in
+  one checkout; spends a few turns.
 - Live turn breakdown (V0.3): seen on a mock turn and in unit tests. Check the figures after real turns with approvals,
   questions and sub-agents.
 - Permission matcher (X5) against real CLI behaviour, and that a rule ccx writes is honoured.

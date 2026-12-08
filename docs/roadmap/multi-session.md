@@ -1,4 +1,4 @@
-# Session messaging and shared checkouts (messaging built, rest planned)
+# Session messaging and shared checkouts (messaging, conflict guard and build lock built; isolation planned)
 
 **Gain:** fewer turns lost to "another session has …": waiting on a locked build, debugging someone else's half-finished
 edit, untangling a commit, or leaving finished work uncommitted. Parallel sessions can also be seen talking to each
@@ -25,33 +25,30 @@ Most mentions are from one Java project, not from ccx, so nothing below may be s
   and [findings](../findings/cli-protocol.md#messages-between-sessions-cli-21337-2026-12-07). Not yet checked: whether
   idle exit removes a session from `ListAgents` at once.
 - Two sessions in one folder get a warning. The worktree toggle is the only isolation.
+- The conflict guard and the build lock (steps 2 and 3 below) are built.
 - `.cargo/config.toml` here sets an absolute `target-dir`, so even worktrees of ccx share one build output.
 
 Messaging alone will not remove most of the table above: a session has to know there is a conflict before it can ask
-about it. Steps 2 and 3 deal with the conflicts.
+about it. Steps 2 and 3 deal with the conflicts. A tighter scan with weighted tokens and time is in
+[measurements](../findings/measurements.md#what-other-sessions-work-costs-conflict-guard-baseline-2026-12-08).
 
-## Step 2: tell a session about a conflict before it hits it
+## Steps 2 and 3: built (2026-12-08)
 
-A **ledger of who changed what**: ccx already sees each live session's `Edit` and `Write` calls. Keep
-`path -> (session, time)` per repository, cleared when the file is committed or reverted. Hooks ask the running ccx over
-the loopback socket used by `new_session.rs`. No tokens are spent unless there is a conflict.
+The ledger, the edit warning, the commit guard and the build lock are built; see
+[design](../design/sessions.md#conflict-guard). They are hooks with `if` filters, so no process starts for Bash
+calls other than `git add`, `git commit` and builds. Still open:
 
-- **Before an edit** (`PreToolUse` on `Edit|Write`): the file has uncommitted changes from another session. Add one
-  line: who, how long ago, and the name to message. Once per file per session.
-- **Before `git commit` or `git add`** (extend the existing Bash hook): refuse when the commit would include files only
-  another session changed, and name them. A file both changed gets a warning, since a path commit takes all hunks.
-- **After a failed build or test:** if other sessions have uncommitted edits, add one line listing those files, so the
-  failure is not debugged as the session's own. Spike which hook event fires on a failed Bash call first.
-
-Limits: edits made through Bash, and sessions started outside ccx, are not attributed. ccx says "unknown", never
-guesses. If a hook cannot reach ccx, the call passes through unchanged.
-
-## Step 3: one build at a time per checkout
-
-The Bash hook wraps known build and test commands (`cargo`, `gradlew`, `npm test`, …, configurable per folder) in
-`ccx lock -- <cmd>`, a named mutex keyed on the checkout. A waiting call prints who holds it. The wait counts against
-the Bash timeout, so cap it and then run anyway with a note. A crashed holder releases the mutex. Ports and game servers
-are not covered.
+- **After a failed build or test**, name other sessions' uncommitted files so the failure is not debugged as the
+  session's own. `PostToolUseFailure` exists in CLI 2.1.339; whether a non-zero exit fires it, or `PostToolUse`
+  does, is not checked.
+- **Edits made through Bash** (`sed -i`, scripts) are not attributed. ccx could diff `git status` before and after
+  each Bash call, at the cost of a git call per command.
+- **Verify against the real CLI**: the `if` filter, `additionalContext` reaching the model, and a refused commit
+  ([verification](verification.md)).
+- **Measure:** after two weeks with both on, run `tools/usage_audit/interference.py` over those weeks and
+  `tools/usage_audit/guard_report.py`. Record both next to the
+  [baseline](../findings/measurements.md#what-other-sessions-work-costs-conflict-guard-baseline-2026-12-08). Remove
+  what does not move the numbers.
 
 ## Step 4: isolation that is easy to take
 
@@ -74,6 +71,4 @@ work across accounts regardless, because they live in ccx.
 
 ## Order and measurement
 
-2, 3, 4, then 5 with X8. Each step has an off switch. After steps 2 and 3, rerun the scan on two weeks of new
-transcripts and record it in [measurements](../findings/measurements.md) next to the baseline, with the hooks' added
-latency per call. Remove what does not move the numbers.
+4, then 5 with X8. Each step has an off switch. Steps 2 and 3 are measured as described above.

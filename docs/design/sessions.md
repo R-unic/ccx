@@ -55,6 +55,56 @@ new sessions):
 - Only a running session can receive a message. Idle exit and the `max_live` cap still stop processes; ccx keeps none
   alive for messaging.
 
+## Conflict guard
+
+Sessions sharing a checkout learn about each other's uncommitted work before they collide with it (`guard.rs`,
+setting `conflict_guard`, on by default, new sessions). It is three hooks, all `ccx hook guard` in the inline
+`--settings`, and it costs no tokens unless it has something to say:
+
+- **Ledger.** After each `Edit`, `Write`, `MultiEdit` or `NotebookEdit`, the session and file go into
+  `%APPDATA%\ccx\guard\edits.jsonl` (pruned to a week once it passes 1 MB).
+- **Before an edit.** If another session edited the file, git still shows it changed, and that edit came after the
+  file's last commit, Claude gets one line of context: who, how long ago, and the name to message
+  (`SendMessage`). Once per file per session. The edit itself goes ahead. Outside a git repository only edits from the
+  last hour count.
+- **Before `git add` and `git commit`.** The Bash hook carries `if` rules (`Bash(git add *)`, `Bash(git commit *)`), so
+  the CLI starts it for nothing else. It follows `cd` and `-C` through a chain and works out which files the
+  command would stage or commit: named paths and folders, `-A`, `-a`, or what is staged (including what an earlier
+  `git add` in the chain stages). Files that only another session changed are **refused once** with their names. The
+  same command again goes through, because the user may want them. Files both sessions changed get a warning that
+  a path commit takes all their hunks.
+- **Names.** The app writes the running sessions and their peer names to `guard\peers.json` when they change. A
+  session ccx no longer runs is named by its id. The file is ignored once the ccx that wrote it has exited.
+
+Limits: edits made through Bash, and sessions started outside ccx, are not in the ledger. The guard then says nothing
+and never guesses. Any failure prints nothing, so the call goes ahead as without ccx. `CCX_NO_GUARD=1` turns it off
+for one session.
+
+## Build lock
+
+One build or test at a time per checkout, across sessions (`build_lock.rs`, setting `build_lock`, on by default, new
+sessions). The hook `ccx hook build-lock` has one `if` rule per build tool: `cargo`, `dotnet`, `go`, `npm`, `pnpm`,
+`yarn`, `gradlew`, `gradle`, `mvn`, `mvnw`, `make` and `msbuild`. Version and help queries, `cargo fmt` and other
+non-builds pass straight through.
+
+- **PreToolUse** waits, polling twice a second, while another session holds the lock of the command's checkout (its
+  git root after any `cd`). It then takes the lock. After 10 minutes it runs anyway. A wait of a second or more is
+  reported to Claude in one line, with the other session's name and command, so the delay is not mistaken for a slow
+  build.
+- **PostToolUse, PostToolUseFailure and PermissionDenied** release it. A holder whose release never came expires
+  when its call's own timeout has passed, plus a minute.
+- A session's own parallel builds never wait for each other. A background build waits but holds nothing: the CLI
+  reports it finished as soon as it starts.
+- Locks are in `%APPDATA%\ccx\guard\locks\`, one file per checkout. `CCX_NO_BUILD_LOCK=1` turns it off for one
+  session.
+
+The lock is taken before the permission prompt. A build waiting for your approval therefore holds it, and the
+other sessions wait too.
+
+Both features log every run (hook, outcome, time inside, characters added) to `guard\log.jsonl`.
+`python -I tools/usage_audit/guard_report.py` sums it up, and `tools/guard_bench.py` times each path. The figures
+are in [measurements](../findings/measurements.md#what-other-sessions-work-costs-conflict-guard-baseline-2026-12-08).
+
 ## Background efficiency
 
 - Parked sessions apply events to their transcript but skip markdown refresh, row measuring and list splicing; that
