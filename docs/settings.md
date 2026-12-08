@@ -77,7 +77,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `session_messaging` | bool | true | Code | Messages between local Claude sessions: shown as rows, sessions named after their titles, held messages wait for Deliver or Drop. A session [waiting for another](design/sessions.md#waiting-for-another-session) to go idle is kept running, and the conflict guard's lines say to wait. Off: sessions refuse messages (`crossSessionInbound: "refuse"`); new sessions |
 | `thinking_summaries` | bool | true | Code | `--thinking-display summarized`, so "Thought" rows have text; new sessions |
 | `turn_timing` | bool | true | Code | Record where each turn's time went (V0.3) in `turns.jsonl`: numbers and tool names, kept on this PC. Read it with `ccx speed-report` |
-| `output_filter` | bool | true | Code | Route simple `git` and `cargo` Bash calls through `ccx filter` to cut output tokens |
+| `output_filter` | bool | true | Code | Route `git`, `cargo` and test-runner Bash calls (alone or in `&&` / `||` / `;` chains) through `ccx filter` to cut output tokens |
 | `filter_over_rtk` | bool | false | settings.json only | Filter even when the global `rtk` hook is installed (otherwise Bash is left to rtk, since two rewriting hooks would race) |
 | `claude_customize` | bool | true | Appearance | Tells Claude it is running inside ccx, where `theme.json` and `settings.json` are, and how to rebuild ccx ("make my theme pink"); about 250 cached tokens per request; new sessions |
 | `ui_font`, `code_font` | 11 to 20, 10 to 20 | 14, 14 | Appearance | UI and code font sizes, applied live |

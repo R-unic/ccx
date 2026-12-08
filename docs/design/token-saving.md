@@ -51,6 +51,14 @@ gets no extra line.
 
 Debugger flags (`--pdb`, `--trace`) and watch mode are never wrapped, because a filtered run shows nothing until it ends.
 
+**Chains** (`ccx_filter::chain`). A command joined with `&&`, `||` or `;` is split at the top level (not inside
+quotes), and each filterable part is wrapped in place: `cd sub && '<ccx>' filter -- cargo test 2>&1 || '<ccx>' filter
+-- git log -n 3`. The shell still runs the chain, so `cd` still applies to later parts, and each part keeps its own exit
+code, so `&&` and `||` take the same branches. Each lossy part prints its own `[full output: …]` line and adds its own
+ledger line. A trailing `2>&1` is kept. The filter merges both streams anyway. Pipes (`|`), a background `&`,
+redirections, `$`, backticks, subshells and newlines leave the whole command alone. Filtering before `grep` or `head`
+would change what they get.
+
 Only native programs and `.cmd` shims such as `npm` are wrapped: Git Bash rewrites POSIX-looking arguments when it starts a native exe, so wrapping
 its own `grep`, `find` or `ls` would change their arguments.
 
@@ -67,7 +75,10 @@ allow rules. The hook therefore wraps only what would be allowed anyway, and ans
 read-only git (`status`, `log`, `diff`, `show`, listing-only `branch`; no global options, `--output`, `--ext-diff` or
 `--textconv`), or a command matching one of the user's allow rules with no deny or ask rule that could match.
 Everything else is untouched. So `cargo`, `dotnet` or a test runner without an allow rule, and calls allowed only by "allow for this session",
-are not filtered.
+are not filtered. A chain is rewritten only if **every** part would be allowed anyway: a filterable part as above, any
+other part through an allow rule, or `cd` into the session's folder or below it (a relative path without `..` or `~`, or
+an absolute path under the folder). A deny or ask rule that could match any part, or the whole line, leaves it alone.
+So the `allow` never covers a part that would have asked.
 
 **Settings.** `output_filter` (on) and `filter_over_rtk` (off). When the global `rtk` hook is installed, ccx leaves
 Bash to it, because two rewriting hooks would race.

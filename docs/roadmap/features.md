@@ -4,7 +4,8 @@
 
 - More filters, each from recorded output: `rg`, npm and pnpm install, docker, curl JSON. Git Bash's own `ls`, `find`
   and `grep` cannot be wrapped.
-- Pipelines and `&&` chains (per segment), and user-defined filter files.
+- Pipelines (`cargo test 2>&1 | tail`), and user-defined filter files. Chains with `&&`, `||` and `;` are built.
+- Measure how many recorded Bash calls the chain support newly filters, and what it saves.
 - Filtering calls allowed only by "allow for this session".
 - Composer usage meter and savings popover; tool-output share by tool.
 - Share of the 5-hour and weekly limits per turn and session, with its age and precision.
