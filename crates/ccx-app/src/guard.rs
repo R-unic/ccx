@@ -305,7 +305,8 @@ fn deny(text: String) -> Value {
     json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": text } })
 }
 
-/// Edits by `others` that git still shows as uncommitted: the file is dirty, and they came after its last commit.
+/// Edits by `others` that git still shows as uncommitted: the file is dirty, and they came after its last commit, or
+/// in the same second (commit times are whole seconds, and the file being dirty already rules out most of those).
 /// Outside a repository, edits from the last hour count.
 fn live_claims(path: &Path, mut os: Vec<Other>, now: u64) -> Vec<Other> {
     if os.is_empty() {
@@ -317,7 +318,7 @@ fn live_claims(path: &Path, mut os: Vec<Other>, now: u64) -> Vec<Other> {
                 return Vec::new();
             }
             let since = last_commit(&root, &r).unwrap_or(0);
-            os.retain(|o| o.ts > since);
+            os.retain(|o| o.ts >= since);
         }
         None => os.retain(|o| o.ts + NO_REPO_WINDOW >= now),
     }
@@ -598,11 +599,11 @@ pub fn check_commit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
             continue;
         }
         let since = last_commit(&root, f).unwrap_or(0);
-        let os: Vec<Other> = os.into_iter().filter(|o| o.ts > since).collect();
+        let os: Vec<Other> = os.into_iter().filter(|o| o.ts >= since).collect();
         if os.is_empty() {
             continue;
         }
-        let mine = recs.iter().any(|r| r.kind == Kind::Edit && r.sid == sid && r.path == k && r.ts > since);
+        let mine = recs.iter().any(|r| r.kind == Kind::Edit && r.sid == sid && r.path == k && r.ts >= since);
         if mine {
             shared.push((f.clone(), os));
         } else {
@@ -849,6 +850,10 @@ mod tests {
         git(root, &["commit", "-q", "-am", "b"]);
         std::fs::write(root.join("b.rs"), "later\n").unwrap();
         assert!(check_edit(&store, &edit("A", root, "b.rs", "PreToolUse"), now()).is_none());
+        // An edit in the same second as the last commit still counts (found by tools/guard_bench.py).
+        let ct: u64 = ccx_git::run(root, &["log", "-1", "--format=%ct"]).unwrap().stdout.trim().parse().unwrap();
+        edits(&store, "B", root, "b.rs", ct);
+        assert!(check_edit(&store, &edit("C", root, "b.rs", "PreToolUse"), ct).is_some());
     }
 
     #[test]
