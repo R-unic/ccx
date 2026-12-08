@@ -2,6 +2,18 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.21.0] - 2026-12-08
+
+### Features
+
+- sessions: Tell a session blocked by another's edits to wait for its idle notice instead of fixing them (`ef58239`)
+- sessions: Keep a session running while it waits for another to go idle, and show what it waits for (`a77e235`)
+
+### Fixes
+
+- sessions: See the idle notice a waiting session is woken by, which Claude Code saves but does not send (`a3bcf29`)
+- sessions: Show a session as working, with an undo checkpoint, during turns Claude Code starts by itself, such as after a background task finishes (`a83f28e`)
+
 ## [0.20.0] - 2026-12-08
 
 ### Features
