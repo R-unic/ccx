@@ -1,8 +1,9 @@
 //! Keeps the `claude` CLI, `cswap` and (when installed) ccx itself up to date in the background.
 //!
 //! Both update themselves: `claude update` (the native installer; package-manager installs go through the package
-//! manager) and `cswap upgrade` (a uv / pipx tool; it upgrades through whichever installed it). ccx only runs them on
-//! a schedule, hidden, and compares `--version` before and after to say what changed. A running `claude` process keeps
+//! manager) and `cswap upgrade` (a uv / pipx tool; it upgrades through whichever installed it, except on Windows, where
+//! it prints that command and ccx runs it). ccx runs them on a schedule, hidden, and compares `--version` before and
+//! after to say what changed. A running `claude` process keeps
 //! the version it started with; sessions started after an update use the new one. ccx updates itself from its GitHub
 //! releases through [`crate::selfupdate`] on the same schedule; the new version runs after a restart.
 //!
@@ -196,7 +197,15 @@ fn update_one(t: Tool, program: &Path) -> Report {
     let started = Instant::now();
     let before = version(program);
     ccx_log::info!("updates: {} {} (now {})", t.name(), t.update_args().join(" "), before.as_deref().unwrap_or("unknown"));
-    let outcome = match run(program, t.update_args(), TIMEOUT) {
+    let result = run(program, t.update_args(), TIMEOUT).and_then(|(code, out)| match handed_back(t, &out) {
+        Some((manager, args)) => {
+            let path = ccx_proc::resolve_program(manager).ok_or_else(|| format!("{manager} not found on PATH"))?;
+            ccx_log::info!("updates: {manager} {}", args.join(" "));
+            run(&path, args, TIMEOUT)
+        }
+        None => Ok((code, out)),
+    });
+    let outcome = match result {
         Err(e) => Outcome::Failed(e),
         Ok((code, out)) => {
             let after = version(program);
@@ -206,6 +215,19 @@ fn update_one(t: Tool, program: &Path) -> Report {
     let r = Report { tool: t, outcome };
     ccx_log::info!("updates: {} in {:?}", r.line(), started.elapsed());
     r
+}
+
+/// On Windows `cswap upgrade` cannot replace its own running `.exe`, so it only prints the package manager command and
+/// exits. That command, for ccx to run now that cswap has exited. Only these two known commands are ever run.
+fn handed_back(t: Tool, out: &str) -> Option<(&'static str, &'static [&'static str])> {
+    if t != Tool::Cswap || !out.contains("To upgrade claude-swap on Windows") {
+        return None;
+    }
+    out.lines().find_map(|l| match l.trim() {
+        "uv tool upgrade claude-swap" => Some(("uv", &["tool", "upgrade", "claude-swap"][..])),
+        "pipx upgrade claude-swap" => Some(("pipx", &["upgrade", "claude-swap"][..])),
+        _ => None,
+    })
 }
 
 /// The result of one update run from its exit code, output and the versions before and after.
@@ -334,6 +356,17 @@ mod tests {
         assert_eq!(outcome_of(Some(0), "Claude Code is up to date", v("2.1.336"), v("2.1.336")), Outcome::UpToDate("2.1.336".into()));
         assert_eq!(outcome_of(Some(1), "Checking...\nError: access denied\n\n", v("1.4.0"), v("1.4.0")), Outcome::Failed("Error: access denied".into()));
         assert_eq!(outcome_of(None, "", None, None), Outcome::Failed("exit code none".into()));
+    }
+
+    #[test]
+    fn cswap_on_windows_hands_the_upgrade_back() {
+        let out = "To upgrade claude-swap on Windows, run:\r\n  uv tool upgrade claude-swap\r\n";
+        assert_eq!(handed_back(Tool::Cswap, out), Some(("uv", &["tool", "upgrade", "claude-swap"][..])));
+        let out = "To upgrade claude-swap on Windows, run:\n  pipx upgrade claude-swap\n";
+        assert_eq!(handed_back(Tool::Cswap, out), Some(("pipx", &["upgrade", "claude-swap"][..])));
+        assert_eq!(handed_back(Tool::Claude, out), None);
+        // The "could not detect install method" error lists both commands but is a real failure.
+        assert_eq!(handed_back(Tool::Cswap, "To upgrade manually, run one of:\n  uv tool upgrade claude-swap\n"), None);
     }
 
     #[test]
