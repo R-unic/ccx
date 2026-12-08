@@ -10,7 +10,7 @@
 | [parallel-sessions.md](parallel-sessions.md) | M9: sessions that do not slow each other down; M9.1 and M9.2 built, rest planned |
 | [context-and-quality.md](context-and-quality.md) | M10: smaller contexts, checked results; M10.1 built, rest planned |
 | [accounts.md](accounts.md) | X8: sessions on different accounts at once, planned |
-| [multi-session.md](multi-session.md) | Shared checkouts: messaging, conflict guard and build lock built; isolation planned |
+| [multi-session.md](multi-session.md) | Shared checkouts: messaging, conflict guard and build lock built; isolation, committing only your changes, waiting for another session and a server registry planned |
 | [../design/telemetry.md](../design/telemetry.md) | T-series: optional, off-by-default telemetry with a first-start prompt, planned |
 
 ## Suggested order
