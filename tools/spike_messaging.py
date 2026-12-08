@@ -1,7 +1,7 @@
 """Spike: what a ccx-style `claude -p` session sees when another local session messages it.
 
 Real `claude` on haiku, a handful of turns. Raw stdout of every session is written to <out dir>/<name>.jsonl.
-  python tools/spike_messaging.py <out dir> [wake|replay|mode|busy|hold ...]
+  python tools/spike_messaging.py <out dir> [wake|replay|mode|busy|hold|idle ...]
 
 Safety: a PreToolUse hook (this script with `--gate`) refuses any SendMessage whose recipient is not one of the spike's
 own sessions, and the only built-in tools offered are SendMessage and ListAgents.
@@ -170,6 +170,34 @@ def busy(out, cwd):
     a.close(); b.close()
 
 
+def idle(out, cwd):
+    """`notify_when_idle` from a receiver started as ccx starts one: does the notice wake it once it is idle, what
+    reaches its stdout, and does a target in another permission mode answer? Then a target that exits instead."""
+    def subscribe(target):
+        return (f"Use the SendMessage tool once, with to=\"{target}\", notify_when_idle=true and no message. "
+                "Then answer with the single word done. Do not call any other tool.")
+
+    for mode_of_target in ("default", "acceptEdits"):
+        print(f"--- target in {mode_of_target}")
+        t = Proc(f"idle-t-{mode_of_target}", out, cwd, mode=mode_of_target)
+        t.user("Write 600 words about rivers. Use no tool.")  # busy while the other one subscribes
+        w = Proc(f"idle-w-{mode_of_target}", out, cwd, extra=["--replay-user-messages"])
+        w.user(subscribe(t.name))
+        w.pump(90)
+        print("--- target finishing"); t.pump(120)
+        print("--- waiter, idle until the notice"); w.pump(90); w.pump(15, until="never")
+        w.close(); t.close()
+    print("--- target exits")
+    t = Proc("idle-t-exit", out, cwd)
+    t.user("Write 600 words about rivers. Use no tool.")
+    w = Proc("idle-w-exit", out, cwd, extra=["--replay-user-messages"])
+    w.user(subscribe(t.name))
+    w.pump(90)
+    t.p.kill()
+    print("--- waiter"); w.pump(90)
+    w.close(); t.close()
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--gate":
         gate(); sys.exit(0)
@@ -177,4 +205,4 @@ if __name__ == "__main__":
     cwd = out / "work"; cwd.mkdir(exist_ok=True)
     for step in sys.argv[2:]:
         print(f"=== {step}")
-        {"hold": lambda: hold(out, cwd), "wake": lambda: wake(out, cwd), "replay": lambda: wake(out, cwd, True), "mode": lambda: mode(out, cwd), "busy": lambda: busy(out, cwd)}[step]()
+        {"hold": lambda: hold(out, cwd), "wake": lambda: wake(out, cwd), "replay": lambda: wake(out, cwd, True), "mode": lambda: mode(out, cwd), "busy": lambda: busy(out, cwd), "idle": lambda: idle(out, cwd)}[step]()
