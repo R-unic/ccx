@@ -2,8 +2,8 @@
 //! filter runner, so nothing else needs installing.
 //!
 //! * `ccx hook pre-tool`: Claude Code runs it before each Bash call (inline `--settings`, see [`hook_command`]). For a
-//!   simple command with a filter (`ccx_filter::classify`) it answers with an `updatedInput` that runs the same command as
-//!   `'<ccx.exe>' filter -- <command>`. The CLI checks permissions against the rewritten command (verified), so the
+//!   simple command with a filter (`ccx_filter::classify`), or a chain (`&&`, `||`, `;`) with such parts, it answers
+//!   with an `updatedInput` that runs each such part as `'<ccx.exe>' filter -- <part>` (`ccx_filter::chain`). The CLI checks permissions against the rewritten command (verified), so the
 //!   hook only wraps what would be allowed anyway and answers `allow` for it: plainly read-only git, or a command an
 //!   allow rule of the user's settings matches and no deny / ask rule could (`ccx_filter::perm`). Anything else is
 //!   left alone, so permissions behave exactly as without ccx.
@@ -157,11 +157,9 @@ fn hook_reply_with(payload: &serde_json::Value, exe: &str, allow: &[String], den
         return None;
     }
     let cmd = input["command"].as_str()?;
-    if !ccx_filter::perm::may_wrap(cmd, allow, deny_or_ask) {
-        return None;
-    }
+    let rewritten = ccx_filter::chain::rewrite(cmd, exe, allow, deny_or_ask, payload["cwd"].as_str())?;
     let mut updated = input.clone();
-    updated["command"] = format!("{exe} filter -- {}", cmd.trim()).into();
+    updated["command"] = rewritten.into();
     Some(serde_json::json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "allow", "permissionDecisionReason": "ccx output filter (already allowed: read-only git or your allow rule)", "updatedInput": updated } }))
 }
 
@@ -302,6 +300,12 @@ mod tests {
         assert!(hook_reply_with(&p("git status"), exe, &[], &["Bash(git status:*)".to_owned()]).is_none());
         assert_eq!(r["hookSpecificOutput"]["hookEventName"], "PreToolUse");
         assert!(hook_reply(&p("git status | head"), exe).is_none());
+        // Chains: each filterable part is wrapped in place; a `cd` needs the session's folder.
+        let mut ch = p("cd sub && cargo build && git status");
+        ch["cwd"] = r"C:\x y".into();
+        assert_eq!(hook_reply(&ch, exe).unwrap()["hookSpecificOutput"]["updatedInput"]["command"], "cd sub && 'C:/x y/ccx.exe' filter -- cargo build && 'C:/x y/ccx.exe' filter -- git status");
+        assert!(hook_reply(&p("cd sub && git status"), exe).is_none());
+        assert!(hook_reply(&p("git status && git push"), exe).is_none());
         assert!(hook_reply(&p("npm test"), exe).is_none());
         let mut bg = p("cargo build");
         bg["tool_input"]["run_in_background"] = true.into();

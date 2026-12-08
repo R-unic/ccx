@@ -31,7 +31,7 @@ pub fn bash_rule_matches(rule: &str, cmd: &str) -> bool {
 
 /// Could a deny / ask rule match? Wider than [`bash_rule_matches`] on purpose: `Bash(git push *)` also counts for a
 /// bare `git push`.
-fn rule_might_match(rule: &str, cmd: &str) -> bool {
+pub(crate) fn rule_might_match(rule: &str, cmd: &str) -> bool {
     if bash_rule_matches(rule, cmd) {
         return true;
     }

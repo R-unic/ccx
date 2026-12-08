@@ -7,6 +7,7 @@
 //! output on disk. Error and warning lines are never dropped.
 
 mod cargo;
+pub mod chain;
 mod generic;
 mod git;
 pub mod perm;
@@ -153,9 +154,9 @@ fn js_test(args: &[String]) -> Option<FilterId> {
     (!args.iter().any(|a| matches!(a.as_str(), "watch" | "dev" | "-w") || a.starts_with("--watch") || a == "--ui")).then_some(FilterId::JsTest)
 }
 
-/// Should the hook wrap this Bash command line? Only a single simple command with a known filter: no pipes,
-/// chains, redirections, substitutions, variables, heredocs or leading `VAR=value` (that includes the `CCX_RAW=1`
-/// escape hatch), and nothing already wrapped by `ccx` or `rtk`.
+/// Should the hook wrap this simple command? Only one with a known filter: no pipes, chains, redirections,
+/// substitutions, variables, heredocs or leading `VAR=value` (that includes the `CCX_RAW=1` escape hatch), and
+/// nothing already wrapped by `ccx` or `rtk`. Chains are split into such commands by [`chain::rewrite`].
 pub fn wrap_target(command: &str) -> Option<FilterId> {
     let c = command.trim();
     if c.is_empty() || c.contains(['\n', '|', '&', ';', '<', '>', '(', ')', '$', '`']) {
