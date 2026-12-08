@@ -25,11 +25,13 @@
 - **Self-update:** "Check now" on an installed copy older than the latest release.
 - **Conflict guard and build lock with a real `claude`:** the `if` filters and the context after a failed build are
   checked (findings/cli-protocol.md, "Hooks after a failed Bash call"). Still to check: that the edit warning reaches the model as context, that a refused
-  commit shows its reason and the repeat goes through, and that a long-blocked cargo build is refused with the side
-  command and then follows it (a waiting build's report has been seen reaching the model). Needs two sessions in one
+  commit shows its reason and the repeat goes through, and that a long-blocked build is refused with its advice
+  and the model then follows it (a waiting build's report has been seen reaching the model). Needs two sessions in one
   checkout; spends a few turns.
-- **Side target dir gain:** compare `advised` runs in `guard\log.jsonl` with the lock waits they replace. A cold build
-  in `ccx-side` can take longer than the wait.
+- **Handing back a blocked build, gain:** compare `advised` runs in `guard\log.jsonl` with the lock waits they replace.
+  A full build in `ccx-side` can take longer than the wait, and where there is no way round the refusal is a wasted
+  turn if the session had nothing else to do.
+- **`dotnet test --artifacts-path`:** only `dotnet build` was tried beside normal `bin`/`obj`.
 - Live turn breakdown (V0.3): seen on a mock turn and in unit tests. Check the figures after real turns with approvals,
   questions and sub-agents.
 - Permission matcher (X5) against real CLI behaviour, and that a rule ccx writes is honoured.

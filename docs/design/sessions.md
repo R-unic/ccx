@@ -109,14 +109,21 @@ without this a failed or finished build never released its lock and the next ses
   git root after any `cd`). It then takes the lock. After 10 minutes it runs anyway. A wait of a second or more is
   reported to Claude in one line, with the other session's name and command, so the delay is not mistaken for a slow
   build.
-- **A long-blocked cargo build is offered a way round.** After 30 s of waiting, a `build`, `test`, `check`, `clippy`
-  or `nextest` is refused with the other session's command and
-  `CARGO_TARGET_DIR='<shared target>/ccx-side' cargo <sub> -p <your crate>`. Once per session for each blocking build:
-  the same command sent again waits. `ccx-side` sits inside the shared target dir (`CARGO_TARGET_DIR`, else
-  `target-dir` in `.cargo/config.toml`, else `target`), so git ignores it, `cargo clean` removes it, and only its
-  first build is cold. Whether this beats waiting is not measured.
-- **A build with its own target dir** (`CARGO_TARGET_DIR=` or `--target-dir`) shares no output with the checkout's
-  builds, so it locks that dir instead. Naming the shared dir, or a chain that also builds there, locks the checkout.
+- **A long-blocked build is handed back.** After 30 s of waiting, any locked build is refused with the other
+  session's command and what to do instead. Once per session for each blocking build: the same command sent again
+  waits. Whether this beats waiting is not measured.
+
+  | Blocked command | Offered |
+  |---|---|
+  | `cargo build`, `test`, `check`, `clippy`, `nextest` | `CARGO_TARGET_DIR='<shared target>/ccx-side' cargo <sub> -p <your crate>` |
+  | `dotnet build`, `test`, `publish`, `pack` | `dotnet <sub> <your project> --artifacts-path '<checkout>/bin/ccx-side'` (.NET 8 SDK or later) |
+  | Everything else (`go`, `npm`, `yarn`, Gradle, Maven, `make`, `msbuild`, other `cargo`/`dotnet` subcommands) | No way round: do work that needs no build first |
+
+  The shared target is `CARGO_TARGET_DIR`, else `target-dir` in `.cargo/config.toml`, else `target`. Both `ccx-side`
+  dirs sit where the project already ignores build output, and are kept, so only the first build there is a full one.
+- **A build with its own output dir** (`CARGO_TARGET_DIR=`, `--target-dir`, `--artifacts-path`) shares no output with
+  the checkout's builds, so it locks that dir instead. Naming the shared dir (for .NET, `artifacts`), or a chain that
+  also builds there, locks the checkout.
 - One call can run several of the hooks at once: only one reports the wait, and all refuse together
   ([finding](../findings/cli-protocol.md#one-bash-call-can-run-every-if-filtered-hook-2026-12-08)).
 - **PostToolUse, PostToolUseFailure and PermissionDenied** release it. A holder whose release never came expires
