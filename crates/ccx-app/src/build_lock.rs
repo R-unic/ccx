@@ -200,7 +200,9 @@ fn shared_target(checkout: &Path, env: Option<&str>) -> PathBuf {
 }
 
 fn session_target(checkout: &Path) -> PathBuf {
-    shared_target(checkout, std::env::var("CARGO_TARGET_DIR").ok().as_deref())
+    // Not in tests: CI sets the variable, which would override the temp checkouts' own config.
+    let env = std::env::var("CARGO_TARGET_DIR").ok().filter(|_| !cfg!(test));
+    shared_target(checkout, env.as_deref())
 }
 
 /// What the lock guards: the checkout, or the separate output dir every build in the command writes to.
