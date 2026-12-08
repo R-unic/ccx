@@ -2,6 +2,19 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.23.0] - 2026-12-08
+
+### Features
+
+- accounts: Pin one session to an account from the account chip, routing banner or usage-limit card (`540cfa6`)
+- accounts: Track the account each session's process runs on, and keep plan usage per account (`a3ed066`)
+- sessions: Run a session pinned to a stored account through `cswap run` (`12db822`)
+
+### Fixes
+
+- sessions: Release a build's lock as soon as its result arrives, so a build refused at the permission prompt or by another hook no longer holds other sessions back for the rest of the turn (`48b2571`)
+- sessions: Let go of a session's build locks when its turn ends, so an interrupted build no longer blocks other sessions until its lock expires (`4ca0367`)
+
 ## [0.22.0] - 2026-12-08
 
 ### Features
