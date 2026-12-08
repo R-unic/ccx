@@ -171,6 +171,28 @@ there was little to gain anyway.
 Left to the model's own message, a prompt hint (Q5.2) does not pay either: about 25 tokens per turn against 0.55 tokens
 per call of measured miss cost.
 
+## Hooks after a failed Bash call (CLI 2.1.339, 2026-12-08)
+
+Real haiku runs, `-p` stream-json, inline `--settings` with probe hooks that log their input; six runs, about $0.02
+in total. The global `rtk` PreToolUse hook was on, as it is on this machine.
+
+- **A non-zero exit fires `PostToolUseFailure`, not `PostToolUse`.** Its input has `error` (`"Exit code 3\n<output>"`)
+  and `is_interrupt`, and no `tool_response`. A zero exit fires `PostToolUse`.
+- **`additionalContext` from `PostToolUseFailure` reaches the model** (with `hookEventName: "PostToolUseFailure"`): it
+  quoted a canary string from it verbatim.
+- **Post hooks see the command after a PreToolUse hook rewrote it.** Claude wrote `cargo build`, and
+  `PostToolUseFailure` received `rtk cargo build`. PreToolUse hooks receive the original. So `if: "Bash(cargo *)"`
+  never fired after a rewritten build, while the unfiltered hook did. ccx's output filter rewrites the same way
+  (`'<ccx.exe>' filter -- cargo build`).
+- **A leading `*` works in an `if` rule and also matches nothing.** `Bash(*cargo *)` matched `rtk cargo build` on
+  `PostToolUseFailure` and plain `cargo --version` on `PostToolUse`, and not `echo cargo-free`. `Bash(* cargo *)`
+  matched the rewritten form too. `if` rules do filter on `PreToolUse`, `PostToolUse` and `PostToolUseFailure`.
+- **End to end:** with `ccx hook guard` on `PostToolUseFailure` under `Bash(*cargo *)` and a ledger entry from another
+  session for the broken file, the failed `cargo build` brought the guard's line into context. Asked what it would do,
+  haiku said it would leave the file to that session and ask first, instead of fixing the error.
+- `--allowedTools "Bash(cargo *)"` (and `Bash(cargo:*)`) still answered "This command requires approval" for
+  `cargo build` in `-p` mode; `--allowedTools Bash` ran it. Not looked into further.
+
 ## Detaching a running Bash call (CLI 2.1.337)
 
 - **S-V1 (detach a running Bash call): yes.** Control request `{"subtype":"background_tasks","tool_use_id":"..."}` (omit the id for Ctrl+B on everything) answers `{"backgrounded":true}`; the Bash call then returns a normal `tool_result` ("Command was manually backgrounded by user with ID ... output is written to <path>") within 0.2 s and the turn ended 2.4 s later. The tool result contract is intact, so V4.2 is feasible with no workaround. Tested with `tail -f` on a file in the session folder.

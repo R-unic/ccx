@@ -38,13 +38,11 @@ The ledger, the edit warning, the commit guard and the build lock are built; see
 [design](../design/sessions.md#conflict-guard). They are hooks with `if` filters, so no process starts for Bash
 calls other than `git add`, `git commit` and builds. Still open:
 
-- **After a failed build or test**, name other sessions' uncommitted files so the failure is not debugged as the
-  session's own. `PostToolUseFailure` exists in CLI 2.1.339; whether a non-zero exit fires it, or `PostToolUse`
-  does, is not checked.
 - **Edits made through Bash** (`sed -i`, scripts) are not attributed. ccx could diff `git status` before and after
   each Bash call, at the cost of a git call per command.
-- **Verify against the real CLI**: the `if` filter, `additionalContext` reaching the model, and a refused commit
-  ([verification](verification.md)).
+- **Verify against the real CLI**: the edit warning's `additionalContext`, and a refused commit
+  ([verification](verification.md)). The `if` filters and the context after a failed build are checked
+  ([finding](../findings/cli-protocol.md#hooks-after-a-failed-bash-call-cli-21339-2026-12-08)).
 - **Measure:** after two weeks with both on, run `tools/usage_audit/interference.py` over those weeks and
   `tools/usage_audit/guard_report.py`. Record both next to the
   [baseline](../findings/measurements.md#what-other-sessions-work-costs-conflict-guard-baseline-2026-12-08). Remove

@@ -58,7 +58,7 @@ new sessions):
 ## Conflict guard
 
 Sessions sharing a checkout learn about each other's uncommitted work before they collide with it (`guard.rs`,
-setting `conflict_guard`, on by default, new sessions). It is three hooks, all `ccx hook guard` in the inline
+setting `conflict_guard`, on by default, new sessions). It is four hooks, all `ccx hook guard` in the inline
 `--settings`, and it costs no tokens unless it has something to say:
 
 - **Ledger.** After each `Edit`, `Write`, `MultiEdit` or `NotebookEdit`, the session and file go into
@@ -73,6 +73,12 @@ setting `conflict_guard`, on by default, new sessions). It is three hooks, all `
   `git add` in the chain stages). Files that only another session changed are **refused once** with their names. The
   same command again goes through, because the user may want them. Files both sessions changed get a warning that
   a path commit takes all their hunks.
+- **After a failed build or test.** On `PostToolUseFailure`, with the build lock's `if` rules (it runs whether or not
+  the lock is on), Claude gets one line naming the other sessions with uncommitted edits in the checkout, and their
+  files (six each, then a count). The line says that if the errors are in those files, they may be partway through a
+  change and belong to that session. It is said again only when the set of sessions and files changes. An interrupt is
+  not a failure. Checked with a real `claude`: the model then chose to leave the file and ask
+  ([finding](../findings/cli-protocol.md#hooks-after-a-failed-bash-call-cli-21339-2026-12-08)).
 - **Names.** The app writes the running sessions and their peer names to `guard\peers.json` when they change. A
   session ccx no longer runs is named by its id. The file is ignored once the ccx that wrote it has exited.
 
@@ -85,7 +91,9 @@ for one session.
 One build or test at a time per checkout, across sessions (`build_lock.rs`, setting `build_lock`, on by default, new
 sessions). The hook `ccx hook build-lock` has one `if` rule per build tool: `cargo`, `dotnet`, `go`, `npm`, `pnpm`,
 `yarn`, `gradlew`, `gradle`, `mvn`, `mvnw`, `make` and `msbuild`. Version and help queries, `cargo fmt` and other
-non-builds pass straight through.
+non-builds pass straight through. The rules start with `*` (`Bash(*cargo *)`), and the hook looks past `rtk`,
+`rtk proxy` and `ccx filter --`. Post hooks see the command after `rtk` or ccx's output filter rewrote it, so
+without this a failed or finished build never released its lock and the next session waited until it expired.
 
 - **PreToolUse** waits, polling twice a second, while another session holds the lock of the command's checkout (its
   git root after any `cd`). It then takes the lock. After 10 minutes it runs anyway. A wait of a second or more is
