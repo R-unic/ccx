@@ -358,14 +358,15 @@ impl ChatView {
                                             None if elsewhere => "Running elsewhere",
                                             None => st.label(),
                                         };
-                                        let line = div().flex_1().min_w_0().truncate().child(ui::ellipsis(format!("{label}  ·  {folder_name}{}", if shared { "  ·  shared folder" } else { "" })));
-                                        div().flex().items_center().gap_2().text_xs().text_color(if shared { theme::warn() } else { theme::sidebar_dim() }).child(line).children(waits.is_some().then(|| {
-                                            div().id(("live-unwait", i)).flex_none().cursor_pointer().text_color(theme::sidebar_dim()).hover(|d| d.text_color(theme::accent())).child("Stop waiting").on_click(cx.listener(move |this, _, _, cx| {
-                                                cx.stop_propagation();
-                                                this.stop_waiting(uid, cx)
-                                            }))
-                                        }))
-                                    }),
+                                        div().truncate().text_xs().text_color(if shared { theme::warn() } else { theme::sidebar_dim() }).child(ui::ellipsis(format!("{label}  ·  {folder_name}{}", if shared { "  ·  shared folder" } else { "" })))
+                                    })
+                                    // A line of its own: beside the label it would cut off the name waited for.
+                                    .children(waits.is_some().then(|| {
+                                        div().flex().text_xs().text_color(theme::sidebar_dim()).child(div().id(("live-unwait", i)).cursor_pointer().hover(|d| d.text_color(theme::accent())).child("Stop waiting").on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.stop_waiting(uid, cx)
+                                        })))
+                                    })),
                             )
                             .child(
                                 div()
