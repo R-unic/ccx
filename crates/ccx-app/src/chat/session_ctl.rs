@@ -488,7 +488,8 @@ impl ChatView {
                 }
             }
             match &ev {
-                SessionEvent::Proto(p) if p.event == Event::CommandStarted => {
+                // `init` opens every turn; some turns the CLI starts by itself announce nothing else.
+                SessionEvent::Proto(p) if p.event == Event::CommandStarted || matches!(p.event, Event::Init(_)) => {
                     busy = true;
                     if !self.turn_active && !self.preparing {
                         self.begin_outside_turn();

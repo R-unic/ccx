@@ -463,6 +463,9 @@ fn on_stdout_line(sh: &Shared, pid: u32, ledger: Option<&PathBuf>, short: &mut S
                 Event::Init(i) => {
                     *sh.identity.lock().unwrap() = (i.session_id.clone(), i.model.clone());
                     short.seen(&i.skills);
+                    // The CLI sends this at the start of every turn and at no other time. It is all that announces a
+                    // turn started by an idle notice or a finished background task.
+                    sh.busy.store(true, Ordering::SeqCst);
                 }
                 // A turn this host did not start: another session's message, or a Remote Control prompt.
                 Event::CommandStarted => sh.busy.store(true, Ordering::SeqCst),

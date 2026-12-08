@@ -264,6 +264,11 @@ mod tests {
         old.update(cx1, |v, cx| {
             v.submit("one".into(), cx);
         });
+        // A first turn, so the session id is known: the CLI reports it only when a turn starts.
+        wait(&old, cx1, "first turn", |v| idle_after(v, 1));
+        old.update(cx1, |v, cx| {
+            v.submit("two".into(), cx);
+        });
         wait(&old, cx1, "turn under way", |v| v.busy() && v.transcript.init.is_some());
         let (pid, moving) = old.update(cx1, |v, _| {
             assert!(!v.restart_blocked(), "a running turn alone does not hold the restart");
@@ -277,7 +282,7 @@ mod tests {
             assert!(v.adopt_sessions(sessions, cx));
             assert!(v.turn_active && v.turn_started.is_some());
         });
-        wait(&new, cx2, "the turn ends in the new view", |v| idle_after(v, 1) && v.transcript.last_result.is_some());
+        wait(&new, cx2, "the turn ends in the new view", |v| idle_after(v, 2) && v.transcript.last_result.is_some());
         new.read_with(cx2, |v, _| assert_eq!(v.session.as_ref().unwrap().pid(), pid));
     }
 }

@@ -139,9 +139,13 @@ impl Mock {
     }
 
     fn ensure_init(&mut self) {
-        if self.inited {
-            return;
+        if !self.inited {
+            self.emit_init();
         }
+    }
+
+    /// The real CLI sends this at the start of a turn, never in answer to a control request.
+    fn emit_init(&mut self) {
         self.inited = true;
         let simple = self.load("simple");
         let mut v: Value = serde_json::from_str(&simple[0]).expect("init line");
@@ -164,7 +168,6 @@ impl Mock {
         let id = msg["request_id"].as_str().unwrap_or("").to_owned();
         match msg["request"]["subtype"].as_str() {
             Some("initialize") => {
-                self.ensure_init();
                 let cmds = json!([{"name":"mock-skill","description":"mock","argumentHint":""}]);
                 let r = json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"commands":cmds}}});
                 self.emit(&r.to_string());
