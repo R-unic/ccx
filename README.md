@@ -158,7 +158,7 @@ Windows 11, the [`claude` CLI](https://docs.claude.com/en/docs/claude-code), opt
 - **Windows 11 only.**
 - **WSL support is partial and untested on a real distro.** WSL history is missing from the sidebar and search, git and checkpoints do not work on UNC folders, and the hooks do not work inside WSL. There is no SSH backend.
 - **No built-in terminal yet** (planned as M8).
-- **One account at a time.** Sessions cannot run on different accounts side by side.
+- **Running sessions on different accounts is new.** A session pinned to another account runs through `cswap run`, which is experimental upstream. Two sessions drawing on separate limits at once has not been measured yet.
 - **The output filter covers only simple calls** to the tools listed under [Token saving](#token-saving). Pipelines and `&&` chains pass through unfiltered, as do `ls`, `find`, `grep`, `rg`, package installs, docker and curl.
 - **No dollar figures for past sessions**, because the CLI's history records no cost.
 - **Idle CPU misses its target** (see [Performance](#performance)).

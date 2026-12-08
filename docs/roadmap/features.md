@@ -25,7 +25,7 @@
 | X5 | Fired-rule log; matcher fixtures from the real CLI |
 | X6 | Per-session MCP toggles |
 | X7 | Per-turn file state, so branches inside one session can be compared by file |
-| X8 | Two sessions on two accounts at once, planned in [accounts.md](accounts.md) |
+| X8 | Sessions on different accounts at once: built, real two-account check open in [accounts.md](accounts.md) |
 | X10 | Compact dashboard in the sidebar header; rule editor (`route_rules` is hand-edited); forecast tuning on real series |
 
 ## Automation

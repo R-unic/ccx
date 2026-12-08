@@ -264,6 +264,9 @@ environment variables are in `state.json`. Renames are ccx's own; CLI `custom-ti
   the message queue and shows the banner with "Continue at reset" ticked (no modal). Continuing, automatically or with
   "Continue now", releases the queue, so queued messages follow once that turn ends cleanly. A workflow run pauses as it
   does for a refused turn.
+- **Per-session accounts:** a session can be pinned to an account other than the active one and runs through
+  `cswap run`. Switches leave it alone, except a switch to its own account, which stops it first. See X8 in
+  [features.md](features.md).
 - Account tagging, pre-flight warnings, routing and forecasts are X8 and X10 in [features.md](features.md).
 
 ## New session from Remote Control (M7, experimental)

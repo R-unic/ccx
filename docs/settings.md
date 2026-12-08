@@ -13,7 +13,7 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `settings.json` | UI settings (table below), versioned | the app; you; Claude |
 | `theme.json` | Colour overrides, see [Theme file](#theme-file) | the app; you; Claude |
 | `themes\` | Saved theme copies | Settings > Appearance > Saved themes |
-| `state.json` | Folder names, pins, archived sessions, per-folder environment variables | the app |
+| `state.json` | Folder names, pins, archived sessions, per-folder environment variables, each session's account tags and account pin (numbers only) | the app |
 | `drafts.json` | Unsent drafts and the message queue | the app |
 | `checkpoints\` | File snapshots behind Rewind (content-addressed, size-capped) | the app |
 | `ledger.jsonl` | Token ledger: turn usage and what ccx kept out of the context ([token saving](design/token-saving.md)) | the app |

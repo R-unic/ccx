@@ -79,6 +79,38 @@ Sessions are tagged with the account **number**, never the email. Heavy sends (l
 or a `heavy` prompt) over 70 % or over the forecast show a non-blocking banner: continue, switch, queue until reset, or
 use a smaller model. A folder can have a preferred account, asked once at session start.
 
+**Sessions on different accounts at once** (`chat/accounts/pin.rs`). Each session either follows the active account
+(the default) or is pinned to one, chosen with **This session** in the account chip's popover (**Everything** switches
+the active account as before). A pin to an account that is not active runs
+`cswap run <n> --require-session --share-history -- <ccx's claude arguments>`: cswap builds a per-account profile and
+leaves the default login alone, so parallel sessions draw from separate 5-hour and weekly limits and a switch leaves
+pinned sessions and their prompt caches alone. ccx reads no credential. The behaviour was verified on a real second
+account ([findings](../findings/cli-protocol.md#sessions-on-another-account-through-cswap-run-spike-2026-12-08)); the
+wrapper adds about 1.2 s to a launch and 28 MB.
+
+- Nothing pins without a click; an unpinned setup behaves as before. The pin is saved per session id in `state.json`
+  (number only) and applies on resume. The sidebar marks pinned sessions `◉n`.
+- Each live process records what it runs on (account, and whether through `cswap run`). A restart is due when that
+  differs from what the session wants: after a switch, or a pin change. A working turn finishes first; the restart note
+  says the prompt cache starts cold on the new account.
+- A pin to the active account runs plain `claude` (cswap refuses a second copy of the default login). When the default
+  moves away, that session restarts through `cswap run`.
+- Switching the default **to** an account with pinned sessions stops those processes first, because two copies of one
+  login can invalidate each other's token. The confirm box names them, a working one finishes its turn, and the switch
+  waits until they have stopped. They come back as plain `claude` on their next message.
+- Live `rate_limit_event` figures are kept per account. Plan usage, the usage-limit card, pre-flight warnings, forecasts,
+  session tags and workflow budgets use the session's own account.
+- The routing banner and the usage-limit card offer **Move this session to #n** first (a pin), before switching
+  everything.
+- cswap's auto-switch already skips accounts with a live session profile; the popover says so.
+- A pinned launch that fails shows cswap's last stderr lines and points to **Follow active**. It never falls back to
+  another account by itself. Not offered for WSL folders, API-key sessions, or without `cswap` (a saved pin there is
+  dropped with a note).
+- Pins are slot numbers: `cswap swap` or `cswap move` repoints them. `cswap run` is marked experimental upstream.
+- Without Windows Developer Mode, cswap copies `settings.json` and `CLAUDE.md` into the profile, so edits made inside a
+  pinned session are lost at its next launch, and `history.jsonl` (the CLI's prompt history) stays per account.
+  Conversation history (`projects/`) is shared, so the sidebar, search and `--resume` work either way.
+
 ## X9. Cache and context savings
 
 - **X9.1 Read-dedup** (`read_dedup.rs`, `read_dedup`, off by default since 2026-12-07): refuses a repeat Read of lines the model was already shown
