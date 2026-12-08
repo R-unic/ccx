@@ -40,6 +40,9 @@ pub struct State {
     pub accounts: BTreeMap<String, Vec<AccountTag>>,
     /// X8.3: folder (canonical) -> the account number it prefers.
     pub preferred_account: BTreeMap<PathBuf, u32>,
+    /// X8: session id -> the account number it is pinned to (runs through `cswap run` while that account is not the
+    /// active one). Sessions without an entry follow the active account.
+    pub account_pins: BTreeMap<String, u32>,
 }
 
 /// A session started (or carried on) under account `account` at `from_ts` (Unix seconds).
@@ -117,7 +120,21 @@ impl State {
         self.names.remove(session_id);
         self.archived.remove(session_id);
         self.accounts.remove(session_id);
+        self.account_pins.remove(session_id);
         self.forks.remove(session_id);
+    }
+
+    /// The account `session_id` is pinned to; `None` follows the active account.
+    pub fn account_pin(&self, session_id: &str) -> Option<u32> {
+        self.account_pins.get(session_id).copied()
+    }
+
+    /// `None` unpins. Returns true when something changed.
+    pub fn set_account_pin(&mut self, session_id: &str, account: Option<u32>) -> bool {
+        match account {
+            Some(n) => self.account_pins.insert(session_id.to_owned(), n) != Some(n),
+            None => self.account_pins.remove(session_id).is_some(),
+        }
     }
 
     /// Record that `session_id` runs under `account` from `ts`. Returns true when something was written (a repeat of the
@@ -211,6 +228,21 @@ mod tests {
         assert_eq!(back, s);
         s.forget("a");
         assert_eq!(s.session_account("a"), None);
+    }
+
+    #[test]
+    fn account_pins_set_clear_and_are_forgotten_with_the_session() {
+        let mut s = State::default();
+        assert_eq!(s.account_pin("a"), None);
+        assert!(s.set_account_pin("a", Some(2)));
+        assert!(!s.set_account_pin("a", Some(2)));
+        assert_eq!(s.account_pin("a"), Some(2));
+        let back: State = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.account_pin("a"), Some(2));
+        assert!(s.set_account_pin("a", None) && !s.set_account_pin("a", None));
+        s.set_account_pin("b", Some(3));
+        s.forget("b");
+        assert_eq!(s.account_pin("b"), None);
     }
 
     #[test]

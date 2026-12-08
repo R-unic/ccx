@@ -103,7 +103,9 @@ impl ChatView {
             turn_age: self.turn_started.map(|t| t.elapsed().as_millis() as u64),
             new_slot: self.outbox.new_slot,
             unread: self.unread,
-            old_account: self.accounts.old_account(self.uid),
+            old_account: None,
+            run: self.accounts.running(self.uid).map(|r| (r.account, r.isolated)),
+            pin: self.accounts.has_pin_entry(self.uid).then(|| self.accounts.pin(self.uid)),
             transcript: self.transcript.carry(),
         };
         Some(Moving { uid: self.uid, state, process })
@@ -153,8 +155,13 @@ impl ChatView {
                 Ok(s) => live.session = Some(s),
                 Err(e) => self.toast(Notice::Error(format!("A running session could not be taken over ({e}); your next message resumes it."))),
             }
-            if let Some(account) = state.old_account {
-                self.accounts.set_old_account(live.uid, account);
+            // An older build only said which account a process waiting to restart still ran on.
+            let run = state.run.map(|(account, isolated)| accounts::Run { account, isolated }).or(state.old_account.map(|account| accounts::Run { account, isolated: false }));
+            if live.session.is_some() {
+                self.accounts.set_running(live.uid, run);
+            }
+            if let Some(pin) = state.pin {
+                self.accounts.set_pin(live.uid, pin);
             }
             if state.front {
                 front = Some(live);

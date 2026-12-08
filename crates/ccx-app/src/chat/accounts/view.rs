@@ -14,76 +14,82 @@ impl ChatView {
         self.pump_branches();
         if let Some(n) = self.accounts.queued_switch {
             if self.mid_turn_count() == 0 {
-                ccx_log::info!("accounts: no session mid-turn, starting the queued switch to #{n}");
-                self.accounts.start_switch(n);
+                // Sessions pinned to `n` run their own copy of its login: they stop before it becomes the default one.
+                let pinned = self.accounts.isolated_on(n);
+                if pinned.is_empty() {
+                    ccx_log::info!("accounts: no session mid-turn, starting the queued switch to #{n}");
+                    self.accounts.evicting = None;
+                    self.accounts.start_switch(n);
+                } else if self.accounts.evicting != Some(n) {
+                    ccx_log::info!("accounts: stopping {} session(s) pinned to #{n} before switching to it", pinned.len());
+                    self.accounts.evicting = Some(n);
+                }
             }
-        }
-        if std::mem::take(&mut self.accounts.active_changed) {
-            self.mark_all_for_restart();
         }
     }
 
-    fn mark_all_for_restart(&mut self) {
-        let mut uids: Vec<u64> = self.parked.iter().filter(|p| p.alive()).map(|p| p.uid).collect();
-        if self.session.as_ref().is_some_and(|s| s.is_alive()) {
-            uids.push(self.uid);
-        }
-        ccx_log::info!("accounts: {} live session(s) will restart under the new account when quiet", uids.len());
-        // A session already waiting keeps the account its process really runs under; others run under the one that
-        // was active before this change.
-        if let Some(prev) = self.accounts.previous {
-            for u in uids {
-                self.accounts.needs_restart.entry(u).or_insert(prev);
-            }
-        }
-        // Switching back to the account a process still runs under needs no restart.
-        if let Some(now) = self.accounts.active_number() {
-            self.accounts.needs_restart.retain(|_, n| *n != now);
-        }
-    }
-
-    /// Per-session half (runs for the visible session and, swapped in, for each parked one). A busy session finishes
-    /// its turn first; a permission card is never auto-resolved.
+    /// Per-session half (runs for the visible session and, swapped in, for each parked one): moves the process to the
+    /// account the session wants. A busy session finishes its turn first; a permission card is never auto-resolved.
     pub(in crate::chat) fn restart_if_due(&mut self) {
-        if !self.accounts.needs_restart.contains_key(&self.uid) {
+        let alive = self.session.as_ref().is_some_and(|s| s.is_alive());
+        if !alive {
+            self.accounts.set_running(self.uid, None);
             return;
         }
-        let Some(s) = self.session.as_ref().filter(|s| s.is_alive()) else {
-            self.accounts.needs_restart.remove(&self.uid);
+        // A process started before the first account list (or taken over without a record) runs on what was active
+        // then: the first active account seen, or its own `cswap run` pin.
+        if self.accounts.running(self.uid).is_none() {
+            let pinned = self.session.as_ref().and_then(|s| s.config.effective_pin()).map(|p| Run { account: p.account, isolated: true });
+            let run = pinned.or_else(|| self.accounts.active_number().map(|a| Run { account: a, isolated: false }));
+            self.accounts.set_running(self.uid, run);
+        }
+        let run = self.accounts.running(self.uid);
+        let evict = run.is_some_and(|r| r.isolated && self.accounts.evicting == Some(r.account));
+        if !evict && !self.accounts.restart_due(self.uid) {
             return;
-        };
-        if s.is_busy() || !self.transcript.permissions.is_empty() {
+        }
+        if self.busy() || !self.transcript.permissions.is_empty() {
             return;
         }
         // Killing the process kills its background shells and agents: leave them running on the old account and move
-        // the session over on the user's next message instead (`restart_before_send`).
-        if !self.transcript.background.is_empty() {
+        // the session over on the user's next message instead (`restart_before_send`). A switch the user confirmed to
+        // this session's pinned account cannot wait for that.
+        if !self.transcript.background.is_empty() && !evict {
             return;
         }
         self.restart_now();
     }
 
-    /// Called when the user sends: a session still on the previous account moves to the active one first, even with
-    /// background tasks running (sending is the user's say-so). Never interrupts a working turn.
+    /// Called when the user sends: a session whose process runs on another account than it wants moves first, even
+    /// with background tasks running (sending is the user's say-so). Never interrupts a working turn.
     pub(in crate::chat) fn restart_before_send(&mut self) {
-        if self.accounts.on_old_account(self.uid) && self.session.as_ref().is_some_and(|s| s.is_alive() && !s.is_busy()) {
+        if self.accounts.restart_due(self.uid) && self.session.as_ref().is_some_and(|s| s.is_alive() && !s.is_busy()) {
             self.restart_now();
         }
     }
 
     fn restart_now(&mut self) {
-        ccx_log::info!("accounts: restarting session uid={} under the new account", self.uid);
-        self.accounts.needs_restart.remove(&self.uid);
+        let wanted = self.accounts.wanted(self.uid);
+        ccx_log::info!("accounts: restarting session uid={} to run on {wanted:?}", self.uid);
+        let moved = self.accounts.running(self.uid).zip(wanted).is_some_and(|(r, w)| r.account != w.account);
         self.stop_session(); // the next message respawns with --resume
-        self.transcript.grace = None; // it was the previous account's limit
-        self.transcript.push_notice(Notice::Info("The account changed. This session restarts on your next message and keeps its history.".into()));
+        self.accounts.set_running(self.uid, None);
+        if moved {
+            self.transcript.grace = None; // it was the previous account's limit
+        }
+        let text = match wanted {
+            Some(w) if moved => format!("This session moves to account #{} on your next message and keeps its history. Its prompt cache starts cold there, so that turn reads the whole context again.", w.account),
+            // Same account, other launch: a pin to the account that became (or stopped being) the default login.
+            _ => "The account changed. This session restarts on your next message and keeps its history.".to_owned(),
+        };
+        self.transcript.push_notice(Notice::Info(text));
     }
 
     /// Plan usage of the active account for the Context card: the 5-hour and weekly windows side by side, each with
     /// its live countdown, plus where the figures came from and how old they are.
     pub(in crate::chat) fn plan_usage(&self) -> Div {
         let now = SystemTime::now();
-        let (five, week) = (self.accounts.limit(FIVE_HOUR), self.accounts.limit(SEVEN_DAY));
+        let (five, week) = (self.accounts.limit(self.uid, FIVE_HOUR), self.accounts.limit(self.uid, SEVEN_DAY));
         if five.is_none() && week.is_none() {
             return div().text_xs().text_color(theme::dim()).child("Plan usage appears after the first reply.");
         }
@@ -125,7 +131,7 @@ impl ChatView {
             (true, s) if s < 90.0 => "live".to_string(),
             (_, s) => format!("updated {}", age_label(s)),
         };
-        let who = self.accounts.active_number().map(|n| format!("Account #{n} · ")).unwrap_or_default();
+        let who = self.accounts.session_number(self.uid).map(|n| format!("Account #{n} · ")).unwrap_or_default();
         div()
             .flex()
             .flex_col()
@@ -145,7 +151,7 @@ impl ChatView {
     pub(in crate::chat) fn plan_usage_short(&self) -> Option<(String, f64)> {
         let now = SystemTime::now();
         let pct = |l: Option<Limit>| l.map(|l| if l.has_reset(now) { 0.0 } else { l.pct });
-        let (f, w) = (pct(self.accounts.limit(FIVE_HOUR)), pct(self.accounts.limit(SEVEN_DAY)));
+        let (f, w) = (pct(self.accounts.limit(self.uid, FIVE_HOUR)), pct(self.accounts.limit(self.uid, SEVEN_DAY)));
         let worst = f.into_iter().chain(w).reduce(f64::max)?;
         let part = |k: &str, p: Option<f64>| p.map(|p| format!("{k} {p:.0}%"));
         Some((part("5h", f).into_iter().chain(part("7d", w)).collect::<Vec<_>>().join(" · "), worst))
@@ -180,8 +186,11 @@ impl ChatView {
         if let Some(n) = a.removing {
             page = page.child(pages::banner("↻", theme::accent(), format!("Removing #{n}…")));
         }
-        if !a.needs_restart.is_empty() {
+        if a.running.keys().any(|u| a.restart_due(*u)) {
             page = page.child(pages::banner("ℹ", theme::warn(), "Running sessions restart on their next message (a working one finishes first)."));
+        }
+        if let Some(n) = a.evicting {
+            page = page.child(pages::banner("↻", theme::accent(), format!("Stopping the sessions pinned to #{n} before switching to it…")));
         }
         // After a failed turn the user decides: nothing is ever resent automatically.
         if self.transcript.last_result.as_ref().is_some_and(|r| r.is_error) && !self.busy() {
@@ -231,10 +240,10 @@ impl ChatView {
     fn account_row(&self, acc: &Account, cx: &mut Context<Self>) -> impl IntoElement {
         let n = acc.number;
         let now = SystemTime::now();
-        // The active account shows the freshest figure (a running session's live one beats cswap's cache).
+        // An account a session runs on shows the freshest figure (a running session's live one beats cswap's cache).
         let pick = |kind: &str, w: Option<&ccx_accounts::UsageWindow>| {
-            if acc.active {
-                self.accounts.limit(kind)
+            if acc.active || self.accounts.live.contains_key(&n) {
+                self.accounts.limit_of(n, kind)
             } else {
                 w.map(|w| Limit { pct: w.pct, resets_at: w.resets_epoch(), seen: now, live: false })
             }

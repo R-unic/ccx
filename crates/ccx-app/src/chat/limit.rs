@@ -67,7 +67,7 @@ impl ChatView {
     fn limit_fallback(&self) -> Option<u64> {
         let l = self.limit.as_ref()?;
         let kind = if l.hit.kind.is_empty() { accounts::FIVE_HOUR } else { l.hit.kind.as_str() };
-        self.accounts.limit(kind).and_then(|x| x.resets_at)
+        self.accounts.limit(self.uid, kind).and_then(|x| x.resets_at)
     }
 
     /// After each pump of a session: turn a new limit failure into state, and drop it once a later turn went through.
@@ -201,8 +201,8 @@ impl ChatView {
         };
         let auto = st.auto;
         let accounts = self.accounts.account_count();
-        let five = self.accounts.limit(accounts::FIVE_HOUR);
-        let week = self.accounts.limit(accounts::SEVEN_DAY);
+        let five = self.accounts.limit(self.uid, accounts::FIVE_HOUR);
+        let week = self.accounts.limit(self.uid, accounts::SEVEN_DAY);
         let meter = |name: &'static str, l: Option<accounts::Limit>| {
             l.map(|l| {
                 let pct = if l.has_reset(SystemTime::now()) { 0.0 } else { l.pct };

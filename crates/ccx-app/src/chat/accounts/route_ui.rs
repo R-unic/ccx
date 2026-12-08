@@ -75,6 +75,7 @@ impl ChatView {
     /// X8.1: record the account this session runs under (numbers only, and only for a live process, so a history view
     /// is never tagged with an account it did not use).
     pub(in crate::chat) fn tag_session_account(&mut self) {
+        self.save_pin();
         if !self.session.as_ref().is_some_and(|s| s.is_alive()) {
             return;
         }

@@ -28,13 +28,19 @@ fn plan_usage_helpers() {
 fn live_rate_limits_beat_a_stale_cswap_figure() {
     let w = Arc::new(Waker::new(async_channel::unbounded().0));
     let mut a = AccountsState::with_cswap(None, w);
-    assert_eq!(a.limit(FIVE_HOUR), None);
+    assert_eq!(a.limit(1, FIVE_HOUR), None);
+    a.set_running(1, Some(Run { account: 3, isolated: true }));
     let ev = ccx_proto::parse_line(r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day","utilization":0.95,"resetsAt":20,"unifiedWindows":{"five_hour":{"utilization":0.12,"resetsAt":10},"seven_day":{"utilization":0.95,"resetsAt":20}}}}"#).unwrap().unwrap();
     let ccx_proto::Event::RateLimit(r) = ev.event else { panic!() };
-    a.observe(&r);
-    let five = a.limit(FIVE_HOUR).unwrap();
+    a.observe(1, &r);
+    let five = a.limit(1, FIVE_HOUR).unwrap();
     assert!((five.pct - 12.0).abs() < 1e-9 && five.live && five.resets_at == Some(10));
-    assert!((a.limit(SEVEN_DAY).unwrap().pct - 95.0).abs() < 1e-9);
+    assert!((a.limit(1, SEVEN_DAY).unwrap().pct - 95.0).abs() < 1e-9);
+    // Filed under the account that process runs on, not another one.
+    assert_eq!(a.limit_of(3, FIVE_HOUR), Some(five));
+    assert_eq!(a.limit_of(1, FIVE_HOUR), None);
+    a.observe(2, &r); // a session with no known account: nowhere to file it
+    assert_eq!(a.live.len(), 1);
 }
 
 use core::prelude::v1::test; // `gpui::*` also exports a `test` macro; the harness attribute must be the std one
@@ -69,15 +75,15 @@ fn lists_then_switches_and_flags_the_change() {
     let mut a = AccountsState::with_cswap(Some(mock_cswap(dir.path())), waker());
     wait(&mut a, |a| a.list.is_some());
     assert_eq!(a.list.as_ref().unwrap().active, Some(1));
-    assert!(!a.active_changed);
+    // Running on #1 before the switch.
+    a.set_running(7, Some(Run { account: 1, isolated: false }));
+    assert!(!a.restart_due(7));
     a.start_switch(2);
     assert_eq!(a.switching, Some(2));
     wait(&mut a, |a| a.list.as_ref().is_some_and(|l| l.active == Some(2)));
-    assert!(a.active_changed, "a changed active account must trigger session restarts");
+    assert!(a.restart_due(7), "a changed active account must trigger session restarts");
     assert!(a.last_switch.as_deref().is_some_and(|s| s.contains("#2")));
     // The chip names the account each session runs on: the old one until it restarts, else the active one.
-    a.needs_restart.insert(7, 1);
-    assert_eq!(a.previous, Some(1));
     assert_eq!(a.session_account(7).map(|x| x.number), Some(1));
     assert_eq!(a.session_account(8).map(|x| x.number), Some(2));
     // Only the commands we mean to run (never add/remove/purge/...).
@@ -97,7 +103,7 @@ fn a_failed_switch_changes_nothing() {
     wait(&mut a, |a| a.list.is_some());
     a.start_switch(2);
     wait(&mut a, |a| a.switching.is_none());
-    assert!(a.error.is_some() && !a.active_changed);
+    assert!(a.error.is_some());
     assert_eq!(a.list.as_ref().unwrap().active, Some(1));
 }
 
@@ -113,7 +119,7 @@ fn removes_a_stored_account_but_never_the_active_one() {
     assert!(a.removing == Some(3) && a.confirm.is_none());
     wait(&mut a, |a| a.removing.is_none() && !a.loading && a.list.as_ref().is_some_and(|l| l.get(3).is_none()));
     assert_eq!(a.account_count(), 2);
-    assert!(a.error.is_none() && !a.active_changed);
+    assert!(a.error.is_none());
     assert!(a.last_switch.as_deref().is_some_and(|s| s.contains("Removed account #3")));
     let calls = std::fs::read_to_string(dir.path().join("calls.jsonl")).unwrap();
     let removes: Vec<&str> = calls.lines().filter(|l| l.contains("remove")).collect();
@@ -169,16 +175,21 @@ fn sessions_restart_when_quiet_after_a_switch(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![("MOCK_CLAUDE_SCENARIO".into(), "stream:200".into()), ("MOCK_CLAUDE_DELAY_MS".into(), "5".into())], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
     let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
-    view.update(cx, |v, cx| v.submit("go".into(), cx));
+    let dir = tempfile::tempdir().unwrap();
+    view.update(cx, |v, cx| {
+        v.accounts = AccountsState::with_cswap(Some(mock_cswap(dir.path())), waker());
+        wait(&mut v.accounts, |a| a.list.is_some());
+        v.submit("go".into(), cx)
+    });
     // Mid-turn: the account changes, but the working session is left alone.
     view.update(cx, |v, _| {
         assert!(v.busy());
-        v.accounts.previous = Some(1); // the account the running process was started under
-        v.accounts.active_changed = true;
+        assert_eq!(v.accounts.running(v.uid), Some(Run { account: 1, isolated: false }), "recorded at spawn");
+        v.accounts.set_running(v.uid, Some(Run { account: 3, isolated: false })); // as if #1 became active after it started
         v.pump_accounts();
         v.restart_if_due();
         assert!(v.session.is_some(), "a working session must finish its turn first");
-        assert!(v.accounts.needs_restart.contains_key(&v.uid));
+        assert!(v.accounts.restart_due(v.uid));
     });
     let end = Instant::now() + Duration::from_secs(20);
     loop {
@@ -194,9 +205,9 @@ fn sessions_restart_when_quiet_after_a_switch(cx: &mut gpui::TestAppContext) {
         }
     }
     view.read_with(cx, |v, _| {
-        assert!(v.accounts.needs_restart.is_empty());
+        assert_eq!(v.accounts.running(v.uid), None);
         assert!(v.transcript.init.is_some(), "history and session id stay, so the next message resumes");
-        assert!(v.transcript.items.iter().any(|i| matches!(i, Item::Notice(Notice::Info(s)) if s.contains("account changed"))));
+        assert!(v.transcript.items.iter().any(|i| matches!(i, Item::Notice(Notice::Info(s)) if s.contains("moves to account #1") && s.contains("cold"))));
     });
 }
 
@@ -358,6 +369,8 @@ fn live_sessions_are_tagged_with_their_account_and_forks_are_recorded(cx: &mut g
         for a in &mut v.accounts.list.as_mut().unwrap().accounts {
             a.active = a.number == 2;
         }
+        // Tags follow the process: one started on #2 (here: as if restarted) adds #2.
+        v.accounts.set_running(v.uid, Some(Run { account: 2, isolated: false }));
         v.pump_session();
         assert_eq!(v.state.session_accounts(&id), [1, 2]);
         assert!(!serde_json::to_string(&v.state).unwrap().contains('@'));
@@ -398,4 +411,79 @@ fn heavy_thresholds_and_the_cheaper_model_step(cx: &mut gpui::TestAppContext) {
         }
     });
     assert!(route_ui::series_path().is_none(), "tests never touch the real usage series");
+}
+
+#[test]
+fn a_pin_runs_isolated_unless_it_names_the_active_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = AccountsState::with_cswap(Some(mock_cswap(dir.path())), waker());
+    wait(&mut a, |a| a.list.is_some());
+    assert_eq!(a.wanted(1), Some(Run { account: 1, isolated: false }), "unpinned follows the active account");
+    a.set_pin(1, Some(2));
+    assert_eq!(a.wanted(1), Some(Run { account: 2, isolated: true }));
+    a.set_pin(1, Some(1));
+    assert_eq!(a.wanted(1), Some(Run { account: 1, isolated: false }), "a pin to the active account runs plain claude");
+    // Changing a pin makes a restart due; a pinned process ignores a switch between other accounts.
+    a.set_running(1, Some(Run { account: 1, isolated: false }));
+    a.set_pin(1, Some(3));
+    assert!(a.restart_due(1));
+    a.set_running(1, Some(Run { account: 3, isolated: true }));
+    assert!(!a.restart_due(1));
+    assert_eq!(a.isolated_on(3), [1]);
+    a.start_switch(2);
+    wait(&mut a, |a| a.list.as_ref().is_some_and(|l| l.active == Some(2)));
+    assert!(!a.restart_due(1), "a switch elsewhere leaves a pinned session alone");
+    a.set_pin(1, None);
+    assert_eq!(a.wanted(1), Some(Run { account: 2, isolated: false }));
+    assert!(a.restart_due(1));
+}
+
+/// X8 end to end against the mocks: a pinned session runs its turn through `cswap run`, and a switch to its account
+/// stops it first (two copies of one login), then runs.
+#[gpui::test]
+fn a_pinned_session_runs_through_cswap_and_stops_before_a_switch_to_its_account(cx: &mut gpui::TestAppContext) {
+    let exe = crate::test_mock::exe("mock-claude");
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state.json");
+    let env = vec![("MOCK_CLAUDE_SCENARIO".into(), "simple".into()), ("MOCK_CSWAP_STATE".into(), state.clone().into_os_string())];
+    let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env, model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    view.update(cx, |v, cx| {
+        v.accounts = AccountsState::with_cswap(Some(mock_cswap(dir.path())), waker());
+        wait(&mut v.accounts, |a| a.list.is_some());
+        v.set_session_pin(Some(2));
+        v.restart_if_due(); // a prewarmed process on the default login moves before the first message
+        v.submit("go".into(), cx);
+        let s = v.session.as_ref().expect("spawned");
+        assert_eq!(s.config.pin.as_ref().map(|p| p.account), Some(2), "spawned through cswap run");
+        assert_eq!(v.accounts.running(v.uid), Some(Run { account: 2, isolated: true }));
+    });
+    let pump_until = |cx: &mut gpui::VisualTestContext, what: &str, f: &dyn Fn(&ChatView) -> bool| {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            assert!(Instant::now() < end, "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(20));
+            cx.run_until_parked();
+            if view.update(cx, |v, cx| {
+                v.pump(cx);
+                f(v)
+            }) {
+                break;
+            }
+        }
+    };
+    pump_until(cx, "the pinned turn", &|v| v.transcript.last_result.is_some() && !v.busy());
+    view.update(cx, |v, _| {
+        assert!(v.session.as_ref().is_some_and(|s| s.is_alive()), "the wrapper keeps the process alive between turns");
+        v.accounts.queue_switch(2);
+        v.pump_accounts();
+        assert_eq!(v.accounts.switching, None, "a pinned copy of #2 still runs: the switch waits");
+    });
+    pump_until(cx, "the switch to #2", &|v| v.accounts.list.as_ref().is_some_and(|l| l.active == Some(2)));
+    view.read_with(cx, |v, _| {
+        assert!(v.session.is_none(), "the pinned process stopped before #2 became the default login");
+        assert_eq!(v.accounts.wanted(v.uid), Some(Run { account: 2, isolated: false }), "now it runs as plain claude");
+        assert_eq!(v.accounts.evicting, None);
+    });
 }

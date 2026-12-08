@@ -90,10 +90,12 @@ impl ChatView {
         if cfg.prompt_hook.is_some() {
             cfg.env.push((crate::new_session::PREFIX_ENV.into(), self.settings.rc_prefix.clone().into()));
         }
+        let run = self.pin_spawn(&mut cfg);
         // A fresh queue per process: late events from a replaced process can never reach the new transcript.
         self.fresh_queue();
         match Session::start(cfg, self.queue.clone()) {
             Ok(s) => {
+                self.accounts.set_running(self.uid, run);
                 let _ = s.initialize(); // slash command list for the `/` menu
                 let _ = s.request_context_usage(); // the context panel's breakdown, before the first turn
                 let _ = s.request_mcp_status(); // Settings > Plugins
@@ -479,12 +481,9 @@ impl ChatView {
                 if let (Event::Assistant(_), None, Some(u)) = (&p.event, &p.parent_tool_use_id, &p.uuid) {
                     self.turn_end.insert(self.turns, u.clone());
                 }
-                // Plan usage is per account: any session's figures update the panel at once, except a session that
-                // still runs under the previous account after a switch.
+                // Plan usage is per account: the figures go to the account this session's process runs on.
                 if let Event::RateLimit(r) = &p.event {
-                    if !self.accounts.on_old_account(self.uid) {
-                        self.accounts.observe(r);
-                    }
+                    self.accounts.observe(self.uid, r);
                 }
             }
             match &ev {
@@ -502,6 +501,9 @@ impl ChatView {
             self.outbox_observe(&ev);
             self.release_finished_builds(&ev);
             self.transcript.apply(&ev);
+            if let SessionEvent::Exited { code } = &ev {
+                self.pinned_exit(*code);
+            }
             // The reply is starting, so the prompt it answers is saved: a notice there goes above the reply.
             if matches!(&ev, SessionEvent::Proto(p) if matches!(p.event, Event::MessageStart { .. })) {
                 self.read_idle_notices();

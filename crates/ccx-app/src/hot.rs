@@ -406,8 +406,13 @@ pub struct LiveState {
     pub turn_age: Option<u64>,
     pub new_slot: u32,
     pub unread: bool,
-    /// The account it still runs under, when ccx has switched since it started.
+    /// The account it still runs under, when ccx has switched since it started. Read from older builds only; newer
+    /// ones carry `run`.
     pub old_account: Option<u32>,
+    /// X8: what the process runs on, `(account, through cswap run)`.
+    pub run: Option<(u32, bool)>,
+    /// X8: the session's pin as chosen (`Some(None)` = follows the active account; `None` = never chosen).
+    pub pin: Option<Option<u32>>,
     pub transcript: Carried,
 }
 

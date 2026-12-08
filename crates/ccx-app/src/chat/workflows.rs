@@ -332,7 +332,7 @@ impl ChatView {
     fn budget_input(&self, ix: usize) -> BudgetInput {
         BudgetInput {
             elapsed: self.workflows.jobs[ix].started.elapsed(),
-            usage_5h_percent: self.accounts.limit(accounts::FIVE_HOUR).map(|l| l.pct as f32),
+            usage_5h_percent: self.accounts.limit(self.uid, accounts::FIVE_HOUR).map(|l| l.pct as f32),
         }
     }
 
@@ -369,7 +369,7 @@ impl ChatView {
         self.workflows.cfgs.insert(uid, JobCfg { model: wf.model.clone(), allowed_tools: wf.allowed_tools.clone(), worktree: wf.worktree });
         let mut runner = Runner::new(wf, env.clone());
         runner.set_context(&env.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), &past_runs_summary(&env, &runner.workflow().name));
-        let b = BudgetInput { elapsed: Duration::ZERO, usage_5h_percent: self.accounts.limit(accounts::FIVE_HOUR).map(|l| l.pct as f32) };
+        let b = BudgetInput { elapsed: Duration::ZERO, usage_5h_percent: self.accounts.limit(self.uid, accounts::FIVE_HOUR).map(|l| l.pct as f32) };
         let first = runner.start(&b);
         self.workflows.jobs.push(Job { uid, runner, started: Instant::now(), paused: None, checking: false, interrupted: false, done: None });
         let ix = self.workflows.jobs.len() - 1;

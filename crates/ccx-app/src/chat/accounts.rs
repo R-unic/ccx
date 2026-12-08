@@ -96,9 +96,9 @@ pub struct AccountsState {
     fetched: Option<Instant>,
     /// Wall-clock time of the last successful list (cswap's ages are relative to it).
     fetched_at: Option<SystemTime>,
-    /// Latest per-window figures from any session's `rate_limit_event` on the active account. Account-level, so it is
-    /// not swapped with the visible session; cleared when the active account changes.
-    live: HashMap<String, Limit>,
+    /// Latest per-window figures from the sessions' `rate_limit_event`s, by the account number each process runs on.
+    /// Account-level, so it is not swapped with the visible session.
+    live: HashMap<u32, HashMap<String, Limit>>,
     confirm: Option<Confirm>,
     /// A `cswap switch` is running for this account.
     switching: Option<u32>,
@@ -116,15 +116,19 @@ pub struct AccountsState {
     auto: Option<AutoRun>,
     auto_dry_run: bool,
     auto_last: Option<String>,
-    /// Live sessions (by uid) that still run under the previous account and are restarted when they are quiet.
-    /// Maps each to the account number its process actually runs under (kept across further switches).
-    needs_restart: HashMap<u64, u32>,
-    /// Set by `drain` when the active account changed; `pump_accounts` turns it into restarts.
-    active_changed: bool,
+    /// X8: what each live process (by session uid) runs on, set at spawn. A restart is due when it differs from what
+    /// the session wants (`wanted`): after a switch, or when its pin changed.
+    running: HashMap<u64, Run>,
+    /// X8: each session's pin as last chosen or loaded (`None` = follow the active account). Sessions not in the map
+    /// follow the active account.
+    pins: HashMap<u64, Option<u32>>,
+    /// A queued switch to this account waits for its pinned processes to stop: two copies of one login can invalidate
+    /// each other's token. Each such session stops at its next quiet moment.
+    evicting: Option<u32>,
+    /// Sessions whose pinned launch failed, with the account: the account chip offers "Follow active".
+    pin_failed: HashMap<u64, u32>,
     /// Messages for the transcript (window resets, threshold crossings), taken by `pump_accounts`.
     notes: Vec<String>,
-    /// The account that was active before the last switch: what sessions in `needs_restart` still run under.
-    previous: Option<u32>,
     need_refresh: bool,
     /// X10.3: recorded usage figures per account and window, for the burn forecast.
     series: Series,
@@ -175,10 +179,11 @@ impl AccountsState {
             auto: None,
             auto_dry_run: false,
             auto_last: None,
-            needs_restart: HashMap::new(),
-            active_changed: false,
+            running: HashMap::new(),
+            pins: HashMap::new(),
+            evicting: None,
+            pin_failed: HashMap::new(),
             notes: Vec::new(),
-            previous: None,
             need_refresh: false,
             series: Self::load_series(),
             series_saved: None,
@@ -321,9 +326,6 @@ impl AccountsState {
                         if a != b {
                             ccx_log::info!("accounts: active account changed {b} -> {a}");
                             self.last_switch = Some(format!("Switched from #{b} to #{a} at {}", clock()));
-                            self.active_changed = true;
-                            self.previous = Some(b);
-                            self.live.clear();
                         }
                     }
                     if let Some(p) = self.list.as_ref() {
@@ -367,11 +369,13 @@ impl AccountsState {
                     match r {
                         Ok(()) => {
                             ccx_log::info!("accounts: switch to #{n} finished");
-                            self.active_changed = true;
-                            if let Some(b) = self.active_number().filter(|b| *b != n) {
-                                self.previous = Some(b);
+                            // Until the list confirms it, the new active number comes from here, so restarts start now.
+                            if let Some(l) = self.list.as_mut() {
+                                l.active = Some(n);
+                                for a in l.accounts.iter_mut() {
+                                    a.active = a.number == n;
+                                }
                             }
-                            self.live.clear();
                             self.last_switch = Some(format!("Switched to #{n} at {}", clock()));
                             self.refresh_force();
                         }
@@ -430,21 +434,23 @@ impl AccountsState {
         }
     }
 
-    /// A `rate_limit_event` from a session running on the active account.
-    pub(super) fn observe(&mut self, r: &ccx_proto::RateLimit) {
+    /// A `rate_limit_event` from the process of session `uid`, filed under the account that process runs on.
+    pub(super) fn observe(&mut self, uid: u64, r: &ccx_proto::RateLimit) {
+        let Some(n) = self.session_number(uid) else { return };
         let now = SystemTime::now();
+        let live = self.live.entry(n).or_default();
         for w in &r.windows {
             if let Some(u) = w.utilization {
                 let new = Limit { pct: (u * 100.0).clamp(0.0, 100.0), resets_at: w.resets_at, seen: now, live: true };
-                let held = freshest(self.live.get(&w.kind).copied(), Some(new)).unwrap_or(new);
-                self.live.insert(w.kind.clone(), held);
+                let held = freshest(live.get(&w.kind).copied(), Some(new)).unwrap_or(new);
+                live.insert(w.kind.clone(), held);
             }
         }
     }
 
-    /// cswap's figure for the active account's window `kind`, dated by `usageAgeSeconds`.
-    fn cached(&self, kind: &str) -> Option<Limit> {
-        let acc = self.list.as_ref()?.active_account()?;
+    /// cswap's figure for account `n`'s window `kind`, dated by `usageAgeSeconds`.
+    fn cached(&self, n: u32, kind: &str) -> Option<Limit> {
+        let acc = self.list.as_ref()?.get(n)?;
         let w = match kind {
             FIVE_HOUR => acc.five_hour.as_ref(),
             SEVEN_DAY => acc.seven_day.as_ref(),
@@ -454,24 +460,68 @@ impl AccountsState {
         Some(Limit { pct: w.pct, resets_at: w.resets_epoch(), seen: at, live: false })
     }
 
-    /// The best current figure for the active account's window `kind` (`FIVE_HOUR` / `SEVEN_DAY`).
-    pub(super) fn limit(&self, kind: &str) -> Option<Limit> {
-        freshest(self.live.get(kind).copied(), self.cached(kind))
+    /// The best current figure for account `n`'s window `kind` (`FIVE_HOUR` / `SEVEN_DAY`): a live one from a session
+    /// running on it, or cswap's.
+    pub(super) fn limit_of(&self, n: u32, kind: &str) -> Option<Limit> {
+        freshest(self.live.get(&n).and_then(|l| l.get(kind)).copied(), self.cached(n, kind))
     }
 
-    /// This session's process still runs under the account that was active before a switch.
-    pub(super) fn on_old_account(&self, uid: u64) -> bool {
-        self.needs_restart.contains_key(&uid)
+    /// The best current figure for the account session `uid` runs on (or will run on at its next message).
+    pub(super) fn limit(&self, uid: u64, kind: &str) -> Option<Limit> {
+        self.limit_of(self.session_number(uid)?, kind)
     }
 
-    /// The account `uid`'s process still runs under, if not the active one.
-    pub(super) fn old_account(&self, uid: u64) -> Option<u32> {
-        self.needs_restart.get(&uid).copied()
+    /// The account the session wants its process on: its pin, else the active account. A pin to the active account
+    /// runs plain `claude` (cswap refuses a second copy of the default login).
+    pub(super) fn wanted(&self, uid: u64) -> Option<Run> {
+        let active = self.active_number();
+        match self.pin(uid) {
+            Some(p) => Some(Run { account: p, isolated: active != Some(p) }),
+            None => active.map(|a| Run { account: a, isolated: false }),
+        }
     }
 
-    /// A process taken over from the previous build that was still waiting to restart under the new account.
-    pub(super) fn set_old_account(&mut self, uid: u64, account: u32) {
-        self.needs_restart.insert(uid, account);
+    /// Session `uid`'s pin; `None` follows the active account.
+    pub(super) fn pin(&self, uid: u64) -> Option<u32> {
+        self.pins.get(&uid).copied().flatten()
+    }
+
+    /// The pin is known for `uid` (chosen, or loaded from state).
+    pub(super) fn has_pin_entry(&self, uid: u64) -> bool {
+        self.pins.contains_key(&uid)
+    }
+
+    pub(super) fn set_pin(&mut self, uid: u64, pin: Option<u32>) {
+        self.pins.insert(uid, pin);
+    }
+
+    /// What `uid`'s process runs on, recorded at spawn; `None` forgets it (the process ended).
+    pub(super) fn set_running(&mut self, uid: u64, run: Option<Run>) {
+        match run {
+            Some(r) => self.running.insert(uid, r),
+            None => self.running.remove(&uid),
+        };
+    }
+
+    pub(super) fn running(&self, uid: u64) -> Option<Run> {
+        self.running.get(&uid).copied()
+    }
+
+    /// The process of `uid` runs somewhere other than where the session wants it: it restarts at its next quiet moment.
+    pub(super) fn restart_due(&self, uid: u64) -> bool {
+        self.running(uid).zip(self.wanted(uid)).is_some_and(|(r, w)| r != w)
+    }
+
+    /// Sessions whose process runs through `cswap run` on account `n`.
+    pub(super) fn isolated_on(&self, n: u32) -> Vec<u64> {
+        let mut v: Vec<u64> = self.running.iter().filter(|(_, r)| r.isolated && r.account == n).map(|(u, _)| *u).collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// The account number session `uid` runs on: its process's, else the one it will start on.
+    pub(super) fn session_number(&self, uid: u64) -> Option<u32> {
+        self.running(uid).or_else(|| self.wanted(uid)).map(|r| r.account)
     }
 
     /// Accounts cswap manages (0 until the first list arrives).
@@ -483,14 +533,23 @@ impl AccountsState {
         self.list.as_ref().and_then(|l| l.active_account()).map(|a| a.number)
     }
 
-    /// The account a session runs under: the previous one while it waits to restart after a switch, else the active one.
+    /// The account a session runs under (see `session_number`).
     pub(super) fn session_account(&self, uid: u64) -> Option<&Account> {
-        let l = self.list.as_ref()?;
-        match self.needs_restart.get(&uid) {
-            Some(p) => l.accounts.iter().find(|a| a.number == *p),
-            None => l.active_account(),
-        }
+        self.list.as_ref()?.get(self.session_number(uid)?)
     }
+
+    /// cswap is there to pin with.
+    pub(super) fn cswap_program(&self) -> Option<&std::path::Path> {
+        self.cswap.as_ref().map(|c| c.program.as_path())
+    }
+}
+
+/// X8: what a `claude` process runs on: an account number, and whether it runs isolated through `cswap run` (a pin to
+/// an account that is not the active one) or as plain `claude` on the default login.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Run {
+    pub account: u32,
+    pub isolated: bool,
 }
 
 fn clock() -> String {
@@ -507,6 +566,7 @@ fn age_label(secs: f64) -> String {
 }
 
 mod chip;
+mod pin;
 mod route_ui;
 mod view;
 

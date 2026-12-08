@@ -25,7 +25,7 @@ impl ChatView {
         let a = &self.accounts;
         a.cswap.as_ref()?;
         let acc = a.session_account(self.uid)?;
-        let old = a.on_old_account(self.uid);
+        let old = a.restart_due(self.uid);
         let on = self.pop == Some(Pop::Account);
         let (label, color, tip) = match (a.switching, old) {
             (Some(n), _) => (format!("#{} → #{n}…", acc.number), theme::accent(), "Switching account".to_owned()),
@@ -56,8 +56,8 @@ impl ChatView {
         let mine = a.session_account(self.uid).map(|x| x.number);
         let rows = list.accounts.iter().map(|acc| {
             let n = acc.number;
-            let (five, week) = if acc.active {
-                (a.limit(FIVE_HOUR), a.limit(SEVEN_DAY))
+            let (five, week) = if acc.active || a.live.contains_key(&n) {
+                (a.limit_of(n, FIVE_HOUR), a.limit_of(n, SEVEN_DAY))
             } else {
                 let now = SystemTime::now();
                 let l = |w: Option<&ccx_accounts::UsageWindow>| w.map(|w| Limit { pct: w.pct, resets_at: w.resets_epoch(), seen: now, live: false });
@@ -125,7 +125,7 @@ impl ChatView {
                     }))
                 }))
         }).collect::<Vec<_>>();
-        let status = a.switching.map(|n| format!("Switching to #{n}…")).or_else(|| a.on_old_account(self.uid).then(|| "This session moves to the active account on its next message (a working turn finishes first).".to_owned())).or_else(|| a.last_switch.clone());
+        let status = a.switching.map(|n| format!("Switching to #{n}…")).or_else(|| a.restart_due(self.uid).then(|| "This session moves to the active account on its next message (a working turn finishes first).".to_owned())).or_else(|| a.last_switch.clone());
         let login = ui::button("acc-pop-login", if a.logging_in { "Cancel sign-in (waiting…)" } else { "+ Log in another account" }, Kind::Secondary)
             .tooltip(ui::tip("Runs `cswap login` and opens the sign-in page in your browser: sign in to another account and add it. The active account stays. Click again while waiting to cancel."))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -178,7 +178,7 @@ impl ChatView {
                         .child(div().flex_none().px_2().pb_1().child(ui::label("Account")))
                         .children(a.error.as_ref().map(|e| div().px_2().pb_1().text_xs().text_color(theme::danger()).child(ccx_log::clip(e, 160))))
                         .children(rows)
-                        .children(status.map(|s| div().px_2().pt_1().text_xs().text_color(if a.on_old_account(self.uid) { theme::warn() } else { theme::dim() }).child(s)))
+                        .children(status.map(|s| div().px_2().pt_1().text_xs().text_color(if a.restart_due(self.uid) { theme::warn() } else { theme::dim() }).child(s)))
                         .child(div().px_2().pt_1().child(login))
                         .child(manage)
                         .with_animation("pop-account", Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()), |el, d| el.opacity(d).relative().top(px((1.0 - d) * 6.0))),
