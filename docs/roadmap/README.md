@@ -11,7 +11,7 @@
 | [context-and-quality.md](context-and-quality.md) | M10: smaller contexts, checked results; M10.1 built, rest planned |
 | [crews.md](crews.md) | M11: a group chat of agents with their own roles and models, planned |
 | [accounts.md](accounts.md) | X8: sessions on different accounts at once, planned |
-| [multi-session.md](multi-session.md) | Shared checkouts: messaging, conflict guard, build lock, committing only your changes and waiting for another session built (the last two not yet run with a real `claude`); isolation, a server registry and a PowerShell build lock planned |
+| [multi-session.md](multi-session.md) | Shared checkouts: messaging, conflict guard, build lock, committing only your changes, waiting for another session and a build lock for PowerShell built (the last three not yet run with a real `claude`); isolation and a server registry planned |
 | [../design/telemetry.md](../design/telemetry.md) | T-series: optional, off-by-default telemetry with a first-start prompt, planned |
 
 ## Suggested order

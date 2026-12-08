@@ -170,6 +170,16 @@ non-builds pass straight through. The rules start with `*` (`Bash(*cargo *)`), a
 `rtk proxy` and `ccx filter --`. Post hooks see the command after `rtk` or ccx's output filter rewrote it, so
 without this a failed or finished build never released its lock and the next session waited until it expired.
 
+**Both shell tools.** Bash and PowerShell calls share one lock per checkout; each tool has its own hook groups with
+its own rules (`PowerShell(*cargo *)`). A PowerShell command is read with its own syntax (`shell.rs`): `\` is a plain
+character and the backtick escapes; it splits at `;`, newlines, `|`, `&&` and `||`, but not inside script blocks or
+`$(...)`; a leading call operator (`& "C:\...\cargo.exe" test`) is dropped; `cd`, `Set-Location`, `sl`, `Push-Location`
+and `pushd` move the folder; `$env:CARGO_TARGET_DIR = '...'` names the output of the builds after it. What cannot be
+read (`Start-Process`, `cmd /c`, script blocks, a variable as the program) runs without the lock. Shell-edit tracking
+and the failed-build line below read PowerShell the same way; the commit guard reads Bash only. Not yet checked
+against the CLI: that `PowerShell(...)` `if` rules filter like the Bash ones (if they do not, the hook starts for every
+PowerShell call and passes non-builds), and the PowerShell tool's timeouts, which are taken to be the Bash tool's.
+
 - **PreToolUse** waits, polling twice a second, while another session holds the lock of the command's checkout (its
   git root after any `cd`). It then takes the lock. After 10 minutes it runs anyway. A wait of a second or more is
   reported to Claude in one line, with the other session's name and command, so the delay is not mistaken for a slow
@@ -180,7 +190,7 @@ without this a failed or finished build never released its lock and the next ses
 
   | Blocked command | Offered |
   |---|---|
-  | `cargo build`, `test`, `check`, `clippy`, `nextest` | `CARGO_TARGET_DIR='<shared target>/ccx-side' cargo <sub> -p <your crate>` |
+  | `cargo build`, `test`, `check`, `clippy`, `nextest` | `cargo <sub> --target-dir '<shared target>/ccx-side' -p <your crate>` (runs in both shells) |
   | `dotnet build`, `test`, `publish`, `pack` | `dotnet <sub> <your project> --artifacts-path '<checkout>/bin/ccx-side'` (.NET 8 SDK or later) |
   | Everything else (`go`, `npm`, `yarn`, Gradle, Maven, `make`, `msbuild`, other `cargo`/`dotnet` subcommands) | No way round: do work that needs no build first |
 
@@ -201,7 +211,7 @@ without this a failed or finished build never released its lock and the next ses
 The lock is taken before the permission prompt. A build waiting for your approval therefore holds it, and the
 other sessions wait too.
 
-Both features log every run (hook, outcome, time inside, characters added) to `guard\log.jsonl`.
+Both features log every run (hook, outcome, time inside, characters added, and the tool) to `guard\log.jsonl`.
 `python -I tools/usage_audit/guard_report.py` sums it up, and `tools/guard_bench.py` times each path. The figures
 are in [measurements](../findings/measurements.md#what-other-sessions-work-costs-conflict-guard-baseline-2026-12-08).
 

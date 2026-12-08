@@ -1,4 +1,4 @@
-# Session messaging and shared checkouts (steps 0 to 3, 6 and 7a built; the rest of 4 to 9 planned)
+# Session messaging and shared checkouts (steps 0 to 3, 6, 7a and 9 built; 4, 5, 7b and 8 planned)
 
 **Gain:** fewer turns lost to "another session has …": waiting on a locked build, debugging someone else's half-finished
 edit, untangling a commit, or leaving finished work uncommitted. Parallel sessions can also be seen talking to each
@@ -138,51 +138,29 @@ server start before its port is open.
 **Done when:** a test starts a listener under a mock session and the registry names it, and each of the three lines has a
 test. Off with its own setting.
 
-## Step 9: the build lock covers PowerShell (planned)
+## Step 9: the build lock covers PowerShell (built, not yet run with a real `claude`)
 
-**Gain:** a build started from the PowerShell tool takes turns like any other. Today it is never locked, so it can run
-over another session's build, and it is never handed back after a long wait. The failed-build line that names other
-sessions' files is missing for it too. How often builds go through PowerShell is not counted.
+Built 2026-12-08: see [design](../design/sessions.md#build-lock). Builds from the PowerShell tool take the same lock as
+Bash ones, are handed back after a long wait, and get the failed-build line; the advice is
+`cargo <sub> --target-dir '...' -p <your crate>`, which runs in both shells. Tests cover the splitter, a PowerShell and
+a Bash build waiting for each other, release on each ending event, and the advice in both shells. How often builds go
+through PowerShell is not counted. Still open:
 
-The cause: the lock's hook groups have `matcher: "Bash"` and `Bash(...)` rules (`guard::hook_groups`), and the command
-parser reads Bash syntax only.
-
-**Spike first** (a real `claude` with probe hooks; state the account and number of turns before running it):
-
-- Whether `if` rules such as `PowerShell(*cargo *)` filter like the Bash ones: case, a leading `*` matching nothing,
-  and what happens to a command the CLI cannot parse. If they do not filter, the hook runs on every PowerShell call,
-  and that cost is measured with `tools/guard_bench.py` before deciding.
-- Which event follows a non-zero exit, a cancelled call and a refused one, so that every path releases the lock.
-- The shape of `tool_input` (`command`, `timeout`, `run_in_background`) and its timeout defaults, which set when a
-  holder expires.
-- Whether another PreToolUse hook rewrites PowerShell commands. ccx's output filter and `rtk` are Bash only.
-
-**Parser.** A PowerShell splitter beside `guard::segments` and `ccx_filter::split_words`, chosen by `tool_name`:
-
-- `\` is a plain character (the Bash splitter eats it, mangling `C:\x` and `.\gradlew.bat`); the backtick escapes.
-- Separators `;`, newline, `|`, and `&&`/`||` (PowerShell 7). A leading call operator (`& "C:\...\cargo.exe" test`) is
-  dropped.
-- `cd`, `Set-Location`, `sl`, `Push-Location` and `pushd` move the folder, in any case.
-- `$env:CARGO_TARGET_DIR = '...'` names a target dir for the builds after it, like `export`.
-
-What cannot be read (`Start-Process`, `cmd /c`, script blocks, variables as program names) passes without a lock, as
-any hook failure does now.
-
-**Hooks.** The same `ccx hook build-lock` on the same events with PowerShell rules. Both shells share one lock per
-checkout, so no lock file changes. `PostToolUseFailure` for `ccx hook guard` gets the same rules.
-
-**Advice.** Offer `cargo <sub> --target-dir '<shared target>/ccx-side' -p <your crate>` to both shells instead of the
-`CARGO_TARGET_DIR=` prefix, which is not PowerShell syntax. The .NET command already works in both.
-
-**Not part of this:** the commit guard (`git add`, `git commit`) is Bash only for the same reason. The parser would
-serve it too; add it as a follow-up with its own tests.
-
-**Done when:** tests cover the splitter cases above, a PowerShell build and a Bash build waiting for each other, release
-after each ending event, and the advice for both shells; and a live check shows a PowerShell build waiting. Off with
-`build_lock`. Measured by `lock` rows in `guard\log.jsonl`, which then record the tool.
+- **Spike** (a real `claude` with probe hooks; state the account and number of turns before running it):
+  - whether `if` rules such as `PowerShell(*cargo *)` filter like the Bash ones: case, a leading `*` matching nothing,
+    and a command the CLI cannot parse. If they do not filter, the hook starts on every PowerShell call (it passes
+    non-builds); measure that cost with `tools/guard_bench.py` and decide whether to keep the PowerShell groups;
+  - which event follows a non-zero exit, a cancelled call and a refused one, so that every path releases the lock;
+  - the PowerShell tool's `tool_input` (`timeout`, `run_in_background`) and its timeout defaults, now taken to be the
+    Bash tool's; they set when a holder expires;
+  - whether another PreToolUse hook rewrites PowerShell commands (ccx's output filter and `rtk` are Bash only).
+- **Live check:** a PowerShell build waiting for another session's build.
+- **Measure:** `lock` rows in `guard\log.jsonl`, which now record the tool (`"tool"`).
+- **Follow-up:** the commit guard (`git add`, `git commit`) is still Bash only. `shell::simple_commands` would serve it
+  too; add it with its own tests.
 
 ## Order and measurement
 
-9 first (it closes a gap in what is already shipped), then 4. Step 8 only if its count justifies it,
+9's spike and live check first (it closes a gap in what is already shipped), then 4. Step 8 only if its count justifies it,
 and 5 with X8. Each step has an off switch and logs its runs to `guard\log.jsonl`. Steps 2 and 3 are measured as
 described above (6 and 7a are already in).
