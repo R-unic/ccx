@@ -678,6 +678,80 @@ fn new_session_hook_only_with_remote_control(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert_eq!(v.session.as_ref().unwrap().pid(), pid, "no second restart"));
 }
 
+/// A session with the new-session setting on, once its first turn is running. The `interrupt` scenario keeps the
+/// turn open until it is interrupted, so "mid-turn" holds however slow the machine is. Returns (session id, pid).
+fn mid_turn_session(cx: &mut TestAppContext) -> (Entity<ChatView>, &mut VisualTestContext, String, u32) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("interrupt", Some("hi"))));
+    view.update(cx, |v, _| v.settings.rc_new_session = true);
+    wait_for(&view, cx, "turn running", |v| v.turn_active && v.busy() && v.current_session_id().is_some());
+    let (sid, pid) = view.read_with(cx, |v, _| (v.current_session_id().unwrap(), v.session.as_ref().unwrap().pid()));
+    (view, cx, sid, pid)
+}
+
+/// Remote Control turned on mid-turn: the running turn is not cut off, and the process is restarted with the
+/// new-session hook as soon as the turn ends, so `ccx new` works from then on.
+#[gpui::test]
+fn remote_control_on_mid_turn_adds_the_hook_when_the_turn_ends(cx: &mut TestAppContext) {
+    let (view, cx, sid, old_pid) = mid_turn_session(cx);
+    view.update(cx, |v, cx| v.toggle_remote(cx));
+    // Some frames with the turn still running: the process is left alone.
+    for _ in 0..10 {
+        wait_for(&view, cx, "a frame", |_| true);
+    }
+    view.read_with(cx, |v, _| {
+        let s = v.session.as_ref().unwrap();
+        assert!(v.turn_active && s.pid() == old_pid, "the running turn is not cut off");
+        assert!(s.config.prompt_hook.is_none() && v.transcript.remote.wanted);
+    });
+    view.update(cx, |v, cx| v.interrupt(cx));
+    wait_for(&view, cx, "restart after the turn", |v| v.session.as_ref().is_some_and(|s| s.pid() != old_pid));
+    view.read_with(cx, |v, _| {
+        let s = v.session.as_ref().unwrap();
+        assert!(s.config.prompt_hook.is_some(), "the new process carries the hook");
+        assert_eq!(s.config.resume.as_deref(), Some(sid.as_str()), "same session, resumed");
+        assert!(v.transcript.remote.wanted && v.turns == 1 && !v.turn_active);
+    });
+    wait_for(&view, cx, "remote on", |v| v.transcript.remote.url.is_some());
+}
+
+/// The same for a session parked mid-turn: it is restarted in the background once its turn ends.
+#[gpui::test]
+fn remote_control_on_mid_turn_reaches_a_parked_session(cx: &mut TestAppContext) {
+    let (view, cx, sid, old_pid) = mid_turn_session(cx);
+    let uid = view.read_with(cx, |v, _| v.uid);
+    view.update(cx, |v, cx| {
+        v.toggle_remote(cx);
+        let cwd = v.cwd.clone();
+        v.new_session(cwd, cx);
+    });
+    view.read_with(cx, |v, _| {
+        let p = v.parked.iter().find(|p| p.uid == uid).unwrap();
+        p.session.as_ref().unwrap().interrupt().unwrap();
+    });
+    wait_for(&view, cx, "parked restart", |v| v.parked.iter().any(|p| p.uid == uid && p.session.as_ref().is_some_and(|s| s.pid() != old_pid)));
+    view.read_with(cx, |v, _| {
+        let p = v.parked.iter().find(|p| p.uid == uid).unwrap();
+        let s = p.session.as_ref().unwrap();
+        assert!(s.config.prompt_hook.is_some() && s.config.resume.as_deref() == Some(sid.as_str()));
+        assert!(p.transcript.remote.wanted && p.turns == 1);
+    });
+}
+
+/// Turned on and off again within the turn: nothing is restarted when it ends.
+#[gpui::test]
+fn remote_control_on_then_off_mid_turn_restarts_nothing(cx: &mut TestAppContext) {
+    let (view, cx, _, old_pid) = mid_turn_session(cx);
+    view.update(cx, |v, cx| v.toggle_remote(cx));
+    view.update(cx, |v, cx| v.toggle_remote(cx));
+    view.update(cx, |v, cx| v.interrupt(cx));
+    wait_for(&view, cx, "turn end", |v| !v.turn_active && !v.busy());
+    for _ in 0..10 {
+        wait_for(&view, cx, "a frame", |_| true);
+    }
+    view.read_with(cx, |v, _| assert_eq!(v.session.as_ref().unwrap().pid(), old_pid));
+}
+
 #[gpui::test]
 fn pasting_an_image_queues_an_attachment(cx: &mut TestAppContext) {
     cx.update(crate::composer::bind_keys);

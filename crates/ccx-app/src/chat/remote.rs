@@ -8,15 +8,7 @@ impl ChatView {
     pub(super) fn toggle_remote(&mut self, cx: &mut Context<Self>) {
         let on = !self.transcript.remote.wanted;
         if on && self.lacks_prompt_hook() {
-            // Started without the new-session hook (it only rides along while Remote Control is on): restart the idle
-            // process with `--resume` so a `ccx new` prompt from the phone is caught. The new process turns Remote
-            // Control on as it starts. `resume` stays unset: our own process just wrote the transcript, and the
-            // "written elsewhere" check would take that for another app; the spawn resumes the transcript's session id.
-            ccx_log::info!("remote control: restarting uid={} to add the new-session hook", self.uid);
-            self.stop_session();
-            self.transcript.remote.wanted = true;
-            self.transcript.remote.error = None;
-            self.ensure_session();
+            self.restart_with_prompt_hook();
             cx.notify();
             return;
         }
@@ -33,14 +25,37 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Started without the new-session hook (it only rides along while Remote Control is on): restart the process
+    /// with `--resume` so a `ccx new` prompt from the phone is caught. The new process turns Remote Control on as it
+    /// starts. `resume` stays unset: our own process just wrote the transcript, and the "written elsewhere" check would
+    /// take that for another app; the spawn resumes the transcript's session id.
+    fn restart_with_prompt_hook(&mut self) {
+        ccx_log::info!("remote control: restarting uid={} to add the new-session hook", self.uid);
+        self.stop_session();
+        self.transcript.remote.wanted = true;
+        self.transcript.remote.error = None;
+        self.ensure_session();
+    }
+
+    /// Remote Control was turned on while the process could not be restarted (mid-turn, a permission card open, or
+    /// a background shell or agent running): restart it as soon as it can be, so `ccx new` works from then on. Runs
+    /// once per frame for the visible session and, through `pump_parked`, for each parked one.
+    pub(super) fn add_prompt_hook_when_idle(&mut self) {
+        if self.transcript.remote.wanted && !self.turn_active && !self.preparing && self.lacks_prompt_hook() {
+            self.restart_with_prompt_hook();
+        }
+    }
+
     /// A live process without the new-session hook while that setting is on, and safe to restart: not working, no
     /// permission card open, and no background shell or agent (a restart would kill them). A busy process keeps Remote
-    /// Control without the hook until its next start.
+    /// Control without the hook until it is idle (`add_prompt_hook_when_idle`). Never when the hook command cannot be
+    /// built, since every restart would then come up without it again.
     fn lacks_prompt_hook(&self) -> bool {
         self.settings.rc_new_session
             && self.transcript.permissions.is_empty()
             && self.transcript.background.is_empty()
             && self.session.as_ref().is_some_and(|s| s.is_alive() && !s.is_busy() && s.config.prompt_hook.is_none())
+            && crate::new_session::hook_command(&self.settings).is_some()
     }
 
     /// Environment card row: Remote Control switch, its state, the link to continue elsewhere and any error.

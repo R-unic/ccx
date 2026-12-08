@@ -60,7 +60,8 @@ impl ChatView {
         // Edits made through Bash or PowerShell: async hooks on every call, so none of them waits.
         cfg.hooks.extend(crate::guard_bash::hook_command(&self.settings).map(|c| crate::guard_bash::hook_groups(&c)).unwrap_or_default());
         // Only where a phone prompt can arrive: the hook starts a process (about 90 ms) before every prompt reaches the
-        // model. Turning Remote Control on later restarts an idle process to add it (`toggle_remote`).
+        // model. Turning Remote Control on later restarts the process to add it: at once if idle (`toggle_remote`),
+        // else once it is (`add_prompt_hook_when_idle`).
         cfg.prompt_hook = crate::new_session::hook_command(&self.settings).filter(|_| self.transcript.remote.wanted);
         // Real sessions only: mock runs and tests must not add lines to the user's ledger.
         let mock = self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude");
@@ -412,6 +413,7 @@ impl ChatView {
         let was_active = self.turn_active;
         self.pump_session();
         let ended = was_active && !self.turn_active;
+        self.add_prompt_hook_when_idle();
         self.pump_parked();
         self.sync_peer_names();
         self.drain_outboxes(cx);
@@ -454,6 +456,7 @@ impl ChatView {
             if (was && !self.turn_active) || self.transcript.items.iter().skip(rows).any(|i| matches!(i, Item::Peer { .. })) {
                 self.unread = true;
             }
+            self.add_prompt_hook_when_idle();
             swap_live!(self, p);
         }
         self.parked = parked;
