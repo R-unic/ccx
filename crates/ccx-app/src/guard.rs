@@ -258,8 +258,16 @@ impl Store {
 
     /// The cost log: one line per hook run.
     pub fn log(&self, sid: &str, hook: &str, outcome: &str, started: Instant, chars: usize) {
+        self.log_tool(sid, hook, outcome, started, chars, None);
+    }
+
+    /// [`Store::log`], naming the tool the hook ran for (`"tool"`).
+    pub fn log_tool(&self, sid: &str, hook: &str, outcome: &str, started: Instant, chars: usize, tool: Option<&str>) {
         let _ = std::fs::create_dir_all(&self.dir);
-        let line = json!({ "t": now(), "s": sid, "h": hook, "o": outcome, "us": started.elapsed().as_micros() as u64, "c": chars }).to_string();
+        let mut line = json!({ "t": now(), "s": sid, "h": hook, "o": outcome, "us": started.elapsed().as_micros() as u64, "c": chars });
+        if let Some(t) = tool {
+            line["tool"] = t.into();
+        }
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(self.log_file()) {
             let _ = f.write_all(format!("{line}\n").as_bytes());
         }
@@ -743,7 +751,8 @@ pub fn check_failed_build(store: &Store, payload: &Value, now: u64) -> Option<Va
     let sid = payload["session_id"].as_str().filter(|s| !s.is_empty())?;
     let cmd = payload["tool_input"]["command"].as_str()?;
     let cwd = PathBuf::from(payload["cwd"].as_str()?);
-    let root = repo_root(&crate::build_lock::build_dir(cmd, &cwd)?)?;
+    let tool = payload["tool_name"].as_str().unwrap_or("Bash");
+    let root = repo_root(&crate::build_lock::build_dir(tool, cmd, &cwd)?)?;
     let prefix = format!("{}/", key(&root.to_string_lossy()).trim_end_matches('/'));
     let recs = store.records();
     // Latest edit per (other session, file under this checkout); nothing there means no git call at all.
@@ -839,7 +848,7 @@ pub fn decide(store: &Store, payload: &Value, now: u64) -> (&'static str, Option
         }
         ("PreToolUse", true, _) => ("edit_pre", check_edit(store, payload, now)),
         ("PreToolUse", false, "Bash") => ("commit", check_commit(store, payload, now)),
-        ("PostToolUseFailure", false, "Bash") => ("build_fail", check_failed_build(store, payload, now)),
+        ("PostToolUseFailure", false, "Bash" | "PowerShell") =>("build_fail", check_failed_build(store, payload, now)),
         _ => ("other", None),
     }
 }
@@ -878,12 +887,13 @@ pub fn run_hook() -> i32 {
         let _ = so.flush();
     }
     let (o, chars) = outcome(&out);
-    store.log(v["session_id"].as_str().unwrap_or(""), hook, o, t, chars);
+    store.log_tool(v["session_id"].as_str().unwrap_or(""), hook, o, t, chars, v["tool_name"].as_str());
     0
 }
 
-/// The inline `--settings` hook groups for the guard and the build lock (`None` = that one is off). The Bash entries
-/// carry `if` rules, so the CLI starts no process for other commands.
+/// The inline `--settings` hook groups for the guard and the build lock (`None` = that one is off). The shell entries
+/// carry `if` rules, so the CLI starts no process for other commands. Builds are watched in both shell tools, each in
+/// its own group with its own rules; the commit guard reads Bash only.
 pub fn hook_groups(guard: Option<&str>, lock: Option<&str>) -> Vec<(String, Value)> {
     let h = |cmd: &str, rule: Option<&str>, timeout: Option<u64>| {
         let mut v = json!({ "type": "command", "command": cmd });
@@ -900,13 +910,17 @@ pub fn hook_groups(guard: Option<&str>, lock: Option<&str>) -> Vec<(String, Valu
         out.push(("PreToolUse".into(), json!({ "matcher": EDIT_TOOLS, "hooks": [h(g, None, None)] })));
         out.push(("PostToolUse".into(), json!({ "matcher": EDIT_TOOLS, "hooks": [h(g, None, None)] })));
         out.push(("PreToolUse".into(), json!({ "matcher": "Bash", "hooks": [h(g, Some("Bash(git add *)"), None), h(g, Some("Bash(git commit *)"), None)] })));
-        let builds: Vec<Value> = crate::build_lock::RULES.iter().map(|r| h(g, Some(r), None)).collect();
-        out.push(("PostToolUseFailure".into(), json!({ "matcher": "Bash", "hooks": builds })));
+        for tool in crate::build_lock::TOOLS {
+            let builds: Vec<Value> = crate::build_lock::rules(tool).map(|r| h(g, Some(&r), None)).collect();
+            out.push(("PostToolUseFailure".into(), json!({ "matcher": tool, "hooks": builds })));
+        }
     }
     if let Some(l) = lock {
         for (event, timeout) in [("PreToolUse", Some(crate::build_lock::HOOK_TIMEOUT_SECS)), ("PostToolUse", None), ("PostToolUseFailure", None), ("PermissionDenied", None)] {
-            let hooks: Vec<Value> = crate::build_lock::RULES.iter().map(|r| h(l, Some(r), timeout)).collect();
-            out.push((event.into(), json!({ "matcher": "Bash", "hooks": hooks })));
+            for tool in crate::build_lock::TOOLS {
+                let hooks: Vec<Value> = crate::build_lock::rules(tool).map(|r| h(l, Some(&r), timeout)).collect();
+                out.push((event.into(), json!({ "matcher": tool, "hooks": hooks })));
+            }
         }
     }
     out
@@ -1098,6 +1112,14 @@ mod tests {
         assert!(check_failed_build(&store, &esc, t0 + 90).is_none());
         assert!(check_failed_build(&store, &fail("D", root, "git status"), t0 + 90).is_none());
         assert!(check_failed_build(&store, &fail("D", root, "cargo test"), t0 + 90).is_some());
+        // A PowerShell build is read as PowerShell: `\` in a path and `Set-Location` are understood.
+        let mut ps = fail("E", root, &format!(r#"Set-Location '{}'; & "C:\x\cargo.exe" test 2>&1 | Select-Object -Last 5"#, root.join("sub").display()));
+        ps["tool_name"] = "PowerShell".into();
+        let (hook, out) = decide(&store, &ps, t0 + 90);
+        assert_eq!(hook, "build_fail");
+        assert!(text(&out.expect("named")).contains("sub/c.rs"));
+        ps["tool_input"]["command"] = "Get-ChildItem; git status".into();
+        assert!(check_failed_build(&store, &ps, t0 + 95).is_none());
     }
 
     #[test]
@@ -1143,17 +1165,29 @@ mod tests {
     fn hook_groups_filter_bash_by_rule() {
         assert!(hook_groups(None, None).is_empty());
         let g = hook_groups(Some("guard"), None);
-        assert_eq!(g.len(), 4);
+        assert_eq!(g.len(), 5);
         let bash = &g.iter().find(|(e, v)| e == "PreToolUse" && v["matcher"] == "Bash").unwrap().1;
         assert_eq!(bash["hooks"][0]["if"], "Bash(git add *)");
         assert_eq!(bash["hooks"][1]["if"], "Bash(git commit *)");
-        let fail = &g.iter().find(|(e, _)| e == "PostToolUseFailure").unwrap().1;
-        assert_eq!(fail["hooks"].as_array().unwrap().len(), crate::build_lock::RULES.len());
-        assert_eq!(fail["hooks"][0]["if"], "Bash(*cargo *)");
+        // The commit guard reads Bash only; a failed build is looked at in both shells, each under its own rules.
+        assert!(!g.iter().any(|(e, v)| e == "PreToolUse" && v["matcher"] == "PowerShell"));
+        let fails: Vec<&Value> = g.iter().filter(|(e, _)| e == "PostToolUseFailure").map(|(_, v)| v).collect();
+        assert_eq!(fails.iter().map(|v| v["matcher"].as_str().unwrap()).collect::<Vec<_>>(), ["Bash", "PowerShell"]);
+        for f in &fails {
+            assert_eq!(f["hooks"].as_array().unwrap().len(), crate::build_lock::RULES.len());
+        }
+        assert_eq!(fails[0]["hooks"][0]["if"], "Bash(*cargo *)");
+        assert_eq!(fails[1]["hooks"][0]["if"], "PowerShell(*cargo *)");
         let l = hook_groups(None, Some("lock"));
-        assert_eq!(l.iter().map(|(e, _)| e.as_str()).collect::<Vec<_>>(), ["PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied"]);
-        assert!(l.iter().all(|(_, v)| v["matcher"] == "Bash" && v["hooks"].as_array().unwrap().iter().all(|h| h["if"].as_str().is_some_and(|r| r.starts_with("Bash(")))));
+        let events = ["PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied"];
+        assert_eq!(l.iter().map(|(e, _)| e.as_str()).collect::<Vec<_>>(), events.iter().flat_map(|e| [*e, *e]).collect::<Vec<_>>());
+        for (_, v) in &l {
+            let tool = v["matcher"].as_str().unwrap();
+            assert!(crate::build_lock::TOOLS.contains(&tool));
+            assert!(v["hooks"].as_array().unwrap().iter().all(|h| h["if"].as_str().is_some_and(|r| r.starts_with(&format!("{tool}(")))), "{v}");
+        }
         assert_eq!(l[0].1["hooks"][0]["timeout"], crate::build_lock::HOOK_TIMEOUT_SECS);
+        assert_eq!(l[1].1["hooks"][0]["timeout"], crate::build_lock::HOOK_TIMEOUT_SECS);
     }
 
     #[test]

@@ -46,24 +46,20 @@ const EXPIRY_MARGIN: u64 = 60;
 /// A critical-section file older than this was left by a crashed hook.
 const STALE_SECTION: Duration = Duration::from_secs(10);
 
-/// The `if` rules of the hook entries (an `if` holds a single rule). Post hooks see the command after a PreToolUse
-/// hook rewrote it (`rtk cargo test`, `'<ccx.exe>' filter -- cargo test`; verified on CLI 2.1.339), so each rule starts
-/// with `*`, which also matches nothing (`cargo test`). `*npm *` covers `pnpm`, `*gradlew *` covers `./gradlew`;
+/// The `if` rules of the hook entries (an `if` holds a single rule), without the tool: [`rules`] adds it. Post hooks
+/// see the command after a PreToolUse hook rewrote it (`rtk cargo test`, `'<ccx.exe>' filter -- cargo test`; verified
+/// on CLI 2.1.339), so each rule starts with `*`, which also matches nothing (`cargo test`) and, in PowerShell, a call
+/// operator or a full path (`& "C:\...\cargo.exe" test`). `*npm *` covers `pnpm`, `*gradlew *` covers `./gradlew`;
 /// `go` needs two rules, as `*go *` would match every `cargo` call.
-pub const RULES: [&str; 12] = [
-    "Bash(*cargo *)",
-    "Bash(*dotnet *)",
-    "Bash(go *)",
-    "Bash(* go *)",
-    "Bash(*npm *)",
-    "Bash(*yarn *)",
-    "Bash(*gradlew *)",
-    "Bash(*gradle *)",
-    "Bash(*mvn *)",
-    "Bash(*mvnw *)",
-    "Bash(*make *)",
-    "Bash(*msbuild *)",
-];
+pub const RULES: [&str; 12] = ["*cargo *", "*dotnet *", "go *", "* go *", "*npm *", "*yarn *", "*gradlew *", "*gradle *", "*mvn *", "*mvnw *", "*make *", "*msbuild *"];
+
+/// The shell tools whose builds take the lock. Both share one lock per checkout.
+pub const TOOLS: [&str; 2] = ["Bash", "PowerShell"];
+
+/// [`RULES`] for one shell tool, such as `PowerShell(*cargo *)`.
+pub fn rules(tool: &str) -> impl Iterator<Item = String> + '_ {
+    RULES.iter().map(move |r| format!("{tool}({r})"))
+}
 
 /// Drop the wrappers a rewriting hook puts in front of a command: `rtk`, `rtk proxy`, `'<ccx.exe>' filter --`.
 fn unwrap(w: &mut Vec<String>) {
@@ -141,14 +137,13 @@ fn flag_value<'a>(words: &'a [String], flag: &str) -> Option<&'a str> {
     None
 }
 
-/// Every build or test the command runs, in order.
-fn builds(cmd: &str, cwd: &Path) -> Vec<Build> {
+/// Every build or test the command runs, in order. `tool` is the shell tool that runs it (`Bash` or `PowerShell`).
+fn builds(tool: &str, cmd: &str, cwd: &Path) -> Vec<Build> {
     const VAR: &str = "CARGO_TARGET_DIR=";
     let mut dir = cwd.to_path_buf();
     let mut exported: Option<String> = None;
     let mut out = Vec::new();
-    for seg in guard::segments(cmd) {
-        let Some(mut w) = ccx_filter::split_words(&seg) else { continue };
+    for mut w in crate::shell::simple_commands(tool, cmd) {
         if w.first().is_some_and(|x| x == "export") {
             exported = w.iter().find_map(|a| a.strip_prefix(VAR)).map(str::to_owned).or(exported);
             continue;
@@ -178,9 +173,9 @@ fn builds(cmd: &str, cwd: &Path) -> Vec<Build> {
     out
 }
 
-/// The checkout a command builds in (after any `cd`), or `None` if it runs no build.
-pub fn build_dir(cmd: &str, cwd: &Path) -> Option<PathBuf> {
-    builds(cmd, cwd).into_iter().next().map(|b| b.dir)
+/// The checkout a command run by `tool` builds in (after any `cd`), or `None` if it runs no build.
+pub fn build_dir(tool: &str, cmd: &str, cwd: &Path) -> Option<PathBuf> {
+    builds(tool, cmd, cwd).into_iter().next().map(|b| b.dir)
 }
 
 /// Where cargo builds of `checkout` go when the command names no target dir: `env` (`CARGO_TARGET_DIR` as the session
@@ -232,9 +227,10 @@ fn side_command(builds: &[Build]) -> Option<String> {
             ("cargo", "build" | "test" | "check" | "clippy") | ("dotnet", "build" | "test" | "publish" | "pack") => sub,
             _ => return None,
         };
+        // A flag, not a `CARGO_TARGET_DIR=` prefix, and single quotes: the same text runs in Bash and PowerShell.
         Some(if prog == "cargo" {
             let dir = slashed(session_target(checkout).join(SIDE_TARGET));
-            format!("`CARGO_TARGET_DIR='{dir}' cargo {sub} -p <your crate>`")
+            format!("`cargo {sub} --target-dir '{dir}' -p <your crate>`")
         } else {
             let dir = slashed(checkout.join("bin").join(SIDE_TARGET));
             format!("`dotnet {sub} <your project> --artifacts-path '{dir}'` (.NET 8 SDK or later)")
@@ -371,12 +367,18 @@ fn locks_dir(store_dir: &Path) -> PathBuf {
     store_dir.join("locks")
 }
 
-/// The holder this call would be, or `None` if it runs no build.
+/// The shell tool of a hook payload.
+fn tool(payload: &Value) -> &str {
+    payload["tool_name"].as_str().unwrap_or("Bash")
+}
+
+/// The holder this call would be, or `None` if it runs no build. The PowerShell tool's timeouts are taken to be the
+/// Bash tool's (not checked against the CLI): they only set when a holder whose release never came expires.
 fn holder(payload: &Value, now: u64) -> Option<(PathBuf, Holder, bool)> {
     let i = &payload["tool_input"];
     let cmd = i["command"].as_str()?;
     let cwd = PathBuf::from(payload["cwd"].as_str()?);
-    let dir = lock_dir(&builds(cmd, &cwd))?;
+    let dir = lock_dir(&builds(tool(payload), cmd, &cwd))?;
     let sid = payload["session_id"].as_str().filter(|s| !s.is_empty())?.to_owned();
     let id = payload["tool_use_id"].as_str().map(str::to_owned).unwrap_or_else(|| format!("cmd:{}", guard::fingerprint(cmd)));
     let timeout = i["timeout"].as_u64().unwrap_or(BASH_DEFAULT_MS).min(BASH_MAX_MS);
@@ -411,7 +413,7 @@ pub fn acquire(store_dir: &Path, payload: &Value, max_wait: Duration, mut sleep:
         }
         if waited == ADVISE_AFTER {
             let cmd = payload["tool_input"]["command"].as_str().unwrap_or("");
-            let advice = advice(&builds(cmd, Path::new(payload["cwd"].as_str().unwrap_or(""))));
+            let advice = advice(&builds(tool(payload), cmd, Path::new(payload["cwd"].as_str().unwrap_or(""))));
             if let Some(advice) = advice.filter(|_| lock.tell(&me, &others[0].id)) {
                 let w = who(&others, &Store::new(store_dir).peers());
                 return ("advised", Some(refusal(format!("{MARKER} Not run: {w} is still building in this checkout after {} s. {advice}", waited.as_secs()))));
@@ -477,7 +479,7 @@ pub fn run_hook() -> i32 {
         let _ = so.write_all(o.to_string().as_bytes());
         let _ = so.flush();
     }
-    Store::new(&dir).log(v["session_id"].as_str().unwrap_or(""), "lock", outcome, t, chars);
+    Store::new(&dir).log_tool(v["session_id"].as_str().unwrap_or(""), "lock", outcome, t, chars, v["tool_name"].as_str());
     0
 }
 
@@ -511,14 +513,101 @@ mod tests {
             assert!(!is_build(&w(n)), "{n}");
         }
         let cwd = Path::new(r"C:\nowhere-repo");
-        assert_eq!(build_dir("cd sub && cargo test 2>&1 | tail", cwd), Some(cwd.join("sub")));
-        assert_eq!(build_dir("cargo fmt && git diff", cwd), None);
+        let bash = |c: &str| build_dir("Bash", c, cwd);
+        assert_eq!(bash("cd sub && cargo test 2>&1 | tail"), Some(cwd.join("sub")));
+        assert_eq!(bash("cargo fmt && git diff"), None);
         // What PostToolUse sees after rtk or ccx's output filter rewrote the command.
         for wrapped in ["rtk cargo test", "rtk proxy cargo test", "'C:/x y/ccx.exe' filter -- cargo test", "/c/x/rtk.exe cargo build"] {
-            assert_eq!(build_dir(wrapped, cwd), Some(cwd.to_path_buf()), "{wrapped}");
+            assert_eq!(bash(wrapped), Some(cwd.to_path_buf()), "{wrapped}");
         }
-        assert_eq!(build_dir("rtk git status", cwd), None);
-        assert_eq!(build_dir("ccx.exe filter -- cargo fmt", cwd), None);
+        assert_eq!(bash("rtk git status"), None);
+        assert_eq!(bash("ccx.exe filter -- cargo fmt"), None);
+    }
+
+    #[test]
+    fn reads_powershell_builds() {
+        let cwd = Path::new(r"C:\nowhere-repo");
+        let ps = |c: &str| build_dir("PowerShell", c, cwd);
+        for b in [r#"& "C:\Users\x y\.cargo\bin\cargo.exe" test"#, r".\gradlew.bat build", "Cargo test --workspace 2>&1 | Select-String error", "git status; dotnet build"] {
+            assert_eq!(ps(b), Some(cwd.to_path_buf()), "{b}");
+        }
+        for (c, sub) in [(r"Set-Location sub\a; cargo build", r"sub\a"), ("sl sub; cargo build", "sub"), ("Push-Location sub\ncargo test", "sub"), ("cd sub && cargo test", "sub")] {
+            assert_eq!(ps(c), Some(cwd.join(sub)), "{c}");
+        }
+        // Not read as builds: these pass without the lock.
+        for n in ["Start-Process cargo -ArgumentList test", "cmd /c \"cargo test\"", "& $cargo test", "Get-ChildItem | ForEach-Object { cargo test }", "cargo fmt"] {
+            assert_eq!(ps(n), None, "{n}");
+        }
+        // The Bash reading of a backslashed program does not find the build.
+        assert_eq!(build_dir("Bash", r".\gradlew.bat build", cwd), None);
+        // `$env:CARGO_TARGET_DIR` names the output of the builds after it, like `export`.
+        let side = builds("PowerShell", "$env:CARGO_TARGET_DIR = 'D:/side'; cargo test -p x", cwd);
+        assert_eq!(side[0].target, Some(PathBuf::from("D:/side")));
+    }
+
+    fn ps_call(sid: &str, id: &str, event: &str, cwd: &Path, cmd: &str) -> Value {
+        let mut v = call(sid, id, event, cwd, cmd);
+        v["tool_name"] = "PowerShell".into();
+        v
+    }
+
+    /// Both shells share one lock per checkout: a PowerShell build waits for a Bash one and the other way round, and
+    /// every event that ends a PowerShell call releases it.
+    #[test]
+    fn powershell_and_bash_builds_wait_for_each_other() {
+        let (s, repo) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (d, r) = (s.path(), repo.path());
+        let clock = || 1_000;
+        assert_eq!(acquire(d, &call("A", "a1", "PreToolUse", r, "cargo test"), MAX_WAIT, |_| panic!(), clock).0, "held");
+        let polls = Cell::new(0);
+        let (outcome, out) = acquire(
+            d,
+            &ps_call("B", "b1", "PreToolUse", r, r#"& "C:\x\cargo.exe" build"#),
+            MAX_WAIT,
+            |_| {
+                polls.set(polls.get() + 1);
+                if polls.get() == 3 {
+                    assert_eq!(release(d, &call("A", "a1", "PostToolUse", r, "rtk cargo test")), "released");
+                }
+            },
+            clock,
+        );
+        assert_eq!((outcome, polls.get()), ("waited", 3));
+        assert!(out.unwrap()["hookSpecificOutput"]["additionalContext"].as_str().unwrap().contains("session A's `cargo test`"));
+        // Now the Bash build waits for the PowerShell one.
+        assert_eq!(acquire(d, &call("C", "c1", "PreToolUse", r, "cargo check"), Duration::ZERO, |_| {}, clock).0, "gave_up");
+        release(d, &call("C", "c1", "PostToolUse", r, "cargo check"));
+        // Each ending event releases a PowerShell build, read with the same parser as when it was taken.
+        for (i, event) in ["PostToolUse", "PostToolUseFailure", "PermissionDenied"].iter().enumerate() {
+            let id = format!("b{}", i + 2);
+            let cmd = r#"Set-Location .; & "C:\x\cargo.exe" build"#;
+            release(d, &ps_call("B", "b1", "PostToolUse", r, cmd));
+            assert_eq!(acquire(d, &ps_call("B", &id, "PreToolUse", r, cmd), MAX_WAIT, |_| panic!(), clock).0, "held");
+            assert_eq!(release(d, &ps_call("B", &id, event, r, cmd)), "released", "{event}");
+            assert_eq!(acquire(d, &call("D", &id, "PreToolUse", r, "cargo test"), MAX_WAIT, |_| panic!("released on {event}"), clock).0, "held");
+            release(d, &call("D", &id, "PostToolUse", r, "cargo test"));
+        }
+    }
+
+    /// The offer of separate output is the same text in both shells, and taking it skips the lock in either.
+    #[test]
+    fn the_advice_runs_in_both_shells() {
+        let (s, repo) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (d, r) = (s.path(), repo.path());
+        acquire(d, &call("A", "a1", "PreToolUse", r, "cargo test --workspace"), MAX_WAIT, |_| {}, || 1_000);
+        let reason = |v: Value| {
+            let (outcome, out) = acquire(d, &v, MAX_WAIT, |_| {}, || 1_000);
+            assert_eq!(outcome, "advised");
+            out.unwrap()["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().to_owned()
+        };
+        let from_ps = reason(ps_call("B", "b1", "PreToolUse", r, "cargo test"));
+        let from_bash = reason(call("C", "c1", "PreToolUse", r, "cargo test"));
+        assert_eq!(from_ps, from_bash);
+        let offer = from_ps.split('`').nth(3).unwrap().replace("<your crate>", "x");
+        assert!(offer.starts_with("cargo test --target-dir '") && offer.ends_with("/ccx-side' -p x") && !offer.contains("CARGO_TARGET_DIR"), "{offer}");
+        assert_eq!(acquire(d, &ps_call("B", "b2", "PreToolUse", r, &offer), Duration::ZERO, |_| {}, || 1_000).0, "held");
+        assert_eq!(release(d, &ps_call("B", "b2", "PostToolUse", r, &offer)), "released");
+        assert_eq!(acquire(d, &call("C", "c2", "PreToolUse", r, &offer), Duration::ZERO, |_| {}, || 1_000).0, "held");
     }
 
     /// A build the release hook sees rewritten still releases the lock it took under its plain form.
@@ -611,7 +700,7 @@ target-dir = \"out\"
         let out = out.unwrap();
         assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
         let t = out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
-        assert!(t.contains("`cargo test --workspace`") && t.contains("ccx-side' cargo test -p <your crate>`"), "{t}");
+        assert!(t.contains("`cargo test --workspace`") && t.contains("`cargo test --target-dir '") && t.contains("ccx-side' -p <your crate>`"), "{t}");
         // The same call's other hooks refuse it too, instead of waiting on.
         assert_eq!(run("B", "b1", "cargo t --workspace", 600).0, "advised");
         // Sent again, it waits for the lock.

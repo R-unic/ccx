@@ -89,22 +89,24 @@ fn window_file(store_dir: &Path, payload: &Value) -> Option<PathBuf> {
     Some(windows_dir(store_dir).join(format!("{}.json", guard::fingerprint(id))))
 }
 
-/// The command, or `None` when it is not tracked (no command, a build or test, or run in the background).
-fn tracked_command(payload: &Value) -> Option<(&str, PathBuf)> {
+/// The shell tool, the command and its folder, or `None` when it is not tracked (no command, a build or test, or run
+/// in the background).
+fn tracked_command(payload: &Value) -> Option<(&str, &str, PathBuf)> {
     let i = &payload["tool_input"];
+    let tool = payload["tool_name"].as_str().unwrap_or("Bash");
     let cmd = i["command"].as_str()?;
     let cwd = PathBuf::from(payload["cwd"].as_str()?);
-    if i["run_in_background"].as_bool() == Some(true) || crate::build_lock::build_dir(cmd, &cwd).is_some() {
+    if i["run_in_background"].as_bool() == Some(true) || crate::build_lock::build_dir(tool, cmd, &cwd).is_some() {
         return None;
     }
-    Some((cmd, cwd))
+    Some((tool, cmd, cwd))
 }
 
 /// PreToolUse: open the window.
 pub fn start(store_dir: &Path, payload: &Value, now: u64) -> &'static str {
     let Some(sid) = payload["session_id"].as_str().filter(|s| !s.is_empty()) else { return "pass" };
-    let (Some(file), Some((cmd, cwd))) = (window_file(store_dir, payload), tracked_command(payload)) else { return "pass" };
-    let roots: Vec<String> = roots(cmd, &cwd).iter().map(|r| guard::key(&r.to_string_lossy())).collect();
+    let (Some(file), Some((tool, cmd, cwd))) = (window_file(store_dir, payload), tracked_command(payload)) else { return "pass" };
+    let roots: Vec<String> = roots(tool, cmd, &cwd).iter().map(|r| guard::key(&r.to_string_lossy())).collect();
     if roots.is_empty() {
         return "pass";
     }
@@ -118,12 +120,11 @@ pub fn start(store_dir: &Path, payload: &Value, now: u64) -> &'static str {
 }
 
 /// The checkouts a command can have written to: its folder, `cd`/`pushd`/`Set-Location` targets and absolute paths
-/// that exist.
-fn roots(cmd: &str, cwd: &Path) -> Vec<PathBuf> {
+/// that exist. `tool` is the shell tool that runs it.
+fn roots(tool: &str, cmd: &str, cwd: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![cwd.to_path_buf()];
     let mut dir = cwd.to_path_buf();
-    for seg in guard::segments(cmd) {
-        let Some(w) = ccx_filter::split_words(&seg) else { continue };
+    for w in crate::shell::simple_commands(tool, cmd) {
         if let (Some(c), Some(d)) = (w.first(), w.get(1)) {
             if matches!(c.to_ascii_lowercase().as_str(), "cd" | "pushd" | "set-location" | "sl") {
                 dir = guard::absolute(&dir, d);
@@ -197,12 +198,12 @@ pub fn finish(store: &Store, store_dir: &Path, payload: &Value, now: u64) -> (&'
     let Some(mut mine) = std::fs::read_to_string(&file).ok().and_then(|t| Window::parse(&t)) else { return ("pass", 0) };
     mine.end = Some(now);
     let _ = std::fs::write(&file, mine.to_json());
-    let Some((cmd, cwd)) = tracked_command(payload) else { return ("pass", 0) };
+    let Some((tool, cmd, cwd)) = tracked_command(payload) else { return ("pass", 0) };
     let others: Vec<Window> = windows(store_dir, now).into_iter().filter(|w| w.sid != sid).collect();
     let recs = store.records();
     let (lo, hi) = ((mine.start.saturating_sub(BEFORE_MS)) / 1000, (now + AFTER_MS) / 1000 + 1);
     let mut found: Vec<String> = Vec::new();
-    for root in roots(cmd, &cwd) {
+    for root in roots(tool, cmd, &cwd) {
         let prefix = guard::key(&root.to_string_lossy());
         for rel in changed(&root) {
             let Some(t) = mtime_ms(&root.join(&rel)) else { continue };
@@ -237,8 +238,8 @@ pub fn finish(store: &Store, store_dir: &Path, payload: &Value, now: u64) -> (&'
 /// later would stay open and make other sessions' changes ambiguous until it expired.
 fn finish_when_open(store: &Store, store_dir: &Path, payload: &Value, now: u64, wait: Duration) -> (&'static str, usize) {
     // Only a call the Pre hook opens a window for is worth waiting on.
-    if let (Some(file), Some((cmd, cwd))) = (window_file(store_dir, payload), tracked_command(payload)) {
-        if !roots(cmd, &cwd).is_empty() {
+    if let (Some(file), Some((tool, cmd, cwd))) = (window_file(store_dir, payload), tracked_command(payload)) {
+        if !roots(tool, cmd, &cwd).is_empty() {
             let t = Instant::now();
             // A half-written file does not parse yet either.
             while std::fs::read_to_string(&file).ok().and_then(|s| Window::parse(&s)).is_none() {
@@ -438,7 +439,11 @@ mod tests {
     fn finds_checkouts_through_cd_and_absolute_paths() {
         let (a, b) = (repo(), repo());
         let cmd = format!("cd sub && sed -i x c.rs; perl -pi -e s/a/b/ '{}'", b.path().join("a.rs").to_string_lossy());
-        let rs: Vec<String> = roots(&cmd, a.path()).iter().map(|p| guard::key(&p.to_string_lossy())).collect();
+        let rs: Vec<String> = roots("Bash", &cmd, a.path()).iter().map(|p| guard::key(&p.to_string_lossy())).collect();
+        assert_eq!(rs, [guard::key(&a.path().to_string_lossy()), guard::key(&b.path().to_string_lossy())]);
+        // PowerShell keeps a backslashed path whole (the Bash reading would eat the backslashes).
+        let ps = format!(r#"Set-Location sub; (Get-Content '{0}') -replace 'a','b' | Set-Content "{0}""#, b.path().join("a.rs").display());
+        let rs: Vec<String> = roots("PowerShell", &ps, a.path()).iter().map(|p| guard::key(&p.to_string_lossy())).collect();
         assert_eq!(rs, [guard::key(&a.path().to_string_lossy()), guard::key(&b.path().to_string_lossy())]);
     }
 
