@@ -438,6 +438,35 @@ pub fn peer_entry(v: &Value) -> Option<Inbound> {
     }
 }
 
+/// How much of the end of a session file is searched for an idle notice.
+const NOTICE_TAIL: u64 = 1 << 20;
+
+/// The idle notices a session file holds after the `SendMessage` call `call`, each with its line's uuid. In `-p` mode
+/// the CLI saves them and sends nothing of them to stdout. Only the end of the file is read: where the call is further
+/// back than that, everything read came after it.
+pub fn idle_notices_after(path: &Path, call: &str) -> Vec<(String, Inbound)> {
+    let mut bytes = Vec::new();
+    let read = File::open(path).and_then(|mut f| {
+        let len = f.metadata()?.len();
+        f.seek(SeekFrom::Start(len.saturating_sub(NOTICE_TAIL)))?;
+        f.read_to_end(&mut bytes)
+    });
+    if read.is_err() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let from = text.lines().position(|l| l.contains(call)).map_or(0, |i| i + 1);
+    text.lines()
+        .skip(from)
+        .filter(|l| l.contains("[Cross-session idle notice]"))
+        .filter_map(|l| {
+            let v: Value = serde_json::from_str(l).ok()?;
+            let notice = peer_entry(&v).filter(|m| matches!(m, Inbound::Notice { idle: true, .. }))?;
+            Some((v["uuid"].as_str()?.to_owned(), notice))
+        })
+        .collect()
+}
+
 /// Like [`load_messages`] but keeps tool calls (with their results) in order, so a reopened session shows what Claude did.
 /// Thinking, meta lines and sidechains are still skipped; `max` keeps only the last `max` entries.
 pub fn load_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
@@ -721,5 +750,15 @@ mod perf_tests {
         assert_eq!(h.len(), 3);
         assert!(matches!(&h[2], HistoryEntry::Tool { name, result: Some(r), is_error: false, .. } if name == "Read" && r == "fn main(){}"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_idle_notice_is_found_after_the_call_that_asked_for_it() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude/idle_notice_saved.jsonl");
+        let found = idle_notices_after(&path, "toolu_01W8Ead8x2qHfHrpxVZpHXWt");
+        assert!(matches!(found.as_slice(), [(uuid, Inbound::Notice { idle: true, text, .. })] if !uuid.is_empty() && text.contains("is idle now")), "{found:?}");
+        // A notice before the call answers an earlier subscription.
+        let notice_uuid = &found[0].0;
+        assert!(idle_notices_after(&path, notice_uuid).is_empty());
     }
 }

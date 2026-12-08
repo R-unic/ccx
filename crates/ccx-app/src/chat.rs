@@ -329,6 +329,8 @@ pub struct ChatView {
     all_sessions: Option<Arc<Vec<ccx_history::SessionInfo>>>,
     /// Session id the user was already warned about (another app is writing to it); a second send goes ahead.
     elsewhere_warned: Option<String>,
+    /// Where the CLI saves sessions (`~/.claude/projects`), for what it writes there and not to stdout.
+    projects_dir: Option<PathBuf>,
     /// Uid of the idle session the user was told would be stopped to make room; a second send confirms.
     evict_warned: Option<u64>,
     /// Last time the CLI process did or was asked to do something (idle-exit clock).
@@ -1132,6 +1134,7 @@ impl ChatView {
             search_hits: Vec::new(),
             all_sessions: None,
             elsewhere_warned: None,
+            projects_dir: ccx_history::LocalBackend::default_dir(),
             evict_warned: None,
             last_active: Instant::now(),
             unread: false,

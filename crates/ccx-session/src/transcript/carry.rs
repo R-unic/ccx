@@ -30,8 +30,8 @@ pub struct Carried {
     remote: RemoteControl,
     mcp_status: Option<Vec<NamedItem>>,
     held: Vec<ccx_proto::peer::PeerHold>,
-    /// Session waited for and the seconds since it was subscribed to.
-    waiting: Vec<(String, u64)>,
+    /// Idle subscriptions: the call, the session waited for and the seconds since.
+    idle_waits: Vec<(String, String, u64)>,
 }
 
 impl Carried {
@@ -68,7 +68,7 @@ impl Transcript {
             remote: self.remote.clone(),
             mcp_status: self.mcp_status.clone(),
             held: self.held.clone(),
-            waiting: self.waiting.iter().map(|w| (w.name.clone(), w.since.elapsed().as_secs())).collect(),
+            idle_waits: self.waiting.iter().map(|w| (w.call.clone(), w.name.clone(), w.since.elapsed().as_secs())).collect(),
         }
     }
 
@@ -94,6 +94,6 @@ impl Transcript {
         self.remote = c.remote;
         self.mcp_status = c.mcp_status;
         self.held = c.held;
-        self.waiting = c.waiting.into_iter().filter_map(|(name, age)| Some(Waiting { name, since: Instant::now().checked_sub(Duration::from_secs(age))? })).collect();
+        self.waiting = c.idle_waits.into_iter().filter_map(|(call, name, age)| Some(Waiting { call, name, since: Instant::now().checked_sub(Duration::from_secs(age))? })).collect();
     }
 }

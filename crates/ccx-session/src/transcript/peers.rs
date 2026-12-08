@@ -11,6 +11,8 @@ const WAIT_LIMIT: Duration = Duration::from_secs(3600);
 /// A `notify_when_idle` subscription this session made and has not been answered.
 #[derive(Debug, Clone)]
 pub struct Waiting {
+    /// The `SendMessage` call that made it.
+    pub(super) call: String,
     pub(super) name: String,
     pub(super) since: Instant,
 }
@@ -48,6 +50,22 @@ impl Transcript {
         self.waiting.iter().filter(|w| w.since.elapsed() < WAIT_LIMIT).map(|w| w.name.as_str())
     }
 
+    /// The `SendMessage` calls whose subscriptions are outstanding.
+    pub fn waiting_calls(&self) -> Vec<String> {
+        self.waiting.iter().filter(|w| w.since.elapsed() < WAIT_LIMIT).map(|w| w.call.clone()).collect()
+    }
+
+    /// A notice the CLI saved after `call`, in the line `uuid`: add it if it answers that subscription. Reading the
+    /// file again finds the same lines, so each is taken once.
+    pub fn saved_notice(&mut self, call: &str, uuid: &str, m: &Inbound) {
+        let Inbound::Notice { idle: true, text, .. } = m else { return };
+        let Some(w) = self.waiting.iter().find(|w| w.call == call) else { return };
+        let answers = self.waiting.len() == 1 || text.contains(&format!("\"{}\"", w.name));
+        if answers && self.peer_seen.insert(uuid.to_owned()) {
+            self.push_peer(m);
+        }
+    }
+
     /// Forget every outstanding subscription. The CLI has no way to cancel one.
     pub fn stop_waiting(&mut self) {
         self.waiting.clear();
@@ -60,7 +78,7 @@ impl Transcript {
         let Some(name) = subscribed_to(result, input["to"].as_str().unwrap_or_default()) else { return };
         ccx_log::info!("waiting for another session to go idle");
         self.waiting.retain(|w| w.name != name);
-        self.waiting.push(Waiting { name, since: Instant::now() });
+        self.waiting.push(Waiting { call: tool_use_id.to_owned(), name, since: Instant::now() });
     }
 
     /// An idle notice (idle, exited, expired or refused) ends the wait for the session it names. A session renamed
@@ -194,6 +212,24 @@ mod tests {
         notice(&mut t, "No idle signal arrived from \"Parser rewrite\"; the idle subscription expired.");
         assert!(waits(&t).is_empty());
         assert!(matches!(t.items.last(), Some(Item::Notice(Notice::Info(s))) if s.contains("expired")));
+    }
+
+    #[test]
+    fn a_saved_notice_ends_the_wait_it_answers_once() {
+        let mut t = Transcript::new(None);
+        let sub = |to: &str| serde_json::json!({ "to": to, "notify_when_idle": true });
+        send(&mut t, "a", sub("A"), &subscribed("A"));
+        send(&mut t, "b", sub("B"), &subscribed("B"));
+        assert_eq!(t.waiting_calls(), ["a", "b"]);
+        let about_b = Inbound::Notice { idle: true, problem: false, text: "\"B\", which you asked to be notified about, is idle now".into() };
+        let rows = t.items.len();
+        t.saved_notice("a", "u1", &about_b); // after A's call too, but not about A
+        assert_eq!((waits(&t), t.items.len()), (vec!["A", "B"], rows));
+        t.saved_notice("b", "u1", &about_b);
+        assert_eq!((waits(&t), t.items.len()), (vec!["A"], rows + 1));
+        // The same line read again, now with one wait left, is not taken as that one's answer.
+        t.saved_notice("a", "u1", &about_b);
+        assert_eq!((waits(&t), t.items.len()), (vec!["A"], rows + 1));
     }
 
     #[test]

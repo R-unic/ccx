@@ -180,6 +180,14 @@ fn background_task_list_follows_the_task() {
 }
 
 #[test]
+fn a_turn_woken_by_an_idle_notice_announces_itself_only_with_init() {
+    let evs = load("idle_wake");
+    let end = evs.iter().position(|p| matches!(p.event, Event::Result(_))).expect("the subscribing turn");
+    assert!(matches!(evs[end + 1].event, Event::Init(_)));
+    assert!(!evs.iter().any(|p| matches!(p.event, Event::Peer(_) | Event::CommandStarted)));
+}
+
+#[test]
 fn a_message_from_another_session_is_a_peer_event_after_the_turn_starts() {
     let evs = load("peer_receive");
     let started = evs.iter().position(|p| p.event == Event::CommandStarted).expect("command started");

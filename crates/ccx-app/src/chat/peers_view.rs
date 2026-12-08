@@ -49,6 +49,20 @@ impl ChatView {
         }
     }
 
+    /// An idle notice reaches the session's file but not stdout: look there while a subscription is outstanding.
+    pub(super) fn read_idle_notices(&mut self) {
+        let calls = self.transcript.waiting_calls();
+        if calls.is_empty() {
+            return;
+        }
+        let Some(path) = self.projects_dir.as_ref().zip(self.current_session_id()).and_then(|(dir, id)| ccx_history::session_path(dir, &id)) else { return };
+        for call in calls {
+            for (uuid, notice) in ccx_history::idle_notices_after(&path, &call) {
+                self.transcript.saved_notice(&call, &uuid, &notice);
+            }
+        }
+    }
+
     /// The CLI began a turn nobody typed here. It is a turn like any other: busy until its result, with its own
     /// checkpoint so its edits can be undone.
     pub(super) fn begin_outside_turn(&mut self) {
@@ -57,7 +71,7 @@ impl ChatView {
         self.turn_started = Some(Instant::now());
         self.outbox.result_ok = None;
         self.transcript.limit_hit = None;
-        ccx_log::info!("turn started by an incoming message uid={} turn={}", self.uid, self.turns);
+        ccx_log::info!("turn started by the CLI uid={} turn={}", self.uid, self.turns);
         let anchor = format!("u{}", self.turns);
         if let Some(cp) = self.checkpoints_mut() {
             if let Err(e) = cp.begin(&anchor) {
@@ -171,10 +185,11 @@ mod tests {
         assert!(sent.contains(r#""shows_held_messages":true"#), "{sent}");
     }
 
-    /// Opts for a `wait` session whose notice arrives once `notice` exists.
+    /// Opts for a `wait` session whose notice arrives once `notice` exists, saved under `dir`.
     fn wait_opts(dir: &std::path::Path, notice: &std::path::Path) -> Arc<Options> {
         let mut o = Arc::try_unwrap(opts("wait", &dir.join("log.jsonl"))).ok().unwrap();
         o.env.push(("MOCK_CLAUDE_NOTICE_FILE".into(), notice.as_os_str().to_owned()));
+        o.env.push(("MOCK_CLAUDE_PROJECTS".into(), dir.as_os_str().to_owned()));
         Arc::new(o)
     }
 
@@ -193,6 +208,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let notice = dir.path().join("idle");
         let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, wait_opts(dir.path(), &notice)));
+        view.update(cx, |v, _| v.projects_dir = Some(dir.path().to_path_buf()));
         view.update(cx, |v, cx| v.submit("hi".into(), cx));
         wait(&view, cx, "subscribed", |v| v.waiting_label_of(v.uid).is_some() && !v.busy() && !v.turn_active);
         view.read_with(cx, |v, _| assert_eq!(v.waiting_label_of(v.uid).as_deref(), Some("Waiting for Parser fix")));
@@ -201,7 +217,12 @@ mod tests {
         let turns = view.read_with(cx, |v, _| v.turns);
         std::fs::write(&notice, "").unwrap();
         wait(&view, cx, "the turn the notice starts", |v| v.turns > turns && v.waiting_label_of(v.uid).is_none() && !v.busy() && !v.turn_active);
-        view.read_with(cx, |v, _| assert!(v.transcript.items.iter().any(|i| matches!(i, Item::Notice(Notice::Info(s)) if s.contains("is idle now")))));
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.turns, turns + 1, "the woken turn is a turn of its own");
+            let at = |f: fn(&Item) -> bool| v.transcript.items.iter().rposition(f).unwrap();
+            let notice = at(|i| matches!(i, Item::Notice(Notice::Info(s)) if s.contains("is idle now")));
+            assert!(notice < at(|i| matches!(i, Item::Text { .. })), "it stands above the reply it caused");
+        });
         idle_for_an_hour(&view, cx);
         assert!(view.read_with(cx, |v, _| v.session.is_none()), "nothing left to wait for");
     }

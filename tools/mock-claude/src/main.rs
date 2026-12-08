@@ -17,6 +17,8 @@
 //! * `MOCK_CLAUDE_EXIT_AFTER` exit(3) after this many user turns (simulates a crash).
 //! * `MOCK_CLAUDE_NOTICE_FILE` scenario `wait` subscribes to another session's next idle moment; once this file exists, the
 //!                            notice arrives and starts a turn. Unset: it never arrives.
+//! * `MOCK_CLAUDE_PROJECTS`   where `wait` saves what the CLI writes only to the session's file (the notice), as
+//!                            `<dir>/mock/<session>.jsonl`.
 
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -287,15 +289,21 @@ impl Mock {
         }
     }
 
-    /// A `SendMessage` subscription (shapes as in saved sessions of CLI 2.1.330), then a reply. When the notice file
-    /// appears, the idle notice starts a turn of its own; control requests are still answered while it waits.
+    /// The recorded `notify_when_idle` turn (`idle_wake.jsonl`). When the notice file appears, the turn it woke follows,
+    /// opened by `init` alone, with the notice only in the saved session file. Control requests are answered meanwhile.
     fn run_wait(&mut self) {
-        let sid = self.session_id.clone();
-        let call = json!({"type":"assistant","message":{"id":"msg_wait","model":self.model,"role":"assistant","content":[{"type":"tool_use","id":"toolu_wait","name":"SendMessage","input":{"to":"Parser fix","notify_when_idle":true}}]},"parent_tool_use_id":null,"session_id":sid});
-        self.emit(&call.to_string());
-        let reply = json!({"success":true,"message":"Subscribed \u{2014} you will get one notice here when \"Parser fix\" is next idle (or exits). Do not poll or wait for it; carry on."}).to_string();
-        self.emit(&json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_wait","content":reply}]},"parent_tool_use_id":null,"session_id":sid}).to_string());
-        self.replay_plain("simple");
+        let lines = self.load("idle_wake");
+        let end = lines.iter().position(|l| l.contains("\"type\": \"result\"")).expect("a result");
+        let saved = self.load("idle_notice_saved");
+        let sid: Value = serde_json::from_str(&lines[0]).expect("init line");
+        let old = sid["session_id"].as_str().unwrap_or_default().to_owned();
+        let named = |m: &Mock, l: &str| m.fix(l, &old).replace("ccx-spike-idle-t-default", "Parser fix");
+        for l in &lines[1..=end] {
+            let l = named(self, l);
+            self.emit(&l);
+            self.pause();
+        }
+        self.save(&named(self, &saved[0]));
         let Some(file) = std::env::var_os("MOCK_CLAUDE_NOTICE_FILE").map(std::path::PathBuf::from) else { return };
         while !file.exists() {
             match self.rx.recv_timeout(Duration::from_millis(20)) {
@@ -304,10 +312,22 @@ impl Mock {
                 _ => {}
             }
         }
-        self.emit(&json!({"type":"command_lifecycle","state":"started","session_id":sid}).to_string());
-        let notice = "[Cross-session idle notice] \"Parser fix\", which you asked to be notified about, is idle now \u{2014} it finished a turn at 13:15. This is an automated notice from that session's harness.";
-        self.emit(&json!({"type":"user","isReplay":true,"isSynthetic":true,"message":{"role":"user","content":notice},"parent_tool_use_id":null,"session_id":sid}).to_string());
-        self.replay_plain("simple");
+        self.save(&named(self, &saved[1]));
+        self.emit_init();
+        for l in &lines[end + 2..] {
+            let l = named(self, l);
+            self.emit(&l);
+            self.pause();
+        }
+    }
+
+    /// Append a line to the session file under `MOCK_CLAUDE_PROJECTS`.
+    fn save(&self, line: &str) {
+        let Some(dir) = std::env::var_os("MOCK_CLAUDE_PROJECTS").map(|d| std::path::PathBuf::from(d).join("mock")) else { return };
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(format!("{}.jsonl", self.session_id))) {
+            let _ = writeln!(f, "{line}");
+        }
     }
 
     /// Lines of a recorded turn, without the init / commands / initialize-response noise.

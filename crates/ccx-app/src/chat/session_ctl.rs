@@ -501,12 +501,17 @@ impl ChatView {
             }
             self.outbox_observe(&ev);
             self.transcript.apply(&ev);
+            // The reply is starting, so the prompt it answers is saved: a notice there goes above the reply.
+            if matches!(&ev, SessionEvent::Proto(p) if matches!(p.event, Event::MessageStart { .. })) {
+                self.read_idle_notices();
+            }
         }
         if !had_id && self.transcript.init.as_ref().is_some_and(|i| !i.session_id.is_empty()) {
             self.saved_new = true;
         }
         self.sync_checkpoints();
         if self.turn_active && !self.preparing && !busy {
+            self.read_idle_notices();
             self.finalize_turn();
             self.outbox.ended = true;
             if let Some(s) = &self.session {
