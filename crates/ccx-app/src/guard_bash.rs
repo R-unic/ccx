@@ -46,27 +46,29 @@ fn windows_dir(store_dir: &Path) -> PathBuf {
     store_dir.join("bash")
 }
 
-/// One Bash call's time span. `end` is `None` while it runs.
+/// One Bash call's time span and the checkouts (keys) it can write to. `end` is `None` while it runs.
 #[derive(Debug, Clone, PartialEq)]
 struct Window {
     sid: String,
     start: u64,
     end: Option<u64>,
     until: u64,
+    roots: Vec<String>,
 }
 
 impl Window {
     fn to_json(&self) -> String {
-        json!({ "s": self.sid, "a": self.start, "b": self.end, "u": self.until }).to_string()
+        json!({ "s": self.sid, "a": self.start, "b": self.end, "u": self.until, "r": self.roots }).to_string()
     }
     fn parse(t: &str) -> Option<Window> {
         let v: Value = serde_json::from_str(t).ok()?;
-        Some(Window { sid: v["s"].as_str()?.to_owned(), start: v["a"].as_u64()?, end: v["b"].as_u64(), until: v["u"].as_u64()? })
+        let roots = v["r"].as_array().map(|a| a.iter().filter_map(|r| r.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+        Some(Window { sid: v["s"].as_str()?.to_owned(), start: v["a"].as_u64()?, end: v["b"].as_u64(), until: v["u"].as_u64()?, roots })
     }
-    /// Could a change at `t` have come from this call?
-    fn covers(&self, t: u64, now: u64) -> bool {
+    /// Could a change at `t` in checkout `root` have come from this call?
+    fn covers(&self, root: &str, t: u64, now: u64) -> bool {
         let end = self.end.unwrap_or(now.max(self.until));
-        t + BEFORE_MS >= self.start && t <= end + AFTER_MS
+        self.roots.iter().any(|r| r == root) && t + BEFORE_MS >= self.start && t <= end + AFTER_MS
     }
     fn gone(&self, now: u64) -> bool {
         match self.end {
@@ -95,9 +97,13 @@ fn tracked_command(payload: &Value) -> Option<(&str, PathBuf)> {
 /// PreToolUse: open the window.
 pub fn start(store_dir: &Path, payload: &Value, now: u64) -> &'static str {
     let Some(sid) = payload["session_id"].as_str().filter(|s| !s.is_empty()) else { return "pass" };
-    let (Some(file), Some(_)) = (window_file(store_dir, payload), tracked_command(payload)) else { return "pass" };
+    let (Some(file), Some((cmd, cwd))) = (window_file(store_dir, payload), tracked_command(payload)) else { return "pass" };
+    let roots: Vec<String> = roots(cmd, &cwd).iter().map(|r| guard::key(&r.to_string_lossy())).collect();
+    if roots.is_empty() {
+        return "pass";
+    }
     let timeout = payload["tool_input"]["timeout"].as_u64().unwrap_or(BASH_DEFAULT_MS).min(BASH_MAX_MS);
-    let w = Window { sid: sid.to_owned(), start: now, end: None, until: now + timeout + EXPIRY_MS };
+    let w = Window { sid: sid.to_owned(), start: now, end: None, until: now + timeout + EXPIRY_MS, roots };
     let _ = std::fs::create_dir_all(windows_dir(store_dir));
     match std::fs::write(file, w.to_json()) {
         Ok(()) => "opened",
@@ -194,7 +200,7 @@ pub fn finish(store: &Store, store_dir: &Path, payload: &Value, now: u64) -> (&'
         let prefix = guard::key(&root.to_string_lossy());
         for rel in changed(&root) {
             let Some(t) = mtime_ms(&root.join(&rel)) else { continue };
-            if !mine.covers(t, now) || others.iter().any(|w| w.covers(t, now)) {
+            if !mine.covers(&prefix, t, now) || others.iter().any(|w| w.covers(&prefix, t, now)) {
                 continue;
             }
             let k = format!("{}/{}", prefix.trim_end_matches('/'), rel.to_lowercase());
@@ -345,6 +351,10 @@ mod tests {
         // B's Post sees A's (now closed) window over the same moment, so B does not claim it either.
         assert_eq!(finish(&store, s.path(), &call("B", "b1", "PostToolUse", root, "sleep 5"), now_ms()), ("pass", 0));
         assert!(store.records().is_empty());
+        // A command running in another checkout does not make this one's changes ambiguous.
+        let other = repo();
+        start(s.path(), &call("C", "c1", "PreToolUse", other.path(), "sleep 5"), now_ms());
+        assert_eq!(run(&store, s.path(), "A", "a2", root, "sed -i x b.rs", &["b.rs"]), ("recorded", 1));
     }
 
     #[test]
@@ -385,9 +395,10 @@ mod tests {
         let s = tempfile::tempdir().unwrap();
         let d = windows_dir(s.path());
         std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join("old.json"), Window { sid: "X".into(), start: 0, end: Some(1), until: 2 }.to_json()).unwrap();
-        std::fs::write(d.join("lost.json"), Window { sid: "Y".into(), start: 0, end: None, until: 5 }.to_json()).unwrap();
-        std::fs::write(d.join("live.json"), Window { sid: "Z".into(), start: 0, end: None, until: KEEP_MS * 9 }.to_json()).unwrap();
+        let w = |sid: &str, end: Option<u64>, until: u64| Window { sid: sid.into(), start: 0, end, until, roots: vec!["c:/r".into()] }.to_json();
+        std::fs::write(d.join("old.json"), w("X", Some(1), 2)).unwrap();
+        std::fs::write(d.join("lost.json"), w("Y", None, 5)).unwrap();
+        std::fs::write(d.join("live.json"), w("Z", None, KEEP_MS * 9)).unwrap();
         let ws = windows(s.path(), KEEP_MS * 2);
         assert_eq!(ws.iter().map(|w| w.sid.as_str()).collect::<Vec<_>>(), ["Z"]);
         assert!(!d.join("old.json").exists() && !d.join("lost.json").exists());
