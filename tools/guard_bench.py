@@ -43,6 +43,44 @@ def main():
     def bash(sid, cmd, event="PreToolUse", tid="t1"):
         return {"session_id": sid, "tool_use_id": tid, "cwd": repo, "hook_event_name": event, "tool_name": "Bash", "tool_input": {"command": cmd}}
 
+    # A source-sized file for the content kept at each edit (commit-mine): about 30 KB, in the repository.
+    big = "".join(f"let line_{n} = {n};\n" for n in range(1500))
+    open(os.path.join(repo, "big.rs"), "w").write(big)
+    git(repo, "add", "big.rs")
+    git(repo, "commit", "-q", "-m", "big")
+
+    def snap(sid, i, event):
+        p = edit(sid, "big.rs", event)
+        p["tool_use_id"] = f"s{i}"
+        p["tool_input"].update(old_string="line_700 ", new_string="line_700b ")
+        return p
+
+    def snap_pre(i):
+        return hook("guard", snap("S", i, "PreToolUse"), env)
+
+    def snap_post(i):
+        hook("guard", snap("S", i, "PreToolUse"), env)
+        return hook("guard", snap("S", i, "PostToolUse"), env)
+
+    def commit_mine(i):
+        # Two sessions' hunks in one file: the whole rebuild, private index and index update. The other session's edits
+        # pile up, interleaved with this one's, so by the last run the report merges that many of them (the bad case).
+        path = os.path.join(repo, "big.rs")
+        for sid, line in (("M", 100 + i), ("N", 1000 + i)):
+            p = edit(sid, "big.rs", "PreToolUse")
+            p["tool_use_id"] = f"{sid}{i}"
+            p["tool_input"].update(old_string=f"line_{line} =", new_string=f"{sid}_{line} =")
+            hook("guard", p, env)
+            text = open(path).read().replace(f"line_{line} =", f"{sid}_{line} =")
+            open(path, "w").write(text)
+            hook("guard", dict(p, hook_event_name="PostToolUse"), env)
+        t = time.perf_counter()
+        r = subprocess.run([EXE, "commit-mine", "--session", "M", "-m", "x", "--", "big.rs"], cwd=repo, capture_output=True, env=env, creationflags=NO_WINDOW)
+        dt = time.perf_counter() - t
+        if r.returncode != 0:
+            raise SystemExit(f"commit-mine failed: {r.stderr.decode(errors='replace')}")
+        return dt, ""
+
     cases = []
     # Process start alone: an unknown hook name exits at once.
     cases.append(("process start only", lambda i: hook("none", {}, env)))
@@ -72,6 +110,9 @@ def main():
         return hook("guard-bash", bash("F", "sed -i x a.rs", "PostToolUse", tid=f"p{i}"), env)
 
     cases.append(("shell call, close and record (post)", shell_post))
+    cases.append(("edit, copy aside (pre), 30 KB", snap_pre))
+    cases.append(("edit, record content (post), 30 KB", snap_post))
+    cases.append(("commit-mine, one shared file", commit_mine))
 
     # One warm-up run so the first, antivirus-scanned start is not counted.
     hook("none", {}, env)
