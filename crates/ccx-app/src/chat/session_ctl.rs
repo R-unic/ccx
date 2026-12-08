@@ -55,6 +55,8 @@ impl ChatView {
         cfg.append_system_prompt = crate::customize::system_prompt(self.settings.efficiency, self.settings.terse_output, self.settings.claude_customize);
         cfg.bash_hook = crate::filter_cmd::hook_command(&self.settings);
         cfg.read_hook = crate::read_dedup::hook_command(&self.settings);
+        // Conflict guard and build lock: no process starts for Bash calls other than `git add`/`git commit` and builds.
+        cfg.hooks = crate::guard::hook_groups(crate::guard::hook_command(&self.settings).as_deref(), crate::build_lock::hook_command(&self.settings).as_deref());
         // Only where a phone prompt can arrive: the hook starts a process (about 90 ms) before every prompt reaches the
         // model. Turning Remote Control on later restarts an idle process to add it (`toggle_remote`).
         cfg.prompt_hook = crate::new_session::hook_command(&self.settings).filter(|_| self.transcript.remote.wanted);

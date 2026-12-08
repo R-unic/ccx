@@ -65,6 +65,12 @@ pub struct Settings {
     /// Refuse a `Read` of lines the model already has and that have not changed (X9.1, `read_dedup.rs`). Off by
     /// default: its hook adds about 80 ms to every `Read` and saves about 0.6% of Read tokens.
     pub read_dedup: bool,
+    /// Conflict guard (`guard.rs`): record which session edited which file, tell a session about another's uncommitted
+    /// edits before it edits the same file, and refuse once a `git add`/`git commit` of files only another changed.
+    pub conflict_guard: bool,
+    /// One build or test at a time per checkout (`build_lock.rs`): a session's `cargo`/`gradlew`/`dotnet`/... call waits
+    /// while another session's runs in the same checkout.
+    pub build_lock: bool,
     /// Start an idle `claude` for a new, empty session before the first message (V3.1): the first reply comes 0.6 to 1.5 s sooner. Costs no tokens.
     pub prewarm: bool,
     /// Filter even when the global `rtk` hook is on (otherwise Bash is left to rtk; two rewriting hooks would race).
@@ -183,7 +189,7 @@ pub const CONTEXT_W: (f32, f32, f32) = (220.0, 280.0, 520.0);
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, ui_font: 14, code_font: 14, density: 1, corner_radius: 100, animations: true, fps: 60, efficiency: true, terse_output: false, fast_chip: true, bg_hint: true, turn_timing: true, session_messaging: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, notify_done: false, loud_alerts: true, auto_update: true, output_filter: true, read_dedup: false, prewarm: true, filter_over_rtk: false, discord_rpc: true, discord_details: false, discord_app_id: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, idle_exit_mins: IDLE_EXIT_DEFAULT, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true, commit_trailer: String::new(), auto_retro: vec![] }
+        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, ui_font: 14, code_font: 14, density: 1, corner_radius: 100, animations: true, fps: 60, efficiency: true, terse_output: false, fast_chip: true, bg_hint: true, turn_timing: true, session_messaging: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, notify_done: false, loud_alerts: true, auto_update: true, output_filter: true, read_dedup: false, conflict_guard: true, build_lock: true, prewarm: true, filter_over_rtk: false, discord_rpc: true, discord_details: false, discord_app_id: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, idle_exit_mins: IDLE_EXIT_DEFAULT, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true, commit_trailer: String::new(), auto_retro: vec![] }
     }
 }
 
@@ -245,6 +251,8 @@ impl Settings {
             auto_update: v.get("auto_update").and_then(Value::as_bool).unwrap_or(d.auto_update),
             output_filter: v.get("output_filter").and_then(Value::as_bool).unwrap_or(d.output_filter),
             read_dedup: v.get("read_dedup").and_then(Value::as_bool).unwrap_or(d.read_dedup),
+            conflict_guard: v.get("conflict_guard").and_then(Value::as_bool).unwrap_or(d.conflict_guard),
+            build_lock: v.get("build_lock").and_then(Value::as_bool).unwrap_or(d.build_lock),
             prewarm: v.get("prewarm").and_then(Value::as_bool).unwrap_or(d.prewarm),
             filter_over_rtk: v.get("filter_over_rtk").and_then(Value::as_bool).unwrap_or(d.filter_over_rtk),
             discord_rpc: v.get("discord_rpc").and_then(Value::as_bool).unwrap_or(d.discord_rpc),
@@ -278,6 +286,8 @@ impl Settings {
         v["turn_timing"] = self.turn_timing.into();
         v["session_messaging"] = self.session_messaging.into();
         v["prewarm"] = self.prewarm.into();
+        v["conflict_guard"] = self.conflict_guard.into();
+        v["build_lock"] = self.build_lock.into();
         v["idle_exit_mins"] = self.idle_exit_mins.into();
         v["auto_retro"] = json!(self.auto_retro);
         serde_json::to_vec_pretty(&v).unwrap_or_default()
@@ -402,7 +412,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_tolerates_junk() {
-        let s = Settings { theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, route_rules: vec![ccx_accounts::Rule { model: "opus".into(), pick: Some(ccx_accounts::Pick::MostWeeklyHeadroom), ..Default::default() }], zoom: 130, ui_font: 16, code_font: 12, density: 2, corner_radius: 50, animations: false, fps: 120, efficiency: false, terse_output: true, fast_chip: false, bg_hint: false, turn_timing: false, session_messaging: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, notify_done: true, loud_alerts: false, auto_update: false, output_filter: false, read_dedup: false, prewarm: false, filter_over_rtk: true, discord_rpc: true, discord_details: true, discord_app_id: "123456789012345678".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, idle_exit_mins: 0, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false, commit_trailer: "Co-Authored-By: X <x@example.com>".into(), auto_retro: vec!["proj".into()] };
+        let s = Settings { theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, route_rules: vec![ccx_accounts::Rule { model: "opus".into(), pick: Some(ccx_accounts::Pick::MostWeeklyHeadroom), ..Default::default() }], zoom: 130, ui_font: 16, code_font: 12, density: 2, corner_radius: 50, animations: false, fps: 120, efficiency: false, terse_output: true, fast_chip: false, bg_hint: false, turn_timing: false, session_messaging: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, notify_done: true, loud_alerts: false, auto_update: false, output_filter: false, read_dedup: false, conflict_guard: false, build_lock: false, prewarm: false, filter_over_rtk: true, discord_rpc: true, discord_details: true, discord_app_id: "123456789012345678".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, idle_exit_mins: 0, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false, commit_trailer: "Co-Authored-By: X <x@example.com>".into(), auto_retro: vec!["proj".into()] };
         assert_eq!(Settings::from_bytes(&s.to_bytes()), s);
         assert_eq!(Settings::from_bytes(b"{ nope"), Settings::default());
         assert_eq!(Settings::from_bytes(br#"{"theme":"neon"}"#), Settings::default());

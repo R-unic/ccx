@@ -1,0 +1,936 @@
+//! Conflict guard (docs/design/sessions.md#conflict-guard): tell a session about another session's uncommitted work
+//! before it collides with it. `ccx hook guard` runs as three hooks, all in the inline `--settings`:
+//!
+//! * **PostToolUse on `Edit|Write|MultiEdit|NotebookEdit`:** append `(session, file)` to the edit ledger
+//!   (`%APPDATA%\ccx\guard\edits.jsonl`).
+//! * **PreToolUse on the same tools:** if other sessions edited the file, it still has uncommitted changes, and they
+//!   came after its last commit, add one line of context (who, how long ago, the name to message). Once per file per
+//!   session. The edit goes ahead; nothing is refused.
+//! * **PreToolUse on `Bash`, only for `git add` and `git commit`** (the hook's `if` filter, so no process starts for
+//!   other commands): work out which files the command would stage or commit. Files only another session changed are
+//!   refused once with their names; the same command again goes through (the user may want them). Files both changed
+//!   get a warning that a path commit takes all hunks.
+//!
+//! Edits made through Bash, and sessions started outside ccx, are not in the ledger: the guard then says nothing. Any
+//! failure prints nothing, so the call goes ahead as without ccx. Every run appends its in-process time and outcome to
+//! `guard\log.jsonl`, for the cost side of the measurement in docs/findings/measurements.md.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use serde_json::{json, Value};
+
+pub const MARKER: &str = "[ccx guard]";
+/// Tools whose file edits the ledger records.
+pub const EDIT_TOOLS: &str = "Edit|Write|MultiEdit|NotebookEdit";
+/// Outside a git repository "uncommitted" means nothing, so only this recent an edit counts.
+const NO_REPO_WINDOW: u64 = 3600;
+/// The ledger is rewritten with only this much history once it grows past `PRUNE_BYTES`.
+const KEEP_SECS: u64 = 7 * 24 * 3600;
+const PRUNE_BYTES: u64 = 1 << 20;
+/// More candidate files than this in one commit and the guard stays silent rather than run git per file.
+const MAX_FILES: usize = 200;
+
+pub fn now() -> u64 {
+    ccx_usage::now()
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Paths
+
+/// A comparable key for a file path: absolute, forward slashes, `.`/`..` resolved, lower case (Windows paths are
+/// case-insensitive). Git Bash's `/c/x` becomes `c:/x`.
+pub fn key(p: &str) -> String {
+    clean(p).to_lowercase()
+}
+
+/// [`key`] without the lower-casing: the path as git should see it.
+fn clean(p: &str) -> String {
+    let mut s = p.trim().replace('\\', "/");
+    if let Some(r) = s.strip_prefix("//?/") {
+        s = r.to_owned();
+    }
+    let b = s.as_bytes();
+    if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b'/' {
+        s = format!("{}:{}", &s[1..2], &s[2..]);
+    } else if b.len() == 2 && b[0] == b'/' && b[1].is_ascii_alphabetic() {
+        s = format!("{}:/", &s[1..2]);
+    }
+    let mut out: Vec<&str> = Vec::new();
+    let (prefix, rest) = match s.find(':') {
+        Some(1) => (s[..2].to_owned(), &s[2..]),
+        _ => (String::new(), s.as_str()),
+    };
+    for part in rest.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                out.pop();
+            }
+            p => out.push(p),
+        }
+    }
+    format!("{prefix}/{}", out.join("/"))
+}
+
+/// `p` made absolute against `cwd`, Git Bash style `/c/...` accepted.
+pub(crate) fn absolute(cwd: &Path, p: &str) -> PathBuf {
+    let k = key(p);
+    let looks_abs = k.as_bytes().get(1) == Some(&b':') || p.starts_with("\\\\") || p.starts_with("//");
+    if looks_abs {
+        // Keep the original spelling (git wants the real case), only the Git Bash drive form is rewritten.
+        let s = p.replace('\\', "/");
+        let b = s.as_bytes();
+        if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b'/' {
+            return PathBuf::from(format!("{}:{}", &s[1..2], &s[2..]));
+        }
+        PathBuf::from(p)
+    } else {
+        cwd.join(p)
+    }
+}
+
+/// The folder holding `.git` (a directory, or a file in a worktree) at or above `p`.
+pub(crate) fn repo_root(p: &Path) -> Option<PathBuf> {
+    p.ancestors().find(|a| !a.as_os_str().is_empty() && a.join(".git").exists()).map(Path::to_path_buf)
+}
+
+/// `path` relative to `root`, with forward slashes, in `path`'s own spelling. `None` if it is not under `root`.
+fn rel(root: &Path, path: &Path) -> Option<String> {
+    let (kr, kp) = (key(&root.to_string_lossy()), key(&path.to_string_lossy()));
+    let tail = kp.strip_prefix(kr.trim_end_matches('/'))?;
+    if !(tail.is_empty() || tail.starts_with('/')) {
+        return None;
+    }
+    let full = clean(&path.to_string_lossy());
+    // Same length unless lower-casing changed it (non-ASCII); then fall back to the lower-case key.
+    let r = if full.len() == kp.len() && full.is_char_boundary(full.len() - tail.len()) { full[full.len() - tail.len()..].to_owned() } else { tail.to_owned() };
+    Some(r.trim_start_matches('/').to_owned())
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Store
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// The session edited the file.
+    Edit,
+    /// The session was warned about the file.
+    Warned,
+    /// A command was refused once; `path` holds its key.
+    Denied,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rec {
+    pub ts: u64,
+    pub sid: String,
+    pub kind: Kind,
+    pub path: String,
+}
+
+impl Rec {
+    fn line(&self) -> String {
+        let k = match self.kind {
+            Kind::Edit => "e",
+            Kind::Warned => "w",
+            Kind::Denied => "d",
+        };
+        json!({ "t": self.ts, "s": self.sid, "k": k, "p": self.path }).to_string()
+    }
+    fn parse(l: &str) -> Option<Rec> {
+        let v: Value = serde_json::from_str(l.trim()).ok()?;
+        let kind = match v["k"].as_str()? {
+            "e" => Kind::Edit,
+            "w" => Kind::Warned,
+            "d" => Kind::Denied,
+            _ => return None,
+        };
+        Some(Rec { ts: v["t"].as_u64()?, sid: v["s"].as_str()?.to_owned(), kind, path: v["p"].as_str()?.to_owned() })
+    }
+}
+
+/// What other sessions know about this one: written by the app (`publish_peers`), read by hooks.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Peer {
+    /// The name other sessions message it by, once it has a title.
+    pub name: Option<String>,
+}
+
+pub struct Store {
+    dir: PathBuf,
+}
+
+impl Store {
+    pub fn new(dir: impl Into<PathBuf>) -> Store {
+        Store { dir: dir.into() }
+    }
+    /// `%APPDATA%\ccx\guard`.
+    pub fn default_dir() -> Option<PathBuf> {
+        Some(PathBuf::from(std::env::var_os("APPDATA")?).join("ccx").join("guard"))
+    }
+    fn edits(&self) -> PathBuf {
+        self.dir.join("edits.jsonl")
+    }
+    fn peers_file(&self) -> PathBuf {
+        self.dir.join("peers.json")
+    }
+    pub fn log_file(&self) -> PathBuf {
+        self.dir.join("log.jsonl")
+    }
+
+    /// One short append; concurrent hooks each write whole lines.
+    pub fn add(&self, r: &Rec) {
+        let _ = std::fs::create_dir_all(&self.dir);
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(self.edits()) {
+            let _ = f.write_all(format!("{}\n", r.line()).as_bytes());
+        }
+    }
+
+    pub fn records(&self) -> Vec<Rec> {
+        std::fs::read_to_string(self.edits()).map(|t| t.lines().filter_map(Rec::parse).collect()).unwrap_or_default()
+    }
+
+    /// Drop week-old lines once the file passes 1 MB. A line another hook appends during the rewrite can be lost,
+    /// which at worst means one missed warning.
+    pub fn prune(&self, now: u64) {
+        let p = self.edits();
+        if std::fs::metadata(&p).map_or(true, |m| m.len() < PRUNE_BYTES) {
+            return;
+        }
+        let keep: String = self.records().into_iter().filter(|r| r.ts + KEEP_SECS >= now).map(|r| r.line() + "\n").collect();
+        let tmp = self.dir.join(format!("edits.{}.tmp", std::process::id()));
+        if std::fs::write(&tmp, keep).is_ok() {
+            let _ = std::fs::rename(&tmp, &p);
+        }
+    }
+
+    /// Live sessions of the running ccx (session id to peer). Empty when the ccx that wrote the file has exited.
+    pub fn peers(&self) -> HashMap<String, Peer> {
+        let Some(v) = std::fs::read_to_string(self.peers_file()).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return HashMap::new() };
+        if !v["pid"].as_u64().and_then(|p| u32::try_from(p).ok()).is_some_and(ccx_proc::is_alive) {
+            return HashMap::new();
+        }
+        v["sessions"].as_object().map(|m| m.iter().map(|(k, v)| (k.clone(), Peer { name: v["name"].as_str().map(str::to_owned) })).collect()).unwrap_or_default()
+    }
+
+    /// Written by the app whenever the set of live sessions or their names change. Atomic (temp file and rename).
+    pub fn publish_peers(&self, peers: &BTreeMap<String, Peer>) -> std::io::Result<()> {
+        std::fs::create_dir_all(&self.dir)?;
+        let m: serde_json::Map<String, Value> = peers.iter().map(|(k, p)| (k.clone(), json!({ "name": p.name }))).collect();
+        let tmp = self.dir.join(format!("peers.{}.tmp", std::process::id()));
+        std::fs::write(&tmp, json!({ "pid": std::process::id(), "sessions": m }).to_string())?;
+        std::fs::rename(&tmp, self.peers_file())
+    }
+
+    /// The cost log: one line per hook run.
+    pub fn log(&self, sid: &str, hook: &str, outcome: &str, started: Instant, chars: usize) {
+        let _ = std::fs::create_dir_all(&self.dir);
+        let line = json!({ "t": now(), "s": sid, "h": hook, "o": outcome, "us": started.elapsed().as_micros() as u64, "c": chars }).to_string();
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(self.log_file()) {
+            let _ = f.write_all(format!("{line}\n").as_bytes());
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Git
+
+/// `true` if git reports changes (staged, unstaged or untracked) for `rel`. A git failure counts as clean.
+fn dirty(root: &Path, rel: &str) -> bool {
+    ccx_git::run(root, &["status", "--porcelain", "-z", "--untracked-files=normal", "--", rel]).is_ok_and(|o| o.ok && !o.stdout.trim_matches('\0').trim().is_empty())
+}
+
+/// Commit time (seconds) of the last commit touching `rel`, `None` if never committed or git fails.
+fn last_commit(root: &Path, rel: &str) -> Option<u64> {
+    let o = ccx_git::run(root, &["log", "-1", "--format=%ct", "--", rel]).ok()?;
+    o.ok.then(|| o.stdout.trim().parse().ok()).flatten()
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Who else
+
+/// Another session's claim on a file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Other {
+    pub sid: String,
+    /// Its last edit of the file.
+    pub ts: u64,
+}
+
+/// The latest edit per other session for `path_key`, newest first.
+fn others(recs: &[Rec], sid: &str, path_key: &str) -> Vec<Other> {
+    let mut last: HashMap<&str, u64> = HashMap::new();
+    for r in recs.iter().filter(|r| r.kind == Kind::Edit && r.sid != sid && r.path == path_key) {
+        let e = last.entry(r.sid.as_str()).or_insert(0);
+        *e = (*e).max(r.ts);
+    }
+    let mut v: Vec<Other> = last.into_iter().map(|(s, ts)| Other { sid: s.to_owned(), ts }).collect();
+    v.sort_by(|a, b| b.ts.cmp(&a.ts).then(a.sid.cmp(&b.sid)));
+    v
+}
+
+fn ago(secs: u64) -> String {
+    match secs {
+        0..=59 => "just now".into(),
+        60..=3599 => format!("{} min ago", secs / 60),
+        3600..=172_799 => format!("{} h ago", secs / 3600),
+        _ => format!("{} days ago", secs / 86_400),
+    }
+}
+
+/// `"name" (running, edited 4 min ago)`; a session ccx does not know is named by its id's start.
+fn describe(o: &Other, peers: &HashMap<String, Peer>, now: u64) -> String {
+    let when = ago(now.saturating_sub(o.ts));
+    match peers.get(&o.sid) {
+        Some(Peer { name: Some(n) }) => format!("\"{n}\" (running, edited {when}; message it with SendMessage to \"{n}\")"),
+        Some(Peer { name: None }) => format!("a running session that cannot be messaged by name (edited {when})"),
+        None => format!("session {} (no longer running in ccx, edited {when})", o.sid.chars().take(8).collect::<String>()),
+    }
+}
+
+/// Sessions named once each, in the order given.
+fn describe_all(os: &[Other], peers: &HashMap<String, Peer>, now: u64) -> String {
+    let mut seen = BTreeSet::new();
+    os.iter().filter(|o| seen.insert(o.sid.clone())).map(|o| describe(o, peers, now)).collect::<Vec<_>>().join("; ")
+}
+
+fn context(text: String) -> Value {
+    json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "additionalContext": text } })
+}
+
+fn deny(text: String) -> Value {
+    json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": text } })
+}
+
+/// Edits by `others` that git still shows as uncommitted: the file is dirty, and they came after its last commit.
+/// Outside a repository, edits from the last hour count.
+fn live_claims(path: &Path, mut os: Vec<Other>, now: u64) -> Vec<Other> {
+    if os.is_empty() {
+        return os;
+    }
+    match repo_root(path).and_then(|root| rel(&root, path).map(|r| (root, r))) {
+        Some((root, r)) => {
+            if !dirty(&root, &r) {
+                return Vec::new();
+            }
+            let since = last_commit(&root, &r).unwrap_or(0);
+            os.retain(|o| o.ts > since);
+        }
+        None => os.retain(|o| o.ts + NO_REPO_WINDOW >= now),
+    }
+    os
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Edits
+
+fn edit_target(payload: &Value) -> Option<PathBuf> {
+    let i = &payload["tool_input"];
+    let p = i["file_path"].as_str().or_else(|| i["notebook_path"].as_str())?;
+    let cwd = payload["cwd"].as_str().map(PathBuf::from).unwrap_or_default();
+    Some(absolute(&cwd, p))
+}
+
+/// PostToolUse: record the edit.
+pub fn record_edit(store: &Store, payload: &Value, now: u64) -> Option<()> {
+    let sid = payload["session_id"].as_str().filter(|s| !s.is_empty())?;
+    let path = edit_target(payload)?;
+    store.add(&Rec { ts: now, sid: sid.to_owned(), kind: Kind::Edit, path: key(&path.to_string_lossy()) });
+    store.prune(now);
+    Some(())
+}
+
+/// PreToolUse: the context line, or `None` to stay silent.
+pub fn check_edit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
+    let sid = payload["session_id"].as_str().filter(|s| !s.is_empty())?;
+    let path = edit_target(payload)?;
+    let k = key(&path.to_string_lossy());
+    let recs = store.records();
+    if recs.iter().any(|r| r.kind == Kind::Warned && r.sid == sid && r.path == k) {
+        return None;
+    }
+    let os = live_claims(&path, others(&recs, sid, &k), now);
+    if os.is_empty() {
+        return None;
+    }
+    store.add(&Rec { ts: now, sid: sid.to_owned(), kind: Kind::Warned, path: k });
+    let shown = repo_root(&path).and_then(|r| rel(&r, &path)).unwrap_or_else(|| path.to_string_lossy().into_owned());
+    let who = describe_all(&os, &store.peers(), now);
+    Some(context(format!(
+        "{MARKER} {shown} has uncommitted changes from another session: {who}. It may be partway through them: keep your change apart from theirs, and when committing take only your own hunks."
+    )))
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// git add / git commit
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Op {
+    /// `git add`: `all` for `-A`/`-u`/`--all` with no paths.
+    Add { all: bool, specs: Vec<String> },
+    /// `git commit`: `all` for `-a`; `specs` for a path commit; neither means what is staged.
+    Commit { all: bool, specs: Vec<String> },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GitOp {
+    pub dir: PathBuf,
+    pub op: Op,
+}
+
+/// Split a shell command into simple commands at `&&`, `||`, `;`, `|`, `&` and newlines, outside quotes.
+pub(crate) fn segments(cmd: &str) -> Vec<String> {
+    let (mut out, mut cur) = (Vec::new(), String::new());
+    let mut quote: Option<char> = None;
+    let mut it = cmd.chars().peekable();
+    while let Some(c) = it.next() {
+        match (quote, c) {
+            (Some(q), _) if c == q => {
+                quote = None;
+                cur.push(c);
+            }
+            (Some('"'), '\\') => {
+                cur.push(c);
+                if let Some(n) = it.next() {
+                    cur.push(n);
+                }
+            }
+            (Some(_), _) => cur.push(c),
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                cur.push(c);
+            }
+            (None, '\\') => {
+                cur.push(c);
+                if let Some(n) = it.next() {
+                    cur.push(n);
+                }
+            }
+            // `2>&1`, `&>file`: a redirection, not a separator.
+            (None, '&') if cur.ends_with(['>', '<']) || it.peek() == Some(&'>') => cur.push(c),
+            (None, ';' | '|' | '&' | '\n') => {
+                if matches!(it.peek(), Some('&' | '|')) && c != ';' && c != '\n' {
+                    it.next();
+                }
+                out.push(std::mem::take(&mut cur));
+            }
+            (None, _) => cur.push(c),
+        }
+    }
+    out.push(cur);
+    out.into_iter().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect()
+}
+
+/// Short options of `git commit` that take a value (the rest of the cluster or the next word).
+const COMMIT_SHORT_VALUE: &str = "mFCct";
+const COMMIT_LONG_VALUE: [&str; 11] = ["--message", "--file", "--author", "--date", "--template", "--cleanup", "--fixup", "--squash", "--reuse-message", "--reedit-message", "--trailer"];
+
+/// The `git add` and `git commit` calls in `cmd`, with the folder each runs in (`cd` and `-C` followed).
+pub fn git_ops(cmd: &str, cwd: &Path) -> Vec<GitOp> {
+    let mut dir = cwd.to_path_buf();
+    let mut ops = Vec::new();
+    for seg in segments(cmd) {
+        let Some(mut w) = ccx_filter::split_words(&seg) else { continue };
+        while w.first().is_some_and(|x| x.contains('=') && !x.starts_with('-')) {
+            w.remove(0);
+        }
+        let Some(first) = w.first() else { continue };
+        if first == "cd" {
+            if let Some(d) = w.get(1) {
+                dir = absolute(&dir, d);
+            }
+            continue;
+        }
+        let base = first.rsplit(['/', '\\']).next().unwrap_or(first).to_ascii_lowercase();
+        if base != "git" && base != "git.exe" {
+            continue;
+        }
+        let mut here = dir.clone();
+        let mut i = 1;
+        while i < w.len() && w[i].starts_with('-') {
+            match w[i].as_str() {
+                "-C" => {
+                    if let Some(d) = w.get(i + 1) {
+                        here = absolute(&here, d);
+                    }
+                    i += 2;
+                }
+                "-c" | "--git-dir" | "--work-tree" | "--namespace" => i += 2,
+                _ => i += 1,
+            }
+        }
+        let Some(sub) = w.get(i) else { continue };
+        let args = &w[i + 1..];
+        let op = match sub.as_str() {
+            "add" => {
+                let (mut all, mut specs, mut lit) = (false, Vec::new(), false);
+                for a in args {
+                    if lit || !a.starts_with('-') {
+                        specs.push(a.clone());
+                    } else if a == "--" {
+                        lit = true;
+                    } else if matches!(a.as_str(), "-A" | "--all" | "-u" | "--update" | "--no-ignore-removal") {
+                        all = true;
+                    }
+                }
+                Op::Add { all: all && specs.is_empty(), specs }
+            }
+            "commit" => {
+                let (mut all, mut specs, mut lit) = (false, Vec::new(), false);
+                let mut j = 0;
+                while j < args.len() {
+                    let a = &args[j];
+                    j += 1;
+                    if lit || !a.starts_with('-') || a == "-" {
+                        specs.push(a.clone());
+                    } else if a == "--" {
+                        lit = true;
+                    } else if a == "--all" {
+                        all = true;
+                    } else if a.starts_with("--") {
+                        if COMMIT_LONG_VALUE.contains(&a.as_str()) {
+                            j += 1;
+                        }
+                    } else {
+                        // A cluster such as `-am`: flags up to the first one that takes a value.
+                        for (n, ch) in a[1..].char_indices() {
+                            if ch == 'a' {
+                                all = true;
+                            }
+                            if COMMIT_SHORT_VALUE.contains(ch) {
+                                if n + ch.len_utf8() == a.len() - 1 {
+                                    j += 1;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+                Op::Commit { all, specs }
+            }
+            _ => continue,
+        };
+        ops.push(GitOp { dir: here, op });
+    }
+    ops
+}
+
+/// Does a pathspec (relative to the repository root, forward slashes) take `path`?
+/// A glob is taken as the plain prefix before its first `*`, which can only widen the match.
+fn spec_takes(spec: &str, path: &str) -> bool {
+    let (s, p) = (spec.trim_end_matches('/').to_lowercase(), path.to_lowercase());
+    if let Some(i) = s.find('*') {
+        return p.starts_with(&s[..i]);
+    }
+    s.is_empty() || p == s || p.starts_with(&format!("{s}/"))
+}
+
+/// The files a chain of git calls would stage or commit, relative to `root`, from `git status` entries.
+fn candidates(ops: &[GitOp], root: &Path, entries: &[ccx_git::Entry]) -> (BTreeSet<String>, bool) {
+    let rel_spec = |dir: &Path, s: &str| -> Option<String> {
+        let p = absolute(dir, s);
+        rel(root, &p)
+    };
+    let matching = |dir: &Path, specs: &[String], tracked_only: bool| -> BTreeSet<String> {
+        let specs: Vec<String> = specs.iter().filter_map(|s| rel_spec(dir, s)).collect();
+        entries.iter().filter(|e| !(tracked_only && e.is_untracked())).filter(|e| specs.iter().any(|s| spec_takes(s, &e.path))).map(|e| e.path.clone()).collect()
+    };
+    let mut staged: BTreeSet<String> = entries.iter().filter(|e| !e.is_untracked() && e.staged != ccx_git::Change::None).map(|e| e.path.clone()).collect();
+    let (mut out, mut commits) = (BTreeSet::new(), false);
+    for op in ops {
+        if rel(root, &op.dir).is_none() {
+            continue;
+        }
+        match &op.op {
+            Op::Add { all: true, .. } => {
+                let all: BTreeSet<String> = entries.iter().map(|e| e.path.clone()).collect();
+                out.extend(all.iter().cloned());
+                staged.extend(all);
+            }
+            Op::Add { specs, .. } => {
+                let m = matching(&op.dir, specs, false);
+                out.extend(m.iter().cloned());
+                staged.extend(m);
+            }
+            Op::Commit { all, specs } => {
+                commits = true;
+                if !specs.is_empty() {
+                    out.extend(matching(&op.dir, specs, true));
+                } else {
+                    if *all {
+                        out.extend(entries.iter().filter(|e| !e.is_untracked()).map(|e| e.path.clone()));
+                    }
+                    out.extend(staged.iter().cloned());
+                }
+            }
+        }
+    }
+    (out, commits)
+}
+
+/// PreToolUse on Bash: refuse once (deny) or warn (context) about other sessions' files in a `git add`/`git commit`.
+pub fn check_commit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
+    let sid = payload["session_id"].as_str().filter(|s| !s.is_empty())?;
+    let cmd = payload["tool_input"]["command"].as_str()?;
+    let cwd = PathBuf::from(payload["cwd"].as_str()?);
+    let ops = git_ops(cmd, &cwd);
+    let first = ops.first()?;
+    let root = repo_root(&first.dir)?;
+    let recs = store.records();
+    // Nothing from another session in the ledger: no git call at all.
+    if !recs.iter().any(|r| r.kind == Kind::Edit && r.sid != sid) {
+        return None;
+    }
+    let st = ccx_git::status(&root).ok().flatten()?;
+    let (files, commits) = candidates(&ops, &root, &st.entries);
+    if files.is_empty() || files.len() > MAX_FILES {
+        return None;
+    }
+    let root_key = key(&root.to_string_lossy());
+    let (mut foreign, mut shared): (Vec<(String, Vec<Other>)>, Vec<(String, Vec<Other>)>) = (Vec::new(), Vec::new());
+    for f in &files {
+        let k = format!("{}/{}", root_key.trim_end_matches('/'), f.to_lowercase());
+        let os = others(&recs, sid, &k);
+        if os.is_empty() {
+            continue;
+        }
+        let since = last_commit(&root, f).unwrap_or(0);
+        let os: Vec<Other> = os.into_iter().filter(|o| o.ts > since).collect();
+        if os.is_empty() {
+            continue;
+        }
+        let mine = recs.iter().any(|r| r.kind == Kind::Edit && r.sid == sid && r.path == k && r.ts > since);
+        if mine {
+            shared.push((f.clone(), os));
+        } else {
+            foreign.push((f.clone(), os));
+        }
+    }
+    let peers = store.peers();
+    let verb = if commits { "commit" } else { "stage" };
+    let names = |v: &[(String, Vec<Other>)]| v.iter().map(|(f, _)| f.as_str()).collect::<Vec<_>>().join(", ");
+    let whos = |v: &[(String, Vec<Other>)]| describe_all(&v.iter().flat_map(|(_, o)| o.clone()).collect::<Vec<_>>(), &peers, now);
+    if !foreign.is_empty() {
+        let deny_key = format!("cmd:{}", fingerprint(cmd));
+        let refused_before = recs.iter().any(|r| r.kind == Kind::Denied && r.sid == sid && r.path == deny_key);
+        if !refused_before {
+            store.add(&Rec { ts: now, sid: sid.to_owned(), kind: Kind::Denied, path: deny_key });
+            return Some(deny(format!(
+                "{MARKER} Not run: this would {verb} files that only another session changed: {}. Changed by {}. {verb_cap} only your own paths (`git commit -- <paths>`). If these files should go in too, for example because the user asked, run the same command again and it will go through.",
+                names(&foreign),
+                whos(&foreign),
+                verb_cap = if commits { "Commit" } else { "Stage" }
+            )));
+        }
+    }
+    let mut warn = shared;
+    if !foreign.is_empty() {
+        warn.extend(foreign);
+    }
+    if warn.is_empty() {
+        return None;
+    }
+    Some(context(format!(
+        "{MARKER} This {verb} takes all hunks of {}, which also hold uncommitted changes from {}. If only your part should go in, stage just your hunks (`git apply --cached` with a patch of them).",
+        names(&warn),
+        whos(&warn)
+    )))
+}
+
+/// A stable short hash of a command (FNV-1a), so a repeated command is recognised.
+pub(crate) fn fingerprint(s: &str) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in s.trim().bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("{h:016x}")
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Hook entry
+
+/// What one hook run decides; the hook name and outcome go to the cost log.
+pub fn decide(store: &Store, payload: &Value, now: u64) -> (&'static str, Option<Value>) {
+    let event = payload["hook_event_name"].as_str().unwrap_or("");
+    let tool = payload["tool_name"].as_str().unwrap_or("");
+    let edit = EDIT_TOOLS.split('|').any(|t| t == tool);
+    match (event, edit, tool) {
+        ("PostToolUse", true, _) => {
+            record_edit(store, payload, now);
+            ("edit_post", None)
+        }
+        ("PreToolUse", true, _) => ("edit_pre", check_edit(store, payload, now)),
+        ("PreToolUse", false, "Bash") => ("commit", check_commit(store, payload, now)),
+        _ => ("other", None),
+    }
+}
+
+fn outcome(v: &Option<Value>) -> (&'static str, usize) {
+    match v {
+        None => ("pass", 0),
+        Some(v) => {
+            let h = &v["hookSpecificOutput"];
+            match h["permissionDecision"].as_str() {
+                Some("deny") => ("deny", h["permissionDecisionReason"].as_str().map_or(0, str::len)),
+                _ => ("warn", h["additionalContext"].as_str().map_or(0, str::len)),
+            }
+        }
+    }
+}
+
+/// `ccx hook guard`: always exits 0; any failure prints nothing.
+pub fn run_hook() -> i32 {
+    let t = Instant::now();
+    let mut s = String::new();
+    if std::io::stdin().read_to_string(&mut s).is_err() || std::env::var_os("CCX_NO_GUARD").is_some() {
+        return 0;
+    }
+    let Ok(v) = serde_json::from_str::<Value>(&s) else { return 0 };
+    let Some(dir) = Store::default_dir() else { return 0 };
+    let store = Store::new(dir);
+    let (hook, out) = std::panic::catch_unwind(|| decide(&store, &v, now())).unwrap_or(("panic", None));
+    if let Some(o) = &out {
+        let mut so = std::io::stdout();
+        let _ = so.write_all(o.to_string().as_bytes());
+        let _ = so.flush();
+    }
+    let (o, chars) = outcome(&out);
+    store.log(v["session_id"].as_str().unwrap_or(""), hook, o, t, chars);
+    0
+}
+
+/// The inline `--settings` hook groups for the guard and the build lock (`None` = that one is off). The Bash entries
+/// carry `if` rules, so the CLI starts no process for other commands.
+pub fn hook_groups(guard: Option<&str>, lock: Option<&str>) -> Vec<(String, Value)> {
+    let h = |cmd: &str, rule: Option<&str>, timeout: Option<u64>| {
+        let mut v = json!({ "type": "command", "command": cmd });
+        if let Some(r) = rule {
+            v["if"] = r.into();
+        }
+        if let Some(t) = timeout {
+            v["timeout"] = t.into();
+        }
+        v
+    };
+    let mut out: Vec<(String, Value)> = Vec::new();
+    if let Some(g) = guard {
+        out.push(("PreToolUse".into(), json!({ "matcher": EDIT_TOOLS, "hooks": [h(g, None, None)] })));
+        out.push(("PostToolUse".into(), json!({ "matcher": EDIT_TOOLS, "hooks": [h(g, None, None)] })));
+        out.push(("PreToolUse".into(), json!({ "matcher": "Bash", "hooks": [h(g, Some("Bash(git add *)"), None), h(g, Some("Bash(git commit *)"), None)] })));
+    }
+    if let Some(l) = lock {
+        for (event, timeout) in [("PreToolUse", Some(crate::build_lock::HOOK_TIMEOUT_SECS)), ("PostToolUse", None), ("PostToolUseFailure", None), ("PermissionDenied", None)] {
+            let hooks: Vec<Value> = crate::build_lock::RULES.iter().map(|r| h(l, Some(r), timeout)).collect();
+            out.push((event.into(), json!({ "matcher": "Bash", "hooks": hooks })));
+        }
+    }
+    out
+}
+
+/// The hook command for `--settings`, or `None` when the guard is off or `ccx.exe` cannot be named.
+pub fn hook_command(s: &crate::settings::Settings) -> Option<String> {
+    if !s.conflict_guard {
+        return None;
+    }
+    Some(format!("{} hook guard", crate::filter_cmd::sh_quote(&crate::hot::exe_path()?)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let o = ccx_git::run(dir, args).unwrap();
+        assert!(o.ok, "git {args:?}: {}", o.stderr);
+    }
+
+    /// A repository with `a.rs`, `b.rs` and `sub/c.rs` committed.
+    fn repo() -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        git(d.path(), &["init", "-q"]);
+        git(d.path(), &["config", "user.email", "t@example.com"]);
+        git(d.path(), &["config", "user.name", "t"]);
+        git(d.path(), &["config", "commit.gpgsign", "false"]);
+        std::fs::create_dir_all(d.path().join("sub")).unwrap();
+        for f in ["a.rs", "b.rs", "sub/c.rs"] {
+            std::fs::write(d.path().join(f), "one\n").unwrap();
+        }
+        git(d.path(), &["add", "-A"]);
+        git(d.path(), &["commit", "-q", "-m", "init"]);
+        d
+    }
+
+    fn edit(sid: &str, cwd: &Path, file: &str, event: &str) -> Value {
+        json!({ "session_id": sid, "cwd": cwd.to_string_lossy(), "hook_event_name": event, "tool_name": "Edit", "tool_input": { "file_path": cwd.join(file).to_string_lossy(), "old_string": "a", "new_string": "b" } })
+    }
+
+    fn bash(sid: &str, cwd: &Path, cmd: &str) -> Value {
+        json!({ "session_id": sid, "cwd": cwd.to_string_lossy(), "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": cmd } })
+    }
+
+    /// Session `sid` edits `file` (on disk and in the ledger) at `ts`.
+    fn edits(store: &Store, sid: &str, root: &Path, file: &str, ts: u64) {
+        std::fs::write(root.join(file), format!("{sid} {ts}\n")).unwrap();
+        record_edit(store, &edit(sid, root, file, "PostToolUse"), ts).unwrap();
+    }
+
+    fn text(v: &Value) -> String {
+        let h = &v["hookSpecificOutput"];
+        h["additionalContext"].as_str().or(h["permissionDecisionReason"].as_str()).unwrap().to_owned()
+    }
+
+    #[test]
+    fn keys_compare_paths_the_windows_way() {
+        assert_eq!(key(r"C:\Users\A\x.rs"), "c:/users/a/x.rs");
+        assert_eq!(key("/c/Users/A/./y/../x.rs"), "c:/users/a/x.rs");
+        assert_eq!(key(r"\\?\C:\a\b"), "c:/a/b");
+        assert_eq!(rel(Path::new(r"C:\Repo"), Path::new(r"c:\repo\Sub\X.rs")).as_deref(), Some("Sub/X.rs"));
+        assert_eq!(rel(Path::new(r"C:\Repo"), Path::new(r"C:\Repo2\x.rs")), None);
+        assert_eq!(absolute(Path::new(r"C:\r"), "/d/x").to_string_lossy(), "d:/x");
+        assert_eq!(absolute(Path::new(r"C:\r"), "sub"), PathBuf::from(r"C:\r").join("sub"));
+    }
+
+    #[test]
+    fn splits_chains_and_parses_git_calls() {
+        assert_eq!(segments("cd a && git add x; git commit -m 'a && b' | cat"), vec!["cd a", "git add x", "git commit -m 'a && b'", "cat"]);
+        assert_eq!(segments("git add x 2>&1 || true"), vec!["git add x 2>&1", "true"]);
+        let cwd = Path::new(r"C:\r");
+        let ops = git_ops("cd sub && git add a.rs b.rs && git -C .. commit -am \"msg\"", cwd);
+        assert_eq!(ops.len(), 2);
+        assert_eq!(ops[0], GitOp { dir: cwd.join("sub"), op: Op::Add { all: false, specs: vec!["a.rs".into(), "b.rs".into()] } });
+        assert_eq!(ops[1].op, Op::Commit { all: true, specs: vec![] });
+        assert_eq!(key(&ops[1].dir.to_string_lossy()), "c:/r");
+        assert_eq!(git_ops("git commit -m x -- a.rs", cwd)[0].op, Op::Commit { all: false, specs: vec!["a.rs".into()] });
+        assert_eq!(git_ops("git commit --message x a.rs", cwd)[0].op, Op::Commit { all: false, specs: vec!["a.rs".into()] });
+        assert_eq!(git_ops("git commit -mx", cwd)[0].op, Op::Commit { all: false, specs: vec![] });
+        assert_eq!(git_ops("git add -A", cwd)[0].op, Op::Add { all: true, specs: vec![] });
+        assert_eq!(git_ops("GIT_X=1 git add .", cwd)[0].op, Op::Add { all: false, specs: vec![".".into()] });
+        assert!(git_ops("git status && cargo test", cwd).is_empty());
+    }
+
+    #[test]
+    fn warns_once_about_another_sessions_uncommitted_edit() {
+        let (r, s) = (repo(), tempfile::tempdir().unwrap());
+        let store = Store::new(s.path());
+        let root = r.path();
+        // Nothing from anyone else: silent.
+        assert!(check_edit(&store, &edit("A", root, "a.rs", "PreToolUse"), 100).is_none());
+        edits(&store, "B", root, "a.rs", 1_000_000_000_000);
+        store.publish_peers(&BTreeMap::from([("B".to_owned(), Peer { name: Some("parser-fix".into()) })])).unwrap();
+        let now = 1_000_000_000_000 + 240;
+        let w = check_edit(&store, &edit("A", root, "a.rs", "PreToolUse"), now).expect("warned");
+        let t = text(&w);
+        assert!(t.starts_with(MARKER) && t.contains("a.rs") && t.contains("\"parser-fix\"") && t.contains("4 min ago"), "{t}");
+        assert!(w["hookSpecificOutput"].get("permissionDecision").is_none(), "the edit is never refused");
+        // Once per file per session; B itself is never warned about its own edit.
+        assert!(check_edit(&store, &edit("A", root, "a.rs", "PreToolUse"), now).is_none());
+        assert!(check_edit(&store, &edit("B", root, "a.rs", "PreToolUse"), now).is_none());
+        // A third session that B is not known to (B no longer published) still hears of it, by id.
+        store.publish_peers(&BTreeMap::new()).unwrap();
+        let t = text(&check_edit(&store, &edit("C", root, "a.rs", "PreToolUse"), now).unwrap());
+        assert!(t.contains("session B") && t.contains("no longer running"), "{t}");
+    }
+
+    #[test]
+    fn committed_or_reverted_edits_are_not_claims() {
+        let (r, s) = (repo(), tempfile::tempdir().unwrap());
+        let store = Store::new(s.path());
+        let root = r.path();
+        // Reverted: the file is clean again.
+        edits(&store, "B", root, "a.rs", 10);
+        git(root, &["checkout", "--", "a.rs"]);
+        assert!(check_edit(&store, &edit("A", root, "a.rs", "PreToolUse"), 20).is_none());
+        // Committed after B's edit, then changed by someone else (A, through Bash): B's edit is history.
+        edits(&store, "B", root, "b.rs", 10);
+        git(root, &["commit", "-q", "-am", "b"]);
+        std::fs::write(root.join("b.rs"), "later\n").unwrap();
+        assert!(check_edit(&store, &edit("A", root, "b.rs", "PreToolUse"), now()).is_none());
+    }
+
+    #[test]
+    fn refuses_once_to_commit_only_anothers_files_and_warns_on_shared_ones() {
+        let (r, s) = (repo(), tempfile::tempdir().unwrap());
+        let store = Store::new(s.path());
+        let root = r.path();
+        let t0 = now() + 10;
+        edits(&store, "B", root, "b.rs", t0);
+        edits(&store, "A", root, "a.rs", t0);
+        // A path commit of A's own file: silent.
+        assert!(check_commit(&store, &bash("A", root, "git commit -m x -- a.rs"), t0).is_none());
+        // `git commit -am` would take B's file too: refused, then let through on the second try (with a warning).
+        let cmd = "git add a.rs && git commit -am \"mine\"";
+        let d = check_commit(&store, &bash("A", root, cmd), t0).expect("refused");
+        assert_eq!(d["hookSpecificOutput"]["permissionDecision"], "deny");
+        let t = text(&d);
+        assert!(t.contains("b.rs") && !t.contains("a.rs") && t.contains("session B"), "{t}");
+        let again = check_commit(&store, &bash("A", root, cmd), t0).expect("warned");
+        assert!(again["hookSpecificOutput"].get("permissionDecision").is_none());
+        // Staging B's file from a subfolder, by directory.
+        edits(&store, "B", root, "sub/c.rs", t0);
+        let d = check_commit(&store, &bash("A", &root.join("sub"), "git add ."), t0).expect("refused");
+        assert!(text(&d).contains("sub/c.rs") && text(&d).contains("stage"), "{}", text(&d));
+        // Both edited it: a warning, never a refusal.
+        edits(&store, "A", root, "b.rs", t0 + 1);
+        let w = check_commit(&store, &bash("A", root, "git commit -m x -- b.rs"), t0).expect("warned");
+        assert!(w["hookSpecificOutput"].get("permissionDecision").is_none());
+        assert!(text(&w).contains("b.rs") && text(&w).contains("all hunks"));
+        // Only what is staged: B's unstaged files do not count.
+        git(root, &["add", "a.rs"]);
+        assert!(check_commit(&store, &bash("A", root, "git commit -m only-staged"), t0).is_none());
+    }
+
+    #[test]
+    fn hook_logs_cost_and_records_through_decide() {
+        let (r, s) = (repo(), tempfile::tempdir().unwrap());
+        let store = Store::new(s.path());
+        let (hook, out) = decide(&store, &edit("A", r.path(), "a.rs", "PostToolUse"), 5);
+        assert_eq!((hook, out), ("edit_post", None));
+        assert_eq!(store.records().len(), 1);
+        assert_eq!(decide(&store, &bash("A", r.path(), "git status"), 5), ("commit", None));
+        assert_eq!(outcome(&Some(context("abc".into()))), ("warn", 3));
+        assert_eq!(outcome(&Some(deny("abcd".into()))), ("deny", 4));
+        store.log("A", "edit_pre", "pass", Instant::now(), 0);
+        let l: Value = serde_json::from_str(std::fs::read_to_string(store.log_file()).unwrap().lines().next().unwrap()).unwrap();
+        assert_eq!((l["h"].as_str(), l["o"].as_str()), (Some("edit_pre"), Some("pass")));
+    }
+
+    #[test]
+    fn hook_groups_filter_bash_by_rule() {
+        assert!(hook_groups(None, None).is_empty());
+        let g = hook_groups(Some("guard"), None);
+        assert_eq!(g.len(), 3);
+        let bash = &g.iter().find(|(e, v)| e == "PreToolUse" && v["matcher"] == "Bash").unwrap().1;
+        assert_eq!(bash["hooks"][0]["if"], "Bash(git add *)");
+        assert_eq!(bash["hooks"][1]["if"], "Bash(git commit *)");
+        let l = hook_groups(None, Some("lock"));
+        assert_eq!(l.iter().map(|(e, _)| e.as_str()).collect::<Vec<_>>(), ["PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied"]);
+        assert!(l.iter().all(|(_, v)| v["matcher"] == "Bash" && v["hooks"].as_array().unwrap().iter().all(|h| h["if"].as_str().is_some_and(|r| r.starts_with("Bash(")))));
+        assert_eq!(l[0].1["hooks"][0]["timeout"], crate::build_lock::HOOK_TIMEOUT_SECS);
+    }
+
+    #[test]
+    fn peers_of_an_exited_ccx_are_ignored() {
+        let s = tempfile::tempdir().unwrap();
+        let store = Store::new(s.path());
+        store.publish_peers(&BTreeMap::from([("B".to_owned(), Peer { name: Some("x".into()) })])).unwrap();
+        assert_eq!(store.peers().len(), 1);
+        std::fs::write(store.peers_file(), json!({ "pid": u32::MAX - 1, "sessions": { "B": { "name": "x" } } }).to_string()).unwrap();
+        assert!(store.peers().is_empty());
+    }
+
+    #[test]
+    fn prunes_old_lines_past_the_size_limit() {
+        let s = tempfile::tempdir().unwrap();
+        let store = Store::new(s.path());
+        let pad = "x".repeat(2000);
+        for i in 0..600 {
+            store.add(&Rec { ts: if i < 590 { 1 } else { KEEP_SECS * 3 }, sid: "S".into(), kind: Kind::Edit, path: format!("{pad}{i}") });
+        }
+        store.prune(KEEP_SECS * 3);
+        assert_eq!(store.records().len(), 10);
+    }
+}

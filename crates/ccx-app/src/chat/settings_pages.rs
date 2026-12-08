@@ -362,6 +362,8 @@ impl ChatView {
         let timing = switch("set-timing", self.settings.turn_timing, |s| s.turn_timing = !s.turn_timing, cx);
         let messaging = switch("set-messaging", self.settings.session_messaging, |s| s.session_messaging = !s.session_messaging, cx);
         let think = switch("set-think", self.settings.thinking_summaries, |s| s.thinking_summaries = !s.thinking_summaries, cx);
+        let guard = switch("set-guard", self.settings.conflict_guard, |s| s.conflict_guard = !s.conflict_guard, cx);
+        let lock = switch("set-build-lock", self.settings.build_lock, |s| s.build_lock = !s.build_lock, cx);
         let s = &self.settings;
         let fixed = max_live_env();
         let cap = s.max_live;
@@ -420,6 +422,8 @@ impl ChatView {
             ("Background button", "Shows Run in background when you expand a command that has run for 20 seconds, so Claude carries on while it finishes. Claude is told where the output file is.", bghint),
             ("Turn timing", "Records where each turn's time went (model, tools, waiting for you) in turns.jsonl on this PC: numbers and tool names only. Run ccx speed-report to read it.", timing),
             ("Messages between sessions", "Show what other Claude sessions on this PC send, name each session after its title, and ask you about held messages. Off: sessions refuse messages. Only a running session can receive one. New sessions.", messaging),
+            ("Conflict guard", "Before Claude edits a file another session has uncommitted changes in, it is told who and how to message them. A git add or commit that would take only another session's files is refused once (the same command again goes through). Spends no tokens unless it fires. New sessions.", guard),
+            ("One build at a time", "A build or test (cargo, gradlew, dotnet, npm, ...) waits while another session's runs in the same checkout, up to 10 minutes, and Claude is told how long it waited. New sessions.", lock),
             ("Thinking summaries", "Show what Claude thought in the Thought rows (otherwise the API sends no thinking text). New sessions.", think),
             ("Environment variables", "For every session, from \"env\" in settings.json (values not shown). Per-folder variables are in the context panel.", env.into_any_element()),
         ]);

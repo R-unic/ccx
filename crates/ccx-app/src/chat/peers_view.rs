@@ -20,6 +20,33 @@ impl ChatView {
                 s.set_peer_name(&name);
             }
         }
+        self.publish_peers();
+    }
+
+    /// Tell the conflict guard's hooks which sessions are running and what to message them by (`guard.rs`). Written
+    /// only when that changes; never from tests or mock runs, which must not touch the user's files.
+    fn publish_peers(&self) {
+        let mock = self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude");
+        if cfg!(test) || mock || !(self.settings.conflict_guard || self.settings.build_lock) {
+            return;
+        }
+        let shown = (&self.session, &self.transcript, self.current_session_id());
+        let mut peers = std::collections::BTreeMap::new();
+        for (session, transcript, id) in std::iter::once(shown).chain(self.parked.iter().map(|p| (&p.session, &p.transcript, p.session_id()))) {
+            let (Some(_), Some(id)) = (session.as_ref().filter(|s| s.is_alive()), id) else { continue };
+            // A name is only worth giving where the session can receive messages.
+            let name = self.settings.session_messaging.then(|| self.peer_name_for(transcript, Some(id.clone()))).flatten();
+            peers.insert(id, crate::guard::Peer { name });
+        }
+        let sig = format!("{peers:?}");
+        if *self.peers_published.borrow() == sig {
+            return;
+        }
+        let Some(dir) = crate::guard::Store::default_dir() else { return };
+        match crate::guard::Store::new(dir).publish_peers(&peers) {
+            Ok(()) => *self.peers_published.borrow_mut() = sig,
+            Err(e) => ccx_log::warn!("could not publish sessions for the conflict guard: {e}"),
+        }
     }
 
     /// The CLI began a turn nobody typed here. It is a turn like any other: busy until its result, with its own

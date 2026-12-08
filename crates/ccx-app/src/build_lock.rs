@@ -1,0 +1,370 @@
+//! Build lock (docs/design/sessions.md#build-lock): one build or test at a time per checkout, across sessions.
+//!
+//! `ccx hook build-lock` runs only for build tools (each hook entry carries an `if` rule such as `Bash(cargo *)`, so
+//! no process starts for other commands):
+//!
+//! * **PreToolUse:** while another session holds the checkout's lock, wait (polling twice a second, at most
+//!   [`MAX_WAIT`]). Then take it and let the command run. A wait of a second or more is reported to Claude in one line,
+//!   so a slow call is not mistaken for a slow build.
+//! * **PostToolUse, PostToolUseFailure, PermissionDenied:** release it.
+//!
+//! The lock lives in `%APPDATA%\ccx\guard\locks\<checkout>.json` as a list of holders. A holder whose release never
+//! came (a crash, a missed event) expires when its call's own timeout has passed, plus a minute. One session's own
+//! parallel builds never wait for each other. A command run in the background waits but does not hold the lock: the
+//! CLI reports it finished as soon as it starts. Any failure lets the command run as without ccx.
+
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use crate::guard::{self, Store};
+
+pub const MARKER: &str = "[ccx lock]";
+/// Longest wait before running anyway. The hook's own timeout in `--settings` is longer ([`HOOK_TIMEOUT_SECS`]).
+pub const MAX_WAIT: Duration = Duration::from_secs(600);
+pub const HOOK_TIMEOUT_SECS: u64 = 660;
+const POLL: Duration = Duration::from_millis(500);
+/// A wait shorter than this is not worth a line of context.
+const REPORT_AFTER: Duration = Duration::from_secs(1);
+/// The CLI's default and maximum Bash timeouts, in ms.
+const BASH_DEFAULT_MS: u64 = 120_000;
+const BASH_MAX_MS: u64 = 600_000;
+const EXPIRY_MARGIN: u64 = 60;
+/// A critical-section file older than this was left by a crashed hook.
+const STALE_SECTION: Duration = Duration::from_secs(10);
+
+/// The `if` rules of the hook entries: one per build tool (an `if` holds a single rule).
+pub const RULES: [&str; 13] = [
+    "Bash(cargo *)",
+    "Bash(dotnet *)",
+    "Bash(go *)",
+    "Bash(npm *)",
+    "Bash(pnpm *)",
+    "Bash(yarn *)",
+    "Bash(./gradlew *)",
+    "Bash(gradlew *)",
+    "Bash(mvn *)",
+    "Bash(./mvnw *)",
+    "Bash(make *)",
+    "Bash(msbuild *)",
+    "Bash(gradle *)",
+];
+
+/// Does this simple command build or test (and so touch shared build output)? Version and help queries do not.
+pub fn is_build(words: &[String]) -> bool {
+    let Some(first) = words.first() else { return false };
+    let base = first.rsplit(['/', '\\']).next().unwrap_or(first).to_ascii_lowercase();
+    let prog = base.trim_end_matches(".exe").trim_end_matches(".bat").trim_end_matches(".cmd");
+    let mut args = words[1..].iter().filter(|a| !a.starts_with('+'));
+    let sub = args.clone().find(|a| !a.starts_with('-')).map(String::as_str);
+    let first_arg = args.next().map(String::as_str);
+    if matches!(first_arg, Some("--version" | "-V" | "-v" | "--help" | "-h" | "--info" | "--list-sdks")) {
+        return false;
+    }
+    match prog {
+        "cargo" => matches!(sub, Some("build" | "b" | "test" | "t" | "check" | "c" | "clippy" | "run" | "r" | "bench" | "nextest" | "doc" | "install" | "fix" | "clean")),
+        "dotnet" => matches!(sub, Some("build" | "test" | "run" | "publish" | "pack" | "restore" | "clean" | "msbuild")),
+        "go" => matches!(sub, Some("build" | "test" | "run" | "vet" | "install" | "generate")),
+        "npm" | "pnpm" => matches!(sub, Some("test" | "t" | "run" | "run-script" | "install" | "i" | "ci" | "build" | "exec" | "rebuild")),
+        "yarn" => sub.is_none() || matches!(sub, Some("test" | "run" | "install" | "build" | "exec")),
+        "gradlew" | "gradle" | "mvn" | "mvnw" | "make" | "msbuild" => true,
+        _ => false,
+    }
+}
+
+/// The folder whose lock a command needs (its checkout, after any `cd`), or `None` if it runs no build.
+pub fn build_dir(cmd: &str, cwd: &Path) -> Option<PathBuf> {
+    let mut dir = cwd.to_path_buf();
+    for seg in guard::segments(cmd) {
+        let Some(mut w) = ccx_filter::split_words(&seg) else { continue };
+        while w.first().is_some_and(|x| x.contains('=') && !x.starts_with('-')) {
+            w.remove(0);
+        }
+        if w.first().is_some_and(|x| x == "cd") {
+            if let Some(d) = w.get(1) {
+                dir = guard::absolute(&dir, d);
+            }
+            continue;
+        }
+        if is_build(&w) {
+            return Some(guard::repo_root(&dir).unwrap_or(dir));
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Holder {
+    pub sid: String,
+    /// The tool call's id, which the release names.
+    pub id: String,
+    pub cmd: String,
+    pub since: u64,
+    pub until: u64,
+}
+
+impl Holder {
+    fn to_json(&self) -> Value {
+        json!({ "sid": self.sid, "id": self.id, "cmd": self.cmd, "since": self.since, "until": self.until })
+    }
+    fn from_json(v: &Value) -> Option<Holder> {
+        Some(Holder { sid: v["sid"].as_str()?.to_owned(), id: v["id"].as_str()?.to_owned(), cmd: v["cmd"].as_str().unwrap_or("").to_owned(), since: v["since"].as_u64()?, until: v["until"].as_u64()? })
+    }
+}
+
+/// One checkout's lock file.
+pub struct Lock {
+    file: PathBuf,
+    section: PathBuf,
+}
+
+impl Lock {
+    pub fn new(locks_dir: &Path, checkout: &Path) -> Lock {
+        let name = guard::fingerprint(&guard::key(&checkout.to_string_lossy()));
+        Lock { file: locks_dir.join(format!("{name}.json")), section: locks_dir.join(format!("{name}.lck")) }
+    }
+
+    /// Run `f` on the holder list with the section file held, writing back what it returns. `None` if the section
+    /// could not be entered within 2 s (then the caller lets the command run).
+    fn with<T>(&self, f: impl FnOnce(&mut Vec<Holder>) -> T) -> Option<T> {
+        let _ = std::fs::create_dir_all(self.file.parent()?);
+        let end = Instant::now() + Duration::from_secs(2);
+        loop {
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&self.section) {
+                Ok(_) => break,
+                Err(_) if Instant::now() < end => {
+                    let stale = std::fs::metadata(&self.section).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default() > STALE_SECTION);
+                    if stale {
+                        let _ = std::fs::remove_file(&self.section);
+                    }
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                Err(_) => return None,
+            }
+        }
+        let mut hs: Vec<Holder> = std::fs::read_to_string(&self.file)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| v["holders"].as_array().map(|a| a.iter().filter_map(Holder::from_json).collect()))
+            .unwrap_or_default();
+        let out = f(&mut hs);
+        let _ = std::fs::write(&self.file, json!({ "holders": hs.iter().map(Holder::to_json).collect::<Vec<_>>() }).to_string());
+        let _ = std::fs::remove_file(&self.section);
+        Some(out)
+    }
+
+    /// Take the lock unless another session holds it; returns the other holders (empty = taken, or not needed).
+    pub fn try_take(&self, me: &Holder, hold: bool, now: u64) -> Option<Vec<Holder>> {
+        self.with(|hs| {
+            hs.retain(|h| h.until >= now);
+            let others: Vec<Holder> = hs.iter().filter(|h| h.sid != me.sid).cloned().collect();
+            if others.is_empty() && hold && !hs.iter().any(|h| h.id == me.id) {
+                hs.push(me.clone());
+            }
+            others
+        })
+    }
+
+    /// Hold it regardless (after giving up on waiting), so later sessions still see this build.
+    pub fn force(&self, me: &Holder) {
+        self.with(|hs| {
+            if !hs.iter().any(|h| h.id == me.id) {
+                hs.push(me.clone());
+            }
+        });
+    }
+
+    pub fn release(&self, sid: &str, id: &str) -> bool {
+        self.with(|hs| {
+            let n = hs.len();
+            hs.retain(|h| !(h.sid == sid && h.id == id));
+            hs.len() != n
+        })
+        .unwrap_or(false)
+    }
+}
+
+fn locks_dir(store_dir: &Path) -> PathBuf {
+    store_dir.join("locks")
+}
+
+/// The holder this call would be, or `None` if it runs no build.
+fn holder(payload: &Value, now: u64) -> Option<(PathBuf, Holder, bool)> {
+    let i = &payload["tool_input"];
+    let cmd = i["command"].as_str()?;
+    let cwd = PathBuf::from(payload["cwd"].as_str()?);
+    let dir = build_dir(cmd, &cwd)?;
+    let sid = payload["session_id"].as_str().filter(|s| !s.is_empty())?.to_owned();
+    let id = payload["tool_use_id"].as_str().map(str::to_owned).unwrap_or_else(|| format!("cmd:{}", guard::fingerprint(cmd)));
+    let timeout = i["timeout"].as_u64().unwrap_or(BASH_DEFAULT_MS).min(BASH_MAX_MS);
+    let bg = i["run_in_background"].as_bool() == Some(true);
+    let short: String = cmd.trim().chars().take(80).collect();
+    Some((dir, Holder { sid, id, cmd: short, since: now, until: now + timeout / 1000 + EXPIRY_MARGIN }, !bg))
+}
+
+fn who(hs: &[Holder], peers: &std::collections::HashMap<String, guard::Peer>) -> String {
+    let h = &hs[0];
+    let name = match peers.get(&h.sid) {
+        Some(guard::Peer { name: Some(n) }) => format!("session \"{n}\""),
+        _ => format!("session {}", h.sid.chars().take(8).collect::<String>()),
+    };
+    format!("{name}'s `{}`", h.cmd)
+}
+
+/// PreToolUse: wait for the lock and take it. `sleep` is injected so tests do not wait for real.
+pub fn acquire(store_dir: &Path, payload: &Value, max_wait: Duration, mut sleep: impl FnMut(Duration), clock: impl Fn() -> u64) -> (&'static str, Option<Value>) {
+    let Some((dir, me, hold)) = holder(payload, clock()) else { return ("pass", None) };
+    let lock = Lock::new(&locks_dir(store_dir), &dir);
+    let start = Instant::now();
+    let mut waited = Duration::ZERO;
+    let mut first: Option<Vec<Holder>> = None;
+    loop {
+        let Some(others) = lock.try_take(&me, hold, clock()) else { return ("pass", None) };
+        if others.is_empty() {
+            break;
+        }
+        first.get_or_insert(others);
+        if waited >= max_wait {
+            if hold {
+                lock.force(&me);
+            }
+            let w = who(first.as_deref().unwrap_or_default(), &Store::new(store_dir).peers());
+            return ("gave_up", Some(context(format!("{MARKER} Waited {} s for {w} in this checkout, then ran anyway alongside it. If this failed on a locked file, run it again.", waited.as_secs()))));
+        }
+        sleep(POLL);
+        waited += POLL;
+    }
+    let real = start.elapsed().max(waited);
+    match first {
+        Some(hs) if real >= REPORT_AFTER => {
+            let w = who(&hs, &Store::new(store_dir).peers());
+            ("waited", Some(context(format!("{MARKER} Waited {} s for {w} to finish in this checkout before running this.", real.as_secs()))))
+        }
+        _ => (if hold { "held" } else { "pass" }, None),
+    }
+}
+
+fn context(text: String) -> Value {
+    json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "additionalContext": text } })
+}
+
+/// After the call (done, failed or refused): release.
+pub fn release(store_dir: &Path, payload: &Value) -> &'static str {
+    let Some((dir, me, _)) = holder(payload, 0) else { return "pass" };
+    if Lock::new(&locks_dir(store_dir), &dir).release(&me.sid, &me.id) {
+        "released"
+    } else {
+        "pass"
+    }
+}
+
+/// `ccx hook build-lock`: always exits 0; any failure prints nothing.
+pub fn run_hook() -> i32 {
+    let t = Instant::now();
+    let mut s = String::new();
+    if std::io::stdin().read_to_string(&mut s).is_err() || std::env::var_os("CCX_NO_BUILD_LOCK").is_some() {
+        return 0;
+    }
+    let Ok(v) = serde_json::from_str::<Value>(&s) else { return 0 };
+    let Some(dir) = Store::default_dir() else { return 0 };
+    let (outcome, out) = std::panic::catch_unwind(|| match v["hook_event_name"].as_str() {
+        Some("PreToolUse") => acquire(&dir, &v, MAX_WAIT, std::thread::sleep, guard::now),
+        Some("PostToolUse" | "PostToolUseFailure" | "PermissionDenied") => (release(&dir, &v), None),
+        _ => ("pass", None),
+    })
+    .unwrap_or(("panic", None));
+    let chars = out.as_ref().and_then(|o| o["hookSpecificOutput"]["additionalContext"].as_str().map(str::len)).unwrap_or(0);
+    if let Some(o) = &out {
+        let mut so = std::io::stdout();
+        let _ = so.write_all(o.to_string().as_bytes());
+        let _ = so.flush();
+    }
+    Store::new(&dir).log(v["session_id"].as_str().unwrap_or(""), "lock", outcome, t, chars);
+    0
+}
+
+/// The hook command for `--settings`, or `None` when the lock is off or `ccx.exe` cannot be named.
+pub fn hook_command(s: &crate::settings::Settings) -> Option<String> {
+    if !s.build_lock {
+        return None;
+    }
+    Some(format!("{} hook build-lock", crate::filter_cmd::sh_quote(&crate::hot::exe_path()?)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn w(s: &str) -> Vec<String> {
+        ccx_filter::split_words(s).unwrap()
+    }
+
+    fn call(sid: &str, id: &str, event: &str, cwd: &Path, cmd: &str) -> Value {
+        json!({ "session_id": sid, "tool_use_id": id, "hook_event_name": event, "cwd": cwd.to_string_lossy(), "tool_name": "Bash", "tool_input": { "command": cmd, "timeout": 300000 } })
+    }
+
+    #[test]
+    fn knows_builds_from_queries() {
+        for b in ["cargo test -p x", "cargo +nightly build", "cargo -q t", "dotnet build", "./gradlew build", "npm test", "yarn", "make", "go test ./..."] {
+            assert!(is_build(&w(b)), "{b}");
+        }
+        for n in ["cargo --version", "cargo fmt", "dotnet --info", "npm view x", "git status", "go version", "gradlew --help"] {
+            assert!(!is_build(&w(n)), "{n}");
+        }
+        let cwd = Path::new(r"C:\nowhere-repo");
+        assert_eq!(build_dir("cd sub && cargo test 2>&1 | tail", cwd), Some(cwd.join("sub")));
+        assert_eq!(build_dir("cargo fmt && git diff", cwd), None);
+    }
+
+    /// B waits while A builds, takes the lock once A releases, and is told how long it waited.
+    #[test]
+    fn a_second_session_waits_for_the_first_build() {
+        let (s, repo) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (d, r) = (s.path(), repo.path());
+        let clock = || 1_000;
+        assert_eq!(acquire(d, &call("A", "a1", "PreToolUse", r, "cargo test"), MAX_WAIT, |_| panic!("A must not wait"), clock), ("held", None));
+        // A's own second build in parallel does not wait.
+        assert_eq!(acquire(d, &call("A", "a2", "PreToolUse", r, "cargo build"), MAX_WAIT, |_| panic!("no self-wait"), clock).0, "held");
+        // B polls until A's builds end (released on the third poll).
+        let polls = Cell::new(0);
+        let (outcome, out) = acquire(
+            d,
+            &call("B", "b1", "PreToolUse", r, "cargo test"),
+            MAX_WAIT,
+            |_| {
+                polls.set(polls.get() + 1);
+                if polls.get() == 2 {
+                    assert_eq!(release(d, &call("A", "a1", "PostToolUse", r, "cargo test")), "released");
+                    assert_eq!(release(d, &call("A", "a2", "PostToolUseFailure", r, "cargo build")), "released");
+                }
+            },
+            clock,
+        );
+        assert_eq!((outcome, polls.get()), ("waited", 2));
+        let t = out.unwrap()["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_owned();
+        assert!(t.starts_with(MARKER) && t.contains("`cargo test`") && t.contains("session A"), "{t}");
+        // Now A waits for B; a refused call releases too.
+        assert_eq!(acquire(d, &call("A", "a3", "PreToolUse", r, "cargo test"), Duration::ZERO, |_| {}, clock).0, "gave_up");
+        assert_eq!(release(d, &call("B", "b1", "PermissionDenied", r, "cargo test")), "released");
+        // Non-builds never touch the lock.
+        assert_eq!(acquire(d, &call("C", "c1", "PreToolUse", r, "cargo fmt"), MAX_WAIT, |_| panic!(), clock), ("pass", None));
+    }
+
+    #[test]
+    fn expired_holders_and_background_builds() {
+        let (s, repo) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (d, r) = (s.path(), repo.path());
+        // A's call has a 300 s timeout: it expires at 1000 + 300 + 60.
+        acquire(d, &call("A", "a1", "PreToolUse", r, "cargo test"), MAX_WAIT, |_| {}, || 1_000);
+        assert_eq!(acquire(d, &call("B", "b1", "PreToolUse", r, "cargo test"), MAX_WAIT, |_| panic!("expired"), || 1_361).0, "held");
+        release(d, &call("B", "b1", "PostToolUse", r, "cargo test"));
+        // A background build waits like any other but holds nothing.
+        let mut bg = call("C", "c1", "PreToolUse", r, "cargo build");
+        bg["tool_input"]["run_in_background"] = true.into();
+        assert_eq!(acquire(d, &bg, MAX_WAIT, |_| panic!(), || 2_000).0, "pass");
+        assert_eq!(acquire(d, &call("D", "d1", "PreToolUse", r, "cargo test"), MAX_WAIT, |_| panic!("C holds nothing"), || 2_000).0, "held");
+    }
+}

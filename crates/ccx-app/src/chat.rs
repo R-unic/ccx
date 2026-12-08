@@ -388,6 +388,8 @@ pub struct ChatView {
     /// The CLI's own name for each live session (its rename, else its generated title), by session id; polled from the
     /// history files so the top bar, window title and session list show the name rather than the first prompt.
     cli_names: HashMap<String, String>,
+    /// What `publish_peers` last wrote for the conflict guard's hooks, so an unchanged list is not written again.
+    peers_published: std::cell::RefCell<String>,
     /// Saved session id -> size of its history file when last shown, to notice writes made elsewhere.
     history_seen: HashMap<String, u64>,
     /// Session id to `--resume` on the next spawn (after a model/mode change or a crash).
@@ -1048,6 +1050,7 @@ impl ChatView {
             scrolls: Scrolls::default(),
             window_title: String::new(),
             cli_names: HashMap::new(),
+            peers_published: Default::default(),
             history_seen: HashMap::new(),
             resume: None,
             pending_auto: opts.auto_prompt.clone(),
