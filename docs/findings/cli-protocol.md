@@ -201,6 +201,35 @@ lines into context, one per hook run. Simpler commands before and after brought 
 is that the CLI could not parse the command and so let every `if` rule match. A hook with several `if` entries must
 therefore expect parallel runs for the same `tool_use_id`.
 
+## Hooks on the PowerShell tool (CLI 2.1.339, 2026-12-08)
+
+`tools/spike_ps_lock.py`: two real haiku runs (`-p` stream-json, inline `--settings`, `--allowedTools PowerShell`,
+`--disallowedTools Bash`, the global `rtk` hook on), two turns each, about $0.03 in total. Probe hooks on `PreToolUse`,
+`PostToolUse`, `PostToolUseFailure` and `PermissionDenied` (matcher `PowerShell`) logged their input around ten
+commands, beside the real `ccx hook build-lock` under `PowerShell(*cargo *)`. Both runs gave the same results.
+
+- **`if` rules filter PowerShell calls like Bash ones.** `PowerShell(*cargo *)` and `PowerShell(cargo *)` did not
+  start for `echo cargo-free`; a rule that matches nothing (`PowerShell(zzz-never *)`) never started, including for
+  `$v = 1; cargo --version` and a chain with a `{ }` script block. So no "every rule matches" here.
+- **Matching ignores case and reads each part of a chain.** `Cargo --version`, `& cargo --version`,
+  `$v = 1; cargo --version` and `Get-ChildItem | ForEach-Object { $_.Name }; cargo --version` all matched
+  `PowerShell(cargo *)`, not only `PowerShell(*cargo *)`.
+- **No hook rewrote PowerShell commands:** each Post hook saw the command its PreToolUse saw.
+- **`tool_input`** held `command` and `description`; Haiku added `timeout: 600000` to `cargo build` once, unasked, so the
+  tool takes a timeout of at least 10 minutes. Its default was not seen.
+- **A non-zero exit fires `PostToolUseFailure`** (`error: "Exit code 3"`, `is_interrupt: false`).
+- **No Post event at all** for a call a PreToolUse hook refused (`permissionDecision: deny`), nor for one interrupted
+  while running (control request `interrupt`; the result read "The user doesn't want to proceed with this tool use").
+  `PermissionDenied` did not fire for either. A lock taken by one hook and then refused by another, or by an
+  interrupted call, is therefore never released by a hook. Not checked for the Bash tool.
+- **A PowerShell build waited for another session.** A fake session took the lock for a Bash `cargo test` through the
+  real hook. The PowerShell `cargo build --no-such-flag` was refused after 30 s with the advice (the model saw it as
+  `PreToolUse:PowerShell hook error: [ccx lock] Not run: ...`). `cargo build` then waited, ran 8.5 s later when the fake
+  session let go, got `[ccx lock] Waited 8 s for ...`, and released on `PostToolUse`. The lock's log rows named the tool.
+  Each `pass` run took 0.3 to 1 ms inside the hook.
+- The CLI refused `Start-Sleep 30; cargo --version` by itself (`Blocked: Start-Sleep 30 followed by: ...`, pointing to
+  Monitor) before any hook ran.
+
 ## Async hooks do not hold up a Bash call (CLI 2.1.339, 2026-12-08)
 
 Two real haiku runs (`-p` stream-json, inline `--settings`, the global `rtk` hook on), about $0.02 in total. A probe

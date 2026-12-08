@@ -176,9 +176,10 @@ character and the backtick escapes; it splits at `;`, newlines, `|`, `&&` and `|
 `$(...)`; a leading call operator (`& "C:\...\cargo.exe" test`) is dropped; `cd`, `Set-Location`, `sl`, `Push-Location`
 and `pushd` move the folder; `$env:CARGO_TARGET_DIR = '...'` names the output of the builds after it. What cannot be
 read (`Start-Process`, `cmd /c`, script blocks, a variable as the program) runs without the lock. Shell-edit tracking
-and the failed-build line below read PowerShell the same way; the commit guard reads Bash only. Not yet checked
-against the CLI: that `PowerShell(...)` `if` rules filter like the Bash ones (if they do not, the hook starts for every
-PowerShell call and passes non-builds), and the PowerShell tool's timeouts, which are taken to be the Bash tool's.
+and the failed-build line below read PowerShell the same way; the commit guard reads Bash only. Checked with a real
+`claude`: the PowerShell rules filter, and a PowerShell build waited for another session's
+([finding](../findings/cli-protocol.md#hooks-on-the-powershell-tool-cli-21339-2026-12-08)). The PowerShell tool's
+default timeout is taken to be the Bash tool's.
 
 - **PreToolUse** waits, polling twice a second, while another session holds the lock of the command's checkout (its
   git root after any `cd`). It then takes the lock. After 10 minutes it runs anyway. A wait of a second or more is
@@ -201,8 +202,10 @@ PowerShell call and passes non-builds), and the PowerShell tool's timeouts, whic
   also builds there, locks the checkout.
 - One call can run several of the hooks at once: only one reports the wait, and all refuse together
   ([finding](../findings/cli-protocol.md#one-bash-call-can-run-every-if-filtered-hook-2026-12-08)).
-- **PostToolUse, PostToolUseFailure and PermissionDenied** release it. A holder whose release never came expires
-  when its call's own timeout has passed, plus a minute.
+- **PostToolUse, PostToolUseFailure and PermissionDenied** release it. An interrupted call, and one another hook
+  refused after the lock was taken, get none of these, so the app also releases every lock a session holds when its
+  turn ends (logged as `turn_end`). A holder whose release never came (sessions outside ccx, a crash) expires when its
+  call's own timeout has passed, plus a minute.
 - A session's own parallel builds never wait for each other. A background build waits but holds nothing: the CLI
   reports it finished as soon as it starts.
 - Locks are in `%APPDATA%\ccx\guard\locks\`, one file per checkout. `CCX_NO_BUILD_LOCK=1` turns it off for one

@@ -138,29 +138,28 @@ server start before its port is open.
 **Done when:** a test starts a listener under a mock session and the registry names it, and each of the three lines has a
 test. Off with its own setting.
 
-## Step 9: the build lock covers PowerShell (built, not yet run with a real `claude`)
+## Step 9: the build lock covers PowerShell (built)
 
 Built 2026-12-08: see [design](../design/sessions.md#build-lock). Builds from the PowerShell tool take the same lock as
 Bash ones, are handed back after a long wait, and get the failed-build line; the advice is
 `cargo <sub> --target-dir '...' -p <your crate>`, which runs in both shells. Tests cover the splitter, a PowerShell and
 a Bash build waiting for each other, release on each ending event, and the advice in both shells. How often builds go
-through PowerShell is not counted. Still open:
+through PowerShell is not counted.
 
-- **Spike** (a real `claude` with probe hooks; state the account and number of turns before running it):
-  - whether `if` rules such as `PowerShell(*cargo *)` filter like the Bash ones: case, a leading `*` matching nothing,
-    and a command the CLI cannot parse. If they do not filter, the hook starts on every PowerShell call (it passes
-    non-builds); measure that cost with `tools/guard_bench.py` and decide whether to keep the PowerShell groups;
-  - which event follows a non-zero exit, a cancelled call and a refused one, so that every path releases the lock;
-  - the PowerShell tool's `tool_input` (`timeout`, `run_in_background`) and its timeout defaults, now taken to be the
-    Bash tool's; they set when a holder expires;
-  - whether another PreToolUse hook rewrites PowerShell commands (ccx's output filter and `rtk` are Bash only).
-- **Live check:** a PowerShell build waiting for another session's build.
-- **Measure:** `lock` rows in `guard\log.jsonl`, which now record the tool (`"tool"`).
+The spike and a live check with a real `claude` are done
+([finding](../findings/cli-protocol.md#hooks-on-the-powershell-tool-cli-21339-2026-12-08)): the PowerShell rules
+filter, and a PowerShell build waited for another session. They also showed that an interrupted call, and one another
+hook refuses, get no Post event, so the app now releases a session's locks at the end of its turn. Still open:
+
+- **The PowerShell tool's default timeout** was not seen; it is taken to be the Bash tool's. It only sets when a
+  holder whose release never came expires.
+- **Whether an interrupted Bash call** also gets no Post event (the turn-end release covers it either way).
+- **Measure:** `lock` rows in `guard\log.jsonl`, which now record the tool (`"tool"`), and `turn_end` rows, which
+  count locks left by interrupted or refused builds.
 - **Follow-up:** the commit guard (`git add`, `git commit`) is still Bash only. `shell::simple_commands` would serve it
   too; add it with its own tests.
 
 ## Order and measurement
 
-9's spike and live check first (it closes a gap in what is already shipped), then 4. Step 8 only if its count justifies it,
-and 5 with X8. Each step has an off switch and logs its runs to `guard\log.jsonl`. Steps 2 and 3 are measured as
-described above (6 and 7a are already in).
+4 next. Step 8 only if its count justifies it, and 5 with X8. Each step has an off switch and logs its runs to
+`guard\log.jsonl`. Steps 2 and 3 are measured as described above (6, 7a and 9 are already in).
