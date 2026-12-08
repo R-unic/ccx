@@ -355,6 +355,8 @@ impl ChatView {
                 }))
                 .into_any_element()
         };
+        let skills = switch("set-short-skills", self.settings.short_skill_list, |s| s.short_skill_list = !s.short_skill_list, cx);
+        let connectors = switch("set-connectors", self.settings.claude_connectors, |s| s.claude_connectors = !s.claude_connectors, cx);
         let eff = switch("set-eff", self.settings.efficiency, |s| s.efficiency = !s.efficiency, cx);
         let terse = switch("set-terse", self.settings.terse_output, |s| s.terse_output = !s.terse_output, cx);
         let fastchip = switch("set-fastchip", self.settings.fast_chip, |s| s.fast_chip = !s.fast_chip, cx);
@@ -416,6 +418,8 @@ impl ChatView {
             ("Live session limit", "Most claude processes at once (1-8). Starting another stops the least recently used idle one.", stepper),
             ("Stop idle sessions after", "A claude process with nothing running is stopped after this long to free memory; its history stays and the next message resumes it. Never with Remote Control on. Within an hour the prompt cache is usually still warm.", idle_ctl.into_any_element()),
             ("Context window limit", "Caps the context window Claude Code works with (it compacts near the cap) and the meter. New sessions; Model = the model's own window.", limit_ctl.into_any_element()),
+            ("Short skill list", "Lists a few bundled skills by name only, so every request is about 2,600 tokens smaller. Claude can still use them. Skills you wrote or configured are not touched. New sessions.", skills),
+            ("claude.ai connectors", "Loads the connectors from your claude.ai account (Docs, Gmail and the like). Off: sessions cannot use them, and each request is about 2,000 tokens smaller or more. New sessions.", connectors),
             ("Efficiency guidance", "A short guide in Claude's system prompt: trust output over misleading exit codes, fetch cut-off output, get line ranges right. New sessions.", eff),
             ("Terse replies (experimental)", "Asks Claude to skip restating the request, recapping diffs and adding closing summaries. In testing it shortened short replies after edits but not analysis answers. Applies to new sessions.", terse),
             ("Fast mode chip", "A Fast chip in the composer: switch Claude Code's fast mode on or off for this session and see the measured output speed next to it.", fastchip),

@@ -28,6 +28,11 @@ pub(super) struct Savings {
     pub dedup_reads: u64,
     pub dedup_bytes: u64,
     pub dedup_tokens: u64,
+    /// New sessions with a shortened skill list, and the description bytes they left out (once per session; every
+    /// request in it does without them).
+    pub skill_sessions: u64,
+    pub skill_bytes: u64,
+    pub skill_tokens: u64,
 }
 
 impl Savings {
@@ -36,15 +41,16 @@ impl Savings {
         let entries = ccx_usage::read(&p);
         let since = since.max(0) as u64;
         let (dedup_reads, bytes, _) = ccx_usage::read_dedup_summary(&entries, since, 0);
-        Savings { filter: ccx_usage::filter_summary(&entries, since), dedup_reads, dedup_bytes: bytes, dedup_tokens: ccx_usage::est_tokens_for("read", bytes) }
+        let (skill_sessions, skill_bytes) = ccx_usage::skill_list_summary(&entries, since);
+        Savings { filter: ccx_usage::filter_summary(&entries, since), dedup_reads, dedup_bytes: bytes, dedup_tokens: ccx_usage::est_tokens_for("read", bytes), skill_sessions, skill_bytes, skill_tokens: ccx_usage::est_tokens_for("skill-list", skill_bytes) }
     }
 
     pub fn total_bytes(&self) -> u64 {
-        self.filter.saved_bytes() + self.dedup_bytes
+        self.filter.saved_bytes() + self.dedup_bytes + self.skill_bytes
     }
 
     pub fn total_tokens(&self) -> u64 {
-        self.filter.est_tokens_saved() + self.dedup_tokens
+        self.filter.est_tokens_saved() + self.dedup_tokens + self.skill_tokens
     }
 
     /// Saved tokens as a share of what would have entered the context without ccx (saved + new input + cache writes).
@@ -234,8 +240,9 @@ impl ChatView {
             .child(div().flex().gap_6().children(tables))
     }
 
-    /// What ccx saved in the range: output filter and read dedup, both estimates.
-    fn usage_savings(d: &UsageData) -> Div {
+    /// What ccx saved in the range: short skill list, output filter and read dedup, all estimates. `filter` is the
+    /// output filter's state: left to rtk, its tile would otherwise read as a filter that saves nothing.
+    fn usage_savings(d: &UsageData, filter: &str) -> Div {
         let s = &d.saved;
         let none = s.total_tokens() == 0;
         let mut top: Vec<_> = s.filter.per_filter.iter().map(|(k, (runs, raw, filt))| { let saved = raw.saturating_sub(*filt); (k.clone(), *runs, saved, ccx_usage::est_tokens_for(k, saved)) }).collect();
@@ -245,7 +252,8 @@ impl ChatView {
             .child(
                 div().flex().flex_wrap().gap_3().children([
                     Self::usage_tile("Kept out of context", bytes(s.total_bytes()), Some(format!("≈{} tokens (estimated){}", fmt_n(s.total_tokens()), s.share_of(&d.total).map(|r| format!(" · ≈{:.0}% of what would have been sent", r * 100.0)).unwrap_or_default())), Some(theme::accent())),
-                    Self::usage_tile("Output filter", bytes(s.filter.saved_bytes()), Some(format!("{} commands trimmed · ≈{} tokens", fmt_n(s.filter.runs), fmt_n(s.filter.est_tokens_saved()))), None),
+                    Self::usage_tile("Short skill list", bytes(s.skill_bytes), Some(format!("{} sessions · ≈{} tokens, off every request in them", fmt_n(s.skill_sessions), fmt_n(s.skill_tokens))), None),
+                    Self::usage_tile("Output filter", bytes(s.filter.saved_bytes()), Some(if filter == "left to rtk" && s.filter.runs == 0 { "left to rtk, which keeps its own count (rtk gain)".to_owned() } else { format!("{} commands trimmed · ≈{} tokens", fmt_n(s.filter.runs), fmt_n(s.filter.est_tokens_saved())) }), None),
                     Self::usage_tile("Read dedup", bytes(s.dedup_bytes), Some(format!("{} repeat reads skipped · ≈{} tokens", fmt_n(s.dedup_reads), fmt_n(s.dedup_tokens))), None),
                 ]),
             )
@@ -254,7 +262,7 @@ impl ChatView {
                     div().flex().justify_between().gap_2().child(div().min_w_0().truncate().child(ui::ellipsis(format!("{name}  ·  {runs} run{}", if runs == 1 { "" } else { "s" })))).child(div().flex_none().font_family(ui::MONO).text_color(theme::dim()).child(format!("{} · ≈{} tok", bytes(saved), fmt_n(tok))))
                 }))
             }))
-            .child(div().text_xs().text_color(theme::dim()).child(if none { "Nothing saved in this range yet. Savings are recorded as the output filter and read dedup run." } else { "Bytes and counts are exact, from ccx's own ledger. Tokens are estimated from bytes (about 3 to 3.5 bytes per token for terminal and code output) and are not part of the exact token counts above." }))
+            .child(div().text_xs().text_color(theme::dim()).child(if none { "Nothing saved in this range yet. Savings are recorded as sessions start and as the output filter and read dedup run." } else { "Bytes and counts are from ccx's own ledger. Tokens are estimated from bytes (about 3 to 3.5 bytes per token) and are not part of the exact token counts above. The skill list is counted once per session, though every request in it is that much smaller." }))
     }
 
     pub(super) fn usage_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -327,7 +335,7 @@ impl ChatView {
                             Self::usage_tile("Cache hit rate", t.cache_hit_rate().map_or("n/a".into(), |r| format!("{:.0}%", r * 100.0)), None, None),
                         ]),
                     )
-                    .child(Self::usage_savings(d))
+                    .child(Self::usage_savings(d, crate::filter_cmd::status(&self.settings)))
                     .child(
                         Self::usage_panel("Tokens per day")
                             .child(div().flex().items_center().justify_end().child(div().flex().gap_3().text_xs().children(colors.iter().filter(|(n, _)| !(hide && *n == "Cache read")).map(|(n, c)| div().flex().items_center().gap_1().child(div().size(px(8.)).rounded(ui::radius(4.)).bg(*c)).child(*n)))))

@@ -104,6 +104,8 @@ fn bytes_per_token_x10(kind: &str) -> u64 {
         "git-status" | "git-branch" => 32,
         "git-diff" | "cargo-build" | "cargo-test" => 30,
         "git-log" | "read" | "generic" => 35,
+        // Measured: 7,758 bytes of descriptions left out was 2,607 tokens.
+        "skill-list" => 30,
         _ => 35,
     }
 }
@@ -120,6 +122,9 @@ pub enum Entry {
     Turn { ts: u64, session: String, model: String, usage: TurnUsage },
     /// A `Read` refused because the model already had those lines (X9.1). `bytes` is an estimate of what was avoided.
     ReadDedup { ts: u64, session: String, path: String, bytes: u64 },
+    /// A new session that listed some skills by name only. `bytes` is the descriptions left out, which every request in
+    /// the session does without.
+    SkillList { ts: u64, session: String, bytes: u64 },
 }
 
 impl Entry {
@@ -127,6 +132,7 @@ impl Entry {
         let v = match self {
             Entry::Filter(f) => json!({ "kind": "filter", "ts": f.ts, "filter": f.filter, "raw": f.raw_bytes, "filtered": f.filtered_bytes, "exit": f.exit }),
             Entry::ReadDedup { ts, session, path, bytes } => json!({ "kind": "read_dedup", "ts": ts, "session": session, "path": path, "bytes": bytes }),
+            Entry::SkillList { ts, session, bytes } => json!({ "kind": "skill_list", "ts": ts, "session": session, "bytes": bytes }),
             Entry::Turn { ts, session, model, usage } => {
                 let mut v = usage.to_json();
                 v["kind"] = "turn".into();
@@ -153,6 +159,7 @@ impl Entry {
             })),
             "turn" => Some(Entry::Turn { ts, session: v["session"].as_str().unwrap_or("").to_owned(), model: v["model"].as_str().unwrap_or("").to_owned(), usage: TurnUsage::from_json(&v) }),
             "read_dedup" => Some(Entry::ReadDedup { ts, session: v["session"].as_str().unwrap_or("").to_owned(), path: v["path"].as_str()?.to_owned(), bytes: v["bytes"].as_u64().unwrap_or(0) }),
+            "skill_list" => Some(Entry::SkillList { ts, session: v["session"].as_str().unwrap_or("").to_owned(), bytes: v["bytes"].as_u64().unwrap_or(0) }),
             _ => None,
         }
     }
@@ -204,6 +211,14 @@ pub fn read_dedup_summary(entries: &[Entry], since: u64, n: usize) -> (u64, u64,
         }
     }
     (c, b, recent)
+}
+
+/// New sessions with a shortened skill list at or after `since`: (sessions, bytes left out).
+pub fn skill_list_summary(entries: &[Entry], since: u64) -> (u64, u64) {
+    entries.iter().fold((0, 0), |(n, b), e| match e {
+        Entry::SkillList { ts, bytes, .. } if *ts >= since => (n + 1, b + bytes),
+        _ => (n, b),
+    })
 }
 
 /// `%APPDATA%\ccx\ledger.jsonl`.
@@ -258,6 +273,16 @@ mod tests {
 
     fn turn(input: u64, write: u64, read: u64, out: u64, cost: f64) -> TurnUsage {
         TurnUsage { input, output: out, cache_write: write, cache_read: read, cost_usd: cost, duration_ms: 100 }
+    }
+
+    #[test]
+    fn skill_list_lines_round_trip_and_add_up_from_a_time() {
+        let e = Entry::SkillList { ts: 5, session: "s".into(), bytes: 7758 };
+        assert_eq!(Entry::parse(&e.to_line()), Some(e.clone()));
+        let all = [e, Entry::SkillList { ts: 9, session: "t".into(), bytes: 100 }];
+        assert_eq!(skill_list_summary(&all, 0), (2, 7858));
+        assert_eq!(skill_list_summary(&all, 6), (1, 100));
+        assert_eq!(est_tokens_for("skill-list", 7758), 2586);
     }
 
     #[test]

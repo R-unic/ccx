@@ -35,6 +35,7 @@ pub(super) fn section_start(page: SettingsPage, label: &str) -> Option<&'static 
         (Notifications, "Notify when Claude finishes") => "Notifications",
         (Code, "Default model") => "New sessions",
         (Code, "Live session limit") => "Sessions",
+        (Code, "Short skill list") => "Context size",
         (Code, "Efficiency guidance") => "Replies and composer",
         (Code, "Environment variables") => "Environment",
         (Accounts, "Check every") => "Auto-switch",

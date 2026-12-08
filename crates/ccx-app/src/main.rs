@@ -26,6 +26,7 @@ mod guard_bash;
 mod build_lock;
 mod hot;
 mod lazy;
+mod lean;
 mod md_view;
 mod menu;
 mod prompts;

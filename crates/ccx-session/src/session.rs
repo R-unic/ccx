@@ -98,6 +98,11 @@ pub struct SessionConfig {
     /// More hook groups for the same inline `--settings`, as `(event, group)` with the group in the CLI's own shape
     /// (`{"matcher": ..., "hooks": [...]}`): ccx's conflict guard and build lock. Appended after the hooks above.
     pub hooks: Vec<(String, serde_json::Value)>,
+    /// Skills to list by name only (`skillOverrides`; `ccx-app` `lean.rs`), each with the description bytes that
+    /// leaves out, for the ledger. The CLI still offers them; the list every request carries is shorter.
+    pub short_skills: Vec<(String, u64)>,
+    /// Start without the claude.ai connectors (`disableClaudeAiConnectors`): their tools and instructions are not sent.
+    pub no_connectors: bool,
     /// Append each turn's usage to this token ledger (`ccx-usage`, `%APPDATA%\ccx\ledger.jsonl`). `None` = no file.
     pub ledger: Option<PathBuf>,
     /// `--allowedTools`: tools (and patterns such as `Bash(cargo test:*)`) pre-approved for this process. Workflows
@@ -120,7 +125,7 @@ impl Default for SessionConfig {
 
 impl SessionConfig {
     pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
-        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None }
+        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false }
     }
 
     /// The exact argument list. There is no code path that adds `--dangerously-skip-permissions`.
@@ -206,6 +211,14 @@ impl SessionConfig {
         }
         if self.messaging == Some(false) {
             s.insert("crossSessionInbound".into(), "refuse".into());
+        }
+        // Not in WSL: the distro's own settings, which these would override, are not looked at.
+        if !self.short_skills.is_empty() && !wsl {
+            let o: serde_json::Map<String, serde_json::Value> = self.short_skills.iter().map(|(n, _)| (n.clone(), "name-only".into())).collect();
+            s.insert("skillOverrides".into(), o.into());
+        }
+        if self.no_connectors {
+            s.insert("disableClaudeAiConnectors".into(), true.into());
         }
         let mut hooks = serde_json::Map::new();
         let mut pre = Vec::new();
@@ -412,21 +425,56 @@ fn read_lines(r: &mut impl Read, mut buf: Vec<u8>, stop: &AtomicBool, mut on_lin
     Vec::new()
 }
 
-fn on_stdout_line(sh: &Shared, pid: u32, ledger: Option<&PathBuf>, buf: &[u8]) {
+/// A new session's shortened skill list, written to the ledger once, with its first result: a process that never
+/// answers (a pre-warmed one left unused) saved nothing, and a resumed session already carries its list.
+#[derive(Default)]
+struct ShortList {
+    skills: Vec<(String, u64)>,
+    /// Bytes left out of this session's list: only skills the CLI says it has.
+    bytes: u64,
+}
+
+impl ShortList {
+    fn of(config: &SessionConfig, started: bool) -> Self {
+        let record = !started && config.resume.is_none() && config.wsl_distro().is_none();
+        ShortList { skills: if record { config.short_skills.clone() } else { Vec::new() }, bytes: 0 }
+    }
+
+    fn seen(&mut self, available: &[String]) {
+        self.bytes = self.skills.iter().filter(|(n, _)| available.contains(n)).map(|(_, b)| b).sum();
+    }
+
+    /// The bytes to record, the first time only.
+    fn take(&mut self) -> Option<u64> {
+        let bytes = std::mem::take(&mut self.bytes);
+        (bytes > 0).then(|| {
+            self.skills.clear();
+            bytes
+        })
+    }
+}
+
+fn on_stdout_line(sh: &Shared, pid: u32, ledger: Option<&PathBuf>, short: &mut ShortList, buf: &[u8]) {
     let line = String::from_utf8_lossy(buf);
     match parse_line(&line) {
         Ok(None) => {}
         Ok(Some(p)) => {
             match &p.event {
-                Event::Init(i) => *sh.identity.lock().unwrap() = (i.session_id.clone(), i.model.clone()),
+                Event::Init(i) => {
+                    *sh.identity.lock().unwrap() = (i.session_id.clone(), i.model.clone());
+                    short.seen(&i.skills);
+                }
                 // A turn this host did not start: another session's message, or a Remote Control prompt.
                 Event::CommandStarted => sh.busy.store(true, Ordering::SeqCst),
                 Event::Result(r) => {
                     if let Some(path) = ledger {
                         let (session, model) = sh.identity.lock().unwrap().clone();
-                        let e = ccx_usage::Entry::Turn { ts: ccx_usage::now(), session, model, usage: crate::turn_usage(r) };
-                        if let Err(err) = ccx_usage::append(path, &e) {
-                            ccx_log::warn!("ledger append failed path={} err={err}", path.display());
+                        let list = short.take().map(|bytes| ccx_usage::Entry::SkillList { ts: ccx_usage::now(), session: session.clone(), bytes });
+                        let turn = ccx_usage::Entry::Turn { ts: ccx_usage::now(), session, model, usage: crate::turn_usage(r) };
+                        for e in list.into_iter().chain([turn]) {
+                            if let Err(err) = ccx_usage::append(path, &e) {
+                                ccx_log::warn!("ledger append failed path={} err={err}", path.display());
+                            }
                         }
                     }
                 }
@@ -517,8 +565,10 @@ impl Session {
         let (out_handle, err_handle) = (stdout.as_raw_handle() as usize, stderr.as_raw_handle() as usize);
         let sh = shared.clone();
         let ledger = config.ledger.clone();
+        // An adopted process with a session id has had its first turn already.
+        let mut short = ShortList::of(&config, !shared.identity.lock().unwrap().0.is_empty());
         let stdout = std::thread::Builder::new().name("ccx-stdout".into()).spawn(move || {
-            let pending = read_lines(&mut stdout, stdout_pending, &sh.stop, |l| on_stdout_line(&sh, pid, ledger.as_ref(), l));
+            let pending = read_lines(&mut stdout, stdout_pending, &sh.stop, |l| on_stdout_line(&sh, pid, ledger.as_ref(), &mut short, l));
             if sh.stop.load(Ordering::SeqCst) {
                 return (stdout, pending);
             }
@@ -753,6 +803,34 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_skill_list_and_no_connectors_go_into_the_one_settings_object() {
+        let mut c = SessionConfig::new("claude", "C:/p");
+        c.short_skills = vec![("schedule".into(), 451), ("anthropic-skills:xlsx".into(), 948)];
+        c.no_connectors = true;
+        let a: Vec<String> = c.args().iter().map(|x| x.to_string_lossy().into_owned()).collect();
+        assert_eq!(a.iter().filter(|x| *x == "--settings").count(), 1);
+        let v: serde_json::Value = serde_json::from_str(&a[a.iter().position(|x| x == "--settings").unwrap() + 1]).unwrap();
+        assert_eq!(v["skillOverrides"], serde_json::json!({ "schedule": "name-only", "anthropic-skills:xlsx": "name-only" }));
+        assert_eq!(v["disableClaudeAiConnectors"], true);
+    }
+
+    #[test]
+    fn the_short_list_is_recorded_once_and_only_for_a_new_session() {
+        let mut c = SessionConfig::new("claude", "C:/p");
+        c.short_skills = vec![("schedule".into(), 451), ("simplify".into(), 176)];
+        let mut s = ShortList::of(&c, false);
+        assert_eq!(s.take(), None, "nothing before the CLI says which skills it has");
+        s.seen(&["schedule".to_owned(), "other".to_owned()]);
+        assert_eq!(s.take(), Some(451), "only skills the session has");
+        s.seen(&["schedule".to_owned()]);
+        assert_eq!(s.take(), None, "the second turn records nothing");
+        for mut s in [ShortList::of(&c, true), ShortList::of(&{ let mut r = c.clone(); r.resume = Some("id".into()); r }, false)] {
+            s.seen(&["schedule".to_owned()]);
+            assert_eq!(s.take(), None);
+        }
+    }
 
     #[test]
     fn messaging_on_replays_and_names_the_session_and_off_refuses_messages() {

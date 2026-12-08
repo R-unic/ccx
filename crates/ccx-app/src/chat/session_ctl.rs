@@ -81,7 +81,12 @@ impl ChatView {
         // After the workflow block, which replaces the allowed tools.
         crate::task_list::enable(&mut cfg);
         // settings.json, then this folder's own variables, then `--env` and mock options (later ones override).
-        cfg.env = self.spawn_env().into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+        let env = self.spawn_env();
+        if self.settings.short_skill_list {
+            cfg.short_skills = crate::lean::config_dir(&env).map(|d| crate::lean::short_skills(&d, &self.cwd)).unwrap_or_default();
+        }
+        cfg.no_connectors = !self.settings.claude_connectors;
+        cfg.env = env.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
         if cfg.prompt_hook.is_some() {
             cfg.env.push((crate::new_session::PREFIX_ENV.into(), self.settings.rc_prefix.clone().into()));
         }
