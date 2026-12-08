@@ -193,6 +193,25 @@ in total. The global `rtk` PreToolUse hook was on, as it is on this machine.
 - `--allowedTools "Bash(cargo *)"` (and `Bash(cargo:*)`) still answered "This command requires approval" for
   `cargo build` in `-p` mode; `--allowedTools Bash` ran it. Not looked into further.
 
+## Async hooks do not hold up a Bash call (CLI 2.1.339, 2026-12-08)
+
+Two real haiku runs (`-p` stream-json, inline `--settings`, the global `rtk` hook on), about $0.02 in total. A probe
+hook on `PreToolUse`, `PostToolUse` and `PostToolUseFailure` logged its start, slept 5 s and logged its end. It ran
+with `"async": true`, then without as a control, around three commands that each write a file (the third exits 3).
+
+| Per call | async | sync |
+|---|---|---|
+| `tool_use` to `tool_result` | 0.89, 0.23, 0.21 s | 14.6, 11.3, 11.5 s |
+| PreToolUse hook start to the file write | 727, 68, 51 ms | 8.6, 5.5, 5.2 s |
+| PreToolUse hook start to Post hook start | 858, 205, 198 ms | 9.3, 6.0, 5.7 s |
+
+- **The call does not wait for async hooks.**
+- **The async PreToolUse hook started before the command wrote, all three times.** The lead can be as short as about
+  50 ms, and the start was logged by a Python script, so it includes the shell's and Python's startup. Nothing orders
+  the two: this is a timing observation, not a guarantee.
+- **Async Post hooks run to the end**, including `PostToolUseFailure`, while the session process stays alive. What
+  happens to one still running when the process exits was not checked.
+
 ## Detaching a running Bash call (CLI 2.1.337)
 
 - **S-V1 (detach a running Bash call): yes.** Control request `{"subtype":"background_tasks","tool_use_id":"..."}` (omit the id for Ctrl+B on everything) answers `{"backgrounded":true}`; the Bash call then returns a normal `tool_result` ("Command was manually backgrounded by user with ID ... output is written to <path>") within 0.2 s and the turn ended 2.4 s later. The tool result contract is intact, so V4.2 is feasible with no workaround. Tested with `tail -f` on a file in the session folder.

@@ -38,11 +38,12 @@ The ledger, the edit warning, the commit guard and the build lock are built; see
 [design](../design/sessions.md#conflict-guard). They are hooks with `if` filters, so no process starts for Bash
 calls other than `git add`, `git commit` and builds. Still open:
 
-- **Shell edits** are built ([design](../design/sessions.md#conflict-guard)) but not checked with a real `claude`:
-  that `async: true` hooks (an option the CLI's settings schema lists) keep the call from waiting, and that the
-  PreToolUse one starts before the command writes. Until then a slow start only shrinks the window by up to 2 s of
-  slack. Not measured: how many shell edits are left out as ambiguous in daily use (`bash_post` outcomes in
-  `guard\log.jsonl`).
+- **Shell edits** are built ([design](../design/sessions.md#conflict-guard)), and the async hooks they rely on are
+  checked with a real `claude`
+  ([finding](../findings/cli-protocol.md#async-hooks-do-not-hold-up-a-bash-call-cli-21339-2026-12-08)). Not checked:
+  whether the PreToolUse hook of `ccx.exe` always writes its window before the Post hook of a very short command reads
+  it (if not, that command's edits are missed). Not measured: how many shell edits are left out as ambiguous in daily
+  use (`bash_post` outcomes in `guard\log.jsonl`).
 - **Verify against the real CLI**: the edit warning's `additionalContext`, and a refused commit
   ([verification](verification.md)). The `if` filters and the context after a failed build are checked
   ([finding](../findings/cli-protocol.md#hooks-after-a-failed-bash-call-cli-21339-2026-12-08)).
