@@ -2,6 +2,17 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.22.0] - 2026-12-08
+
+### Features
+
+- sessions: Make builds run from the PowerShell tool take turns in the build lock, and name other sessions' files when they fail (`cb0ba7a`)
+- sessions: Add `ccx commit-mine`, which commits only this session's changes in files other sessions are editing too (`0ce7b22`)
+
+### Other changes
+
+- sessions: Work out once per file how git stores it in `ccx commit-mine`, and merge runs of one session's back-to-back edits as one change (`e17038a`)
+
 ## [0.21.0] - 2026-12-08
 
 ### Features
