@@ -75,10 +75,11 @@ allow rules. The hook therefore wraps only what would be allowed anyway, and ans
 read-only git (`status`, `log`, `diff`, `show`, listing-only `branch`; no global options, `--output`, `--ext-diff` or
 `--textconv`), or a command matching one of the user's allow rules with no deny or ask rule that could match.
 Everything else is untouched. So `cargo`, `dotnet` or a test runner without an allow rule, and calls allowed only by "allow for this session",
-are not filtered. A chain is rewritten only if **every** part would be allowed anyway: a filterable part as above, any
-other part through an allow rule, or `cd` into the session's folder or below it (a relative path without `..` or `~`, or
-an absolute path under the folder). A deny or ask rule that could match any part, or the whole line, leaves it alone.
-So the `allow` never covers a part that would have asked.
+are not filtered. A chain is rewritten only if **every** part would be allowed anyway: a filterable part as above, or
+any other part through an allow rule. That includes `cd`: the real CLI asks even for `cd <subfolder> && git status`
+([findings](../findings/cli-protocol.md#chained-bash-commands-and-the-output-filter-cli-21339-2026-12-08)), so a
+`cd`-prefixed chain is filtered only with an allow rule such as `Bash(cd:*)`. A deny or ask rule that could match any
+part, or the whole line, leaves it alone. So the `allow` never covers a part that would have asked.
 
 **Settings.** `output_filter` (on) and `filter_over_rtk` (off). When the global `rtk` hook is installed, ccx leaves
 Bash to it, because two rewriting hooks would race.

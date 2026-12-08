@@ -193,6 +193,21 @@ in total. The global `rtk` PreToolUse hook was on, as it is on this machine.
 - `--allowedTools "Bash(cargo *)"` (and `Bash(cargo:*)`) still answered "This command requires approval" for
   `cargo build` in `-p` mode; `--allowedTools Bash` ran it. Not looked into further.
 
+## Chained Bash commands and the output filter (CLI 2.1.339, 2026-12-08)
+
+`tools/spike_chain_filter.py`: haiku, five one-turn sessions through `cswap run` on a non-active account, in a scratch
+git repo, `--permission-mode default`, `--setting-sources project` (no user rules, no global rtk hook), only ccx's
+PreToolUse hook in `--settings`, every permission prompt denied.
+
+- **`cd <subdir> && git status` asks** with no rules, as does `cd .. && git status`. So a `cd` part is not "allowed
+  anyway", even into a subfolder of the session's folder, and ccx's chain filter needs an allow rule for it.
+- **With ccx's hook, `cd sub && git status && git log -n 2` (with `cd` covered) is rewritten part by part and runs
+  without a prompt.** The model's tool input stays as written, and the output shows `cd` applied (paths relative to
+  `sub`), no `git status` hints and condensed log entries. The same goes for an absolute `cd "<repo>/sub"`. Both runs
+  used the first build, which still treated a `cd` inside the folder as allowed. That is why they ran unprompted, and
+  why that rule was dropped.
+- **`git status && git push --dry-run` is left alone by the hook, and the CLI asks** for the whole line.
+
 ## One Bash call can run every `if`-filtered hook (2026-12-08)
 
 Seen in a live ccx session, not a probe. One Bash call (`cargo test --workspace 2>&1 | grep ...; echo "exit
