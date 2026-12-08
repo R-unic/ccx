@@ -1,7 +1,7 @@
 //! Chained commands: `a && b`, `a || b`, `a; b`.
 //!
 //! Each part the filter takes is wrapped in place (`cd x && '<ccx>' filter -- cargo test`), so the shell still runs
-//! the chain: `cd` still moves the later parts, each wrapped part keeps its own exit code (so `&&` and `||` branch
+//! the chain: `cd` (with an allow rule) still moves the later parts, each wrapped part keeps its own exit code (so `&&` and `||` branch
 //! exactly as before), and each part that drops anything names its own raw output file. The whole command is
 //! rewritten only if every part would be allowed anyway (see [`crate::perm`]), because the hook answers `allow`
 //! for the rewritten command. Pipes are never wrapped: filtering before `grep` or `head` would change what they get.
@@ -81,8 +81,7 @@ pub fn split_chain(cmd: &str) -> Option<Vec<(&str, Option<Sep>)>> {
 
 /// The command with every filterable part wrapped as `<exe> filter -- <part>`, or `None` to leave it alone: no part
 /// is filterable, some part would not be allowed anyway, a deny / ask rule could match, or it is not a plain chain.
-/// `cwd` is the session's folder, for `cd`.
-pub fn rewrite(cmd: &str, exe: &str, allow: &[String], deny_or_ask: &[String], cwd: Option<&str>) -> Option<String> {
+pub fn rewrite(cmd: &str, exe: &str, allow: &[String], deny_or_ask: &[String]) -> Option<String> {
     let cmd = cmd.trim();
     let parts = split_chain(cmd)?;
     if deny_or_ask.iter().any(|r| rule_might_match(r, cmd)) {
@@ -91,7 +90,7 @@ pub fn rewrite(cmd: &str, exe: &str, allow: &[String], deny_or_ask: &[String], c
     let mut out = String::new();
     let mut wrapped = false;
     for (seg, sep) in parts {
-        if part(seg, allow, deny_or_ask, cwd)? {
+        if part(seg, allow, deny_or_ask)? {
             out.push_str(exe);
             out.push_str(" filter -- ");
             wrapped = true;
@@ -106,7 +105,7 @@ pub fn rewrite(cmd: &str, exe: &str, allow: &[String], deny_or_ask: &[String], c
 
 /// `Some(true)` to wrap the part, `Some(false)` to keep it as it is (allowed, not filterable), `None` if it would
 /// not be allowed anyway. A trailing `2>&1` is allowed: the filter merges both streams already.
-fn part(seg: &str, allow: &[String], deny_or_ask: &[String], cwd: Option<&str>) -> Option<bool> {
+fn part(seg: &str, allow: &[String], deny_or_ask: &[String]) -> Option<bool> {
     let body = seg.strip_suffix("2>&1").filter(|b| b.ends_with(' ')).map_or(seg, str::trim_end);
     if body.is_empty() || body.contains(['\n', '|', '&', ';', '<', '>', '(', ')', '$', '`']) {
         return None;
@@ -123,37 +122,9 @@ fn part(seg: &str, allow: &[String], deny_or_ask: &[String], cwd: Option<&str>) 
     if may_wrap(body, allow, deny_or_ask) {
         return Some(true);
     }
-    (cd_within(body, cwd) || allow.iter().any(|r| bash_rule_matches(r, seg) || bash_rule_matches(r, body))).then_some(false)
-}
-
-/// `cd <dir>` that stays inside the session's folder: a relative path without `..` or `~`, or an absolute path
-/// under `cwd`. Claude Code runs such a `cd` without asking.
-fn cd_within(body: &str, cwd: Option<&str>) -> bool {
-    let Some(w) = split_words(body) else { return false };
-    let [cd, dir] = w.as_slice() else { return false };
-    if cd != "cd" || dir.starts_with(['~', '-']) || dir.replace('\\', "/").split('/').any(|c| c == "..") {
-        return false;
-    }
-    let Some(cwd) = cwd else { return false };
-    let d = norm(dir);
-    if !(d.starts_with('/') || d.as_bytes().get(1) == Some(&b':')) {
-        return true;
-    }
-    let root = norm(cwd);
-    d == root || d.starts_with(&format!("{root}/"))
-}
-
-/// Lower case, forward slashes, no trailing slash, and Git Bash's `/c/...` as `c:/...`.
-fn norm(p: &str) -> String {
-    let mut s = p.replace('\\', "/").to_ascii_lowercase();
-    let b = s.as_bytes();
-    if b.len() >= 2 && b[0] == b'/' && b[1].is_ascii_alphabetic() && (b.len() == 2 || b[2] == b'/') {
-        s = format!("{}:{}", b[1] as char, &s[2..]);
-    }
-    while s.len() > 3 && s.ends_with('/') {
-        s.pop();
-    }
-    s
+    // Even `cd <subdir>` asks without a rule (real CLI 2.1.339, docs/findings/cli-protocol.md), so no command is
+    // taken as allowed on ccx's own judgement here.
+    allow.iter().any(|r| bash_rule_matches(r, seg) || bash_rule_matches(r, body)).then_some(false)
 }
 
 #[cfg(test)]
@@ -165,7 +136,6 @@ mod tests {
     }
 
     const EXE: &str = "'C:/x/ccx.exe'";
-    const CWD: Option<&str> = Some(r"C:\Users\A B\proj");
 
     #[test]
     fn splits_only_top_level_separators() {
@@ -181,34 +151,33 @@ mod tests {
     #[test]
     fn wraps_each_filterable_part_in_place() {
         let none: Vec<String> = vec![];
-        let allow = v(&["Bash(cargo test:*)"]);
-        let r = |c: &str| rewrite(c, EXE, &allow, &none, CWD);
+        // `cd` with the user's allow rule.
+        let allow = v(&["Bash(cargo test:*)", "Bash(cd:*)"]);
+        let r = |c: &str| rewrite(c, EXE, &allow, &none);
         assert_eq!(r("git status").as_deref(), Some("'C:/x/ccx.exe' filter -- git status"));
         assert_eq!(
             r("cd \"C:/Users/A B/proj/sub\" && cargo test -p x 2>&1 || git log -n 3; git status").as_deref(),
             Some("cd \"C:/Users/A B/proj/sub\" && 'C:/x/ccx.exe' filter -- cargo test -p x 2>&1 || 'C:/x/ccx.exe' filter -- git log -n 3; 'C:/x/ccx.exe' filter -- git status")
         );
-        assert_eq!(r("cd /c/users/a\\ b/proj && git diff").as_deref(), Some("cd /c/users/a\\ b/proj && 'C:/x/ccx.exe' filter -- git diff"));
-        assert_eq!(r("cd crates && git diff").as_deref(), Some("cd crates && 'C:/x/ccx.exe' filter -- git diff"));
+        assert_eq!(r("git status && git log -n 2").as_deref(), Some("'C:/x/ccx.exe' filter -- git status && 'C:/x/ccx.exe' filter -- git log -n 2"));
         // A part that is allowed but not filterable is kept as it is.
         let allow2 = v(&["Bash(cargo fmt:*)"]);
-        assert_eq!(rewrite("cargo fmt && git status", EXE, &allow2, &none, CWD).as_deref(), Some("cargo fmt && 'C:/x/ccx.exe' filter -- git status"));
+        assert_eq!(rewrite("cargo fmt && git status", EXE, &allow2, &none).as_deref(), Some("cargo fmt && 'C:/x/ccx.exe' filter -- git status"));
     }
 
     #[test]
     fn leaves_alone_what_would_not_be_allowed() {
         let none: Vec<String> = vec![];
         let allow = v(&["Bash(cargo test:*)"]);
-        let r = |c: &str| rewrite(c, EXE, &allow, &none, CWD);
+        let r = |c: &str| rewrite(c, EXE, &allow, &none);
         // Nothing filterable.
-        assert_eq!(r("cd crates"), None);
-        // Some part would ask: rm, a cd out of the folder, cargo build without a rule, the raw escape hatch.
+        assert_eq!(rewrite("cd crates", EXE, &v(&["Bash(cd:*)"]), &none), None);
+        // Some part would ask: rm, a cd without a rule (the real CLI asks even for a subfolder), cargo build without
+        // a rule, the raw escape hatch.
         for c in [
             "git status && rm -rf x",
+            "cd crates && git diff",
             "cd .. && git status",
-            "cd C:/Other && git status",
-            "cd ~ && git status",
-            "cd && git status",
             "cargo build && git status",
             "CCX_RAW=1 cargo test && git status",
             "git status && 'C:/x/ccx.exe' filter -- git log",
@@ -218,11 +187,9 @@ mod tests {
         ] {
             assert_eq!(r(c), None, "{c}");
         }
-        // No folder known: a cd cannot be checked.
-        assert_eq!(rewrite("cd crates && git diff", EXE, &allow, &none, None), None);
         // A deny / ask rule on any part, or on the whole line, wins.
-        assert_eq!(rewrite("cargo test && git status", EXE, &allow, &v(&["Bash(git status:*)"]), CWD), None);
-        assert_eq!(rewrite("cd x && git status", EXE, &allow, &v(&["Bash(cd:*)"]), CWD), None);
-        assert_eq!(rewrite("git log && git status", EXE, &allow, &v(&["Bash(git log && *)"]), CWD), None);
+        assert_eq!(rewrite("cargo test && git status", EXE, &allow, &v(&["Bash(git status:*)"])), None);
+        assert_eq!(rewrite("cd x && git status", EXE, &v(&["Bash(cd:*)"]), &v(&["Bash(cd x)"])), None);
+        assert_eq!(rewrite("git log && git status", EXE, &allow, &v(&["Bash(git log && *)"])), None);
     }
 }

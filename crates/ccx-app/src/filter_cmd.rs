@@ -157,7 +157,7 @@ fn hook_reply_with(payload: &serde_json::Value, exe: &str, allow: &[String], den
         return None;
     }
     let cmd = input["command"].as_str()?;
-    let rewritten = ccx_filter::chain::rewrite(cmd, exe, allow, deny_or_ask, payload["cwd"].as_str())?;
+    let rewritten = ccx_filter::chain::rewrite(cmd, exe, allow, deny_or_ask)?;
     let mut updated = input.clone();
     updated["command"] = rewritten.into();
     Some(serde_json::json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "allow", "permissionDecisionReason": "ccx output filter (already allowed: read-only git or your allow rule)", "updatedInput": updated } }))
@@ -300,10 +300,9 @@ mod tests {
         assert!(hook_reply_with(&p("git status"), exe, &[], &["Bash(git status:*)".to_owned()]).is_none());
         assert_eq!(r["hookSpecificOutput"]["hookEventName"], "PreToolUse");
         assert!(hook_reply(&p("git status | head"), exe).is_none());
-        // Chains: each filterable part is wrapped in place; a `cd` needs the session's folder.
-        let mut ch = p("cd sub && cargo build && git status");
-        ch["cwd"] = r"C:\x y".into();
-        assert_eq!(hook_reply(&ch, exe).unwrap()["hookSpecificOutput"]["updatedInput"]["command"], "cd sub && 'C:/x y/ccx.exe' filter -- cargo build && 'C:/x y/ccx.exe' filter -- git status");
+        // Chains: each filterable part is wrapped in place; a `cd` needs an allow rule like any other part.
+        let ch = p("cargo build && git status");
+        assert_eq!(hook_reply(&ch, exe).unwrap()["hookSpecificOutput"]["updatedInput"]["command"], "'C:/x y/ccx.exe' filter -- cargo build && 'C:/x y/ccx.exe' filter -- git status");
         assert!(hook_reply(&p("cd sub && git status"), exe).is_none());
         assert!(hook_reply(&p("git status && git push"), exe).is_none());
         assert!(hook_reply(&p("npm test"), exe).is_none());
