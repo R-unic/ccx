@@ -264,6 +264,25 @@ hook refused any other recipient). Fixtures: `fixtures/claude/peer_receive.jsonl
 - `crossSessionInbound: "refuse"` in `--settings` makes the session refuse messages.
 - Not checked: whether idle exit removes a session from `ListAgents` at once.
 
+## Idle subscriptions (CLI 2.1.330 to 2.1.339, 2026-12-08)
+
+No turns were run for this. The call, its results and the idle notice are from saved sessions in `~/.claude/projects`
+(written by the Claude desktop app, not ccx); the other notice wordings are strings in the 2.1.339 `claude.exe`; the
+rest is the `SendMessage` tool's own description.
+
+- The call is `SendMessage` with `to` and `notify_when_idle: true`; `message` is left out for a pure subscription.
+- A subscription made answers with `{"success":true,"message":"... Subscribed — you will get one notice here when
+  \"<name>\" is next idle (or exits), provided that session runs in the same permission class ..."}`. With a message
+  sent too, the delivery line comes first and the `Subscribed —` line after it.
+- A recipient subscriptions do not reach (here, one behind the desktop app's own messaging) answers `success: true`
+  with "The message was sent, but no idle subscription was made".
+- The notice is an injected user turn (`isMeta`, `promptSource: "system"`, no `origin`): `[Cross-session idle notice]
+  "<name>", which you asked to be notified about, is idle now — it finished a turn at 18:09. This is an automated
+  notice ...`. 27 seen, all this form. It started a turn in the idle receiver.
+- Strings in the binary also report a target that exited, one not holding the subscription, and a subscription that
+  expired unanswered. Their exact frames and the lifetime were not seen.
+- Not checked: the stdout frame of a notice under `-p`.
+
 ## cswap (1.4.0)
 
 - `cswap list --json` and `cswap status --json` (`schemaVersion: 1`) give, per account: `number`, `email`, `active`,

@@ -72,7 +72,7 @@ Savings are only worth having if the model still sees what it needs.
 | | |
 |---|---|
 | **Parallel sessions** | Up to 8 live `claude` processes (default 4); the least-recently-used idle one is stopped |
-| **Conflict guard** | A session hears about another's uncommitted edits before it edits the same file, a commit of only another session's files is refused once, and builds in one checkout run one at a time |
+| **Conflict guard** | A session hears about another's uncommitted edits before it edits the same file, a commit of only another session's files is refused once, builds in one checkout run one at a time, and a blocked session can wait for the other one to go idle and carry on by itself |
 | **Session messages** | Messages Claude sessions send each other show as rows, sessions go by their titles, and a held message waits for your Deliver or Drop |
 | **Organise** | Pins, archive, rename, full-text search across all folders |
 | **Environment** | Per-folder environment variables |

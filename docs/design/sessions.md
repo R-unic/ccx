@@ -25,7 +25,7 @@ Leaving a session parks it instead of killing it. The per-session fields are a `
 **Resource limits.** `max_live` processes (default 4, 1 to 8); starting another stops the least recently active idle
 one, and refuses when every other is busy or waiting. The stop is never silent: the first send only names the session
 that would be stopped (its history is kept) and a second send confirms. Sessions with Remote Control on are picked
-last. Idle exit applies per session (Settings > Code, Never or 5 to 60 min, default 15; `--idle-exit` overrides it), but never to one with Remote Control on, because a
+late, and one [waiting for another session](#waiting-for-another-session) last of all. Idle exit applies per session (Settings > Code, Never or 5 to 60 min, default 15; `--idle-exit` overrides it), but never to one with Remote Control on, because a
 phone can only reach a running process.
 
 **Sleep.** While ccx runs, window shown or in the tray, it asks Windows not to sleep the PC
@@ -53,7 +53,30 @@ new sessions):
   message counts as needing permission: the sidebar, the tray notification and idle exit treat it so.
 - **Off:** sessions start with `crossSessionInbound: "refuse"`, so they refuse messages.
 - Only a running session can receive a message. Idle exit and the `max_live` cap still stop processes; ccx keeps none
-  alive for messaging.
+  alive to be sent a message, only one that is waiting for an answer it asked for (below).
+
+## Waiting for another session
+
+A session blocked by another's half-finished work can subscribe to that session's next idle moment
+(`SendMessage` with `notify_when_idle: true`) and end its turn; the CLI's notice then starts its next turn. ccx keeps
+that session able to receive it (`transcript/peers.rs`):
+
+- **Told when.** With `session_messaging` on, the guard's [edit warning and failed-build line](#conflict-guard) end by
+  saying to subscribe and end the turn, not to poll or fix the other session's files. Only where one of the sessions
+  named has a name to subscribe to. With it off, the lines are unchanged.
+- **Counted as pending work.** A subscription is read from the `SendMessage` result (a refused call, or a recipient
+  subscriptions do not reach, makes none). While one is outstanding the session is not stopped by idle exit, and the
+  `max_live` cap picks it last; the cap's confirmation then says it will not carry on by itself.
+- **Shown.** Its sidebar row says **Waiting for <name>**, with **Stop waiting** under it.
+- **Stop waiting.** The CLI has no way to cancel a subscription, so a quiet process is stopped (the next message resumes
+  it). A session that is mid-turn, has background tasks or has Remote Control on keeps running, and the notice may
+  still arrive.
+- **Ends** with the notice (idle, exited, expired or refused), with the process, or after an hour, so that a notice
+  that never comes does not hold the process for good. A rebuild hands the wait over with the process.
+
+Idle does not mean fixed: the other session may end its turn with the files still broken. The notice shapes come from
+saved sessions and the CLI binary ([finding](../findings/cli-protocol.md#idle-subscriptions-cli-21330-to-21339-2026-12-08));
+the whole round trip has not been run with a real `claude` under ccx ([roadmap](../roadmap/multi-session.md#step-7-wait-for-the-other-session-7a-built)).
 
 ## Conflict guard
 

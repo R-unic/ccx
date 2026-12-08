@@ -1,4 +1,4 @@
-# Session messaging and shared checkouts (messaging, conflict guard and build lock built; steps 4 to 9 planned)
+# Session messaging and shared checkouts (steps 0 to 3 and 7a built; the rest of 4 to 9 planned)
 
 **Gain:** fewer turns lost to "another session has …": waiting on a locked build, debugging someone else's half-finished
 edit, untangling a commit, or leaving finished work uncommitted. Parallel sessions can also be seen talking to each
@@ -119,32 +119,24 @@ permission rules, so it prompts unless allowed.
 session's staged change surviving, and a rejecting `commit-msg` hook leaving everything as it was. Off with
 `conflict_guard`.
 
-## Step 7: wait for the other session (planned, part of session messaging)
+## Step 7: wait for the other session (7a built)
 
-**Gain:** a session blocked by another's half-finished edit stops spending turns on it, and carries on by itself.
+7a (2026-12-08) is built: see [design](../design/sessions.md#waiting-for-another-session). A mock scenario (`wait`)
+shows the waiting session surviving idle exit and resuming on the notice. Still open:
 
-The CLI already has the mechanism: `SendMessage` with `notify_when_idle: true` sends one notice when the other session
-next goes idle or exits, and with no message it costs that session nothing. ccx shows such notices as rows. So the work
-is to get Claude to use it, and to keep the waiting session alive.
-
-**7a:**
-
-- The guard's line after a failed build, and its edit warning, say: if you are blocked on this, subscribe with
-  `notify_when_idle` and end your turn. Do not poll or fix their files.
-- A session with a subscription outstanding counts as having pending work: no idle exit, and picked last by `max_live`.
-- Its sidebar row says **Waiting for <name>**, with a button to stop waiting.
-- With `session_messaging` off, the guard's lines stay as they are today.
-
-**Spike first:** that the notice reaches and wakes an idle `-p` session as ccx starts it, what the frames look like, how
-long a subscription lasts, and what happens when the two sessions use different permission modes.
+- **Run it with a real `claude`:** `python -I tools/spike_messaging.py <out dir> idle` (haiku, about 8 turns, a few
+  minutes; state the account first). It answers: that the notice reaches and wakes an idle `-p` session started with
+  `--replay-user-messages`, what the stdout frame looks like (the `wait` mock assumes a synthetic `user` line), what a
+  target in another permission mode does, and whether subscribing asks for permission. Record the frames as a fixture.
+- **How long a subscription lasts** is not known. ccx stops counting one after an hour.
+- **Whether Claude takes the advice** to subscribe and end its turn is not checked.
+- **Measure:** broken-build episodes in `interference.py`, before and after. 7a went in before the two-week measurement
+  of steps 2 and 3, so that one now includes it and their effects cannot be told apart.
 
 **7b, only if 7a falls short:** idle does not mean fixed. A session can end its turn with the files still broken, for
 example to ask its user something. ccx would then wait for the ledger instead: send the follow-up once the blocking
 files are committed or clean, or say that the other session stopped with them still changed. Two sessions waiting on
 each other must be detected and both told.
-
-**Done when:** a mock scenario shows the waiting session surviving idle exit and resuming on the notice. Measured by
-broken-build episodes in `interference.py`, before and after.
 
 ## Step 8: dev servers and ports (planned, count first)
 
@@ -218,6 +210,6 @@ after each ending event, and the advice for both shells; and a live check shows 
 
 ## Order and measurement
 
-9 first (it closes a gap in what is already shipped), then 7a (small), 6 and 4. Step 8 only if its count justifies it,
+9 first (it closes a gap in what is already shipped), then 6 and 4. Step 8 only if its count justifies it,
 and 5 with X8. Each step has an off switch and logs its runs to `guard\log.jsonl`. Steps 2 and 3 are measured as
-described above; run that measurement before shipping 6 or 7, so their effects can be told apart.
+described above; run that measurement before shipping 6, so their effects can be told apart (7a is already in).
