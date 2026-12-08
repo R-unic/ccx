@@ -10,6 +10,9 @@
 //!   other commands): work out which files the command would stage or commit. Files only another session changed are
 //!   refused once with their names; the same command again goes through (the user may want them). Files both changed
 //!   get a warning that a path commit takes all hunks.
+//! * **PostToolUseFailure on `Bash`, only for builds and tests** (the build lock's `if` rules): name the other
+//!   sessions with uncommitted edits in the checkout, and their files, so the failure is not debugged as this
+//!   session's own. Said again only when that set changes.
 //!
 //! Edits made through Bash, and sessions started outside ccx, are not in the ledger: the guard then says nothing. Any
 //! failure prints nothing, so the call goes ahead as without ccx. Every run appends its in-process time and outcome to
@@ -298,7 +301,11 @@ fn describe_all(os: &[Other], peers: &HashMap<String, Peer>, now: u64) -> String
 }
 
 fn context(text: String) -> Value {
-    json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "additionalContext": text } })
+    context_for("PreToolUse", text)
+}
+
+fn context_for(event: &str, text: String) -> Value {
+    json!({ "hookSpecificOutput": { "hookEventName": event, "additionalContext": text } })
 }
 
 fn deny(text: String) -> Value {
@@ -641,6 +648,84 @@ pub fn check_commit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
     )))
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Failed builds
+
+/// Files named per session after a failed build; the rest are counted.
+const FAILED_BUILD_FILES: usize = 6;
+
+/// PostToolUseFailure on a build or test (the hook's `if` rules): name the other sessions with uncommitted edits in the
+/// checkout, so a failure in their half-finished files is not debugged as this session's own. Said again only when
+/// the set of sessions and files changes. An interrupt (Esc) is not a failed build.
+pub fn check_failed_build(store: &Store, payload: &Value, now: u64) -> Option<Value> {
+    if payload["is_interrupt"].as_bool() == Some(true) {
+        return None;
+    }
+    let sid = payload["session_id"].as_str().filter(|s| !s.is_empty())?;
+    let cmd = payload["tool_input"]["command"].as_str()?;
+    let cwd = PathBuf::from(payload["cwd"].as_str()?);
+    let root = repo_root(&crate::build_lock::build_dir(cmd, &cwd)?)?;
+    let prefix = format!("{}/", key(&root.to_string_lossy()).trim_end_matches('/'));
+    let recs = store.records();
+    // Latest edit per (other session, file under this checkout); nothing there means no git call at all.
+    let mut last: BTreeMap<(&str, &str), u64> = BTreeMap::new();
+    for r in recs.iter().filter(|r| r.kind == Kind::Edit && r.sid != sid) {
+        if let Some(f) = r.path.strip_prefix(&prefix) {
+            let e = last.entry((r.sid.as_str(), f)).or_insert(0);
+            *e = (*e).max(r.ts);
+        }
+    }
+    if last.is_empty() {
+        return None;
+    }
+    let st = ccx_git::status(&root).ok().flatten()?;
+    let dirty: HashMap<String, &str> = st.entries.iter().map(|e| (e.path.to_lowercase(), e.path.as_str())).collect();
+    let files: BTreeSet<&str> = last.keys().filter_map(|(_, f)| dirty.get(*f).copied()).collect();
+    if files.is_empty() || files.len() > MAX_FILES {
+        return None;
+    }
+    let since: HashMap<String, u64> = files.iter().map(|f| (f.to_lowercase(), last_commit(&root, f).unwrap_or(0))).collect();
+    // Session to (its files, newest edit among them).
+    let mut by: BTreeMap<&str, (Vec<&str>, u64)> = BTreeMap::new();
+    for ((s, f), ts) in &last {
+        let (Some(shown), Some(c)) = (dirty.get(*f), since.get(*f)) else { continue };
+        if ts >= c {
+            let e = by.entry(*s).or_default();
+            e.0.push(shown);
+            e.1 = e.1.max(*ts);
+        }
+    }
+    if by.is_empty() {
+        return None;
+    }
+    let set: Vec<(&str, &Vec<&str>)> = by.iter().map(|(s, (fs, _))| (*s, fs)).collect();
+    let seen_key = format!("build:{}", fingerprint(&format!("{prefix}{set:?}")));
+    if recs.iter().any(|r| r.kind == Kind::Warned && r.sid == sid && r.path == seen_key) {
+        return None;
+    }
+    store.add(&Rec { ts: now, sid: sid.to_owned(), kind: Kind::Warned, path: seen_key });
+    let mut order: Vec<_> = by.into_iter().collect();
+    order.sort_by(|a, b| b.1 .1.cmp(&a.1 .1).then(a.0.cmp(b.0)));
+    let peers = store.peers();
+    let parts: Vec<String> = order
+        .iter()
+        .map(|(s, (fs, ts))| {
+            let mut list = fs.iter().take(FAILED_BUILD_FILES).copied().collect::<Vec<_>>().join(", ");
+            if fs.len() > FAILED_BUILD_FILES {
+                list += &format!(" and {} more", fs.len() - FAILED_BUILD_FILES);
+            }
+            format!("{} in {list}", describe(&Other { sid: (*s).to_owned(), ts: *ts }, &peers, now))
+        })
+        .collect();
+    Some(context_for(
+        "PostToolUseFailure",
+        format!(
+            "{MARKER} Other sessions have uncommitted edits in this checkout: {}. If the errors are in or caused by those files, they may be partway through a change: leave them to that session (or ask it) instead of fixing them as your own.",
+            parts.join("; ")
+        ),
+    ))
+}
+
 /// A stable short hash of a command (FNV-1a), so a repeated command is recognised.
 pub(crate) fn fingerprint(s: &str) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
@@ -666,6 +751,7 @@ pub fn decide(store: &Store, payload: &Value, now: u64) -> (&'static str, Option
         }
         ("PreToolUse", true, _) => ("edit_pre", check_edit(store, payload, now)),
         ("PreToolUse", false, "Bash") => ("commit", check_commit(store, payload, now)),
+        ("PostToolUseFailure", false, "Bash") => ("build_fail", check_failed_build(store, payload, now)),
         _ => ("other", None),
     }
 }
@@ -722,6 +808,8 @@ pub fn hook_groups(guard: Option<&str>, lock: Option<&str>) -> Vec<(String, Valu
         out.push(("PreToolUse".into(), json!({ "matcher": EDIT_TOOLS, "hooks": [h(g, None, None)] })));
         out.push(("PostToolUse".into(), json!({ "matcher": EDIT_TOOLS, "hooks": [h(g, None, None)] })));
         out.push(("PreToolUse".into(), json!({ "matcher": "Bash", "hooks": [h(g, Some("Bash(git add *)"), None), h(g, Some("Bash(git commit *)"), None)] })));
+        let builds: Vec<Value> = crate::build_lock::RULES.iter().map(|r| h(g, Some(r), None)).collect();
+        out.push(("PostToolUseFailure".into(), json!({ "matcher": "Bash", "hooks": builds })));
     }
     if let Some(l) = lock {
         for (event, timeout) in [("PreToolUse", Some(crate::build_lock::HOOK_TIMEOUT_SECS)), ("PostToolUse", None), ("PostToolUseFailure", None), ("PermissionDenied", None)] {
@@ -889,6 +977,37 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_build_names_other_sessions_uncommitted_files() {
+        let (r, s) = (repo(), tempfile::tempdir().unwrap());
+        let store = Store::new(s.path());
+        let root = r.path();
+        let fail = |sid: &str, cwd: &Path, cmd: &str| json!({ "session_id": sid, "cwd": cwd.to_string_lossy(), "hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "tool_input": { "command": cmd }, "error": "Exit code 101\nerror[E0425]", "is_interrupt": false });
+        let t0 = now() + 10;
+        // Nobody else edited anything: silent, without a git call.
+        assert_eq!(decide(&store, &fail("A", root, "cargo test"), t0), ("build_fail", None));
+        edits(&store, "B", root, "b.rs", t0);
+        edits(&store, "B", root, "sub/c.rs", t0 + 5);
+        edits(&store, "A", root, "a.rs", t0);
+        // B's edit of a.rs was committed since: not a claim. A's own edits are never named.
+        edits(&store, "C", root, "a.rs", 1);
+        store.publish_peers(&BTreeMap::from([("B".to_owned(), Peer { name: Some("parser-fix".into()) })])).unwrap();
+        let v = check_failed_build(&store, &fail("A", &root.join("sub"), "cd .. && rtk cargo test 2>&1 | tail"), t0 + 60).expect("named");
+        assert_eq!(v["hookSpecificOutput"]["hookEventName"], "PostToolUseFailure");
+        let t = text(&v);
+        assert!(t.starts_with(MARKER) && t.contains("\"parser-fix\"") && t.contains("b.rs, sub/c.rs") && !t.contains("a.rs") && !t.contains("session C"), "{t}");
+        // The same set again: silent. A new file from B: said again.
+        assert!(check_failed_build(&store, &fail("A", root, "cargo build"), t0 + 70).is_none());
+        edits(&store, "B", root, "a.rs", t0 + 80);
+        assert!(text(&check_failed_build(&store, &fail("A", root, "cargo build"), t0 + 90).unwrap()).contains("a.rs"));
+        // An interrupt is not a failed build, and non-builds are not checked.
+        let mut esc = fail("D", root, "cargo test");
+        esc["is_interrupt"] = true.into();
+        assert!(check_failed_build(&store, &esc, t0 + 90).is_none());
+        assert!(check_failed_build(&store, &fail("D", root, "git status"), t0 + 90).is_none());
+        assert!(check_failed_build(&store, &fail("D", root, "cargo test"), t0 + 90).is_some());
+    }
+
+    #[test]
     fn hook_logs_cost_and_records_through_decide() {
         let (r, s) = (repo(), tempfile::tempdir().unwrap());
         let store = Store::new(s.path());
@@ -907,10 +1026,13 @@ mod tests {
     fn hook_groups_filter_bash_by_rule() {
         assert!(hook_groups(None, None).is_empty());
         let g = hook_groups(Some("guard"), None);
-        assert_eq!(g.len(), 3);
+        assert_eq!(g.len(), 4);
         let bash = &g.iter().find(|(e, v)| e == "PreToolUse" && v["matcher"] == "Bash").unwrap().1;
         assert_eq!(bash["hooks"][0]["if"], "Bash(git add *)");
         assert_eq!(bash["hooks"][1]["if"], "Bash(git commit *)");
+        let fail = &g.iter().find(|(e, _)| e == "PostToolUseFailure").unwrap().1;
+        assert_eq!(fail["hooks"].as_array().unwrap().len(), crate::build_lock::RULES.len());
+        assert_eq!(fail["hooks"][0]["if"], "Bash(*cargo *)");
         let l = hook_groups(None, Some("lock"));
         assert_eq!(l.iter().map(|(e, _)| e.as_str()).collect::<Vec<_>>(), ["PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied"]);
         assert!(l.iter().all(|(_, v)| v["matcher"] == "Bash" && v["hooks"].as_array().unwrap().iter().all(|h| h["if"].as_str().is_some_and(|r| r.starts_with("Bash(")))));
