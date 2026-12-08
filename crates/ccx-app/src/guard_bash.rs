@@ -352,9 +352,10 @@ mod tests {
         assert_eq!(finish(&store, s.path(), &call("B", "b1", "PostToolUse", root, "sleep 5"), now_ms()), ("pass", 0));
         assert!(store.records().is_empty());
         // A command running in another checkout does not make this one's changes ambiguous.
-        let other = repo();
+        // A fresh checkout: the windows closed above would still cover a write made in the first one right now.
+        let (mine, other) = (repo(), repo());
         start(s.path(), &call("C", "c1", "PreToolUse", other.path(), "sleep 5"), now_ms());
-        assert_eq!(run(&store, s.path(), "A", "a2", root, "sed -i x b.rs", &["b.rs"]), ("recorded", 1));
+        assert_eq!(run(&store, s.path(), "A", "a2", mine.path(), "sed -i x b.rs", &["b.rs"]), ("recorded", 1));
     }
 
     #[test]
