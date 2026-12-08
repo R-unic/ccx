@@ -285,7 +285,7 @@ went over every recorded local session, main chain only, with Bash and PowerShel
   over those 1,260 results. That is roughly 30k tokens of added context per turn saved, before counting how each
   excerpt is carried through the rest of its session.
 
-Conclusion: not worth building as specified. As with the Edit-miss guard (see
+Conclusion: not worth building as specified; V5.2 was dropped from the roadmap. As with the Edit-miss guard (see
 [cli-protocol.md](cli-protocol.md#hooks-do-not-fire-on-failed-edit-validation-cli-21337)), the model's next step after
 a located failure is to re-run or edit, not to look. The location rules are written for this replay only, so formats
 they miss (jest stack frames, vitest arrows) are undercounted. But only 69 Read calls of any kind came in those 1,227
