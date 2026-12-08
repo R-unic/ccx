@@ -68,6 +68,8 @@ setting `conflict_guard`, on by default, new sessions). It is four hooks, all `c
   never waits and nothing reaches the model. Before the call, the hook writes its window (session, start, checkouts
   from the folder, `cd` targets and absolute paths) to `guard\bash\`, with no git. After it (done or failed), the
   hook runs `git status` in those checkouts and records each changed or untracked file modified inside the window.
+  Nothing orders two async hooks, so an after-hook that finds no window yet waits up to 5 s for it (`no_window` in
+  the log if none comes).
   It never guesses between sessions. It leaves out a change made while another session's shell call in the same
   checkout was open, or one whose writer an `Edit` record in the window already names. Builds and tests (the build
   lock's tools) and background commands are not tracked, and deletions are not seen.

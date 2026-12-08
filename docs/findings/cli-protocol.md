@@ -219,6 +219,11 @@ with `"async": true`, then without as a control, around three commands that each
   the two: this is a timing observation, not a guarantee.
 - **Async Post hooks run to the end**, including `PostToolUseFailure`, while the session process stays alive. What
   happens to one still running when the process exits was not checked.
+- **The Post hook can overtake the Pre hook** (same day, no model: a script started a debug `ccx.exe hook guard-bash`
+  as Pre, wrote a file after a 0 to 200 ms gap, then started it as Post; 40 runs at each of seven gaps, 12 cores).
+  Idle, no file was missed (one window of 280 was left open). With 24 busy processes, up to 12 of 40 files at one gap
+  were missed and up to 23 of 40 windows were left open. With the Post hook waiting for the window, both counts were 0
+  at every gap, idle and busy.
 
 ## Detaching a running Bash call (CLI 2.1.337)
 
