@@ -178,6 +178,10 @@ pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignal
                 if *is_error && recovery::is_refusal(r) {
                     continue;
                 }
+                // The tooling, not the project: nothing a project's CLAUDE.md could prevent, so never retro evidence.
+                if *is_error && is_harness_failure(r) {
+                    continue;
+                }
                 if !is_error {
                     let len = r.chars().count();
                     if len > BIG_OUTPUT_CHARS {
@@ -244,6 +248,12 @@ fn acts(rest: &str) -> bool {
 
 fn is_interrupt(t: &str) -> bool {
     t.trim_start().starts_with("[Request interrupted by user")
+}
+
+/// A failure caused by the harness itself, such as auto mode giving no verdict because a hook (rtk, ccx's filter)
+/// rewrote the call after review, or voided the rest of that response. Text from CLI 2.1.x.
+fn is_harness_failure(r: &str) -> bool {
+    r.trim_start().starts_with("The server-side auto mode classifier gave no verdict")
 }
 
 fn is_denial(r: &str) -> bool {
@@ -374,6 +384,18 @@ mod tests {
         assert_eq!(c.context, "I ran cargo build.");
         assert!(s.worth_a_retro());
         assert_eq!(s.friction(), 5);
+    }
+
+    #[test]
+    fn harness_failures_are_not_friction() {
+        let h = vec![
+            user("look"),
+            tool("Bash", "grep x a.rs", "The server-side auto mode classifier gave no verdict for Bash: a hook changed this call's input after auto mode reviewed it.", true),
+            tool("Bash", "ls", "The server-side auto mode classifier gave no verdict for Bash: another call in this response was changed after auto mode reviewed it.", true),
+        ];
+        let s = from_history("abc", &h);
+        assert!(s.evidence.is_empty(), "{s:#?}");
+        assert_eq!(s.tool_calls, 2);
     }
 
     #[test]
