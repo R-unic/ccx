@@ -22,6 +22,7 @@ mod filter_cmd;
 mod handoff;
 mod read_dedup;
 mod guard;
+mod guard_bash;
 mod build_lock;
 mod hot;
 mod lazy;
