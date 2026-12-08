@@ -6,7 +6,8 @@
 //! Environment:
 //! * `MOCK_CLAUDE_SCENARIO`   comma list, one entry per user turn (cycled). Names: `simple`, `perm_allow`, `perm_deny`,
 //!                            `interrupt` (streams, then waits for an interrupt), `stream:<N>` (N synthetic markdown deltas),
-//!                            `image` (Read returns a PNG), `ask` (AskUserQuestion), `plan` (ExitPlanMode), `limit` (turn refused by the 5-hour limit), `error` (ends with an error result).
+//!                            `image` (Read returns a PNG), `ask` (AskUserQuestion), `plan` (ExitPlanMode), `limit` (turn refused by the 5-hour limit), `error` (ends with an error result),
+//!                            `wait` (subscribes to another session going idle; see below).
 //!                            Default: `simple`.
 //! * `MOCK_CLAUDE_DELAY_MS`   pause between replayed lines (default 0).
 //! * `MOCK_CLAUDE_FIXTURES`   fixture dir (default: the repo's `fixtures/claude`).
@@ -14,6 +15,8 @@
 //! * `MOCK_CLAUDE_RESPONSES_LOG` if set, every `control_response` the client sends (permission decisions) is appended
 //!                            to this file, one JSON object per line.
 //! * `MOCK_CLAUDE_EXIT_AFTER` exit(3) after this many user turns (simulates a crash).
+//! * `MOCK_CLAUDE_NOTICE_FILE` scenario `wait` subscribes to another session's next idle moment; once this file exists, the
+//!                            notice arrives and starts a turn. Unset: it never arrives.
 
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -270,6 +273,8 @@ impl Mock {
                 self.replay_plain("simple");
                 self.replay_plain("peer_receive");
             }
+            // Subscribes with `notify_when_idle` and ends the turn.
+            "wait" => self.run_wait(),
             // A normal reply, then a message that is held until the person answers.
             "held" => {
                 self.replay_plain("simple");
@@ -277,6 +282,29 @@ impl Mock {
             }
             other => self.replay_plain(other),
         }
+    }
+
+    /// A `SendMessage` subscription (shapes as in saved sessions of CLI 2.1.330), then a reply. When the notice file
+    /// appears, the idle notice starts a turn of its own; control requests are still answered while it waits.
+    fn run_wait(&mut self) {
+        let sid = self.session_id.clone();
+        let call = json!({"type":"assistant","message":{"id":"msg_wait","model":self.model,"role":"assistant","content":[{"type":"tool_use","id":"toolu_wait","name":"SendMessage","input":{"to":"Parser fix","notify_when_idle":true}}]},"parent_tool_use_id":null,"session_id":sid});
+        self.emit(&call.to_string());
+        let reply = json!({"success":true,"message":"Subscribed \u{2014} you will get one notice here when \"Parser fix\" is next idle (or exits). Do not poll or wait for it; carry on."}).to_string();
+        self.emit(&json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_wait","content":reply}]},"parent_tool_use_id":null,"session_id":sid}).to_string());
+        self.replay_plain("simple");
+        let Some(file) = std::env::var_os("MOCK_CLAUDE_NOTICE_FILE").map(std::path::PathBuf::from) else { return };
+        while !file.exists() {
+            match self.rx.recv_timeout(Duration::from_millis(20)) {
+                Ok(msg) if msg["type"] == "control_request" => self.handle_control(&msg),
+                Err(mpsc::RecvTimeoutError::Disconnected) => std::process::exit(0),
+                _ => {}
+            }
+        }
+        self.emit(&json!({"type":"command_lifecycle","state":"started","session_id":sid}).to_string());
+        let notice = "[Cross-session idle notice] \"Parser fix\", which you asked to be notified about, is idle now \u{2014} it finished a turn at 13:15. This is an automated notice from that session's harness.";
+        self.emit(&json!({"type":"user","isReplay":true,"isSynthetic":true,"message":{"role":"user","content":notice},"parent_tool_use_id":null,"session_id":sid}).to_string());
+        self.replay_plain("simple");
     }
 
     /// Lines of a recorded turn, without the init / commands / initialize-response noise.

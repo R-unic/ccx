@@ -322,6 +322,8 @@ impl ChatView {
                                 .child(div().text_xs().text_color(theme::sidebar_dim()).child("Enter saves, empty resets, Esc cancels"));
                         }
                         let mtitle = title.clone();
+                        // Not while it works: then what it does is the news.
+                        let waits = matches!(*st, LiveStatus::Idle | LiveStatus::Background).then(|| self.waiting_label_of(uid)).flatten();
                         div()
                             .id(("live", i))
                             .group(format!("live-row-{i}"))
@@ -338,7 +340,7 @@ impl ChatView {
                             .child({
                                 let unread = !cur && self.parked.iter().any(|p| p.uid == uid && p.unread);
                                 let (c, pulse) = Self::session_dot(*st, unread).map_or((st.color(), false), |(c, p, _)| (c, p));
-                                ui::dot(("live-dot", i), c, pulse)
+                                ui::dot(("live-dot", i), if waits.is_some() { theme::accent() } else { c }, pulse)
                             })
                             .child(
                                 div()
@@ -350,8 +352,19 @@ impl ChatView {
                                     .child({
                                         let unread = !cur && matches!(*st, LiveStatus::Idle | LiveStatus::Background) && self.parked.iter().any(|p| p.uid == uid && p.unread);
                                         let elsewhere = *st == LiveStatus::Stopped && sid.as_deref().is_some_and(|s| elsewhere_ids.iter().any(|e| e == s));
-                                        let label = if unread { "Done, unread" } else if elsewhere { "Running elsewhere" } else { st.label() };
-                                        div().truncate().text_xs().text_color(if shared { theme::warn() } else { theme::sidebar_dim() }).child(ui::ellipsis(format!("{label}  ·  {folder_name}{}", if shared { "  ·  shared folder" } else { "" })))
+                                        let label = match &waits {
+                                            Some(w) => w.as_str(),
+                                            None if unread => "Done, unread",
+                                            None if elsewhere => "Running elsewhere",
+                                            None => st.label(),
+                                        };
+                                        let line = div().flex_1().min_w_0().truncate().child(ui::ellipsis(format!("{label}  ·  {folder_name}{}", if shared { "  ·  shared folder" } else { "" })));
+                                        div().flex().items_center().gap_2().text_xs().text_color(if shared { theme::warn() } else { theme::sidebar_dim() }).child(line).children(waits.is_some().then(|| {
+                                            div().id(("live-unwait", i)).flex_none().cursor_pointer().text_color(theme::sidebar_dim()).hover(|d| d.text_color(theme::accent())).child("Stop waiting").on_click(cx.listener(move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.stop_waiting(uid, cx)
+                                            }))
+                                        }))
                                     }),
                             )
                             .child(

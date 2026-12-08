@@ -2,6 +2,30 @@
 
 use super::{Item, Notice, Transcript};
 use ccx_proto::peer::{HoldState, Inbound, PeerHold};
+use std::time::{Duration, Instant};
+
+/// How long a subscription counts as outstanding. The CLI's own lifetime for one is not known; its expiry notice ends
+/// the wait sooner, and this keeps a notice that never arrives from holding the process for good.
+const WAIT_LIMIT: Duration = Duration::from_secs(3600);
+
+/// A `notify_when_idle` subscription this session made and has not been answered.
+#[derive(Debug, Clone)]
+pub struct Waiting {
+    pub(super) name: String,
+    pub(super) since: Instant,
+}
+
+/// The session a `SendMessage` result says it subscribed to. `None` when it made no subscription (a refused call, or a
+/// recipient that is not a session on this machine).
+fn subscribed_to(result: &str, to: &str) -> Option<String> {
+    let json: Option<serde_json::Value> = serde_json::from_str(result).ok();
+    let message = json.as_ref().and_then(|v| v["message"].as_str()).unwrap_or(result);
+    let rest = &message[message.find("Subscribed \u{2014} ")?..];
+    let named = rest.split_once("notice here when ").and_then(|(_, r)| r.split_once(" is next idle")).map(|(n, _)| n.trim_matches('"'));
+    // Failing that, the address as called, without the ` [ref]` a listing adds.
+    let name = named.filter(|n| !n.is_empty()).unwrap_or_else(|| to.split(" [").next().unwrap_or(to));
+    (!name.is_empty()).then(|| name.to_owned())
+}
 
 impl Transcript {
     /// A message from another session, or the CLI's report about one (live, or read back from history).
@@ -10,8 +34,42 @@ impl Transcript {
             Inbound::Message { name, body, .. } => {
                 self.push(Item::Peer { name: name.clone(), text: body.clone() });
             }
-            Inbound::Notice { problem: true, text } => self.push_notice(Notice::Warn(text.clone())),
-            Inbound::Notice { problem: false, text } => self.push_notice(Notice::Info(text.clone())),
+            Inbound::Notice { idle, problem, text } => {
+                if *idle {
+                    self.end_wait(text);
+                }
+                self.push_notice(if *problem { Notice::Warn(text.clone()) } else { Notice::Info(text.clone()) });
+            }
+        }
+    }
+
+    /// The sessions this one subscribed to with `notify_when_idle` and has not heard from, oldest first.
+    pub fn waiting_for(&self) -> impl Iterator<Item = &str> {
+        self.waiting.iter().filter(|w| w.since.elapsed() < WAIT_LIMIT).map(|w| w.name.as_str())
+    }
+
+    /// Forget every outstanding subscription. The CLI has no way to cancel one.
+    pub fn stop_waiting(&mut self) {
+        self.waiting.clear();
+    }
+
+    /// A `SendMessage` result: remember the subscription it made, if it made one.
+    pub(super) fn note_subscription(&mut self, tool_use_id: &str, result: &str) {
+        let Some(Item::Tool(t)) = self.tools.get(tool_use_id).and_then(|&ix| self.items.get(ix)) else { return };
+        let Some(input) = t.input.as_ref().filter(|i| t.name == "SendMessage" && i["notify_when_idle"] == true) else { return };
+        let Some(name) = subscribed_to(result, input["to"].as_str().unwrap_or_default()) else { return };
+        ccx_log::info!("waiting for another session to go idle");
+        self.waiting.retain(|w| w.name != name);
+        self.waiting.push(Waiting { name, since: Instant::now() });
+    }
+
+    /// An idle notice (idle, exited, expired or refused) ends the wait for the session it names. A session renamed
+    /// since is named differently there, so with only one wait outstanding it is that one.
+    fn end_wait(&mut self, notice: &str) {
+        let before = self.waiting.len();
+        self.waiting.retain(|w| !notice.contains(&format!("\"{}\"", w.name)));
+        if self.waiting.len() == before && before == 1 {
+            self.waiting.clear();
         }
     }
 
@@ -98,5 +156,68 @@ mod tests {
         }
         assert!(t.held.is_empty());
         assert!(t.items.is_empty(), "a drop the person chose needs no notice");
+    }
+
+    /// A `SendMessage` call and its result, as the CLI streams them when partial messages are off.
+    fn send(t: &mut Transcript, id: &str, input: serde_json::Value, result: &str) {
+        let call = serde_json::json!({ "type": "assistant", "message": { "id": format!("msg_{id}"), "role": "assistant", "content": [{ "type": "tool_use", "id": id, "name": "SendMessage", "input": input }] } });
+        let done = serde_json::json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": id, "content": result }] } });
+        for line in [call, done] {
+            t.apply(&SessionEvent::Proto(parse_line(&line.to_string()).unwrap().unwrap()));
+        }
+    }
+
+    fn notice(t: &mut Transcript, text: &str) {
+        let line = serde_json::json!({ "type": "user", "isSynthetic": true, "message": { "role": "user", "content": format!("[Cross-session idle notice] {text} This is an automated notice from that session's harness.") } });
+        t.apply(&SessionEvent::Proto(parse_line(&line.to_string()).unwrap().unwrap()));
+    }
+
+    fn subscribed(name: &str) -> String {
+        serde_json::json!({ "success": true, "message": format!("Subscribed \u{2014} you will get one notice here when \"{name}\" is next idle (or exits), provided that session runs in the same permission class.") }).to_string()
+    }
+
+    fn waits(t: &Transcript) -> Vec<&str> {
+        t.waiting_for().collect()
+    }
+
+    #[test]
+    fn a_subscription_is_outstanding_until_its_notice() {
+        let mut t = Transcript::new(None);
+        let sub = |to: &str| serde_json::json!({ "to": to, "notify_when_idle": true });
+        send(&mut t, "a", sub("Parser fix [c0c1c6]"), &subscribed("Parser fix"));
+        send(&mut t, "b", sub("Docs"), &subscribed("Docs"));
+        send(&mut t, "c", sub("Docs"), &subscribed("Docs")); // asked again: still one wait
+        assert_eq!(waits(&t), ["Parser fix", "Docs"]);
+        notice(&mut t, "\"Docs\", which you asked to be notified about, is idle now \u{2014} it finished a turn at 13:15.");
+        assert_eq!(waits(&t), ["Parser fix"]);
+        // The last one, renamed meanwhile; an exit or expiry notice ends a wait the same way.
+        notice(&mut t, "No idle signal arrived from \"Parser rewrite\"; the idle subscription expired.");
+        assert!(waits(&t).is_empty());
+        assert!(matches!(t.items.last(), Some(Item::Notice(Notice::Info(s))) if s.contains("expired")));
+    }
+
+    #[test]
+    fn only_a_subscription_that_was_made_is_waited_for() {
+        let mut t = Transcript::new(None);
+        // A plain message, a refused subscription, and a recipient subscriptions do not reach.
+        send(&mut t, "a", serde_json::json!({ "to": "B", "message": "hi" }), &subscribed("B"));
+        send(&mut t, "b", serde_json::json!({ "to": "B", "notify_when_idle": true }), "Error: permission denied");
+        send(&mut t, "c", serde_json::json!({ "to": "B", "message": "hi", "notify_when_idle": true }), r#"{"success":true,"message":"The message was sent, but no idle subscription was made."}"#);
+        assert!(waits(&t).is_empty());
+        // It ends with the process that made it.
+        send(&mut t, "d", serde_json::json!({ "to": "B", "notify_when_idle": true }), &subscribed("B"));
+        assert_eq!(waits(&t), ["B"]);
+        let carried = t.carry();
+        t.process_stopped();
+        assert!(waits(&t).is_empty());
+        // A new ccx build taking the process over keeps it.
+        let mut next = Transcript::new(None);
+        next.restore(carried);
+        assert_eq!(waits(&next), ["B"]);
+        // One the CLI never answered stops counting after a while.
+        if let Some(long_ago) = Instant::now().checked_sub(WAIT_LIMIT) {
+            next.waiting[0].since = long_ago;
+            assert!(waits(&next).is_empty());
+        }
     }
 }

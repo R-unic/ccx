@@ -14,7 +14,8 @@ pub enum Inbound {
     /// What another session wrote. `from` is its address, `name` the label it goes by.
     Message { from: String, name: String, body: String },
     /// The CLI's own report about another session: it went idle, or (`problem`) a message of ours was not delivered.
-    Notice { problem: bool, text: String },
+    /// `idle` marks the answer to a `notify_when_idle` subscription: it ends that wait, however it reads.
+    Notice { idle: bool, problem: bool, text: String },
 }
 
 /// Read an injected "user" turn. `origin` is its `origin` object, `content` its message content (or the queued prompt),
@@ -31,10 +32,10 @@ pub fn inbound(origin: &Value, content: &Value, injected: bool) -> Option<Inboun
         _ => String::new(),
     };
     if let Some(rest) = text.strip_prefix(IDLE) {
-        return Some(Inbound::Notice { problem: false, text: until(rest, &["This is an automated notice"]) });
+        return Some(Inbound::Notice { idle: true, problem: false, text: until(rest, &["This is an automated notice"]) });
     }
     if let Some(rest) = text.strip_prefix(DELIVERY) {
-        return Some(Inbound::Notice { problem: !rest.contains("was delivered"), text: until(&without_address(rest), &["Do not ", "The usual cause"]) });
+        return Some(Inbound::Notice { idle: false, problem: !rest.contains("was delivered"), text: until(&without_address(rest), &["Do not ", "The usual cause"]) });
     }
     if !peer || origin.get("senderTaskId").is_some() || origin.get("handback").is_some() {
         return None;
@@ -174,10 +175,10 @@ mod tests {
     #[test]
     fn notices_keep_what_a_person_needs() {
         let idle = json!("[Cross-session idle notice] \"Audit\", which you asked to be notified about, is idle now — it finished a turn at 13:15. This is an automated notice from that session's harness.");
-        assert_eq!(inbound(&Value::Null, &idle, true), Some(Inbound::Notice { problem: false, text: "\"Audit\", which you asked to be notified about, is idle now — it finished a turn at 13:15.".into() }));
+        assert_eq!(inbound(&Value::Null, &idle, true), Some(Inbound::Notice { idle: true, problem: false, text: "\"Audit\", which you asked to be notified about, is idle now — it finished a turn at 13:15.".into() }));
         let held = json!("[Cross-session delivery notice] Your message to another session was held by that session (recipient: uds:\\\\.\\pipe\\x; msg_id: 9b). NOT delivered: its Claude has not seen it. Do not report it as delivered.");
         let got = inbound(&Value::Null, &held, true);
-        assert_eq!(got, Some(Inbound::Notice { problem: true, text: "Your message to another session was held by that session. NOT delivered: its Claude has not seen it.".into() }));
+        assert_eq!(got, Some(Inbound::Notice { idle: false, problem: true, text: "Your message to another session was held by that session. NOT delivered: its Claude has not seen it.".into() }));
     }
 
     #[test]

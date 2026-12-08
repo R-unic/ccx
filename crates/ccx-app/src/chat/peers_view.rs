@@ -171,6 +171,62 @@ mod tests {
         assert!(sent.contains(r#""shows_held_messages":true"#), "{sent}");
     }
 
+    /// Opts for a `wait` session whose notice arrives once `notice` exists.
+    fn wait_opts(dir: &std::path::Path, notice: &std::path::Path) -> Arc<Options> {
+        let mut o = Arc::try_unwrap(opts("wait", &dir.join("log.jsonl"))).ok().unwrap();
+        o.env.push(("MOCK_CLAUDE_NOTICE_FILE".into(), notice.as_os_str().to_owned()));
+        Arc::new(o)
+    }
+
+    fn idle_for_an_hour(view: &Entity<ChatView>, cx: &mut VisualTestContext) {
+        view.update(cx, |v, cx| {
+            v.idle_exit = Some(Duration::from_secs(60));
+            v.last_active = Instant::now().checked_sub(Duration::from_secs(3600)).expect("up for an hour");
+            v.idle_tick(cx);
+        });
+    }
+
+    /// A session waiting for another one survives idle exit, carries on when the notice arrives, and exits after.
+    #[gpui::test]
+    fn a_waiting_session_outlives_idle_exit_and_resumes_on_the_notice(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let notice = dir.path().join("idle");
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, wait_opts(dir.path(), &notice)));
+        view.update(cx, |v, cx| v.submit("hi".into(), cx));
+        wait(&view, cx, "subscribed", |v| v.waiting_label_of(v.uid).is_some() && !v.busy() && !v.turn_active);
+        view.read_with(cx, |v, _| assert_eq!(v.waiting_label_of(v.uid).as_deref(), Some("Waiting for Parser fix")));
+        idle_for_an_hour(&view, cx);
+        assert!(view.read_with(cx, |v, _| v.session.is_some()), "kept for the notice");
+        let turns = view.read_with(cx, |v, _| v.turns);
+        std::fs::write(&notice, "").unwrap();
+        wait(&view, cx, "the turn the notice starts", |v| v.turns > turns && v.waiting_label_of(v.uid).is_none() && !v.busy() && !v.turn_active);
+        view.read_with(cx, |v, _| assert!(v.transcript.items.iter().any(|i| matches!(i, Item::Notice(Notice::Info(s)) if s.contains("is idle now")))));
+        idle_for_an_hour(&view, cx);
+        assert!(view.read_with(cx, |v, _| v.session.is_none()), "nothing left to wait for");
+    }
+
+    /// Stop waiting on a quiet session stops its process, so no notice can start a turn. Also for a parked one.
+    #[gpui::test]
+    fn stop_waiting_ends_the_wait_and_the_quiet_process(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, wait_opts(dir.path(), &dir.path().join("never"))));
+        view.update(cx, |v, cx| v.submit("hi".into(), cx));
+        wait(&view, cx, "subscribed", |v| v.waiting_label_of(v.uid).is_some() && !v.busy() && !v.turn_active);
+        let waiting = view.update(cx, |v, cx| {
+            let uid = v.uid;
+            v.new_session(v.cwd.clone(), cx);
+            uid
+        });
+        view.update(cx, |v, cx| v.stop_waiting(waiting, cx));
+        view.read_with(cx, |v, _| {
+            assert!(v.waiting_label_of(waiting).is_none());
+            let p = v.parked.iter().find(|p| p.uid == waiting).expect("still listed");
+            assert!(p.session.is_none());
+        });
+    }
+
     /// A held message waits for the person; Drop sends exactly that decision and the card goes away.
     #[gpui::test]
     fn a_held_message_waits_for_a_click(cx: &mut TestAppContext) {

@@ -138,6 +138,8 @@ pub struct Transcript {
     pub held: Vec<PeerHold>,
     /// Ids of the peer messages already shown, so a repeated echo adds no second row.
     peer_seen: HashSet<String>,
+    /// `notify_when_idle` subscriptions of the running process; read through `waiting_for()`.
+    waiting: Vec<peers::Waiting>,
     pub rate_limits: HashMap<String, RateLimit>,
     pub last_result: Option<TurnResult>,
     /// Usage of every turn this transcript saw (the token ledger, per session).
@@ -203,6 +205,7 @@ impl Transcript {
             permissions: Vec::new(),
             held: Vec::new(),
             peer_seen: HashSet::new(),
+            waiting: Vec::new(),
             rate_limits: HashMap::new(),
             last_result: None,
             ledger: ccx_usage::SessionLedger::default(),
@@ -369,6 +372,7 @@ impl Transcript {
         self.abort_running_tools();
         self.permissions.clear();
         self.held.clear(); // a held message dies with the process that parked it
+        self.waiting.clear(); // and so does an idle subscription
         self.background.clear(); // the process tree is gone, and its tasks with it
         self.remote.process_ended();
     }
@@ -509,6 +513,9 @@ impl Transcript {
                         self.touch(ix);
                     }
                     self.permissions.retain(|p| p.tool_use_id != tr.tool_use_id);
+                    if !tr.is_error {
+                        self.note_subscription(&tr.tool_use_id, &tr.text);
+                    }
                 }
                 if u.text.iter().any(|t| t.contains("[Request interrupted by user")) {
                     self.push(Item::Notice(Notice::Info("Interrupted".into())));

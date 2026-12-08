@@ -279,17 +279,51 @@ impl ChatView {
                 self.evict_warned = None;
                 return Room::Ready;
             }
-            let Some(i) = self.parked.iter().enumerate().filter(|(_, p)| p.stoppable()).min_by_key(|(_, p)| (p.transcript.remote.wanted, p.last_active)).map(|(i, _)| i) else {
+            // One waiting for another session goes last: stopping it ends its subscription, and it never carries on.
+            let Some(i) = self.parked.iter().enumerate().filter(|(_, p)| p.stoppable()).min_by_key(|(_, p)| (p.transcript.waiting_for().next().is_some(), p.transcript.remote.wanted, p.last_active)).map(|(i, _)| i) else {
                 return Room::Full;
             };
             let uid = self.parked[i].uid;
             if self.evict_warned != Some(uid) {
                 self.evict_warned = Some(uid);
                 let name = self.title_for(&self.parked[i].transcript, self.parked[i].session_id());
-                self.toast(Notice::Info(format!("{} sessions are running. Sending stops the idle session \"{name}\" to make room (its history is kept and resumes when you open it). Send again to continue.", self.max_live)));
+                let waiting = waiting_label(&self.parked[i].transcript).map(|w| format!(" It is {}, and will not carry on by itself.", w.replacen('W', "w", 1))).unwrap_or_default();
+                self.toast(Notice::Info(format!("{} sessions are running. Sending stops the idle session \"{name}\" to make room (its history is kept and resumes when you open it).{waiting} Send again to continue.", self.max_live)));
                 return Room::Asked;
             }
             self.parked[i].session = None; // Drop kills the process; the transcript stays and resumes later
+        }
+    }
+
+    /// What the sidebar says about a live session that waits for another one.
+    pub(super) fn waiting_label_of(&self, uid: u64) -> Option<String> {
+        let t = if uid == self.uid { Some(&self.transcript) } else { self.parked.iter().find(|p| p.uid == uid).map(|p| &p.transcript) };
+        t.and_then(waiting_label)
+    }
+
+    /// The person gave up the wait. The CLI cannot cancel a subscription, so a quiet process is stopped (its history
+    /// resumes on the next message); one with other work to do keeps running and may still get the notice.
+    pub(super) fn stop_waiting(&mut self, uid: u64, cx: &mut Context<Self>) {
+        if uid == self.uid {
+            self.drop_wait();
+        } else if let Some(i) = self.parked.iter().position(|p| p.uid == uid) {
+            let mut p = self.parked.remove(i);
+            swap_live!(self, p);
+            self.drop_wait();
+            swap_live!(self, p);
+            self.parked.insert(i, p);
+        }
+        cx.notify();
+    }
+
+    fn drop_wait(&mut self) {
+        self.transcript.stop_waiting();
+        let quiet = !self.busy() && !self.turn_active && !has_running_work(&self.transcript) && !self.transcript.remote.wanted;
+        if quiet && self.stop_session() {
+            self.toast(Notice::Info("Stopped waiting. The session's process was stopped so the notice cannot start a turn; your next message resumes it.".into()));
+        } else {
+            self.last_active = Instant::now();
+            self.toast(Notice::Info("Stopped waiting. This session is still running, so the notice may yet arrive and start a turn.".into()));
         }
     }
 
@@ -346,7 +380,9 @@ impl ChatView {
 
     pub(super) fn idle_check(&mut self) -> bool {
         let (Some(limit), Some(s)) = (self.idle_exit, self.session.as_ref()) else { return false };
-        if idle_exit_due(s.is_alive(), s.is_busy(), !self.transcript.permissions.is_empty() || !self.transcript.held.is_empty(), has_running_work(&self.transcript), self.transcript.remote.wanted, self.last_active.elapsed(), limit) {
+        // A subscription outstanding is pending work too: the notice can only reach a running process.
+        let pending = has_running_work(&self.transcript) || self.transcript.waiting_for().next().is_some();
+        if idle_exit_due(s.is_alive(), s.is_busy(), !self.transcript.permissions.is_empty() || !self.transcript.held.is_empty(), pending, self.transcript.remote.wanted, self.last_active.elapsed(), limit) {
             self.stop_session();
             return true;
         }

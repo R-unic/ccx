@@ -693,6 +693,16 @@ impl LiveSession {
     }
 }
 
+/// "Waiting for <name>" while the session has an idle subscription outstanding.
+fn waiting_label(t: &Transcript) -> Option<String> {
+    let mut names = t.waiting_for();
+    let first = names.next()?;
+    Some(match names.count() {
+        0 => format!("Waiting for {first}"),
+        more => format!("Waiting for {first} and {more} more"),
+    })
+}
+
 /// Outcome of making room for one more process under the session cap.
 enum Room {
     Ready,

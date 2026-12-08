@@ -1,7 +1,7 @@
 //! What a transcript knows about its running process that the session's history file does not say. It travels with
 //! the process when another ccx build takes it over.
 
-use super::{ContextUsage, Grace, RemoteControl, Speed, Transcript};
+use super::{peers::Waiting, ContextUsage, Grace, RemoteControl, Speed, Transcript};
 use ccx_proto::{BackgroundTask, InitInfo, NamedItem, RateLimit, TurnResult};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -30,6 +30,8 @@ pub struct Carried {
     remote: RemoteControl,
     mcp_status: Option<Vec<NamedItem>>,
     held: Vec<ccx_proto::peer::PeerHold>,
+    /// Session waited for and the seconds since it was subscribed to.
+    waiting: Vec<(String, u64)>,
 }
 
 impl Carried {
@@ -66,6 +68,7 @@ impl Transcript {
             remote: self.remote.clone(),
             mcp_status: self.mcp_status.clone(),
             held: self.held.clone(),
+            waiting: self.waiting.iter().map(|w| (w.name.clone(), w.since.elapsed().as_secs())).collect(),
         }
     }
 
@@ -91,5 +94,6 @@ impl Transcript {
         self.remote = c.remote;
         self.mcp_status = c.mcp_status;
         self.held = c.held;
+        self.waiting = c.waiting.into_iter().filter_map(|(name, age)| Some(Waiting { name, since: Instant::now().checked_sub(Duration::from_secs(age))? })).collect();
     }
 }
