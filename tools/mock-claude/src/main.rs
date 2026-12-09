@@ -289,6 +289,7 @@ impl Mock {
             "plan" => self.run_plan(),
             "limit" => self.run_limit(),
             "wrapup" => self.run_wrapup(),
+            "shell" => self.run_shell_reply(),
             "error" => self.run_error(),
             // A normal reply, then another session's message starts a turn by itself.
             "peer" => {
@@ -686,16 +687,30 @@ async fn health() -> &'static str { \"ok\" }
 
     /// Synthetic long reply made of `n` deltas of varied markdown. Honours interrupts between deltas.
     fn run_stream(&mut self, n: usize) {
-        let sid = self.session_id.clone();
-        let ev = |e: Value| json!({"type":"stream_event","event":e,"session_id":sid,"parent_tool_use_id":null}).to_string();
-        self.emit(&ev(json!({"type":"message_start","message":{"id":"msg_mock","model":self.model,"role":"assistant","content":[],"usage":{"input_tokens":3,"cache_creation_input_tokens":1200,"cache_read_input_tokens":41800,"output_tokens":1}}})));
-        self.emit(&ev(json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}})));
-        let pieces = [
+        const PIECES: [&str; 15] = [
             "## Section\n\n", "Some **bold** text, ", "`inline_code()` ", "and a [link](https://example.com).\n\n",
             "- item one\n", "- item *two*\n", "- item three\n\n",
             "```rust\n", "fn main() {\n", "    let v: Vec<u32> = (0..10).collect();\n", "    println!(\"{}\", v.len());\n", "}\n", "```\n\n",
             "A closing sentence that is long enough to wrap onto more than one line when the window is narrow. ", "\n\n",
         ];
+        self.run_stream_with(n, &PIECES);
+    }
+
+    /// A reply with shell blocks, for the terminal's Run button: one bash block, one PowerShell block.
+    fn run_shell_reply(&mut self) {
+        const PIECES: [&str; 13] = [
+            "Run these two checks:\n\n", "```bash\n", "echo from-bash\n", "echo second line\n", "```\n\n",
+            "Then this one:\n\n", "```powershell\n", "Get-Date -Format yyyy\n", "cmd /c exit 3\n", "```\n\n",
+            "And a Rust block, which has no Run button:\n\n", "```rust\nfn main() {}\n```\n\n", "Tell me what they print.",
+        ];
+        self.run_stream_with(PIECES.len(), &PIECES);
+    }
+
+    fn run_stream_with(&mut self, n: usize, pieces: &[&str]) {
+        let sid = self.session_id.clone();
+        let ev = |e: Value| json!({"type":"stream_event","event":e,"session_id":sid,"parent_tool_use_id":null}).to_string();
+        self.emit(&ev(json!({"type":"message_start","message":{"id":"msg_mock","model":self.model,"role":"assistant","content":[],"usage":{"input_tokens":3,"cache_creation_input_tokens":1200,"cache_read_input_tokens":41800,"output_tokens":1}}})));
+        self.emit(&ev(json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}})));
         let mut full = String::new();
         for i in 0..n {
             if let Ok(msg) = self.rx.try_recv() {
