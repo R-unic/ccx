@@ -36,7 +36,7 @@ left is Claude's own access.
 | Step | Scope | State |
 |---|---|---|
 | M8.0 | Spike ConPTY, `alacritty_terminal` under GPUI, and command-end detection in both shells | Done: [go](../findings/terminal-spike-2026-12-09.md) |
-| M8.1 | The panel | Built. Idle CPU with the panel open and a REPL, `y/N` prompt and `git log` paging by hand: not checked |
+| M8.1 | The panel | Built, with mouse selection, mouse reporting and tests for a `y/N` prompt, a Python REPL and `less` paging. Idle CPU with the panel open: not checked |
 | M8.2 | Run button and sending the output | Built, tested with the exact outgoing message for success, failure, send-now and a running turn |
 | M8.3 | `terminal_read` and `terminal_write` | Planned. Done when: mock tests for the pipe and permissions; one real-CLI check; token cost of the tool definitions recorded |
 
@@ -59,10 +59,10 @@ Stop for review after M8.3.
 - No console window appears when `ccx.exe` (GUI subsystem) opens the pseudoconsole: looked at in screenshots only.
 - Idle CPU and memory with the panel open, against [the targets](../handoff.md); the binary size and build time added by
   `alacritty_terminal`.
-- A REPL, a `y/N` prompt and `git log` paging in the panel, by hand.
+- Mouse reporting end to end: vim or tmux with `mouse on` in the panel, by hand (the byte encoding is tested; whether
+  ConPTY forwards the sequences to the program is not).
 - `--mcp-config` (listed in `claude --help`) in stream-json mode: that it adds to the user's MCP servers rather than
   replacing them, and how its permission requests arrive (M8.3).
-- Mouse selection and copy from the grid, and mouse reporting, are not built.
 
 ## Not in M8
 

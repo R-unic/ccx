@@ -17,6 +17,19 @@ The spike's results are in [../findings/terminal-spike-2026-12-09.md](../finding
   Shift+Insert), full-screen programs (the wheel sends arrow keys there). Keys the app binds globally but a shell
   uses (Esc, Ctrl+B, Ctrl+C, Ctrl+L, Ctrl+N, Ctrl+J, Ctrl+K, Shift+Tab) go to the shell while it has focus; Ctrl+\`
   hides the panel and returns to the message box.
+- **Follows your theme.** The grid sits in a rounded card on the code background. Its 16 ANSI colours come from the
+  active theme (red, green and yellow from the status colours, blue from the link colour, magenta and cyan from the
+  syntax colours; any that would be hard to read on the background are pulled toward the text colour), the cursor and
+  the focused border use the accent, and selected cells use the theme's selection colour. Changing the theme repaints
+  it at once.
+- **Mouse.** Drag to select, double click for a word, triple click for a line; Ctrl+Shift+C (or Ctrl+C while text is
+  selected) copies, right click copies a selection or pastes when nothing is selected, middle click pastes. Dragging
+  past the top or bottom edge scrolls. A program that turns on mouse reporting (vim, tmux, htop; X10 and SGR forms,
+  click, drag and motion) gets clicks, drags and the wheel instead; hold Shift to select anyway. A thumb on the right
+  edge and an **↓ Latest** button show while scrolled back; Shift+PageUp/PageDown/Home/End move through the scrollback.
+- **Prompts, REPLs and pagers.** Programs that read the terminal work as in any terminal: `Read-Host` and `y/N`
+  prompts, the Python REPL, and `less` (which `git log` uses) on the alternate screen, where Space, PageUp/PageDown and
+  `q` reach it and the wheel acts as the arrow keys. All three are covered by tests that run them in a real shell.
 - **Run button.** Code blocks in replies tagged `bash`, `sh`, `shell`, `zsh`, `console`, `powershell`, `pwsh`, `ps1`,
   `cmd` or `bat` get **Run**. It opens the panel, types the block into the session's shell and shows **Send output
   now** and **Don't send** under the terminal. When the block ends, Claude gets one message:
@@ -66,5 +79,5 @@ PowerShell and cmd blocks from bash.
 
 ## Not built
 
-Mouse selection and copy from the grid, mouse reporting to full-screen programs, several terminals per session,
-redirecting Claude's own Bash calls into the panel, SSH.
+Several terminals per session, redirecting Claude's own Bash calls into the panel, SSH. Mouse reporting to programs
+under ConPTY is built from the protocol and tested as bytes only; no program that turns it on has been tried by hand.
