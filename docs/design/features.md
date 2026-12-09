@@ -68,7 +68,7 @@ load-cost estimates; CLAUDE.md editor, skill template, hook editor with dry run,
 `claude mcp`, "Apply and restart session". `~/.claude.json` is never opened, and secret values are never shown. The
 Plugins page shows what `system/init` listed, plus every MCP server with a Disconnect or Connect button. These send
 `mcp_toggle` to the live process, then `mcp_status` and `get_context_usage`, so the list and the context panel update
-at once with no restart and no turn. Claude Code saves the choice for the folder. Other live sessions keep their
+at once with no restart and no turn. Claude Code saves the choice for the folder, and ccx saves it per session too: the servers a session disconnected are kept by name under its id in `state.json` (`chat/mcp_off.rs`). When that session's process starts or is resumed and reports a server as connected that is on its list, ccx disconnects it again once and says so, which covers another session in the folder having reconnected it. A reconnect removes the name from the list. ccx never connects a server the user did not choose. Not run against a real CLI: only the mock covers the restore, and it is unchecked whether Claude Code's folder saving makes a *new* session in the folder start with the server off (the findings say a new process did). Other live sessions keep their
 servers until they restart. The unused-MCP tip points here.
 
 ## X7. Branches
@@ -126,7 +126,12 @@ wrapper adds about 1.2 s to a launch and 28 MB.
   for sub-agents, small or non-text reads, and anything it does not recognise. `CCX_NO_READ_DEDUP=1` bypasses it. Worth
   about 0.6 % of read tokens, so not a headline, while its hook adds about 80 ms to every Read
   ([measurements](../findings/measurements.md#ccx-against-the-desktop-app-claudes-speed-2026-12-07)), hence off.
-- **X9.2 Cache-cost warnings:** the model picker says what a switch costs; the `cache_cold` tip.
+- **X9.2 Cache-cost warnings:** the model picker says what a switch costs; the `cache_cold` tip. The effort picker, the
+  MCP server list (Settings > Plugins) and the "Apply and restart session" button (after CLAUDE.md, skill, hook or server
+  edits) show a one-line warning with the context size ("expected to re-read ~N tokens at full price"), from
+  `tips::cache_change_cost`. Shown only from 30K tokens of context and never once the cache has expired anyway (idle past
+  an hour, where the `cache_cold` tip already speaks). The effect is expected from the order of the cached prefix (tools,
+  system, messages), not measured on a real session, so the wording says "expected". Advice only; nothing is blocked.
 - **X9.3 Keep-warm:** removed. The tip fired before the user had done anything wrong, and tips are for user error only.
 - **X9.4 Hand off, experimental** (`handoff.rs`): starts a new session whose message box holds a seed built from the
   first and latest requests, open todos, files touched and the last failure. It is never sent automatically and the

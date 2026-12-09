@@ -15,7 +15,8 @@
 - Share of the 5-hour and weekly limits per turn and session, with its age and precision.
 - Move the tip rules onto the ledger; tips for model choice from turn shape and for large pastes.
 - Per-session toggles for MCP servers and built-in tools; per-session budget cap.
-- X9.2 warnings for MCP toggles, CLAUDE.md or skill edits and effort changes.
+- X9.2: measure on a real session that an MCP toggle, effort change or restart really re-reads the context (cache read
+  against cache creation tokens on the next turn), then keep or drop each warning.
 - X9.3 actual keep-alive pings, with a cap and a setting (verify first).
 - X9.5 lean profiles (model, effort, tools, MCP), suggested only from observed non-use, never applied silently.
 
@@ -28,7 +29,7 @@
 | X3 | Exact jump by uuid (history entries carry none) |
 | X4 | Credit-billed turn detection and dollars for those only; price table; by-account breakdown; window share per turn |
 | X5 | Fired-rule log; matcher fixtures from the real CLI |
-| X6 | Per-session MCP toggles |
+| X6 | Per-session toggles for built-in tools and a per-session budget cap (per-session MCP lists are built); check on a real CLI whether a new session in the folder starts with a server Claude Code saved as off |
 | X7 | Per-turn file state, so branches inside one session can be compared by file |
 | X8 | Sessions on different accounts at once: built, real two-account check open in [accounts.md](accounts.md) |
 | X10 | Compact dashboard in the sidebar header; rule editor (`route_rules` is hand-edited); forecast tuning on real series |
