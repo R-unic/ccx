@@ -138,7 +138,7 @@ if ($DryRun) { Out-Flag released false; return }
 Write-Raw "Cargo.toml" ([regex]::new('(?m)^version\s*=\s*"[^"]+"').Replace($cargo, "version = `"$version`"", 1))
 # Workspace members carry the version in Cargo.lock too; change those entries so `cargo build --locked` stays valid.
 $lock = Read-Raw "Cargo.lock"
-$lock = [regex]::Replace($lock, '(?m)(^name = "(?:ccx-[a-z-]+|mock-claude|mock-cswap)"\r?\nversion = ")[^"]+(")', "`${1}$version`${2}")
+$lock = [regex]::Replace($lock, '(?m)(^name = "(?:ccx-[a-z-]+|mock-claude|mock-cswap|wiki)"\r?\nversion = ")[^"]+(")', "`${1}$version`${2}")
 Write-Raw "Cargo.lock" $lock
 Add-Section $section
 Write-Raw $NotesFile $notes
