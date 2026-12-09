@@ -142,7 +142,9 @@ impl Render for ChatView {
             .text_sm()
             .font_family(ui::SANS)
             .on_action(cx.listener(|this, _: &Interrupt, w, cx| {
-                if this.confirm_quit {
+                if this.switcher.open {
+                    this.close_switcher(w, cx);
+                } else if this.confirm_quit {
                     this.confirm_quit = false;
                     cx.notify();
                 } else if this.hot.awaiting {
@@ -190,6 +192,7 @@ impl Render for ChatView {
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleSearch, w, cx| this.toggle_search(None, w, cx)))
+            .on_action(cx.listener(|this, _: &ToggleSwitcher, w, cx| this.toggle_switcher(w, cx)))
             .on_action(cx.listener(|this, _: &ToggleUsage, _, cx| this.toggle_usage(cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_step(1, cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom_step(-1, cx)))
@@ -307,6 +310,7 @@ impl Render for ChatView {
             .children(self.confirm_modal(cx))
             .children(self.rebuild_modal(cx))
             .children(self.search_overlay(cx))
+            .children(self.switcher_overlay(cx))
             .children(self.toast_stack(cx))
     }
 }

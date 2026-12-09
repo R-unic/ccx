@@ -32,9 +32,10 @@ mod plan;
 mod bg_output;
 mod images;
 mod toasts;
+mod switcher;
 use accounts::AccountsState;
 
-actions!(ccx, [ToggleSearch, ToggleUsage, Interrupt, Quit, ToggleSidebar, ToggleTheme, CycleMode, FocusComposer, ToggleSettings, ToggleContext, NewSession, NextSession, PrevSession, NextAttention, Rebuild, ZoomIn, ZoomOut, ZoomReset, ToggleDictation, OpenPrompts]);
+actions!(ccx, [ToggleSearch, ToggleUsage, Interrupt, Quit, ToggleSidebar, ToggleTheme, CycleMode, FocusComposer, ToggleSettings, ToggleContext, NewSession, NextSession, PrevSession, NextAttention, Rebuild, ZoomIn, ZoomOut, ZoomReset, ToggleDictation, OpenPrompts, ToggleSwitcher]);
 
 pub struct Options {
     pub claude: PathBuf,
@@ -277,6 +278,8 @@ pub struct ChatView {
     git: git_view::GitUi,
     /// Cross-session search overlay, the history indexer behind it, and the token-history overlay (X3, X4).
     gsearch: search_view::SearchUi,
+    /// Ctrl+K quick switcher (`switcher.rs`).
+    switcher: switcher::SwitcherUi,
     idx: search_view::IndexUi,
     usage: usage_view::UsageUi,
     menu: Option<MenuState>,
@@ -1174,6 +1177,7 @@ impl ChatView {
             git: git_view::GitUi::new(),
             gsearch: search_view::SearchUi::new(),
             idx: { let mut i = search_view::IndexUi::new(); i.include_tool_results = crate::settings::Settings::load().index_tool_results; i },
+            switcher: switcher::SwitcherUi::new(),
             usage: usage_view::UsageUi::new(),
             hot: HotState { building: false, cancel: Default::default(), stamp: std::time::SystemTime::now(), fixes: 0, bounds: None, requested: false, from_claude: false, awaiting: false, built: None },
             toasts: Default::default(),
