@@ -85,6 +85,12 @@ impl AskState {
         (!parts.is_empty()).then(|| parts.join(", "))
     }
 
+    /// The answers as a chat message: the bare answer for one question, `question: answer` lines for several.
+    pub(super) fn reply_text(&self) -> String {
+        let lines: Vec<String> = self.qs.iter().enumerate().filter_map(|(i, q)| self.answer(i).map(|a| if self.qs.len() == 1 { a } else { format!("{}: {a}", q.question) })).collect();
+        lines.join("\n")
+    }
+
     /// A copy of the answer-relevant state, for checking readiness against not-yet-saved text.
     fn clone_answers_view(&self) -> Self {
         Self { request_id: self.request_id.clone(), qs: self.qs.clone(), tab: self.tab, picks: self.picks.clone(), other_on: self.other_on.clone(), other_text: self.other_text.clone() }
@@ -194,8 +200,10 @@ impl ChatView {
     pub(super) fn ask_submit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.ask_save_other(cx);
         let Some(p) = self.transcript.permissions.first() else { return };
-        let Some(v) = self.ask.as_ref().filter(|a| a.request_id == p.request_id).and_then(|a| a.updated_input(&p.input)) else { return };
+        let Some((v, reply)) = self.ask.as_ref().filter(|a| a.request_id == p.request_id).and_then(|a| Some((a.updated_input(&p.input)?, a.reply_text()))) else { return };
         self.ask = None;
+        // Show the answer as the user's own message; the CLI already gets it through the tool result.
+        self.transcript.push_user(&reply);
         self.answer_permission(Decision::AllowWith(v), cx);
         w.focus(&self.composer.focus_handle(cx));
     }
@@ -433,6 +441,19 @@ mod tests {
         let v = a.updated_input(&input()).unwrap();
         assert_eq!(v["answers"], json!({"Which database?": "SQLite", "Which extras?": "Logs, Metrics"}));
         assert_eq!(v["questions"], input()["questions"], "the original input is kept");
+    }
+
+    #[test]
+    fn reply_reads_like_a_chat_message() {
+        let mut a = AskState::new("r1", questions(&input()));
+        a.pick(1);
+        a.tab = 1;
+        a.pick(0);
+        assert_eq!(a.reply_text(), "Which database?: SQLite\nWhich extras?: Auth");
+        let one = json!({"questions":[{"question":"Which?","header":"Q","multiSelect":false,"options":[{"label":"Yes","description":""}]}]});
+        let mut a = AskState::new("r2", questions(&one));
+        a.pick(0);
+        assert_eq!(a.reply_text(), "Yes");
     }
 
     #[test]
