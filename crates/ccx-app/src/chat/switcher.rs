@@ -49,14 +49,14 @@ impl ChatView {
         }
         if self.switcher.input.is_none() {
             let input = cx.new(|cx| Composer::new(cx, "Jump to a session   (part of its name or folder)"));
-            cx.subscribe(&input, |this, _, ev: &ComposerEvent, cx| match ev {
+            cx.subscribe_in(&input, w, |this, _, ev: &ComposerEvent, w, cx| match ev {
                 ComposerEvent::Changed => {
                     this.switcher.sel = 0;
                     cx.notify();
                 }
                 ComposerEvent::Menu(MenuKey::Up) => this.switcher_move(-1, cx),
                 ComposerEvent::Menu(MenuKey::Down) => this.switcher_move(1, cx),
-                ComposerEvent::Menu(MenuKey::Accept) | ComposerEvent::Submit(_) => this.switcher_accept(cx),
+                ComposerEvent::Menu(MenuKey::Accept) | ComposerEvent::Submit(_) => this.switcher_accept(w, cx),
                 _ => {}
             })
             .detach();
@@ -111,16 +111,19 @@ impl ChatView {
         }
     }
 
-    fn switcher_accept(&mut self, cx: &mut Context<Self>) {
+    fn switcher_accept(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(e) = self.switcher_entries(cx).get(self.switcher.sel).cloned() else { return };
-        self.switcher_go(e.target, cx);
+        self.switcher_go(e.target, w, cx);
     }
 
-    pub(super) fn switcher_go(&mut self, target: Target, cx: &mut Context<Self>) {
+    pub(super) fn switcher_go(&mut self, target: Target, w: &mut Window, cx: &mut Context<Self>) {
         self.switcher.open = false;
         if let Some(i) = &self.switcher.input {
             i.update(cx, |c, _| c.menu_open = false);
         }
+        // The switcher input is no longer rendered; without moving focus back, key bindings (Ctrl+K included)
+        // stop reaching this view.
+        w.focus(&self.composer.focus_handle(cx));
         match target {
             Target::Live(uid) => self.switch_to(uid, cx),
             Target::Saved(info) => self.open_saved(*info, cx),
@@ -149,7 +152,7 @@ impl ChatView {
                 .cursor_pointer()
                 .when(i == self.switcher.sel, |d| d.bg(theme::surface()))
                 .hover(|s| s.bg(theme::surface()))
-                .on_click(cx.listener(move |t, _, _, cx| t.switcher_go(target.clone(), cx)))
+                .on_click(cx.listener(move |t, _, w, cx| t.switcher_go(target.clone(), w, cx)))
                 .child(div().flex_1().min_w_0().truncate().child(ui::ellipsis(e.title)))
                 .children(e.note.map(|n| div().flex_none().text_xs().text_color(theme::accent()).child(n)))
                 .children(e.current.then(|| div().flex_none().text_xs().text_color(theme::dim()).child("open now")))
