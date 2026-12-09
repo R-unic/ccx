@@ -122,14 +122,15 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Ki
             .bg(theme::gradient(110.))
             .text_color(theme::on_accent())
             .font_weight(FontWeight::SEMIBOLD)
-            .hover(|s| s.opacity(0.9))
-            .active(|s| s.opacity(0.8)),
+            .shadow(theme::glow(0.35))
+            .hover(|s| s.opacity(0.95).shadow(theme::glow(1.0)))
+            .active(|s| s.opacity(0.8).shadow(theme::glow(0.2))),
         Kind::Secondary => d
             .bg(theme::panel())
             .border_1()
             .border_color(theme::border())
             .text_color(theme::text())
-            .hover(|s| s.bg(theme::surface()).border_color(theme::accent()))
+            .hover(|s| s.bg(theme::surface()).border_color(theme::accent()).shadow(theme::elevation(1)))
             .active(|s| s.opacity(0.75)),
         Kind::Ghost => d.text_color(theme::dim()).hover(|s| s.bg(theme::hover_bg()).text_color(theme::text())).active(|s| s.opacity(0.75)),
         Kind::Danger => d
