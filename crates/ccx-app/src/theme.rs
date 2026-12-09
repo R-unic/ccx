@@ -276,7 +276,7 @@ pub fn elevation(level: u8) -> Vec<BoxShadow> {
 /// A soft accent halo (no offset) for focused or primary things. `strength` 0..1 scales the opacity; it is a static
 /// shadow, so it costs nothing while nothing changes.
 pub fn glow(strength: f32) -> Vec<BoxShadow> {
-    vec![BoxShadow { color: accent().opacity(0.30 * strength.clamp(0., 1.)), offset: point(px(0.), px(0.)), blur_radius: px(14.), spread_radius: px(0.) }]
+    vec![BoxShadow { color: accent().opacity(0.14 * strength.clamp(0., 1.)), offset: point(px(0.), px(0.)), blur_radius: px(10.), spread_radius: px(0.) }]
 }
 
 /// A glow under a drop shadow, for the focused composer.
