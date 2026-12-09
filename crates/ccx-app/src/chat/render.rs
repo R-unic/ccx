@@ -269,38 +269,59 @@ impl Render for ChatView {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .px_3()
-                        .pt_3()
-                        .pb_2()
-                        .rounded(ui::radius(16.))
-                        .bg(theme::composer_bg())
-                        .border_1()
-                        .border_color(if focused { theme::accent().opacity(0.4) } else { theme::composer_border() })
-                        .shadow(if focused { theme::glow_lifted(0.45) } else { theme::elevation(1) })
-                        .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.add_attachments(paths.paths().iter().cloned(), cx)))
-                        .children(self.attachment_chips(cx))
-                        .child(div().px_1().child(self.composer.clone()))
-                        .children(self.dictation_line())
-                        // Two rows: the chips (they wrap), then attach, the usage meter, and send / dictate.
-                        .child(div().w_full().flex().child(self.status_chips(cx)))
                         .child(
+                            // The message box: attachments, then attach / input / dictate / send on one row.
                             div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .px_3()
+                                .py_2()
+                                .rounded(ui::radius(16.))
+                                .bg(theme::composer_bg())
+                                .border_1()
+                                .border_color(if focused { theme::accent().opacity(0.4) } else { theme::composer_border() })
+                                .shadow(if focused { theme::glow_lifted(0.45) } else { theme::elevation(1) })
+                                .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.add_attachments(paths.paths().iter().cloned(), cx)))
+                                .children(self.attachment_chips(cx))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .items_end()
+                                        .gap_1()
+                                        .child(self.glyph_button_fx("attach", ui::icon_button_plain("attach", "+", false).text_base().tooltip(ui::tip("Attach files  ·  or drop / paste")).on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))), false, cx))
+                                        .child(div().flex_1().min_w_0().px_1().child(self.composer.clone()))
+                                        .child(self.glyph_button_fx(
+                                            "dictate",
+                                            ui::icon_button_plain("dictate", "", self.dictation.active())
+                                                .child(svg().path("icons/mic.svg").size(px(16.)).flex_none().text_color(if self.dictation.active() { theme::accent() } else { theme::dim() }))
+                                                .tooltip(ui::tip(if self.dictation.active() { "Stop dictation  ·  Ctrl+Shift+D" } else { "Dictate  ·  Ctrl+Shift+D" }))
+                                                .on_click(cx.listener(|this, _, _, cx| this.toggle_dictation(cx))),
+                                            self.dictation.active(),
+                                            cx,
+                                        ))
+                                        .child(action_button),
+                                )
+                                .children(self.dictation_line()),
+                        )
+                        .child(
+                            // Chips and the usage meter in their own box.
+                            div()
+                                .w_full()
                                 .flex()
                                 .items_center()
-                                .gap_1()
-                                .child(self.glyph_button_fx("attach", ui::icon_button_plain("attach", "+", false).text_base().tooltip(ui::tip("Attach files  ·  or drop / paste")).on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))), false, cx))
-                                .children(ctx_meter)
-                                .child(div().flex_1())
-                                .child(action_button)
-                                .child(self.glyph_button_fx(
-                                    "dictate",
-                                    ui::icon_button_plain("dictate", "", self.dictation.active())
-                                        .child(svg().path("icons/mic.svg").size(px(16.)).flex_none().text_color(if self.dictation.active() { theme::accent() } else { theme::dim() }))
-                                        .tooltip(ui::tip(if self.dictation.active() { "Stop dictation  ·  Ctrl+Shift+D" } else { "Dictate  ·  Ctrl+Shift+D" }))
-                                        .on_click(cx.listener(|this, _, _, cx| this.toggle_dictation(cx))),
-                                    self.dictation.active(),
-                                    cx,
-                                )),
+                                .gap_2()
+                                .px_3()
+                                .py_2()
+                                .rounded(ui::radius(16.))
+                                .bg(theme::composer_bg())
+                                .border_1()
+                                .border_color(theme::composer_border())
+                                .shadow(theme::elevation(1))
+                                .child(div().flex_1().min_w_0().flex().child(self.status_chips(cx)))
+                                .children(ctx_meter),
                         ),
                 ),
             )
