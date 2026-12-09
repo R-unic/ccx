@@ -104,6 +104,14 @@ TERSE_PROMPTS = [
     "Add a --verbose flag to a clap derive struct `Args { path: String }`. Show the change.",
 ]
 
+# Per prompt, regexes that must all match the reply: a rough check that the fix itself survives shortening.
+TERSE_CHECKS = [
+    [r"is_empty\(\)|len\(\)\s*==\s*0|== 0", r"fn avg"],
+    [r"for \w+ in (&)?xs", r"enumerate|index|mutat|len"],
+    [r"grep|rg\b|search|find|references|rename|refactor", r"compile|cargo|build|test|check|lint"],
+    [r"verbose:\s*bool", r"#\[(arg|clap)\([^\]]*(short|long)"],
+]
+
 def terse(runs):
     import re
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "crates", "ccx-app", "src", "efficiency.rs"), encoding="utf-8").read()
@@ -111,17 +119,21 @@ def terse(runs):
     text = body
     res = {}
     for label, extra in (("off", ()), ("terse", ("--append-system-prompt", text))):
-        outs = []
-        for pr in TERSE_PROMPTS:
+        outs = []; passed = []
+        for i, pr in enumerate(TERSE_PROMPTS):
             for _ in range(runs):
                 p = Proc(["--tools", "", *extra]); p.user(pr)
                 for t, e in p.events():
                     if e.get("type") == "result":
-                        if not e.get("is_error"): outs.append(e["usage"]["output_tokens"])
+                        if not e.get("is_error"):
+                            outs.append(e["usage"]["output_tokens"])
+                            passed.append((i, all(re.search(c, e.get("result") or "", re.I | re.S) for c in TERSE_CHECKS[i])))
                         break
                 p.close()
         res[label] = outs
         print("%s: n=%d median %s mean %.0f  (%s)" % (label, len(outs), statistics.median(outs) if outs else "-", statistics.mean(outs) if outs else 0, " ".join(map(str, outs))))
+        print("%s quality (keyword checks): %d/%d pass; per prompt %s" % (label, sum(ok for _, ok in passed), len(passed),
+              " ".join("%d:%d/%d" % (i, sum(ok for j, ok in passed if j == i), sum(1 for j, _ in passed if j == i)) for i in range(len(TERSE_PROMPTS)))))
     if res["off"] and res["terse"]:
         a, b = statistics.mean(res["off"]), statistics.mean(res["terse"])
         print("output tokens: %.0f -> %.0f (%.0f%% change). Quality (user_correction) is NOT measured here." % (a, b, (b - a) / a * 100))
