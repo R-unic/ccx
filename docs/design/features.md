@@ -57,7 +57,9 @@ redundant and unused-for-30-days marks and hygiene warnings; add, edit, delete, 
 **approximate** and labelled so. User-scope writes need a second click. "Always allow in this project" on a permission
 card writes the narrowest exact rule to `settings.local.json`. A tool row that auto mode's classifier denied ("denied by
 the Claude Code auto mode classifier", not the "no verdict" harness failure) shows an "Add allow rule" button with the
-same narrowest rule; Claude then retries when asked.
+same narrowest rule, and "Allow similar calls" with a wider one when it is safe: a shell command keeps its program and
+first argument (`Bash(cargo test:*)`), a file call covers its folder (`Edit(src/**)`); risky programs (`rm`, `curl`,
+shells) get no wider form. The offer hides once an allow rule covers the call. Claude retries when asked.
 
 ## X6. Extensions
 
