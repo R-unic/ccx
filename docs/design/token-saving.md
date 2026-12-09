@@ -34,12 +34,12 @@ the inline `--settings`; figures and method are in
 
 | Command | Removed |
 |---|---|
-| `git status` | hints; in the short format (`-s`, `--porcelain`), three or more files of one status in one folder fold into `?? dir/: a, b, c` |
+| `git status` | hints; the long format is printed as `git status -sb` (`## master...origin/master [ahead 2]`, ` M a.rs`; detached HEAD, unmerged paths and anything unknown stay long); in the short format (`-s`, `--porcelain`), three or more files of one status in one folder fold into `?? dir/: a, b, c` |
 | `git add` | line-ending notices (`LF will be replaced by CRLF`); not `-p`, `-i` or `-e` |
-| `git log` (default format) | one line per commit, 3 body lines, `[+N lines omitted]` |
-| `git diff`, `git show` | `index` lines, line-ending notices; context cut to 1 line either side of a change (see below) |
+| `git log` (default format) | one line per commit with a `2026-12-09` date, 3 body lines, `[+N lines omitted]`, `Co-Authored-By` and `Signed-off-by` trailers |
+| `git diff`, `git show` | `index` lines, line-ending notices, the `---`/`+++` lines that repeat the `diff --git` path (and `/dev/null`); context cut to 1 line either side of a change (see below) |
 | `cargo build`, `check`, `clippy` | progress lines |
-| `cargo test` | passing-test lines and empty test binaries |
+| `cargo test` | passing-test lines and empty test binaries; a fully green run is one line, `ccx: 24 passed (2 suites, 0.01s)`, with no pointer to the full output |
 | `dotnet build` | restore lines, the preview-SDK notice, the second copy of each diagnostic |
 | `dotnet test` | the above, the runner preamble, passing tests, reflection stack frames, xunit's early `[FAIL]` line |
 | `pytest`, `python -m pytest` | dot progress lines and `-v` passing lines |

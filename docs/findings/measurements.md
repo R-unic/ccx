@@ -474,3 +474,29 @@ stripping a leading `cd <dir> &&`. Character counts, not tokens.
 - Short `git status` folding and the `git add` notice filter (built 2026-12-09) are not measured on filtered output. The
   estimates above (about 8 % of unpiped status characters when folding two or more files, which is a little more than the
   three-or-more rule built; about 275 characters per `git add` call) are from a simulation over recorded output.
+
+## ccx filter against rtk 0.42.4 (2026-12-09)
+
+Method: each command run in this repo, output bytes counted for raw, `rtk <cmd>` and the ccx filter
+(`cargo run -p ccx-filter --example filt -- <cmd>`, which filters exactly as `ccx filter` does). One run each, so
+treat differences of a few percent as noise; the tree changed between runs.
+
+| Command | raw | rtk | ccx |
+|---|---|---|---|
+| `git status` (long) | 713 | 255 | 256 |
+| `git log -n 20` | 5,461 | 3,249 | 2,117 |
+| `git diff HEAD~1 HEAD` | 9,178 | 8,494 | 8,127 |
+| `git diff` (worktree) | 16,280 | 13,013 | 11,812 |
+| `git show HEAD~3` | 4,877 | 4,240 | 4,018 |
+| `cargo test -p ccx-filter` (green) | 1,979 | 40 | 32 |
+| `cargo check` (clean) | 211 | 100 | 72 |
+| `git diff HEAD~10 HEAD` | 46,234 | 23,139 | 33,079 |
+
+- The last row is rtk smaller because it **drops changed lines**: it prints `... (226 lines truncated)` and
+  `... (more changes truncated)` with no pointer to the full text, so Claude has to re-run through `rtk proxy` (1,100
+  such calls in the local history). ccx keeps every changed line.
+- rtk's `ls -la` drops sizes and dates, `find` ends in `+141 more`, `grep` cuts lines to 80 characters. ccx has no
+  filter for these: they are Git Bash tools, and wrapping them would change their arguments (see section 3 of
+  [token-saving](../design/token-saving.md)). So ccx is not a superset of rtk's rewrites.
+- `rtk read` with its default level returns the file unchanged (37,314 bytes in and out), so the 30.8 M "tokens saved"
+  `rtk gain` credits it is not a saving this scan can reproduce.
