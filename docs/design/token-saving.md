@@ -34,9 +34,10 @@ the inline `--settings`; figures and method are in
 
 | Command | Removed |
 |---|---|
-| `git status` | hints |
+| `git status` | hints; in the short format (`-s`, `--porcelain`), three or more files of one status in one folder fold into `?? dir/: a, b, c` |
+| `git add` | line-ending notices (`LF will be replaced by CRLF`); not `-p`, `-i` or `-e` |
 | `git log` (default format) | one line per commit, 3 body lines, `[+N lines omitted]` |
-| `git diff`, `git show` | `index` lines; context cut to 1 line either side of a change (see below) |
+| `git diff`, `git show` | `index` lines, line-ending notices; context cut to 1 line either side of a change (see below) |
 | `cargo build`, `check`, `clippy` | progress lines |
 | `cargo test` | passing-test lines and empty test binaries |
 | `dotnet build` | restore lines, the preview-SDK notice, the second copy of each diagnostic |

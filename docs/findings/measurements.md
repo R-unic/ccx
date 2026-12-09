@@ -471,3 +471,6 @@ stripping a leading `cd <dir> &&`. Character counts, not tokens.
   head and tail cap or repeat folding also changed were left out of the comparison. Together the 59 diffs shrank from
   840,187 to 623,938 characters (26 %). That figure includes new-file diffs, which have no context to cut; the 70 %
   context share above suggests more on the diffs that matter, but that is not measured on filtered output.
+- Short `git status` folding and the `git add` notice filter (built 2026-12-09) are not measured on filtered output. The
+  estimates above (about 8 % of unpiped status characters when folding two or more files, which is a little more than the
+  three-or-more rule built; about 275 characters per `git add` call) are from a simulation over recorded output.
