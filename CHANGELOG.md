@@ -2,6 +2,52 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.29.0] - 2026-12-09
+
+### Features
+
+- settings: Add a 12-hour clock option for message and schedule times (`1bf791c`)
+- settings: Add Code-page switches for output filter, filter over rtk and read dedup (`ba98ca3`)
+- terminal: Let Claude read and run commands in the side terminal through two opt-in tools (`658a421`)
+- retro: Show the retro friction that recurs across the folder's recent sessions, not just this one's (`8f41e46`)
+- terminal: Follow the theme, select and copy with the mouse, report the mouse to programs (`cef4e7a`)
+- guard: Say how to commit only your own paths when another session's files block a commit (`cc95d7f`)
+- terminal: Add a side terminal per session and a Run button that sends Claude the output (`cbb820c`)
+- chat: Show you and Claude as speakers with a left-aligned message card and a Claude reply header (`0335c1f`)
+- settings: Ask for terse replies by default, 18% fewer output tokens with no measured quality loss (`3def18f`)
+- build-lock: Rewrite blocked builds anywhere in a chain, behind rtk, env prefixes and quoted paths, and for more cargo and dotnet subcommands (`c7c5a04`)
+- term: Add a shell in a pseudoconsole with a terminal grid and run tracking (`1b2b565`)
+- build-lock: Rewrite a blocked cargo or dotnet build into the built side dir from the hook, with no refused turn (`b5bd665`)
+- wiki: Add a code-map wiki generated from the crates and checked for drift in tests and CI (`16609b1`)
+- panel: Count ccx's own processes in the Processes card (`37e938e`)
+- composer: Mask secrets and strip terminal escape codes in pasted text, with a notice and Ctrl+Shift+V to paste the original (`cdb9251`)
+- improve: Show the loop's self-audit in the Self-improvement view and refresh it after each decision (`1f52153`)
+- improve: Audit the self-improvement loop itself for harmful, drifted, wasteful or stale changes (`bf2b27e`)
+- ui: Put attach, dictate and send beside the message input and move the chips and usage meter into their own box (`702c672`)
+- chat: Show a submitted AskUserQuestion answer as the user's own message in the chat (`12142cb`)
+- ui: Pick the weekly spend cap and a folder's preferred account from a dropdown instead of a button that cycles (`3b575e1`)
+- settings: Edit the custom system prompt in a multi-line box in Settings > Code (`86cb070`)
+- ui: Add a soft accent glow to primary buttons, the send button and the focused composer, and a lift on secondary button hover (`351171c`)
+
+### Fixes
+
+- release: Bump the wiki crate's Cargo.lock version too so the locked release build passes (`ebbaede`)
+- terminal: Type the keys Claude sends literally and take Enter and Ctrl+C as flags (`74a8d3f`)
+- terminal: A run interrupted with Ctrl+C or ended by an error now finishes instead of staying "running" for good (`87b1635`)
+- notify: Don't announce a finished turn while background tasks still run (`bc9d136`)
+- build: Sync Cargo.lock with the 0.28.0 workspace version so --locked builds pass (`38cc14a`)
+- retro: Skip a reworded copy of a proposal the inbox already holds (`1cb1ca6`)
+- terminal: Report a PowerShell block's exit code from its last statement (`8b56da8`)
+- improve: Suggest a retro for clashes with other sessions only from four, not three (`3afa5cd`)
+- chat: Make Run in background work on a build that is still waiting for the build lock (`7f53679`)
+- ui: Center the attach button, dictate button and input text vertically in the message box (`e6c326d`)
+- ui: Keep Ctrl+K working after switching sessions with the quick switcher (`f020961`)
+- usage: Credit each rise in a plan window to the session that reported it so session shares never add up past the account's (`5a53e7b`)
+
+### Other changes
+
+- build-lock: Hand a build back sooner by counting the holder's age, and offer only a side dir that is already built (`623a6dd`)
+
 ## [0.28.0] - 2026-12-09
 
 ### Features
