@@ -52,6 +52,23 @@ fn powershell_run_reports_exit_and_output() {
     t.forget_run();
 }
 
+/// A native command that failed earlier does not fail a block whose last statement succeeded, and a failing last
+/// statement (native or cmdlet) still does.
+#[test]
+fn powershell_exit_follows_the_last_statement() {
+    let t = spawn(Shell::PowerShell);
+    wait(|| t.tail_text(5).contains("PS ").then_some(()));
+    for (code, want) in [
+        ("cmd /c exit 5\nWrite-Output 'fine'", 0),
+        ("Write-Output 'a'\ncmd /c exit 6", 6),
+        ("Get-Item 'C:/definitely/not/here' -ErrorAction SilentlyContinue\nGet-Item 'C:/definitely/not/here'", 1),
+    ] {
+        t.run(Lang::PowerShell, code).unwrap();
+        let r = wait(|| t.poll_run());
+        assert_eq!(r.exit, Some(want), "{code:?} -> {r:?}");
+    }
+}
+
 #[test]
 fn shell_state_persists_between_runs() {
     let t = spawn(Shell::PowerShell);

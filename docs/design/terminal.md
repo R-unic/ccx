@@ -53,7 +53,8 @@ line. The output is the grid text between the echoed call and the marker; the ma
 prints several lines. Blocks for the other shell run through it: bash from PowerShell through Git Bash,
 PowerShell and cmd blocks from bash.
 
-- A PowerShell block whose native command failed and which then ran a cmdlet that succeeded reports the failure.
+- A PowerShell block's exit code follows its last statement: a native command that failed earlier does not fail a
+  block that ended well, and a failing last command reports its own code (1 for a cmdlet).
 - `exit` in a block ends the shell.
 - Output is read from the 2,000-line scrollback, so a longer run keeps its last 2,000 lines.
 
