@@ -25,6 +25,8 @@ pub(super) struct Shell {
     /// Sessions that needed a permission / were working at the last check (to notice changes).
     waiting: HashSet<u64>,
     working: HashSet<u64>,
+    /// Sessions working or running background tasks: a turn only counts as finished once both are over.
+    active: HashSet<u64>,
     /// Session to open when the last balloon is clicked.
     balloon_uid: Option<u64>,
     /// The "still running in the tray" hint was shown.
@@ -242,7 +244,8 @@ impl ChatView {
             tray.set_activity(rows.iter().filter(|r| r.1 == LiveStatus::Working).count(), active, paused);
         }
         crate::discord::publish((self.settings.discord_rpc && self.settings.discord_details).then(|| self.presence(&rows, working.len())));
-        if waiting == self.shell.waiting && working == self.shell.working {
+        let active: HashSet<u64> = rows.iter().filter(|r| matches!(r.1, LiveStatus::Working | LiveStatus::Background)).map(|r| r.0).collect();
+        if waiting == self.shell.waiting && working == self.shell.working && active == self.shell.active {
             return;
         }
         let looking = self.shell.hwnd.is_some_and(win::is_foreground);
@@ -269,7 +272,7 @@ impl ChatView {
                     tray.notify(title, &title_of(uid));
                     self.shell.balloon_uid = Some(uid);
                 } else if self.settings.notify_done {
-                    let done = self.shell.working.difference(&working).find(|u| !waiting.contains(u) && rows.iter().any(|r| r.0 == **u));
+                    let done = self.shell.active.difference(&active).find(|u| !waiting.contains(u) && rows.iter().any(|r| r.0 == **u));
                     if let Some(&uid) = done {
                         let queued = self.outbox_paused_of(uid);
                         let title = if queued { "Claude finished; the queue is paused" } else { "Claude finished" };
@@ -282,6 +285,7 @@ impl ChatView {
         }
         self.shell.waiting = waiting;
         self.shell.working = working;
+        self.shell.active = active;
     }
 
     /// The session on screen, for Discord Rich Presence.
