@@ -380,6 +380,7 @@ pub fn release_session(store_dir: &Path, sid: &str) -> usize {
 /// arrives, which every call gets, however it ended: a refused or interrupted call releases at once instead of at the
 /// end of the turn. Normally the Post hook has already released it, and this finds nothing.
 pub fn release_call(store_dir: &Path, sid: &str, id: &str) -> usize {
+    let _ = std::fs::remove_file(skip_file(store_dir, id));
     release_matching(store_dir, &format!("\"id\":{}", json!(id)), |h| h.sid == sid && h.id == id)
 }
 
@@ -495,7 +496,8 @@ pub fn acquire(store_dir: &Path, payload: &Value, max_wait: Duration, mut sleep:
             }
         }
         first.get_or_insert(others);
-        if waited >= max_wait {
+        let skipped = std::fs::remove_file(skip_file(store_dir, &me.id)).is_ok();
+        if skipped || waited >= max_wait {
             if hold && !lock.force(&me) {
                 return ("held", None);
             }
@@ -513,6 +515,19 @@ pub fn acquire(store_dir: &Path, payload: &Value, max_wait: Duration, mut sleep:
         }
         _ => (if hold { "held" } else { "pass" }, None),
     }
+}
+
+/// The marker that tells a waiting hook to stop waiting for call `id`.
+fn skip_file(store_dir: &Path, id: &str) -> PathBuf {
+    locks_dir(store_dir).join(format!("skip-{}.flag", guard::fingerprint(id)))
+}
+
+/// "Run in background" on a call that may still be waiting in the hook: the CLI cannot detach a call that has not
+/// started, so make the hook run it now, alongside the other build. A call not waiting leaves a marker nobody reads,
+/// so it is removed again by the caller's next sweep (`release_call`).
+pub fn stop_waiting(store_dir: &Path, id: &str) {
+    let _ = std::fs::create_dir_all(locks_dir(store_dir));
+    let _ = std::fs::write(skip_file(store_dir, id), b"");
 }
 
 fn context(text: String) -> Value {
@@ -775,6 +790,26 @@ mod tests {
         assert_eq!(release(d, &call("B", "b1", "PermissionDenied", r, "cargo test")), "released");
         // Non-builds never touch the lock.
         assert_eq!(acquire(d, &call("C", "c1", "PreToolUse", r, "cargo fmt"), MAX_WAIT, |_| panic!(), clock), ("pass", None));
+    }
+
+    #[test]
+    fn run_in_background_ends_the_wait_of_that_call_only() {
+        let (s, repo) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (d, r) = (s.path(), repo.path());
+        let clock = || 1_000;
+        assert_eq!(acquire(d, &call("A", "a1", "PreToolUse", r, "cargo test"), MAX_WAIT, |_| panic!(), clock).0, "held");
+        // A marker for another call changes nothing: B waits until the sleep hook releases A.
+        stop_waiting(d, "other");
+        let polls = Cell::new(0);
+        let out = acquire(d, &call("B", "b1", "PreToolUse", r, "cargo test"), MAX_WAIT, |_| {
+            polls.set(polls.get() + 1);
+            if polls.get() == 2 {
+                stop_waiting(d, "b1");
+            }
+        }, clock);
+        assert_eq!((out.0, polls.get()), ("gave_up", 2));
+        assert!(!skip_file(d, "b1").exists(), "the marker is used up");
+        assert!(skip_file(d, "other").exists());
     }
 
     #[test]

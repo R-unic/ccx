@@ -506,7 +506,25 @@ impl ChatView {
 
     /// V4.2: move a long-running Bash call to the background. The CLI answers the call at once, so the turn goes on.
     fn background_tool(&mut self, tool_use_id: &str, cx: &mut Context<Self>) {
-        if let Some(s) = self.session.as_ref().filter(|s| s.is_alive()) {
+        if !self.session.as_ref().is_some_and(|s| s.is_alive()) {
+            return cx.notify();
+        }
+        // A build can sit in the build-lock hook behind another session's build, and the CLI cannot detach a call
+        // that has not started: let the hook run it now, then detach once it is running (twice, in case the first
+        // request came before the command started).
+        if self.holds_build_lock(tool_use_id) && !cfg!(test) && self.settings.build_lock {
+            if let Some(dir) = crate::guard::Store::default_dir() {
+                crate::build_lock::stop_waiting(&dir, tool_use_id);
+            }
+            let id = tool_use_id.to_owned();
+            cx.spawn(async move |this, cx| {
+                for _ in 0..2 {
+                    cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+                    let _ = this.update(cx, |this, _| this.session.as_ref().map(|s| s.background_tool(&id)));
+                }
+            })
+            .detach();
+        } else if let Some(s) = self.session.as_ref() {
             let _ = s.background_tool(tool_use_id);
         }
         cx.notify();

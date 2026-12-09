@@ -54,7 +54,7 @@ impl ChatView {
 
     /// Could tool call `id` hold a build lock: a shell build run in the foreground. Results come soon after their call,
     /// so only the latest rows are looked at.
-    fn holds_build_lock(&self, id: &str) -> bool {
+    pub(super) fn holds_build_lock(&self, id: &str) -> bool {
         let tool = self.transcript.items.iter().rev().take(500).find_map(|i| match i {
             Item::Tool(t) if t.id == id => Some(t),
             _ => None,
