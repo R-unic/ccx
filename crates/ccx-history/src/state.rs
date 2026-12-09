@@ -43,6 +43,9 @@ pub struct State {
     /// X8: session id -> the account number it is pinned to (runs through `cswap run` while that account is not the
     /// active one). Sessions without an entry follow the active account.
     pub account_pins: BTreeMap<String, u32>,
+    /// X6: session id -> MCP servers the user disconnected in that session. Claude Code keeps its own per-folder choice;
+    /// this is what lets a resumed or restarted session turn its own servers off again. Names only.
+    pub mcp_off: BTreeMap<String, BTreeSet<String>>,
     /// Session ids in the order the user dragged them into in the sidebar's recent list. Sessions not listed (new
     /// ones) come first, in recency order.
     pub session_order: Vec<String>,
@@ -134,7 +137,22 @@ impl State {
         self.archived.remove(session_id);
         self.accounts.remove(session_id);
         self.account_pins.remove(session_id);
+        self.mcp_off.remove(session_id);
         self.forks.remove(session_id);
+    }
+
+    /// The MCP servers `session_id` disconnected (empty when none).
+    pub fn mcp_off(&self, session_id: &str) -> BTreeSet<String> {
+        self.mcp_off.get(session_id).cloned().unwrap_or_default()
+    }
+
+    /// Remember the set of servers `session_id` has disconnected; an empty set removes the entry. Returns true when
+    /// something changed.
+    pub fn set_mcp_off(&mut self, session_id: &str, servers: &BTreeSet<String>) -> bool {
+        if servers.is_empty() {
+            return self.mcp_off.remove(session_id).is_some();
+        }
+        self.mcp_off.insert(session_id.to_owned(), servers.clone()).as_ref() != Some(servers)
     }
 
     /// The account `session_id` is pinned to; `None` follows the active account.
@@ -266,6 +284,24 @@ mod tests {
         s.set_account_pin("b", Some(3));
         s.forget("b");
         assert_eq!(s.account_pin("b"), None);
+    }
+
+    #[test]
+    fn mcp_off_sets_round_trip_clear_and_are_forgotten_with_the_session() {
+        let mut s = State::default();
+        let set = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
+        assert!(s.mcp_off("a").is_empty());
+        assert!(s.set_mcp_off("a", &set(&["Gmail", "db"])));
+        assert!(!s.set_mcp_off("a", &set(&["db", "Gmail"])), "same set, nothing to save");
+        let back: State = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.mcp_off("a"), set(&["Gmail", "db"]));
+        assert!(s.set_mcp_off("a", &set(&["db"])));
+        assert!(s.set_mcp_off("a", &set(&[])) && !s.set_mcp_off("a", &set(&[])), "an empty set removes the entry");
+        s.set_mcp_off("b", &set(&["db"]));
+        s.forget("b");
+        assert!(s.mcp_off("b").is_empty());
+        let old: State = serde_json::from_str(r#"{"version":1}"#).unwrap();
+        assert!(old.mcp_off.is_empty(), "files from before X6 still load");
     }
 
     #[test]

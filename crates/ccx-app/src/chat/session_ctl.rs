@@ -46,6 +46,7 @@ impl ChatView {
             }
         }
         let resume = self.resume.take().or_else(|| self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()));
+        self.load_mcp_off(resume.as_deref());
         let mut cfg = SessionConfig::new(&self.opts.claude, &self.cwd);
         cfg.model = self.model.map(str::to_owned);
         cfg.effort = self.effort.map(str::to_owned);
@@ -522,7 +523,9 @@ impl ChatView {
         }
         if !had_id && self.transcript.init.as_ref().is_some_and(|i| !i.session_id.is_empty()) {
             self.saved_new = true;
+            self.save_mcp_off(); // servers turned off before the session had an id
         }
+        self.apply_mcp_off();
         self.sync_checkpoints();
         if self.turn_active && !self.preparing && !busy {
             self.read_idle_notices();

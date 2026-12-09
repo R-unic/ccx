@@ -1197,3 +1197,34 @@ fn mcp_servers_disconnect_and_reconnect_from_settings(cx: &mut TestAppContext) {
     wait_for(&view, cx, "connected again", |v| status(v).as_deref() == Some("connected"));
     assert_eq!(view.read_with(cx, |v, _| v.turns), 0);
 }
+
+/// X6: a server the user disconnected is remembered for the session; a process started for that session (resume) comes
+/// up with it connected, and ccx turns it off again once, with a notice. A reconnect drops it from the list, and nothing
+/// is connected that the user had not chosen. No prompt is sent.
+#[gpui::test]
+fn mcp_servers_turned_off_in_a_session_are_turned_off_again_when_it_restarts(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    let status = |v: &ChatView| v.transcript.mcp_servers().iter().find(|m| m.name == "claude.ai Gmail").map(|m| m.status.clone());
+    // Saved by an earlier run of this session; the new process starts with the server connected.
+    view.update(cx, |v, cx| {
+        v.state.set_mcp_off("s1", &["claude.ai Gmail".to_owned()].into_iter().collect());
+        v.stop_session(); // the idle process started ahead of time knows nothing of s1
+        v.resume = Some("s1".into());
+        v.load_mcp_servers(cx);
+    });
+    wait_for(&view, cx, "turned off again", |v| status(v).as_deref() == Some("disabled"));
+    view.read_with(cx, |v, _| {
+        assert!(v.mcp_off.contains("claude.ai Gmail"));
+        assert_eq!(v.turns, 0);
+        assert!(v.transcript.items.iter().any(|i| matches!(i, Item::Notice(Notice::Info(t)) if t.contains("Disconnected again") && t.contains("claude.ai Gmail"))));
+    });
+    // Reconnecting is the user's choice and sticks: the list forgets the server and nothing turns it off again.
+    view.update(cx, |v, cx| v.set_mcp_server("claude.ai Gmail", true, cx));
+    wait_for(&view, cx, "connected again", |v| status(v).as_deref() == Some("connected"));
+    view.update(cx, |v, _| {
+        assert!(v.mcp_off.is_empty());
+        v.pump_apply();
+    });
+    assert_eq!(view.read_with(cx, |v, _| status(v)).as_deref(), Some("connected"));
+}

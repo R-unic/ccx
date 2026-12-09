@@ -307,6 +307,10 @@ pub struct ChatView {
     /// A session (here or parked) just got its id from the CLI, so its history file now exists: the sidebar list is
     /// re-read on the next frame and once more shortly after, in case the CLI writes the file a moment late.
     saved_new: bool,
+    /// X6: MCP servers this session has disconnected (`chat/mcp_off.rs`); saved under the session id.
+    mcp_off: std::collections::BTreeSet<String>,
+    /// Servers of `mcp_off` already asked to disconnect on the running process, so each is asked once.
+    mcp_off_sent: std::collections::BTreeSet<String>,
     /// ccx's own state (pinned folders, last folder, session names) in `%APPDATA%\ccx\state.json`.
     state: ccx_history::State,
     /// Saved session being renamed in the sidebar, and its text box.
@@ -589,18 +593,22 @@ struct LiveSession {
     offer: crate::handoff::Offer,
     /// The session's shell; it lives and dies with the session, not with the panel.
     term: Option<terminal::TermSlot>,
+    /// X6: see the field of the same name on `ChatView`.
+    mcp_off: std::collections::BTreeSet<String>,
+    mcp_off_sent: std::collections::BTreeSet<String>,
 }
 
 /// Exchange every per-session field of `$a` and `$b` (same names on both).
 macro_rules! swap_live {
     ($a:expr, $b:expr) => {
-        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, fast, mode, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer, term)
+        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, fast, mode, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer, term, mcp_off, mcp_off_sent)
     };
     (@ $a:expr, $b:expr; $($f:ident),*) => { $( std::mem::swap(&mut $a.$f, &mut $b.$f); )* };
 }
 
 // After `swap_live!`, which they use (macro_rules scoping is textual).
 mod session_ctl;
+mod mcp_off;
 mod peers_view;
 mod defaults;
 mod dropdown;
@@ -1173,6 +1181,8 @@ impl ChatView {
             saved: Vec::new(),
             saved_stale: false,
             saved_new: false,
+            mcp_off: Default::default(),
+            mcp_off_sent: Default::default(),
             state: ccx_history::State::default_path().and_then(|p| ccx_history::State::load(&p).ok()).unwrap_or_default(),
             search,
             renaming: None,

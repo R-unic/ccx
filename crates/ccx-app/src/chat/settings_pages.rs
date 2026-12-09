@@ -281,7 +281,7 @@ impl ChatView {
     /// Settings > Plugins: what the current session loaded (from `system/init`), and its MCP servers, which can be
     /// disconnected here.
     pub(super) fn plugin_settings_rows(&self, cx: &mut Context<Self>) -> Vec<(&'static str, &'static str, AnyElement)> {
-        let mcp = ("MCP servers", "Disconnect the ones you do not use, so their tools and instructions stay out of the context. Claude Code remembers the choice for this folder; other running sessions keep theirs until restarted. Add or remove servers under Extensions.", self.mcp_server_list(cx).into_any_element());
+        let mcp = ("MCP servers", "Disconnect the ones you do not use, so their tools and instructions stay out of the context. ccx remembers what you disconnect for this session and turns it off again when the session is resumed or restarted. Claude Code also saves the choice for the folder, and other running sessions keep theirs until restarted. Add or remove servers under Extensions.", self.mcp_server_list(cx).into_any_element());
         let Some(i) = self.transcript.init.as_ref() else {
             return vec![("Nothing loaded yet", "Plugins and skills show here once the current session has started. Send a message first.", Self::info(vec![])), mcp];
         };
@@ -339,8 +339,10 @@ impl ChatView {
 
     pub(super) fn set_mcp_server(&mut self, server: &str, enabled: bool, cx: &mut Context<Self>) {
         if self.ensure_session() {
-            if let Some(Err(e)) = self.session.as_ref().map(|s| s.set_mcp_server(server, enabled)) {
-                self.transcript.push_notice(Notice::Error(format!("Could not change the MCP server: {e}")));
+            match self.session.as_ref().map(|s| s.set_mcp_server(server, enabled)) {
+                Some(Err(e)) => self.transcript.push_notice(Notice::Error(format!("Could not change the MCP server: {e}"))),
+                Some(Ok(())) => self.note_mcp_toggle(server, enabled),
+                None => {}
             }
         }
         cx.notify();
