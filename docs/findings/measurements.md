@@ -620,3 +620,14 @@ each tool call counted once by `tool_use_id` (resumed sessions repeat earlier li
 - Hook facts (from the hooks documentation, not yet tried on this CLI): a `PreToolUse` hook can return `updatedInput`
   and `additionalContext`; a `PostToolUse` hook can return `updatedToolOutput` for built-in tools too. The Read output
   shape is not documented there and must be recorded from a real run.
+
+## Terse replies: blinded quality check (2026-12-09)
+
+`python tools/spike_terse_quality.py 3` (current account; generation on haiku at medium effort, no tools; judge on sonnet at medium effort). 8 prompts (4 code fixes, 4 analysis answers) x 3 runs x with and without `efficiency::TERSE`. Each reply was graded by a separate judge call against 3 yes/no rubric questions, blinded (the judge never saw the arm; replies shuffled). Rule fixed before the run: terse may default on only if its pass rate is no lower than off overall and no prompt loses more than one run.
+
+| Arm | Replies fully correct | Mean output tokens |
+|---|---|---|
+| off | 21/24 | 941 |
+| terse | 21/24 | 770 (-18 %) |
+
+Per-prompt passes were identical in both arms. The rule passed, so `terse_output` now defaults to on. Limits: 3 runs per prompt, one generation model, LLM-judged rubrics (replies and verdicts are saved by the script for hand review), so a small regression could be missed. An earlier regex-based check was dropped: it passed partly wrong replies.

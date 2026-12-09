@@ -34,7 +34,7 @@ Labelled "(experimental)" in the UI because they are not verified or measured en
 
 | Feature | Why |
 |---|---|
-| Terse replies (`terse_output`) | About 23 % fewer output tokens on short post-edit replies; the analysis-answer rule added later is not yet measured ([V2.1](roadmap/speed.md)) |
+| Terse replies (`terse_output`) | 18 % fewer output tokens across 8 prompts (code fixes and analysis answers) with no drop in a blinded rubric check: 21/24 correct with and without ([measurements](findings/measurements.md)) |
 | Hand off (tips) | Saves tokens but outcome against `/compact` is not measured ([X9.4](design/features.md#x9-cache-and-context-savings)) |
 | Auto-switch (`auto`) | The event `cswap auto` emits for a real switch is [unverified](roadmap/verification.md) |
 | New session from Remote Control (`rc_new_session`) | Not tested with a [real phone session](roadmap/verification.md) |
@@ -76,7 +76,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `short_skill_list` | bool | true | Code | List 12 bundled skills by name only (`skillOverrides` in `--settings`, `lean.rs`): about 2,600 tokens less on every request, and Claude can still use them. Skills you wrote or configured are left alone; new sessions, not WSL |
 | `claude_connectors` | bool | true | Code | Load the claude.ai connectors. Off passes `disableClaudeAiConnectors`: sessions cannot use them, and each request is about 1,800 to 2,800 tokens smaller; new sessions |
 | `efficiency` | bool | true | Code | Short efficiency guide appended to Claude's system prompt (`efficiency.rs`); new sessions |
-| `terse_output` | bool | false | Code | Ask Claude for shorter replies (no restating or recapping); new sessions |
+| `terse_output` | bool | true | Code | Ask Claude for shorter replies (no restating or recapping); new sessions |
 | `fast_chip` | bool | true | Code | Show the fast-mode chip |
 | `session_messaging` | bool | true | Code | Messages between local Claude sessions: shown as rows, sessions named after their titles, held messages wait for Deliver or Drop. A session [waiting for another](design/sessions.md#waiting-for-another-session) to go idle is kept running, and the conflict guard's lines say to wait. Off: sessions refuse messages (`crossSessionInbound: "refuse"`); new sessions |
 | `thinking_summaries` | bool | true | Code | `--thinking-display summarized`, so "Thought" rows have text; new sessions |
