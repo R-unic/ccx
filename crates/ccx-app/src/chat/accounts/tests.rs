@@ -64,6 +64,10 @@ fn session_use_is_the_rise_since_the_session_started() {
     a.set_running(2, Some(Run { account: 3, isolated: true }));
     a.observe(2, &ev(0.20, future));
     assert!((a.session_used(2, FIVE_HOUR).unwrap().0 - 4.0).abs() < 1e-9);
+    // Session 1 reading the same 20% again is not credited with session 2's rise: the shares never exceed the account's.
+    a.observe(1, &ev(0.20, future));
+    assert!((a.session_used(1, FIVE_HOUR).unwrap().0 - 6.0).abs() < 1e-9);
+    assert!((a.session_used(2, FIVE_HOUR).unwrap().0 - 4.0).abs() < 1e-9);
     // Moving to another account drops the figure until that account reports.
     a.set_running(1, Some(Run { account: 4, isolated: true }));
     assert_eq!(a.session_used(1, FIVE_HOUR), None);
@@ -72,10 +76,10 @@ fn session_use_is_the_rise_since_the_session_started() {
 #[test]
 fn session_use_restarts_with_the_window() {
     let l = |pct: f64, reset: u64| Limit { pct, resets_at: Some(reset), seen: SystemTime::now(), live: true };
-    let mut s = SessionUse { account: 1, base: 10.0, last: l(30., 5_000) };
+    let mut s = SessionUse { account: 1, points: 20.0, last: l(30., 5_000) };
     assert!((s.points(SystemTime::UNIX_EPOCH) - 20.0).abs() < 1e-9);
     assert_eq!(s.points(SystemTime::UNIX_EPOCH + Duration::from_secs(5_000)), 0.0);
-    s.advance(l(4., 23_000));
+    s.advance(l(4., 23_000), 4.0);
     assert!((s.points(SystemTime::UNIX_EPOCH) - 4.0).abs() < 1e-9, "a new window counts from zero");
 }
 

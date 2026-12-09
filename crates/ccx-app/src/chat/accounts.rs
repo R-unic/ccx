@@ -82,18 +82,21 @@ fn same_window(a: Option<u64>, b: Option<u64>) -> bool {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SessionUse {
     pub account: u32,
-    /// Percent the window stood at when the session first saw it (0 once the window has rolled over since).
-    base: f64,
+    /// Points of the window credited to this session: each rise of the account's figure is credited to the session
+    /// whose reading showed it, so sessions on one account never add up to more than the account's rise.
+    points: f64,
     /// Latest reading of the window.
     last: Limit,
 }
 
 impl SessionUse {
-    /// A newer reading of the same account's window. A new window starts from zero.
-    fn advance(&mut self, now: Limit) {
+    /// A newer reading of the same account's window, `gained` points above the previous figure known for the account.
+    /// A new window starts from zero.
+    fn advance(&mut self, now: Limit, gained: f64) {
         if !same_window(self.last.resets_at, now.resets_at) {
-            self.base = 0.0;
+            self.points = 0.0;
         }
+        self.points += gained;
         self.last = now;
     }
 
@@ -102,7 +105,7 @@ impl SessionUse {
         if self.last.has_reset(at) {
             return 0.0;
         }
-        (self.last.pct - self.base).max(0.0)
+        self.points
     }
 }
 
@@ -483,11 +486,16 @@ impl AccountsState {
                 let held = freshest(live.get(&w.kind).copied(), Some(new)).unwrap_or(new);
                 live.insert(w.kind.clone(), held);
                 let key = (uid, w.kind.clone());
+                // The rise over the account's previous figure (from any session) goes to this session alone.
+                let gained = match before {
+                    Some(b) if same_window(b.resets_at, held.resets_at) => (held.pct - b.pct).max(0.0),
+                    Some(_) => held.pct,
+                    None => 0.0,
+                };
                 match self.used.get_mut(&key).filter(|s| s.account == n) {
-                    Some(s) => s.advance(held),
+                    Some(s) => s.advance(held, gained),
                     None => {
-                        let base = before.filter(|b| same_window(b.resets_at, held.resets_at)).map_or(held.pct, |b| b.pct.min(held.pct));
-                        self.used.insert(key, SessionUse { account: n, base, last: held });
+                        self.used.insert(key, SessionUse { account: n, points: gained, last: held });
                     }
                 }
             }
@@ -495,8 +503,9 @@ impl AccountsState {
     }
 
     /// Points of the account's window `kind` that session `uid` has used since it started on this account, and the
-    /// window's reset time. It is the account's rise in that window, so it also counts other sessions running on the
-    /// same account at the same time. `None` before the session's first reading.
+    /// window's reset time. Each rise of the account's figure is credited to the session that reported it, so
+    /// sessions sharing an account split the rise instead of each showing all of it (a rise another session caused
+    /// that this one reads first is credited to this one). `None` before the session's first reading.
     pub(super) fn session_used(&self, uid: u64, kind: &str) -> Option<(f64, Option<u64>)> {
         let s = self.used.get(&(uid, kind.to_owned()))?;
         (self.session_number(uid) == Some(s.account)).then(|| (s.points(SystemTime::now()), s.last.resets_at))
