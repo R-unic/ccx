@@ -71,6 +71,8 @@ The Settings modal (Ctrl+,) writes the same file.
 | `idle_exit_mins` | 0 to 1440 (UI: 0, 5, 10, 15, 30, 60) | 15 | Code | Minutes a quiet `claude` process is kept before it is stopped (resumed with `--resume` on the next message); 0 = never. Applies at once. Never stops a session that is busy, waiting on a permission, running a background task or has Remote Control on. `--idle-exit` overrides it for one run |
 | `max_live` | 1 to 8 | 4 | Code | Most `claude` processes alive at once; the least recently used idle one is stopped after a confirming second send. `CCX_MAX_LIVE` overrides |
 | `context_limit` | 100000, 200000, 400000, 600000, or null | null (model's own) | Code | Caps the context window and the meter; applies to new sessions |
+| `paste_mask_secrets` | bool | true | Code | Mask secrets in text pasted into the message box (`paste_filter.rs`): `sk-ant-` and other API keys, GitHub, Slack and AWS tokens, JWTs, private key blocks, and upper-case `NAME_SECRET/TOKEN/PASSWORD/API_KEY=value` lines. Each becomes `[masked: kind]` and a toast says so. Typed text is never changed |
+| `paste_clean` | bool | true | Code | Remove ANSI escape codes and the earlier redraws of `\r` progress lines from pasted text (same toast) |
 | `short_skill_list` | bool | true | Code | List 12 bundled skills by name only (`skillOverrides` in `--settings`, `lean.rs`): about 2,600 tokens less on every request, and Claude can still use them. Skills you wrote or configured are left alone; new sessions, not WSL |
 | `claude_connectors` | bool | true | Code | Load the claude.ai connectors. Off passes `disableClaudeAiConnectors`: sessions cannot use them, and each request is about 1,800 to 2,800 tokens smaller; new sessions |
 | `efficiency` | bool | true | Code | Short efficiency guide appended to Claude's system prompt (`efficiency.rs`); new sessions |
@@ -187,6 +189,7 @@ id is `APP_ID` in `discord.rs`, or set `CCX_DISCORD_APP_ID` when building.
 | Ctrl+Shift+U | Token history |
 | Ctrl+Shift+P | Prompt library |
 | Ctrl+Shift+D | Voice dictation |
+| Ctrl+Shift+V (in the message box) | Paste the clipboard text exactly as copied, skipping the paste filter. After a filtered paste, Ctrl+Z then Ctrl+Shift+V |
 | Shift+Tab | Cycle permission mode |
 | Esc | Interrupt the running turn |
 | Alt+Up / Alt+Down (in the message box) | Move the selected queued message earlier / later (the newest one if none is selected; click a row to select it) |
