@@ -16,8 +16,9 @@ against a real long command, so its time saved is unmeasured), and a pre-warmed 
 
 ### 1. Generation
 
-- **V2.1 gate:** terse replies cut about 23 % on short post-edit replies but nothing on analysis turns. A fair test
-  needs edit turns in a sandbox copy of the repo. Stays opt-in until then.
+- **V2.1 gate:** terse replies cut about 23 % on short post-edit replies but nothing on analysis turns; an
+  analysis-answer rule was added to fix that and is unmeasured. Re-run the gate (needs the owner's OK for a real
+  `claude` run) before making it default-on.
 - **V2.4 Small-model routing:** titles, summaries, the Explore sub-agent and compaction on a smaller model, behind a
   setting.
 
