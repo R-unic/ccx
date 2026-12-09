@@ -236,6 +236,24 @@ fn header_hash(l: &str) -> Option<&str> {
 /// Body lines kept per commit; the rest is counted in a `[+N lines omitted]` line.
 const BODY_LINES: usize = 3;
 
+/// `Co-Authored-By:` and `Signed-off-by:` trailers: a name and an address on every commit that says nothing about the change.
+fn is_attribution(t: &str) -> bool {
+    let l = t.to_ascii_lowercase();
+    l.starts_with("co-authored-by:") || l.starts_with("signed-off-by:")
+}
+
+/// `Wed Dec 9 00:57:22 2026 -0500` as `2026-12-09`; any other date format as it is.
+fn short_date(d: &str) -> String {
+    let w: Vec<&str> = d.split_whitespace().collect();
+    if let [_, mon, day, time, year, _] = w[..] {
+        let m = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].iter().position(|x| *x == mon);
+        if let (Some(m), Ok(day), true) = (m, day.parse::<u32>(), time.contains(':') && year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit())) {
+            return format!("{year}-{:02}-{day:02}", m + 1);
+        }
+    }
+    d.to_owned()
+}
+
 /// `git log` in the default format: one line per commit (`hash (refs) subject (date) <author>`) and the first body
 /// lines. Other formats (`--oneline`, `--format`) pass through. With patches (`-p`), only the diff filter applies.
 pub fn log(lines: Vec<String>) -> (Vec<String>, bool) {
@@ -270,7 +288,7 @@ pub fn log(lines: Vec<String>) -> (Vec<String>, bool) {
         let mut body = Vec::new();
         while i < n && (lines[i].is_empty() || lines[i].starts_with("    ")) {
             let t = lines[i].trim();
-            if !t.is_empty() {
+            if !t.is_empty() && !is_attribution(t) {
                 body.push(t.to_owned());
             }
             i += 1;
@@ -283,7 +301,7 @@ pub fn log(lines: Vec<String>) -> (Vec<String>, bool) {
         let subject = if body.is_empty() { String::new() } else { body.remove(0) };
         let mut line = format!("{head} {subject}");
         if !date.is_empty() {
-            line.push_str(&format!(" ({date})"));
+            line.push_str(&format!(" ({})", short_date(&date)));
         }
         if !author.is_empty() {
             line.push_str(&format!(" <{author}>"));

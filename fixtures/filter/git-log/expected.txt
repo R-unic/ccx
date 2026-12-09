@@ -1,15 +1,15 @@
-ccb679e Split accounts.rs, transcript.rs and composer.rs (Sat Dec 5 13:46:29 2026 -0500) <Dev>
+ccb679e Split accounts.rs, transcript.rs and composer.rs (2026-12-05) <Dev>
   Pure moves along existing seams, no behaviour change:
   - chat/accounts.rs (924 -> 364): the cswap state machine stays; the
   Accounts card, auto-switch controls and Settings > Accounts rows go to
-  [+9 lines omitted]
-6095ddd Split chat.rs (5,445 lines) into chat/ modules (Sat Dec 5 13:39:48 2026 -0500) <Dev>
+  [+8 lines omitted]
+6095ddd Split chat.rs (5,445 lines) into chat/ modules (2026-12-05) <Dev>
   Pure move, no behaviour change: the impl ChatView methods are grouped by
   area into chat/<area>.rs (each `use super::*; impl ChatView { .. }`, the
   pattern ask.rs and plan.rs already use), impl Render goes to render.rs
-  [+4 lines omitted]
-a139cde Baseline: ccx workspace as of 2026-12-05 (Sat Dec 5 13:37:02 2026 -0500) <Dev>
+  [+3 lines omitted]
+a139cde Baseline: ccx workspace as of 2026-12-05 (2026-12-05) <Dev>
   First commit of the existing tree: GPUI front end for the claude CLI and
   cswap (milestones 2-4b), plus this session's work:
   - Fix the first-message crash: a transcript row asked the GPUI list for
-  [+11 lines omitted]
+  [+10 lines omitted]

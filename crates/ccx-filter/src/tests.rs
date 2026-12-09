@@ -270,3 +270,11 @@ fn short_status_folds_runs_in_one_folder() {
     let raw = "On branch master\nChanges not staged for commit:\n\tmodified:   a/x.rs\n\tmodified:   a/y.rs\n\tmodified:   a/z.rs\n";
     assert_eq!(filter(FilterId::GitStatus, raw, 0).text, raw);
 }
+
+#[test]
+fn git_log_dates_are_short_and_attribution_trailers_go() {
+    let raw = "commit 1493571aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nAuthor: R <r@example.com>\nDate:   Wed Dec 9 00:57:22 2026 -0500\n\n    feat(x): do it\n\n    Why.\n\n    Co-Authored-By: Claude <noreply@anthropic.com>\n\ncommit 5c059a5bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\nAuthor: R <r@example.com>\nDate:   2026-12-08\n\n    fix: y\n    Signed-off-by: R <r@example.com>\n";
+    let f = filter(FilterId::GitLog, raw, 0);
+    assert_eq!(f.text, "1493571 feat(x): do it (2026-12-09) <R>\n  Why.\n5c059a5 fix: y (2026-12-08) <R>\n");
+    assert!(!f.lossy);
+}
