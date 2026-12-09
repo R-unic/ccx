@@ -4,7 +4,9 @@
 
 - More filters, each from recorded output: `rg`, npm and pnpm install, docker, curl JSON. Git Bash's own `ls`, `find`
   and `grep` cannot be wrapped.
-- Pipelines (`cargo test 2>&1 | tail`), and user-defined filter files. Chains with `&&`, `||` and `;` are built.
+- User-defined filter files. Chains with `&&`, `||` and `;` and `| head|tail` pipelines are built. Open: check
+  with a real CLI whether `head` / `tail` are allowed without a rule (then the allow-rule requirement can go), count
+  how many recorded calls the pipelines newly filter, and whether `| grep` could be filtered safely.
 - Check that the 1-line diff context does not make Claude re-read files it would otherwise have edited from the diff
   (count `Read` calls after a filtered `git diff`, replayed from history). Until then the 26 % saving is characters only.
 - Measure how many recorded Bash calls the chain support newly filters, and what it saves.

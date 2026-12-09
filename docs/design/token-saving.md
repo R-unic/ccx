@@ -63,9 +63,16 @@ Debugger flags (`--pdb`, `--trace`) and watch mode are never wrapped, because a 
 quotes), and each filterable part is wrapped in place: `cd sub && '<ccx>' filter -- cargo test 2>&1 || '<ccx>' filter
 -- git log -n 3`. The shell still runs the chain, so `cd` still applies to later parts, and each part keeps its own exit
 code, so `&&` and `||` take the same branches. Each lossy part prints its own `[full output: …]` line and adds its own
-ledger line. A trailing `2>&1` is kept. The filter merges both streams anyway. Pipes (`|`), a background `&`,
-redirections, `$`, backticks, subshells and newlines leave the whole command alone. Filtering before `grep` or `head`
-would change what they get.
+ledger line. A trailing `2>&1` is kept. The filter merges both streams anyway. A background `&`, redirections, `$`,
+backticks, subshells and newlines leave the whole command alone.
+
+**Pipelines.** One pipe is accepted, only as `<filterable> 2>&1 | head|tail <count>` (`-20`, `-n 20`, `-c 500`, `5`;
+no file, no `-f`), and only when the user's allow rules cover `head` / `tail` (`Bash(tail:*)`), because the hook
+answers `allow` for the whole line and ccx has not verified that the CLI allows them unprompted. The left side is
+wrapped (`'<ccx>' filter -- cargo test 2>&1 | tail -20`), so `tail` counts lines of the filtered output. `2>&1` is
+required so stderr was going through the pipe already. Any other pipe (`grep`, `wc`, a second pipe) is left alone,
+since filtering first would change what it matches. If the filter drops lines, its `[full output: …]` line can itself
+be cut by `head`. Not measured on real calls yet.
 
 Only native programs and `.cmd` shims such as `npm` are wrapped: Git Bash rewrites POSIX-looking arguments when it starts a native exe, so wrapping
 its own `grep`, `find` or `ls` would change their arguments.
