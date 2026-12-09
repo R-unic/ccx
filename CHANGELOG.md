@@ -2,6 +2,28 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.26.0] - 2026-12-09
+
+### Features
+
+- retro: Propose edits to project skills and try the old and new text against each other before accepting (`5f6fe03`)
+- settings: Terse replies also tighten analysis answers and lose the experimental label (`dc67062`)
+- retro: Cap what retros and skill evals may cost in a week (`98a8eab`)
+- workflow: Start git_commit workflows when HEAD moves, and add rebuild-and-fix with check_first and a built-in ccx build check (`8da2086`)
+- tray: Status icon dots, Pause all queues, Resume all queues and a start-hidden setting (`5918c4d`)
+- sidebar: Add a Drafts filter listing only sessions with an unsent draft (`241e155`)
+- queue: Reorder queued messages by dragging or with Alt+Up and Alt+Down (`febdc16`)
+- app: Add a Ctrl+K quick switcher for live and recent sessions (`b0f615a`)
+- filter: Print long git status in the short form (`7c352d3`)
+- filter: Drop the repeated --- and +++ path lines from git diff (`cff9090`)
+- filter: Shorten git log dates and drop Co-Authored-By trailers (`9a878c6`)
+- filter: Collapse a green cargo test run to one summary line (`24a2ae3`)
+- filter: Fold short git status by folder and drop line-ending notices from git add, status and diff (`5c059a5`)
+
+### Fixes
+
+- accounts: Pinning one session no longer opens the switch-active-account box (`782738a`)
+
 ## [0.25.0] - 2026-12-09
 
 ### Features
