@@ -149,7 +149,7 @@ impl Inbox {
         let base = now_ms() * 100;
         let mut added = 0;
         for (n, d) in drafts.into_iter().enumerate() {
-            let dup = self.items.iter().any(|p| p.folder == folder && p.kind == d.kind && p.text.trim() == d.text.trim());
+            let dup = self.items.iter().any(|p| p.folder == folder && p.kind == d.kind && same_idea(d.kind, &p.text, &d.text));
             if dup {
                 continue;
             }
@@ -451,9 +451,38 @@ pub fn mean_friction(sessions: &[SessionSignals]) -> Option<f32> {
     (!s.is_empty()).then(|| s.iter().map(|x| x.friction() as f32).sum::<f32>() / s.len() as f32)
 }
 
+/// Whether two proposals of one kind say the same thing. Exact text always counts. Rule and note lines also count
+/// when their words overlap a lot (the owner rejected a reworded copy as "duplicate"); workflows and skills are whole
+/// files, so they only match exactly.
+fn same_idea(kind: ProposalKind, a: &str, b: &str) -> bool {
+    if a.trim() == b.trim() {
+        return true;
+    }
+    if !matches!(kind, ProposalKind::ClaudeMd | ProposalKind::Note) {
+        return false;
+    }
+    let words = |s: &str| -> std::collections::HashSet<String> {
+        s.split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 2).map(str::to_lowercase).collect()
+    };
+    let (wa, wb) = (words(a), words(b));
+    let small = wa.len().min(wb.len());
+    small >= 4 && wa.intersection(&wb).count() * 10 >= small * 8
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reworded_rule_is_a_duplicate() {
+        let d = tempfile::tempdir().unwrap();
+        let mut inbox = Inbox::default();
+        let a = "In a worktree, spell file paths exactly like the working directory, including letter case.";
+        let b = "In a worktree, spell paths exactly as the session's working directory does, including letter case.";
+        assert_eq!(inbox.add_from_retro(d.path(), &signals(), &[], vec![draft(ProposalKind::ClaudeMd, a)]), 1);
+        assert_eq!(inbox.add_from_retro(d.path(), &signals(), &[], vec![draft(ProposalKind::ClaudeMd, b)]), 0);
+        assert_eq!(inbox.add_from_retro(d.path(), &signals(), &[], vec![draft(ProposalKind::ClaudeMd, "Run cargo through rtk always please.")]), 1);
+    }
 
     #[test]
     fn a_reviewed_session_is_remembered_across_restarts() {
