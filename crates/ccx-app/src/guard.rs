@@ -713,7 +713,7 @@ pub fn check_commit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
         if !refused_before {
             store.add(&Rec::new(now, sid, Kind::Denied, deny_key));
             return Some(deny(format!(
-                "{MARKER} Not run: this would {verb} files that only another session changed: {}. Changed by {}. {verb_cap} only your own paths (`git commit -- <paths>`). If these files should go in too, for example because the user asked, run the same command again and it will go through.",
+                "{MARKER} Not run: this would {verb} files that only another session changed: {}. Changed by {}. {verb_cap} only your own paths: `git commit -m \"...\" -- <your paths>`. Do not `git restore --staged` or retry the plain command; the other session's files stay as they are. If these files should go in too, for example because the user asked, run the same command again and it will go through.",
                 names(&foreign),
                 whos(&foreign),
                 verb_cap = if commits { "Commit" } else { "Stage" }
