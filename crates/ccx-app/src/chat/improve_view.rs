@@ -22,6 +22,8 @@ const TREND_SESSIONS: usize = 24;
 const AVERAGED: usize = ccx_workflow::inbox::METRIC_SESSIONS;
 /// Rejected or reverted ideas listed.
 const SHOWN_REJECTED: usize = 5;
+/// Audit findings listed (warnings come first).
+const SHOWN_FINDINGS: usize = 8;
 /// Runs per workflow that feed its stats.
 const RUNS_PER_WORKFLOW: usize = 20;
 
@@ -45,6 +47,16 @@ pub(super) struct ImproveData {
     /// Oldest first.
     pub sessions: Vec<Point>,
     pub runs: Vec<(String, RunStats)>,
+    /// The loop's audit of itself for this folder (`ccx_workflow::audit`), computed with the sessions.
+    pub audit: Option<ccx_workflow::audit::Audit>,
+}
+
+/// Mean friction over the newest [`AVERAGED`] sessions written after `since_ms` (`sessions` oldest first), with how
+/// many there were; `None` until [`ccx_workflow::improve::MIN_AFTER_SESSIONS`] exist. Same rule as
+/// `ccx_workflow::improve::friction_since`, on the sessions already loaded.
+pub(super) fn friction_after_points(sessions: &[Point], since_ms: u64) -> Option<(f32, usize)> {
+    let s: Vec<&Point> = sessions.iter().rev().filter(|p| p.modified_ms > since_ms).take(AVERAGED).collect();
+    (s.len() >= ccx_workflow::improve::MIN_AFTER_SESSIONS).then(|| (s.iter().map(|p| p.friction).sum::<u32>() as f32 / s.len() as f32, s.len()))
 }
 
 impl ImproveData {
@@ -145,6 +157,7 @@ impl ChatView {
         self.improve_ui.loading = true;
         let folder = self.cwd.clone();
         let names = self.workflows.names();
+        let inbox = self.improve.inbox.clone();
         cx.spawn(async move |this, cx| {
             let data = cx
                 .background_executor()
@@ -188,7 +201,13 @@ impl ChatView {
                             (n, RunStats::of(&recs))
                         })
                         .collect();
-                    ImproveData { sessions, runs }
+                    let spend = ccx_workflow::spend::SpendLog::default_path().map(|p| ccx_workflow::spend::SpendLog::load(&p)).unwrap_or_default();
+                    let after = |p: &Proposal| match &p.status {
+                        PStatus::Accepted { at_unix_ms, .. } => friction_after_points(&sessions, *at_unix_ms),
+                        _ => None,
+                    };
+                    let audit = ccx_workflow::audit::audit(&ccx_workflow::audit::AuditInput { inbox: &inbox, folder: Some(&want), spend: &spend, now_ms: ccx_workflow::spend::now_ms(), after: &after, check_files: true });
+                    ImproveData { sessions, runs, audit: Some(audit) }
                 })
                 .await;
             let _ = this.update(cx, |t, cx| {
@@ -271,6 +290,30 @@ impl ChatView {
         p.child(empty("Runs that end stuck leave a note and show up in the next run's prompt ({{past_runs}})."))
     }
 
+    /// The loop checking itself: what it has achieved and cost, and where it is drifting or doing harm.
+    fn improve_audit(&self, d: &ImproveData) -> Div {
+        use ccx_workflow::audit::Severity;
+        let mut p = panel("Audit of the loop itself");
+        let Some(a) = &d.audit else {
+            return p.child(if self.improve_ui.loading { ui::skeleton_lines(&[0.6, 0.4]).into_any_element() } else { empty("Not run yet.").into_any_element() });
+        };
+        let s = &a.stats;
+        let helped = if s.helped + s.flat + s.hurt > 0 { format!(" · {} helped, {} flat, {} worse", s.helped, s.flat, s.hurt) } else { String::new() };
+        p = p.child(div().text_xs().text_color(theme::dim()).child(format!("{} proposals: {} accepted, {} rejected, {} reverted, {} waiting{helped} · ${:.2} spent in 5 weeks", s.proposals, s.accepted, s.rejected, s.reverted, s.pending, s.spent_usd)));
+        for f in a.findings.iter().take(SHOWN_FINDINGS) {
+            let (mark, color) = match f.severity {
+                Severity::Warn => ("!", theme::warn()),
+                Severity::Info => ("i", theme::dim()),
+                Severity::Good => ("✓", theme::ok()),
+            };
+            p = p.child(div().flex().items_start().gap_2().text_xs().child(div().w(px(10.)).flex_none().text_color(color).child(mark)).child(div().min_w_0().flex_1().child(f.text.clone())));
+        }
+        if a.findings.len() > SHOWN_FINDINGS {
+            p = p.child(empty(&format!("{} more not shown.", a.findings.len() - SHOWN_FINDINGS)));
+        }
+        p.child(empty("Checked from your files and history only; no tokens. It re-reads each applied change, re-applies today's guardrails and compares friction before and after."))
+    }
+
     pub(super) fn toggle_proposal_expanded(&mut self, id: u64, cx: &mut Context<Self>) {
         if !self.improve_ui.expanded.remove(&id) {
             self.improve_ui.expanded.insert(id);
@@ -300,6 +343,10 @@ impl ChatView {
             tile("Wasted context / session", fmt(w), Some("huge outputs, repeated reads, re-fetches".into()), w.filter(|v| *v >= 2.0).map(|_| theme::warn())),
             tile("To review", pending.len().to_string(), (elsewhere > 0).then(|| format!("{elsewhere} in other folders")), (!pending.is_empty()).then(theme::warn)),
             tile("In use", accepted.len().to_string(), Some("accepted changes".into()), None),
+            {
+                let w = data.audit.as_ref().map(|a| a.warnings());
+                tile("Audit warnings", w.map_or("n/a".to_owned(), |w| w.to_string()), Some("the loop checking itself".into()), w.filter(|w| *w > 0).map(|_| theme::warn()))
+            },
         ]);
 
         let trend: Div = if self.improve_ui.loading && data.sessions.is_empty() {
@@ -399,6 +446,7 @@ impl ChatView {
             .child(trend)
             .child(review)
             .child(div().flex().gap_4().items_start().child(div().flex_1().min_w_0().child(in_use)).child(div().flex_1().min_w_0().child(rejected)))
+            .child(self.improve_audit(&data))
             .child(self.improve_workflows(&data, cx));
         let folder = self.cwd.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let sessions = data.sessions.len();
@@ -516,5 +564,13 @@ check = \"cargo clippy\"
         assert_eq!(first_after(&d.sessions, 250), Some(3));
         assert_eq!(first_after(&d.sessions, 300), Some(3));
         assert_eq!(first_after(&d.sessions, 10_000), None);
+    }
+
+    #[test]
+    fn friction_after_needs_three_later_sessions_and_matches_the_workflow_rule() {
+        let s = [p(100, 9, 0), p(200, 4, 0), p(300, 2, 0), p(400, 0, 0)];
+        assert_eq!(friction_after_points(&s, 100), Some((2.0, 3)), "strictly later than the accept time");
+        assert_eq!(friction_after_points(&s, 200), None, "only two later sessions");
+        assert_eq!(friction_after_points(&[], 0), None);
     }
 }

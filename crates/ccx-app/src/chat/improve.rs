@@ -471,6 +471,7 @@ impl ChatView {
             Err(e) => self.toast(Notice::Error(format!("Could not apply the improvement: {e}"))),
         }
         self.save_inbox();
+        self.refresh_audit(cx);
         cx.notify();
     }
 
@@ -533,6 +534,7 @@ impl ChatView {
             ccx_log::warn!("reject {id}: {e}");
         }
         self.save_inbox();
+        self.refresh_audit(cx);
         cx.notify();
     }
 
@@ -542,7 +544,16 @@ impl ChatView {
             Err(e) => self.toast(Notice::Error(format!("Could not revert: {e}"))),
         }
         self.save_inbox();
+        self.refresh_audit(cx);
         cx.notify();
+    }
+
+    /// The Self-improvement view's audit goes stale when a proposal is decided: recompute it while the view is open.
+    fn refresh_audit(&mut self, cx: &mut Context<Self>) {
+        if self.improve_ui.open {
+            self.improve_ui.loading = false;
+            self.improve_load(cx);
+        }
     }
 
     pub(super) fn friction_after(&self, p: &Proposal, since_ms: u64) -> Option<(f32, usize)> {
