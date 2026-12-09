@@ -2,6 +2,22 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.25.0] - 2026-12-09
+
+### Features
+
+- filter: Trim git diff context to one line either side of a change (`a914204`)
+- usage: Show how much of the 5-hour and weekly windows a session has used (`d6693e3`)
+- rtk: Tell Claude to write rtk commands itself when the rtk hook is installed (`9c6cf5b`)
+
+### Fixes
+
+- ui: Centre the rebuild toast's spinner vertically (`f4d8709`)
+
+### Other changes
+
+- sessions: Stop an edit's result waiting for the guard's ledger record (`1d0c752`)
+
 ## [0.24.0] - 2026-12-08
 
 ### Features
