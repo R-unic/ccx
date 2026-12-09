@@ -2,6 +2,20 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.28.0] - 2026-12-09
+
+### Features
+
+- settings: Add a system_prompt setting that appends your own text to Claude's system prompt (`79f48cd`)
+- ui: Shrink the side panels in narrow windows so the chat column keeps its width, and split the composer toolbar into a chips row and an actions row (`bb976c1`)
+- permissions: Add an Allow similar calls button with a wider rule on classifier-denied tool rows (`a4560fd`)
+- permissions: Hide the allow-rule offer once a rule already covers the denied call (`001ebc7`)
+- permissions: Offer an allow rule on tool rows that auto mode's classifier denied (`9d60432`)
+
+### Other changes
+
+- improve: Keep the Improvements card's counts instead of reading .git for every proposal on every frame (`7742371`)
+
 ## [0.27.0] - 2026-12-09
 
 ### Features
