@@ -30,7 +30,7 @@ An rtk hook rewrites Bash commands. Write the rtk form yourself so the checked c
 ";
 
 /// The text appended to Claude's system prompt, or `None` when every part is off. `rtk`: the global rtk hook is on.
-pub fn system_prompt(efficiency: bool, terse: bool, customize: bool, rtk: bool) -> Option<String> {
+pub fn system_prompt(efficiency: bool, terse: bool, customize: bool, rtk: bool, custom: &str) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if rtk {
         parts.push(RTK.to_owned());
@@ -51,6 +51,10 @@ pub fn system_prompt(efficiency: bool, terse: bool, customize: bool, rtk: bool) 
             }
             parts.push(s);
         }
+    }
+    // Last, so the user's own instructions win over ccx's defaults.
+    if !custom.trim().is_empty() {
+        parts.push(custom.trim().to_owned());
     }
     (!parts.is_empty()).then(|| parts.join("\n"))
 }
@@ -75,14 +79,21 @@ mod tests {
 
     #[test]
     fn both_parts_can_be_off() {
-        assert!(system_prompt(false, false, false, false).is_none());
-        assert_eq!(system_prompt(true, false, false, false).as_deref(), Some(crate::efficiency::PROMPT));
+        assert!(system_prompt(false, false, false, false, "").is_none());
+        assert_eq!(system_prompt(true, false, false, false, "").as_deref(), Some(crate::efficiency::PROMPT));
+    }
+
+    #[test]
+    fn custom_text_goes_last() {
+        assert_eq!(system_prompt(false, false, false, false, "  Be brief. ").as_deref(), Some("Be brief."));
+        assert!(system_prompt(true, false, false, false, "Be brief.").unwrap().ends_with("Be brief."));
+        assert!(system_prompt(false, false, false, false, "  \n").is_none());
     }
 
     #[test]
     fn rtk_line_only_with_the_hook() {
-        assert_eq!(system_prompt(false, false, false, true).as_deref(), Some(RTK));
-        assert!(!system_prompt(true, true, false, false).unwrap().contains("rtk"));
+        assert_eq!(system_prompt(false, false, false, true, "").as_deref(), Some(RTK));
+        assert!(!system_prompt(true, true, false, false, "").unwrap().contains("rtk"));
         for w in ["rtk read", "rtk grep", "rtk ls", "rtk git", "rtk proxy"] {
             assert!(RTK.contains(w), "{w}");
         }

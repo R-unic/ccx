@@ -60,6 +60,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `discord_rpc` | bool | true | Window | Discord Rich Presence, see [Discord Rich Presence](#discord-rich-presence) |
 | `discord_details` | bool | false | Window | Show the session on screen in the presence |
 | `discord_app_id` | 15 to 22 digits | empty | Window | Application id for the presence; pasted in the Window page. Invalid values are dropped |
+| `system_prompt` | text, up to 4000 characters | empty | settings.json only | Your own text appended to Claude's system prompt (`--append-system-prompt`), after ccx's own parts; new sessions. Gated like `commit_trailer`: edits made by Claude are refused |
 | `commit_trailer` | one line, up to 200 characters | empty | settings.json only | Trailer line added to commits made from the Git page (for example `Co-Authored-By: Name <mail>`); shown in the confirmation |
 | `rc_new_session` | bool | false | Window | A Remote Control prompt starting with `rc_prefix` opens a new session (M7). Its hook runs only in sessions with Remote Control on |
 | `rc_prefix` | non-blank string | `ccx new ` | settings.json only | The prefix above. `CCX_NEW_PREFIX` also exists |

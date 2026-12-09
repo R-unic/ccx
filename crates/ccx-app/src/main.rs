@@ -1,4 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+// Settings::to_json is one big `json!` literal; each new key deepens the macro recursion.
+#![recursion_limit = "256"]
 //! ccx: a personal GUI for Claude Code. M2: single-session streaming chat.
 //!
 //! Usage: ccx [--cwd DIR] [--claude PATH] [--env KEY=VALUE]... [--model haiku|sonnet|opus] [--mode default|acceptEdits|plan|auto]
