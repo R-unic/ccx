@@ -10,11 +10,13 @@ fn main() {
     for p in ccx_workflow::improve::sibling_sessions(&probe, n) {
         let s = from_file(&p);
         println!(
-            "{}  turns {:>3}  tools {:>4}  corr {} int {} deny {} err {} rep {}  retro: {}",
+            "{}  turns {:>3}  tools {:>4}  corr {} int {} deny {} err {} rep {}  big {} reread {} other {} recov {}  retro: {}",
             &s.session_id[..8.min(s.session_id.len())],
             s.user_turns, s.tool_calls,
             s.count(Kind::Correction), s.count(Kind::Interrupt), s.count(Kind::Denial),
-            s.count(Kind::ToolError), s.count(Kind::RepeatedFailure), s.worth_a_retro()
+            s.count(Kind::ToolError), s.count(Kind::RepeatedFailure),
+            s.count(Kind::BigOutput), s.count(Kind::RepeatedRead), s.count(Kind::OtherSession), s.count(Kind::FilterRecovery),
+            s.worth_a_retro()
         );
         for e in s.evidence.iter().filter(|e| matches!(e.kind, Kind::Correction | Kind::RepeatedFailure)).take(3) {
             println!("    {:?}: {}", e.kind, e.excerpt.chars().take(110).collect::<String>());

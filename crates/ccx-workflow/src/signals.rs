@@ -86,7 +86,7 @@ impl SessionSignals {
         self.count(Kind::BigOutput) + self.count(Kind::RepeatedRead) + self.count(Kind::FilterRecovery)
     }
 
-    /// Worth a retro: at least 2 corrections/interrupts, 3 denials, 2 repeated failures or 5 failed tool calls.
+    /// Worth a retro: at least 2 corrections/interrupts, 3 denials, 2 repeated failures, 5 failed tool calls or 4 clashes with other sessions (among others; see the docs).
     pub fn worth_a_retro(&self) -> bool {
         self.count(Kind::Correction) + self.count(Kind::Interrupt) >= 2
             || self.count(Kind::Denial) >= 3
@@ -94,7 +94,7 @@ impl SessionSignals {
             || self.count(Kind::ToolError) >= 5
             || self.count(Kind::BigOutput) >= 3
             || self.count(Kind::RepeatedRead) >= 3
-            || self.count(Kind::OtherSession) >= 3
+            || self.count(Kind::OtherSession) >= 4
             || self.count(Kind::FilterRecovery) >= 2
     }
 
@@ -432,7 +432,10 @@ mod tests {
         assert_eq!(s.count(Kind::OtherSession), 3, "once per message: {s:#?}");
         let first = &s.evidence[0];
         assert_eq!((first.excerpt.as_str(), first.context.as_str()), ("Another session is editing `sidebar.", "Bash cargo test"));
-        assert!(s.worth_a_retro());
+        assert!(!s.worth_a_retro(), "3 clashes are common in a shared checkout and not worth a retro");
+        let mut h = h;
+        h.push(asst("Another session changed `lib.rs` under me again."));
+        assert!(from_history("o", &h).worth_a_retro());
         assert_eq!(s.summary(), "3 clashes with other sessions");
         assert_eq!((s.friction(), s.waste()), (0, 0));
         for talk in [
