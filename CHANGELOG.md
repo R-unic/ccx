@@ -2,6 +2,19 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.24.0] - 2026-12-08
+
+### Features
+
+- filter: Filter each part of a chained command (&&, ||, ;) when every part would be allowed anyway, so cd-prefixed builds, tests and git calls get trimmed output too (`29f0460`)
+
+### Fixes
+
+- retro: Let retros propose fixes to the user's own hooks and permission rules again, ruling out only auto mode's no-verdict failures (`ddf5e9a`)
+- retro: Stop proposing fixes to hooks, filters or auto mode in a user's project; tooling failures no longer count as session friction (`40cc62c`)
+- remote: Add the ccx new hook once a turn ends when Remote Control was turned on mid-turn, so phone prompts starting with ccx new no longer reach the model until the next restart (`0e19c77`)
+- filter: Stop treating a cd part of a chain as allowed without a rule, since the real CLI asks for it, so the filter never skips a prompt (`4cbfdb9`)
+
 ## [0.23.0] - 2026-12-08
 
 ### Features
