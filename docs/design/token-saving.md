@@ -36,7 +36,7 @@ the inline `--settings`; figures and method are in
 |---|---|
 | `git status` | hints |
 | `git log` (default format) | one line per commit, 3 body lines, `[+N lines omitted]` |
-| `git diff`, `git show` | `index` lines |
+| `git diff`, `git show` | `index` lines; context cut to 1 line either side of a change (see below) |
 | `cargo build`, `check`, `clippy` | progress lines |
 | `cargo test` | passing-test lines and empty test binaries |
 | `dotnet build` | restore lines, the preview-SDK notice, the second copy of each diagnostic |
@@ -44,6 +44,13 @@ the inline `--settings`; figures and method are in
 | `pytest`, `python -m pytest` | dot progress lines and `-v` passing lines |
 | `vitest`, `jest`, `npx …`, `npm test`, `pnpm test` | passing (`✓`, `√`) lines |
 | all of the above | ANSI codes, `\r` redraws, duplicate lines (`line (×N)`), long middles (every error-like line is kept) |
+
+**Diff context.** Hunks are rewritten with one context line either side of a change instead of git's three, with
+the `@@` ranges recomputed and a hunk split where the context between two changes goes (the result equals `git diff -U1`,
+except that the function name after `@@` is kept only on the first piece). Every changed line stays, and the full diff
+is in the `[full output: …]` file. A diff that has more than 3 context lines on a side (`-U5`), a combined diff and a
+hunk that does not add up are left as they are. Context lines are not exempt from being dropped even when they look like
+errors; the model can `Read` the file for more.
 
 `cargo` output that has errors or failed tests starts with an exact summary, counted on the raw lines
 (`ccx: 2 errors, 1 warning; first error at src/main.rs:42:9`, `ccx: 41 passed, 2 failed (a::b, c::d)`). A clean run

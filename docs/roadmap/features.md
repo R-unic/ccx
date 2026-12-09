@@ -5,6 +5,8 @@
 - More filters, each from recorded output: `rg`, npm and pnpm install, docker, curl JSON. Git Bash's own `ls`, `find`
   and `grep` cannot be wrapped.
 - Pipelines (`cargo test 2>&1 | tail`), and user-defined filter files. Chains with `&&`, `||` and `;` are built.
+- Check that the 1-line diff context does not make Claude re-read files it would otherwise have edited from the diff
+  (count `Read` calls after a filtered `git diff`, replayed from history). Until then the 26 % saving is characters only.
 - Measure how many recorded Bash calls the chain support newly filters, and what it saves.
 - Filtering calls allowed only by "allow for this session".
 - Composer usage meter and savings popover; tool-output share by tool.

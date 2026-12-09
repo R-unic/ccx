@@ -466,3 +466,8 @@ stripping a leading `cd <dir> &&`. Character counts, not tokens.
 - The owner's global `rtk` hook rewrites most Bash calls here (`rtk proxy` appears in 1,100 calls), and with `rtk`
   installed ccx leaves Bash to it unless `filter_over_rtk` is on. So the ccx filter's reach on this machine is limited
   by that setting, not only by the filter list.
+- Diff context trim (built 2026-12-09): the filter's output for each of the last 59 commits of this repo (`git diff A B`)
+  matched `git diff -U1 A B` hunk for hunk, ignoring the function name after `@@`. Commits whose diff the generic
+  head and tail cap or repeat folding also changed were left out of the comparison. Together the 59 diffs shrank from
+  840,187 to 623,938 characters (26 %). That figure includes new-file diffs, which have no context to cut; the 70 %
+  context share above suggests more on the diffs that matter, but that is not measured on filtered output.
