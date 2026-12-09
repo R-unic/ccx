@@ -99,6 +99,11 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    schema (`fixtures/claude/retro_json_schema.json`). It may propose fixes to the user's own setup, but never a
    hook change or one-call-per-response batching to dodge auto mode's no-verdict failures. A session with enough friction suggests one, until a retro has run on it (recorded in `improvements.json`): after that it is never suggested again and gets no automatic one, though the session menu can still run one. Clicking the "Retro suggested" chip asks "Run a retro?" first (Run or Cancel). Run it from the session menu, or automatically per folder
    (`auto_retro`, off by default, only when the signals justify it, at most hourly).
+   A retro reviews one session but also sees the folder's newest 20 (worktrees included): sentences typed in 3 or more
+   of them and friction that recurs in 3 or more (the same failed or denied command shape, huge outputs, clashes with
+   other sessions) are added to its evidence as "recurring in N recent sessions" and proposals are told to prefer
+   them. These cost no extra tokens beyond the few evidence lines. Not yet measured: whether proposals made from
+   recurring evidence get accepted more often than one-off ones.
    A git worktree counts as its project throughout: proposals are filed under (and applied to) the main checkout, and
    the Improvements card, trend, friction before and after and `auto_retro` include its worktrees' sessions, also
    after a `.claude/worktrees` folder is removed.
