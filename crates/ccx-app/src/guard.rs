@@ -908,7 +908,10 @@ pub fn hook_groups(guard: Option<&str>, lock: Option<&str>) -> Vec<(String, Valu
     let mut out: Vec<(String, Value)> = Vec::new();
     if let Some(g) = guard {
         out.push(("PreToolUse".into(), json!({ "matcher": EDIT_TOOLS, "hooks": [h(g, None, None)] })));
-        out.push(("PostToolUse".into(), json!({ "matcher": EDIT_TOOLS, "hooks": [h(g, None, None)] })));
+        // The ledger record prints nothing, so the edit's result need not wait for it (a hook costs ~80 ms to start).
+        let mut record = h(g, None, None);
+        record["async"] = true.into();
+        out.push(("PostToolUse".into(), json!({ "matcher": EDIT_TOOLS, "hooks": [record] })));
         out.push(("PreToolUse".into(), json!({ "matcher": "Bash", "hooks": [h(g, Some("Bash(git add *)"), None), h(g, Some("Bash(git commit *)"), None)] })));
         for tool in crate::build_lock::TOOLS {
             let builds: Vec<Value> = crate::build_lock::rules(tool).map(|r| h(g, Some(&r), None)).collect();
@@ -1166,6 +1169,10 @@ mod tests {
         assert!(hook_groups(None, None).is_empty());
         let g = hook_groups(Some("guard"), None);
         assert_eq!(g.len(), 5);
+        let post = &g.iter().find(|(e, _)| e == "PostToolUse").unwrap().1;
+        assert_eq!(post["hooks"][0]["async"], true);
+        let pre = &g.iter().find(|(e, v)| e == "PreToolUse" && v["matcher"] == EDIT_TOOLS).unwrap().1;
+        assert!(pre["hooks"][0].get("async").is_none());
         let bash = &g.iter().find(|(e, v)| e == "PreToolUse" && v["matcher"] == "Bash").unwrap().1;
         assert_eq!(bash["hooks"][0]["if"], "Bash(git add *)");
         assert_eq!(bash["hooks"][1]["if"], "Bash(git commit *)");
