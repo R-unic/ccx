@@ -1,7 +1,8 @@
 # Side terminal (M8.0 to M8.3)
 
-Built. Claude's own access (M8.3, `terminal_tools`) is tested against mocks and the real `ccx mcp` process but not yet
-against a real `claude`: see [../roadmap/terminal.md](../roadmap/terminal.md).
+Built. Claude's own access (M8.3, `terminal_tools`) is tested against mocks, a real shell and the real `ccx mcp`
+process, and was run against a real `claude` with a stand-in for the app ([findings](../findings/terminal-mcp-real-claude-2026-12-09.md));
+the full path through the ccx window is not checked yet: see [../roadmap/terminal.md](../roadmap/terminal.md).
 The spike's results are in [../findings/terminal-spike-2026-12-09.md](../findings/terminal-spike-2026-12-09.md).
 
 ## What it does
@@ -67,16 +68,18 @@ MCP tools for its own shell. The CLI lists them as `mcp__ccx-terminal__terminal_
 - **`terminal_read`** (`lines`, default 40, at most 500): `running: yes|no`, `last exit code: N|none yet`, then the
   recent screen and scrollback, filtered like the Run button's output. "Running" and the exit code cover commands that
   were started by Run or by `terminal_write`'s `command`; typed keys are not tracked.
-- **`terminal_write`**: exactly one of `command` or `keys`, plus `timeout_secs` (default 30, at most 300).
+- **`terminal_write`**: either `command`, or any of `keys`, `enter` and `interrupt`, plus `timeout_secs` (default 30, at
+  most 300).
   - `command` runs through the same tracked run as the Run button, so the answer has the exact exit code and the
     filtered output (`exit code: 0`, or `exit code: N (failed)`, then the output). One run at a time: while the user's
     block or an earlier command runs, the answer says so and what to do. When the wait ends first the command keeps
     running, is no longer tracked (its exit code will not be reported) and the answer says how to check it or
     interrupt it. A PowerShell run interrupted with Ctrl+C reports exit code 130 (a `finally` in the helper writes it).
-  - `keys` are typed as they are (`\r` is Enter, `\u0003` is Ctrl+C) for a prompt or a running program. The answer is the
-    last 40 lines once the output has been quiet for half a second after printing something (or two seconds if it printed
-    nothing, or the timeout).
-  - In a WSL shell only `keys` work: a command's end cannot be tracked there.
+  - `keys` is typed literally, for a prompt or a running program: a backslash is a backslash, so Enter and Ctrl+C are the
+    booleans `enter` and `interrupt` (Ctrl+C first, then the text, then Enter). A real `claude` wrote `y\r` when the
+    definition said `\r` was Enter, which typed a backslash and an r. The answer is the last 40 lines once the output has
+    been quiet for half a second after printing something (or two seconds if it printed nothing, or the timeout).
+  - In a WSL shell only the typing form works: a command's end cannot be tracked there.
 - **Shown, not hidden.** A call that types opens the terminal panel. A command appears in it as the helper call
   (`ccxrun 3`); the exact text was on the permission card before it ran.
 - **Never starts a shell.** With no shell in the session, or after it ended, the call is refused with what to ask the
@@ -92,7 +95,9 @@ MCP tools for its own shell. The CLI lists them as `mcp__ccx-terminal__terminal_
   the secret means a session's server can only reach that session's shell. A call for a closed session is refused. The
   config is not passed into a WSL distro.
 - **Cost.** The two definitions are about 920 bytes (`ccx mcp` answering `tools/list`), roughly 230 tokens by the
-  usual four bytes per token: an estimate, not a tokenizer count. That is why the switch is off by default.
+  usual four bytes per token: an estimate, not a tokenizer count. The CLI defers MCP tool schemas behind a `ToolSearch`
+  step (seen with CLI 2.1.340), so the per-request cost may be lower and a first use costs one more tool call; neither is
+  measured. Until it is, the switch stays off by default.
 
 The roadmap planned a named pipe; loopback TCP with a secret was used instead because the new-session hook
 ([sessions](sessions.md)) already works that way and it needs no new Win32 code. Any local process can connect, but

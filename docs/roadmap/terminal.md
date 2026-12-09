@@ -15,21 +15,20 @@ The gain to prove is time per round trip, and less output sent (through `ccx-fil
 | M8.0 | Spike ConPTY, `alacritty_terminal` under GPUI, and command-end detection in both shells | Done: [go](../findings/terminal-spike-2026-12-09.md) |
 | M8.1 | The panel | Built, with mouse selection, mouse reporting and tests for a `y/N` prompt, a Python REPL and `less` paging. Idle CPU with the panel open: not checked |
 | M8.2 | Run button and sending the output | Built, tested with the exact outgoing message for success, failure, send-now and a running turn |
-| M8.3 | `terminal_read` and `terminal_write` | Built and tested with mocks, a real shell and the real `ccx mcp` process. **Not done until:** one check with a real `claude` (below) and the token cost of the definitions is recorded from a real request |
+| M8.3 | `terminal_read` and `terminal_write` | Built and tested with mocks, a real shell and the real `ccx mcp` process; run against a real `claude` with a stand-in app ([findings](../findings/terminal-mcp-real-claude-2026-12-09.md)). **Not done until:** the same through the ccx window (below) and the token cost of the definitions is recorded from a real request |
 
 Stop for review after M8.3.
 
 ## To verify
 
-- **M8.3 with a real `claude`** (spends tokens; needs the owner's OK and a stated account). That `--mcp-config` adds the
-  server to the user's own rather than replacing them (the CLI's help says it loads servers; it is untested in
-  stream-json mode); that the permission request for `mcp__ccx-terminal__terminal_write` arrives through
-  `--permission-prompt-tool stdio` and shows the exact command; that the tool is called with the argument names the
-  definitions give; and that Claude uses `keys` for a prompt. The tests drive the tools through `ccx mcp`'s own client,
-  not through the CLI. The missing "Always allow" button for `terminal_write` is covered only by a test of the rule
-  (`is_write_tool`); the permission card itself was not rendered in a test.
+- **M8.3 through the ccx window.** The real-`claude` check ([findings](../findings/terminal-mcp-real-claude-2026-12-09.md))
+  used a stand-in for the app. Still to see by hand, with a real `claude` (spends tokens; needs the owner's OK and a stated
+  account): the permission card for `mcp__ccx-terminal__terminal_write` showing the exact command, Allow running it in
+  the shell, the panel opening, and `terminal_read` returning the screen. The missing "Always allow" button is covered
+  only by a test of the rule (`is_write_tool`); the card itself was not rendered in a test.
 - **Token cost of the definitions.** About 920 bytes, roughly 230 tokens by the four-bytes-per-token rule (an estimate).
-  Read the real figure from a request's usage with the tools on and off, then decide whether `terminal_tools` should
+  The CLI defers MCP tool schemas behind `ToolSearch`, so the real per-request figure may be lower and a first use costs
+  an extra call. Read both from a request's usage with the tools on and off, then decide whether `terminal_tools` should
   stay off by default. No gain is claimed until a round trip is timed against the copy-and-paste route.
 - **Bash blocks and Ctrl+C.** A PowerShell block interrupted with Ctrl+C reports exit code 130; a Bash block's run stays
   tracked, so a `terminal_write` command ends only at its timeout. A `trap` in the Git Bash helper would end it, but
