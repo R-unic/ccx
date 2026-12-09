@@ -19,7 +19,7 @@ impl ChatView {
     }
 
     /// Right panel: Environment (project, path) and Context (model, plan usage, last turn), Outputs and Changes.
-    pub(super) fn context_panel(&self, tips: &[crate::tips::Tip], cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn context_panel(&self, width: f32, tips:&[crate::tips::Tip], cx: &mut Context<Self>) -> impl IntoElement {
         // Every card folds to its header on click; a folded card is clipped to that one line.
         let me = cx.entity();
         let card = |t: &str| {
@@ -97,7 +97,7 @@ impl ChatView {
                 300,
                 8.,
             ));
-        div().relative().w(px(self.settings.context_w)).h_full().flex_none().child(panel).child(ui::scrollbar("context", self.scrolls.context.clone()))
+        div().relative().w(px(width)).h_full().flex_none().child(panel).child(ui::scrollbar("context", self.scrolls.context.clone()))
     }
 
     /// Files this session changed, newest card last, merged per path (from the Edited-files cards).

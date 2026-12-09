@@ -192,8 +192,52 @@ impl Width {
 }
 
 /// (min, default, max) panel widths.
-pub const SIDEBAR_W: (f32, f32, f32) = (180.0, 250.0, 480.0);
+pub const SIDEBAR_W: (f32, f32, f32) = (220.0, 250.0, 480.0);
 pub const CONTEXT_W: (f32, f32, f32) = (220.0, 280.0, 520.0);
+/// The chat column keeps at least this much (unzoomed px) before the side panels give way.
+pub const MAIN_MIN_W: f32 = 560.0;
+
+/// The widths to draw the (sidebar, context panel) at in a window `total` px wide: the saved widths, shrunk in
+/// proportion to their slack above their minimums so the chat column keeps `MAIN_MIN_W`. A closed panel counts as 0.
+/// The saved widths are not changed, so a larger window gets them back.
+pub fn fit_panels(total: f32, sidebar: f32, context: f32, sidebar_open: bool, context_open: bool) -> (f32, f32) {
+    let (s, c) = (if sidebar_open { sidebar } else { 0.0 }, if context_open { context } else { 0.0 });
+    let excess = s + c - (total - MAIN_MIN_W).max(0.0);
+    if excess <= 0.0 {
+        return (sidebar, context);
+    }
+    let slack = |w: f32, min: f32, open: bool| if open { (w - min).max(0.0) } else { 0.0 };
+    let (ss, cs) = (slack(sidebar, SIDEBAR_W.0, sidebar_open), slack(context, CONTEXT_W.0, context_open));
+    let take = (excess / (ss + cs).max(f32::EPSILON)).min(1.0);
+    (sidebar - ss * take, context - cs * take)
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::*;
+
+    #[test]
+    fn roomy_windows_keep_saved_widths() {
+        assert_eq!(fit_panels(1600.0, 250.0, 280.0, true, true), (250.0, 280.0));
+    }
+
+    #[test]
+    fn default_window_shrinks_panels_to_keep_the_chat_column() {
+        let (s, c) = fit_panels(1040.0, 300.0, 364.0, true, true);
+        assert!((1040.0 - s - c - MAIN_MIN_W).abs() < 0.01, "{s} {c}");
+        assert!(s >= SIDEBAR_W.0 && c >= CONTEXT_W.0);
+    }
+
+    #[test]
+    fn panels_stop_at_their_minimums() {
+        assert_eq!(fit_panels(700.0, 300.0, 300.0, true, true), (SIDEBAR_W.0, CONTEXT_W.0));
+    }
+
+    #[test]
+    fn a_closed_panel_gives_no_room_and_is_untouched() {
+        assert_eq!(fit_panels(900.0, 250.0, 400.0, false, true), (250.0, 900.0 - MAIN_MIN_W));
+    }
+}
 
 impl Default for Settings {
     fn default() -> Self {

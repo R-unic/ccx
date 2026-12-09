@@ -113,15 +113,15 @@ impl ChatView {
         let z = ui::zoom();
         let total = f32::from(window.bounds().size.width) / z;
         let x = f32::from(ev.position.x) / z;
-        // The transcript always keeps at least 360 px.
+        // The chat column keeps at least `MAIN_MIN_W`, the same floor `fit_panels` draws with.
         match which {
             Resize::Sidebar => {
                 let other = if self.settings.context_open { self.settings.context_w } else { 0.0 };
-                self.settings.sidebar_w = x.clamp(SIDEBAR_W.0, SIDEBAR_W.2.min((total - 360.0 - other).max(SIDEBAR_W.0)));
+                self.settings.sidebar_w = x.clamp(SIDEBAR_W.0, SIDEBAR_W.2.min((total - crate::settings::MAIN_MIN_W - other).max(SIDEBAR_W.0)));
             }
             Resize::Context => {
                 let other = if self.settings.sidebar_open { self.settings.sidebar_w } else { 0.0 };
-                self.settings.context_w = (total - x).clamp(CONTEXT_W.0, CONTEXT_W.2.min((total - 360.0 - other).max(CONTEXT_W.0)));
+                self.settings.context_w = (total - x).clamp(CONTEXT_W.0, CONTEXT_W.2.min((total - crate::settings::MAIN_MIN_W - other).max(CONTEXT_W.0)));
             }
         }
         cx.notify();
@@ -142,7 +142,7 @@ impl ChatView {
 
     /// Left rail: brand, the current session (status dot: working / needs permission / idle) grouped under its
     /// environment, and the appearance switch. Saved-session history is added by M4 through the same list shape.
-    pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn sidebar(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.live_rows();
         let elsewhere_ids = self.elsewhere_among(rows.iter().filter(|r| r.1 == LiveStatus::Stopped).filter_map(|r| self.live_session_id(r.0)).collect());
         let waiting = rows.iter().filter(|r| r.1 == LiveStatus::NeedsPermission).count();
@@ -160,7 +160,7 @@ impl ChatView {
         let cur_uid = self.uid;
         div()
             .children(self.session_menu_view(cx))
-            .w(px(self.settings.sidebar_w))
+            .w(px(width))
             .h_full()
             .flex_none()
             .flex()

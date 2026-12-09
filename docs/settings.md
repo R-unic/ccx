@@ -53,7 +53,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `zoom` | 50 to 200, step 10 (percent) | 100 | Appearance | UI scale (Ctrl+= / Ctrl+- / Ctrl+0) |
 | `fps` | 30, 60, 120, 144 | 60 | Appearance | Redraw rate of spinners and the activity glow |
 | `sidebar_open`, `context_open` | bool | true, false | Ctrl+B, Ctrl+Shift+B | Left sidebar and right context panel |
-| `sidebar_w`, `context_w` | 180 to 480, 220 to 520 (px) | 250, 280 | drag the edge | Panel widths |
+| `sidebar_w`, `context_w` | 220 to 480, 220 to 520 (px) | 250, 280 | drag the edge | Panel widths. In a narrow window both are drawn smaller (down to their minimum) so the chat column keeps 560 px; the saved values stay |
 | `close_to_tray` | bool | true | Window | Close button hides to the tray instead of quitting (Ctrl+Q always quits) |
 | `minimize_to_tray` | bool | false | Window | Minimise hides to the tray |
 | `start_hidden` | bool | false | Window | Start with the window hidden in the tray (ignored without the tray icon) |

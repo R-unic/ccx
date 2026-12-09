@@ -131,8 +131,16 @@ impl Render for ChatView {
                 }))
         });
 
-        let sidebar = self.settings.sidebar_open.then(|| self.sidebar(cx));
-        let context = self.settings.context_open.then(|| self.context_panel(&tips, cx));
+        // Narrow windows shrink the side panels so the chat column keeps its scale (saved widths are untouched).
+        let (sidebar_w, context_w) = crate::settings::fit_panels(
+            f32::from(window.bounds().size.width) / ui::zoom(),
+            self.settings.sidebar_w,
+            self.settings.context_w,
+            self.settings.sidebar_open,
+            self.settings.context_open,
+        );
+        let sidebar = self.settings.sidebar_open.then(|| self.sidebar(sidebar_w, cx));
+        let context = self.settings.context_open.then(|| self.context_panel(context_w, &tips, cx));
         div()
             .size_full()
             .relative()
@@ -273,14 +281,16 @@ impl Render for ChatView {
                         .children(self.attachment_chips(cx))
                         .child(div().px_1().child(self.composer.clone()))
                         .children(self.dictation_line())
+                        // Two rows: the chips (they wrap), then attach, the usage meter, and send / dictate.
+                        .child(div().w_full().flex().child(self.status_chips(cx)))
                         .child(
                             div()
                                 .flex()
                                 .items_center()
                                 .gap_1()
                                 .child(self.glyph_button_fx("attach", ui::icon_button_plain("attach", "+", false).text_base().tooltip(ui::tip("Attach files  ·  or drop / paste")).on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))), false, cx))
-                                .child(self.status_chips(cx))
                                 .children(ctx_meter)
+                                .child(div().flex_1())
                                 .child(action_button)
                                 .child(self.glyph_button_fx(
                                     "dictate",
