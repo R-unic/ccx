@@ -528,6 +528,21 @@ treat differences of a few percent as noise; the tree changed between runs.
 - `rtk read` with its default level returns the file unchanged (37,314 bytes in and out), so the 30.8 M "tokens saved"
   `rtk gain` credits it is not a saving this scan can reproduce.
 
+## `| tail` pipeline filter on real calls (2026-12-09, CLI 2.1.340)
+
+Method: a throwaway crate with 40 passing tests; `claude -p` with Haiku, `--setting-sources project` (no user hooks), project
+allow rules `Bash(cargo test:*)`, `Bash(tail:*)`, `Bash(head:*)`, and for the second run `--settings` with ccx's
+`hook pre-tool`. Prompt: run `cargo test 2>&1 | tail -20` and report the pass count. One run each, so anecdotal.
+
+- With the hook: the Bash call was rewritten and allowed with no prompt, and the result was `ccx: 40 passed (1 suite,
+  0.02s)` (31 characters). The same command unfiltered gives 476 characters, mostly `test t::case_N ... ok` lines.
+  Claude answered correctly in 3 turns. This shows the rewrite is accepted and the output shrinks; it is a toy suite,
+  so the 94 % is not a typical saving.
+- Without the hook: both runs tried the **PowerShell** tool first (it refused `2>&1 | tail` as needing approval), and the
+  hook-less run stopped there. The hook run recovered by retrying in Bash. The hook only sees Bash calls, so any
+  pipeline Claude sends through PowerShell is not filtered, and on this setup Claude picks PowerShell first.
+- Not yet checked: that `head` / `tail` are refused without the allow rules (the rule requirement was kept on purpose).
+
 ## Where Read characters go in the ccx repository (2026-12-09)
 
 `python -I tools/usage_audit/read_waste.py C--Users-Riley-Peel-dev-rust-ccx`: main-chain transcripts of this repository,
