@@ -266,9 +266,9 @@ fn short_status_folds_runs_in_one_folder() {
     let raw = "## master...origin/master\n M src/a/x.rs\n M src/a/y.rs\n M src/a/z.rs\n M src/b/p.rs\n M src/b/q.rs\n?? top.txt\n?? new/\nR  old.rs -> new.rs\n?? \"sp ace/f.rs\"\n";
     let f = filter(FilterId::GitStatus, raw, 0);
     assert_eq!(f.text, "## master...origin/master\n M src/a/: x.rs, y.rs, z.rs\n M src/b/p.rs\n M src/b/q.rs\n?? top.txt\n?? new/\nR  old.rs -> new.rs\n?? \"sp ace/f.rs\"\n");
-    // The long format is not touched.
+    // The long format becomes the short one first, so it folds too.
     let raw = "On branch master\nChanges not staged for commit:\n\tmodified:   a/x.rs\n\tmodified:   a/y.rs\n\tmodified:   a/z.rs\n";
-    assert_eq!(filter(FilterId::GitStatus, raw, 0).text, raw);
+    assert_eq!(filter(FilterId::GitStatus, raw, 0).text, "## master\n M a/: x.rs, y.rs, z.rs\n");
 }
 
 #[test]
@@ -277,4 +277,17 @@ fn git_log_dates_are_short_and_attribution_trailers_go() {
     let f = filter(FilterId::GitLog, raw, 0);
     assert_eq!(f.text, "1493571 feat(x): do it (2026-12-09) <R>\n  Why.\n5c059a5 fix: y (2026-12-08) <R>\n");
     assert!(!f.lossy);
+}
+
+#[test]
+fn long_status_becomes_the_short_form() {
+    let raw = "On branch master\nYour branch is ahead of 'origin/master' by 2 commits.\n  (use \"git push\" to publish your local commits)\n\nChanges to be committed:\n  (use \"git restore --staged <file>...\" to unstage)\n\tnew file:   a.rs\n\trenamed:    b.rs -> c.rs\n\nChanges not staged for commit:\n  (use \"git add <file>...\" to update what will be committed)\n\tmodified:   d.rs\n\tdeleted:    e.rs\n\nUntracked files:\n  (use \"git add <file>...\" to include in what will be committed)\n\tf/\n\n";
+    assert_eq!(filter(FilterId::GitStatus, raw, 0).text, "## master...origin/master [ahead 2]\nA  a.rs\nR  b.rs -> c.rs\n M d.rs\n D e.rs\n?? f/\n");
+    let clean = "On branch main\nYour branch is up to date with 'origin/main'.\n\nnothing to commit, working tree clean\n";
+    assert_eq!(filter(FilterId::GitStatus, clean, 0).text, "## main...origin/main\n");
+    // Anything it does not know stays long.
+    let det = "HEAD detached at 1234567\nnothing to commit, working tree clean\n";
+    assert_eq!(filter(FilterId::GitStatus, det, 0).text, det);
+    let merge = "On branch m\nYou have unmerged paths.\n\nUnmerged paths:\n\tboth modified:   x.rs\n";
+    assert_eq!(filter(FilterId::GitStatus, merge, 128).text, merge);
 }

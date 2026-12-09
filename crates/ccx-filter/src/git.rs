@@ -21,7 +21,89 @@ pub fn status(lines: Vec<String>) -> Vec<String> {
             !(t.starts_with("(use \"git ") || t.starts_with("(commit or discard the untracked or modified content in submodules)") || is_eol_notice(l))
         })
         .collect();
-    fold_short(lines)
+    match long_to_short(&lines) {
+        Some(short) => fold_short(short),
+        None => fold_short(lines),
+    }
+}
+
+/// The long format as `git status -sb` would print it (`## master...origin/master [ahead 2]`, ` M a.rs`, `?? b.rs`),
+/// which says the same in about a third of the characters. `None` (the lines stay as they are) for anything it does not
+/// know: detached HEAD, unmerged paths, submodule notes, a localized git.
+fn long_to_short(lines: &[String]) -> Option<Vec<String>> {
+    let mut branch = lines.first()?.strip_prefix("On branch ")?.to_owned();
+    let mut track = String::new();
+    let mut entries: Vec<String> = Vec::new();
+    let mut section = "";
+    let mut clean = false;
+    for l in &lines[1..] {
+        let t = l.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if let Some(r) = t.strip_prefix("Your branch is up to date with '") {
+            branch = format!("{branch}...{}", r.strip_suffix("'.")?);
+        } else if let Some(r) = t.strip_prefix("Your branch is ahead of '") {
+            let (up, n) = r.split_once("' by ")?;
+            let n: u32 = n.split(' ').next()?.parse().ok()?;
+            branch = format!("{branch}...{up}");
+            track = format!(" [ahead {n}]");
+        } else if let Some(r) = t.strip_prefix("Your branch is behind '") {
+            let (up, n) = r.split_once("' by ")?;
+            let n: u32 = n.split(' ').next()?.parse().ok()?;
+            branch = format!("{branch}...{up}");
+            track = format!(" [behind {n}]");
+        } else if let Some(r) = t.strip_prefix("Your branch and '") {
+            let (up, rest) = r.split_once("' have diverged")?;
+            let nums: Vec<u32> = rest.split(' ').filter_map(|w| w.parse().ok()).collect();
+            let [a, b] = nums[..] else { return None };
+            branch = format!("{branch}...{up}");
+            track = format!(" [ahead {a}, behind {b}]");
+        } else if t.starts_with("(use \"git ") {
+            continue;
+        } else if t == "Changes to be committed:" {
+            section = "staged";
+        } else if t == "Changes not staged for commit:" {
+            section = "unstaged";
+        } else if t == "Untracked files:" {
+            section = "untracked";
+        } else if t == "nothing to commit, working tree clean" {
+            clean = true;
+        } else if t.starts_with("no changes added to commit") || t.starts_with("nothing added to commit") {
+            continue;
+        } else if l.starts_with('\t') || l.starts_with("        ") {
+            let code = |kind: &str| -> Option<char> {
+                Some(match kind {
+                    "modified" => 'M',
+                    "new file" => 'A',
+                    "deleted" => 'D',
+                    "renamed" => 'R',
+                    "copied" => 'C',
+                    "typechange" => 'T',
+                    _ => return None,
+                })
+            };
+            let (xy, path) = if section == "untracked" {
+                ("??".to_owned(), t.to_owned())
+            } else {
+                let (kind, path) = t.split_once(':')?;
+                let c = code(kind)?;
+                (if section == "staged" { format!("{c} ") } else { format!(" {c}") }, path.trim().to_owned())
+            };
+            if section.is_empty() {
+                return None;
+            }
+            entries.push(format!("{xy} {path}"));
+        } else {
+            return None;
+        }
+    }
+    if entries.is_empty() && !clean {
+        return None;
+    }
+    let mut out = vec![format!("## {branch}{track}")];
+    out.extend(entries);
+    Some(out)
 }
 
 /// A short-format entry `XY path` with a plain, unquoted path that is a file (no `->`, no trailing `/`).

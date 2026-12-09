@@ -1,18 +1,10 @@
-On branch master
-Changes not staged for commit:
-	modified:   crates/ccx-app/src/chat.rs
-	modified:   crates/ccx-app/src/chat/chips.rs
-	modified:   crates/ccx-app/src/chat/panel.rs
-	modified:   crates/ccx-app/src/chat/render.rs
-	modified:   crates/ccx-app/src/chat/session_ctl.rs
-	modified:   crates/ccx-history/src/state.rs
-	modified:   crates/ccx-history/tests/history.rs
-	modified:   crates/ccx-proto/src/lib.rs
-	modified:   crates/ccx-proto/tests/fixtures.rs
-
-Untracked files:
-	crates/ccx-app/src/chat/env_vars.rs
-	crates/ccx-filter/
-	fixtures/filter/
-
-no changes added to commit (use "git add" and/or "git commit -a")
+## master
+ M crates/ccx-app/src/chat.rs
+ M crates/ccx-app/src/chat/: chips.rs, panel.rs, render.rs, session_ctl.rs
+ M crates/ccx-history/src/state.rs
+ M crates/ccx-history/tests/history.rs
+ M crates/ccx-proto/src/lib.rs
+ M crates/ccx-proto/tests/fixtures.rs
+?? crates/ccx-app/src/chat/env_vars.rs
+?? crates/ccx-filter/
+?? fixtures/filter/
