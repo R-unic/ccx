@@ -374,8 +374,10 @@ impl ChatView {
                                     .child({
                                         let unread = !cur && matches!(*st, LiveStatus::Idle | LiveStatus::Background) && self.parked.iter().any(|p| p.uid == uid && p.unread);
                                         let elsewhere = *st == LiveStatus::Stopped && sid.as_deref().is_some_and(|s| elsewhere_ids.iter().any(|e| e == s));
+                                        let retro = !cur && sid.as_deref().is_some_and(|s| self.improve.is_suggested(s));
                                         let label = match &waits {
                                             Some(w) => w.as_str(),
+                                            None if retro => "Done, retro suggested",
                                             None if unread => "Done, unread",
                                             None if elsewhere => "Running elsewhere",
                                             None => st.label(),
@@ -490,6 +492,7 @@ impl ChatView {
                         let (mid, mtitle) = (s.id.clone(), title.clone());
                         let dot = self.live_by_session_id(&s.id).and_then(|(st, unread)| Self::session_dot(st, unread));
                         let has_draft = self.drafts.get(&s.id).is_some();
+                        let retro = self.improve.is_suggested(&s.id);
                         // X8.1: which account this session ran under (numbers only), once there is more than one to tell apart.
                         let acct = (self.accounts.account_count() > 1).then(|| self.state.session_accounts(&s.id)).filter(|l| !l.is_empty());
                         let acct_label = acct.as_ref().map(|l| l.iter().map(|n| format!("#{n}")).collect::<Vec<_>>().join("→"));
@@ -519,7 +522,7 @@ impl ChatView {
                                     .py_1()
                                     .cursor_pointer()
                                     .active(|d| d.opacity(0.7))
-                                    .child(div().flex().items_center().gap_1p5().min_w_0().children(dot.map(|(c, pulse, tip)| div().id(("saved-dot", i)).flex_none().tooltip(ui::tip(tip)).child(ui::dot(("saved-dot-in", i), c, pulse)))).child(div().flex_1().min_w_0().truncate().text_sm().child(ui::ellipsis(title))).children(acct_label.map(|l| div().id(("saved-acct", i)).flex_none().text_xs().text_color(theme::sidebar_dim()).tooltip(ui::tip("Account this session ran under")).child(l))).children(pin.map(|n| div().id(("saved-pin", i)).flex_none().text_xs().text_color(theme::accent()).tooltip(ui::tip_owned(format!("Pinned to account #{n}: runs on it whatever account is active"))).child(format!("◉{n}")))).children(has_draft.then(|| div().id(("saved-draft", i)).flex_none().text_xs().text_color(theme::sidebar_dim()).tooltip(ui::tip("Has an unsent draft")).child("✎"))))
+                                    .child(div().flex().items_center().gap_1p5().min_w_0().children(dot.map(|(c, pulse, tip)| div().id(("saved-dot", i)).flex_none().tooltip(ui::tip(tip)).child(ui::dot(("saved-dot-in", i), c, pulse)))).child(div().flex_1().min_w_0().truncate().text_sm().child(ui::ellipsis(title))).children(acct_label.map(|l| div().id(("saved-acct", i)).flex_none().text_xs().text_color(theme::sidebar_dim()).tooltip(ui::tip("Account this session ran under")).child(l))).children(pin.map(|n| div().id(("saved-pin", i)).flex_none().text_xs().text_color(theme::accent()).tooltip(ui::tip_owned(format!("Pinned to account #{n}: runs on it whatever account is active"))).child(format!("◉{n}")))).children(retro.then(|| div().id(("saved-retro", i)).flex_none().tooltip(ui::tip("Retro suggested: this session had friction")).child(ui::glyph("↻", 13., theme::warn())))).children(has_draft.then(|| div().id(("saved-draft", i)).flex_none().text_xs().text_color(theme::sidebar_dim()).tooltip(ui::tip("Has an unsent draft")).child("✎"))))
                                     .children(extra.map(|e| div().truncate().text_xs().text_color(theme::sidebar_dim()).child(ui::ellipsis(e))))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.search.update(cx, |c, cx| c.clear(cx));

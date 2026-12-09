@@ -91,6 +91,9 @@ impl ChatView {
     pub(super) fn after_switch(&mut self, cx: &mut Context<Self>) {
         self.waker.visible.store(self.uid, Ordering::Relaxed);
         self.unread = false;
+        if let Some(id) = self.current_session_id() {
+            self.improve.clear_suggested(&id);
+        }
         select::clear();
         self.state.last_env = Some(self.cwd.clone());
         self.save_state();

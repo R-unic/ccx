@@ -457,6 +457,12 @@ impl ChatView {
             // A background turn ended, or another session wrote: the sidebar shows an unread dot until it is opened.
             if (was && !self.turn_active) || self.transcript.items.iter().skip(rows).any(|i| matches!(i, Item::Peer { .. })) {
                 self.unread = true;
+                if !cfg!(test) && !self.is_job() {
+                    if let Some(id) = self.current_session_id() {
+                        let w = self.waker.clone();
+                        self.improve.score_in_background(id, move || w.wake());
+                    }
+                }
             }
             self.add_prompt_hook_when_idle();
             swap_live!(self, p);

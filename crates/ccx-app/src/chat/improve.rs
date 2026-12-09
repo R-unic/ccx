@@ -46,6 +46,9 @@ pub(super) struct Improve {
     friction: crate::lazy::Lazy<(String, Option<Instant>), (SessionSignals, bool)>,
     /// The card's counts for the folder on screen (see [`Improve::counts`]).
     counts: std::cell::RefCell<Option<CountsCache>>,
+    /// Sessions that ended a turn in the background with enough friction for a retro and have not been opened since:
+    /// the sidebar marks them. Filled by a worker thread, so shared.
+    suggested: std::sync::Arc<std::sync::Mutex<HashSet<String>>>,
 }
 
 /// How many proposals wait or were accepted in one folder, and how many wait in other folders.
@@ -99,6 +102,35 @@ impl Improve {
 
     pub(super) fn is_running(&self, id: &str) -> bool {
         self.running.contains(id)
+    }
+
+    /// Whether the sidebar should mark session `id` as having a retro suggested that was not seen yet.
+    pub(super) fn is_suggested(&self, id: &str) -> bool {
+        self.suggested.lock().is_ok_and(|s| s.contains(id))
+    }
+
+    /// The session was opened (the suggestion is seen) or got its retro: drop the mark.
+    pub(super) fn clear_suggested(&self, id: &str) {
+        if let Ok(mut s) = self.suggested.lock() {
+            s.remove(id);
+        }
+    }
+
+    /// Score a session that just ended a turn in the background and mark it when a retro looks worth it. Reads the
+    /// saved history on a worker thread (no tokens).
+    pub(super) fn score_in_background(&self, id: String, wake: impl Fn() + Send + 'static) {
+        let set = self.suggested.clone();
+        let reviewed = self.inbox.was_reviewed(&id);
+        std::thread::spawn(move || {
+            let Some(file) = ccx_history::LocalBackend::default_dir().and_then(|d| ccx_history::session_path(&d, &id)) else { return };
+            let signals = ccx_workflow::signals::from_file(&file);
+            if retro_hint(&signals, reviewed || reviewed_on_disk(&id)).is_some() {
+                if let Ok(mut s) = set.lock() {
+                    s.insert(id);
+                }
+                wake();
+            }
+        });
     }
 
     /// Counts for the card in the context panel, which draws every frame. Matching a proposal's folder to `cwd`
@@ -168,6 +200,7 @@ impl ChatView {
         if self.improve.running.contains(&id) {
             return;
         }
+        self.improve.clear_suggested(&id);
         let Some(dir) = ccx_history::LocalBackend::default_dir() else { return };
         let Some(file) = ccx_history::session_path(&dir, &id) else {
             self.transcript.push_notice(Notice::Info("This session has no history yet, so there is nothing to review.".into()));
