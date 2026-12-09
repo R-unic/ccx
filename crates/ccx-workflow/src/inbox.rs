@@ -15,7 +15,7 @@ use ccx_history::project_of;
 use serde::{Deserialize, Serialize};
 
 use crate::retro::{allow_rule_ok, workflow_proposal, Draft, ProposalKind};
-use crate::signals::{Evidence, Kind, SessionSignals};
+use crate::signals::{Evidence, Kind, Recurring, SessionSignals};
 use crate::skill_eval::EvalResult;
 use crate::skills::{skill_path, valid_skill_text};
 
@@ -141,7 +141,7 @@ impl Inbox {
 
     /// Add a retro's proposals and note the session as reviewed. Ones already in the inbox for this folder (same kind and text, any status) are
     /// skipped. Returns how many were added.
-    pub fn add_from_retro(&mut self, folder: &Path, signals: &SessionSignals, repeated: &[(String, usize)], drafts: Vec<Draft>) -> usize {
+    pub fn add_from_retro(&mut self, folder: &Path, signals: &SessionSignals, repeated: &[Recurring], drafts: Vec<Draft>) -> usize {
         if !signals.session_id.is_empty() {
             self.reviewed.insert(signals.session_id.clone(), signals.counts.clone());
         }
@@ -158,13 +158,7 @@ impl Inbox {
                 .iter()
                 .filter(|&&i| i >= 1)
                 .filter_map(|&i| {
-                    signals.evidence.get(i - 1).cloned().or_else(|| {
-                        repeated.get(i - 1 - signals.evidence.len()).map(|(s, k)| Evidence {
-                            kind: Kind::Correction,
-                            excerpt: s.clone(),
-                            context: format!("typed in {k} sessions"),
-                        })
-                    })
+                    signals.evidence.get(i - 1).cloned().or_else(|| repeated.get(i - 1 - signals.evidence.len()).map(Recurring::as_evidence))
                 })
                 .collect();
             self.items.push(Proposal {
@@ -521,7 +515,7 @@ mod tests {
         let md = d.path().join("CLAUDE.md");
         std::fs::write(&md, "# Repo\r\n\r\nSome rules.\r\n").unwrap();
         let mut inbox = Inbox::default();
-        let rep = vec![("run cargo through rtk".to_owned(), 3)];
+        let rep = vec![Recurring::typed("run cargo through rtk".to_owned(), 3)];
         assert_eq!(inbox.add_from_retro(d.path(), &signals(), &rep, vec![draft(ProposalKind::ClaudeMd, "Run cargo through `rtk`.")]), 1);
         // The same proposal again is not added twice.
         assert_eq!(inbox.add_from_retro(d.path(), &signals(), &rep, vec![draft(ProposalKind::ClaudeMd, "Run cargo through `rtk`.")]), 0);

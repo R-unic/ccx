@@ -74,6 +74,22 @@ pub fn friction_since(session_file: &Path, since_unix_ms: u64) -> Option<(f32, u
     mean_friction(&s).map(|m| (m, s.len()))
 }
 
+/// Sessions a sentence or a friction must show up in before it counts as recurring.
+const RECURRING_MIN_SESSIONS: usize = 3;
+/// Typed sentences and friction patterns offered to one retro, at most each.
+const MAX_TYPED: usize = 10;
+const MAX_FRICTION: usize = 6;
+
+/// What recurs across the folder's newest [`SIBLINGS`] sessions (worktrees included): sentences typed in several
+/// of them, then friction met in several of them. This is what a single session's retro cannot see.
+pub fn recurring_in_folder(session_file: &Path) -> Vec<signals::Recurring> {
+    let files = sibling_sessions(session_file, SIBLINGS);
+    let turns: Vec<Vec<String>> = files.iter().map(|p| signals::user_turns(p)).collect();
+    let sigs: Vec<SessionSignals> = files.iter().map(|p| signals::from_file(p)).collect();
+    let typed = signals::repeated_instructions(&turns, RECURRING_MIN_SESSIONS).into_iter().take(MAX_TYPED).map(|(s, n)| signals::Recurring::typed(s, n));
+    typed.chain(signals::recurring_friction(&sigs, RECURRING_MIN_SESSIONS).into_iter().take(MAX_FRICTION)).collect()
+}
+
 /// Run a retro on `session_file` (a `<id>.jsonl` from the CLI's history) for project `folder` (a worktree counts as its
 /// project), and add its proposals to the inbox at `inbox_path`. The inbox is re-read just before writing, so a long retro does not overwrite
 /// decisions made meanwhile.
@@ -87,15 +103,14 @@ pub fn retro_session(session_file: &Path, folder: &Path, inbox_path: &Path, run:
         inbox.save(inbox_path).map_err(|e| format!("could not save the inbox: {e}"))?;
         return Ok(RetroReport { signals: sig, added: 0, cost_usd: 0.0 });
     }
-    let siblings: Vec<Vec<String>> = sibling_sessions(session_file, SIBLINGS).iter().map(|p| signals::user_turns(p)).collect();
-    let repeated = signals::repeated_instructions(&siblings, 3);
+    let repeated = recurring_in_folder(session_file);
     let claude_md = std::fs::read_to_string(folder.join("CLAUDE.md")).ok();
     let before = Inbox::load(inbox_path);
     let rejected = before.rejected_for(folder);
     let accepted = before.accepted_for(folder);
     let skills = crate::skills::project_skills(folder);
     let p = prompt(&RetroInput { folder, signals: &sig, repeated: &repeated, claude_md: claude_md.as_deref(), rejected: &rejected, accepted: &accepted, skills: &skills });
-    let evidence_count = sig.evidence.len() + repeated.len().min(10);
+    let evidence_count = sig.evidence.len() + repeated.len();
     let out = run.run(&p, evidence_count)?;
     let mut inbox = Inbox::load(inbox_path);
     let added = inbox.add_from_retro(folder, &sig, &repeated, out.proposals);

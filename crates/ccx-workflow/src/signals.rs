@@ -322,6 +322,75 @@ pub fn repeated_instructions(sessions: &[Vec<String>], min_sessions: usize) -> V
     v
 }
 
+/// Something that recurred across several sessions of one folder: a sentence the user typed, or the same friction
+/// (failed command, denied tool, clash with another session, huge output) met again and again. A retro's strongest evidence.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recurring {
+    pub kind: Kind,
+    /// True for a sentence typed in several sessions (`excerpt` is the sentence).
+    pub typed: bool,
+    pub excerpt: String,
+    /// What came just before, as in [`Evidence::context`]; empty for typed sentences.
+    pub context: String,
+    /// Distinct sessions it showed up in.
+    pub sessions: usize,
+}
+
+impl Recurring {
+    pub fn typed(sentence: String, sessions: usize) -> Self {
+        Recurring { kind: Kind::Correction, typed: true, excerpt: sentence, context: String::new(), sessions }
+    }
+
+    /// The evidence item stored with a proposal that cites this.
+    pub fn as_evidence(&self) -> Evidence {
+        let context = if self.typed { format!("typed in {} sessions", self.sessions) } else { format!("in {} sessions; before: {}", self.sessions, self.context) };
+        Evidence { kind: self.kind, excerpt: self.excerpt.clone(), context }
+    }
+}
+
+/// What makes two calls "the same" across sessions: the program and its first words for a shell command, else the
+/// whole call (shortened). Paths and arguments differ from session to session; the command's shape does not.
+fn call_shape(call: &str) -> String {
+    let norm = normalise(call);
+    if norm.starts_with("bash ") || norm.starts_with("powershell ") {
+        norm.split(' ').take(3).collect::<Vec<_>>().join(" ")
+    } else {
+        norm.chars().take(80).collect()
+    }
+}
+
+/// The key under which evidence of one kind groups across sessions; `None` for kinds with no stable shape (what the
+/// user said is covered by [`repeated_instructions`]).
+fn friction_shape(e: &Evidence) -> Option<String> {
+    match e.kind {
+        Kind::Correction | Kind::Interrupt => None,
+        // The clash itself recurs, whatever Claude was running when it noticed.
+        Kind::OtherSession => Some(String::new()),
+        Kind::FilterRecovery => Some(call_shape(&e.excerpt)),
+        _ => Some(call_shape(&e.context)),
+    }
+}
+
+/// Friction that shows up in at least `min_sessions` of `sessions` (counted once per session), most widespread first.
+/// This is what one session's retro cannot see: a mistake made every time, not just today.
+pub fn recurring_friction(sessions: &[SessionSignals], min_sessions: usize) -> Vec<Recurring> {
+    let mut groups: HashMap<(Kind, String), (Evidence, HashSet<usize>)> = HashMap::new();
+    for (i, s) in sessions.iter().enumerate() {
+        for e in &s.evidence {
+            if let Some(shape) = friction_shape(e) {
+                groups.entry((e.kind, shape)).or_insert_with(|| (e.clone(), HashSet::new())).1.insert(i);
+            }
+        }
+    }
+    let mut v: Vec<Recurring> = groups
+        .into_values()
+        .filter(|(_, seen)| seen.len() >= min_sessions.max(2))
+        .map(|(e, seen)| Recurring { kind: e.kind, typed: false, excerpt: e.excerpt, context: e.context, sessions: seen.len() })
+        .collect();
+    v.sort_by(|a, b| b.sessions.cmp(&a.sessions).then_with(|| a.excerpt.cmp(&b.excerpt)));
+    v
+}
+
 fn normalise(s: &str) -> String {
     s.to_lowercase()
         .chars()
@@ -492,5 +561,28 @@ mod tests {
         let c = vec!["Then fix it".to_owned()];
         let r = repeated_instructions(&[a, b, c], 2);
         assert_eq!(r, vec![("Please run cargo through rtk".to_owned(), 2)]);
+    }
+
+    fn with(id: &str, ev: &[(Kind, &str, &str)]) -> SessionSignals {
+        let mut s = SessionSignals { session_id: id.into(), ..Default::default() };
+        for (k, ex, ctx) in ev {
+            s.add(*k, ex, ctx);
+        }
+        s
+    }
+
+    #[test]
+    fn friction_that_recurs_across_sessions_is_grouped_by_command_shape() {
+        let a = with("a", &[(Kind::ToolError, "exit 1", "Bash cargo test -p one"), (Kind::ToolError, "exit 1", "Bash cargo test -p one"), (Kind::Correction, "No, use rtk", "x")]);
+        let b = with("b", &[(Kind::ToolError, "exit 1", "Bash cargo test --workspace"), (Kind::OtherSession, "Another session is editing it.", "Bash git status")]);
+        let c = with("c", &[(Kind::ToolError, "exit 1", "Bash cargo test"), (Kind::OtherSession, "The other session's build holds the lock.", "Bash cargo build"), (Kind::ToolError, "no such file", "Read C:/x/y.rs")]);
+        let r = recurring_friction(&[a, b, c], 2);
+        // Once per session however often it happens; different arguments of one command are one pattern; one-offs and
+        // what the user said (a correction) are left out.
+        assert_eq!(r.len(), 2, "{r:?}");
+        assert_eq!((r[0].kind, r[0].sessions), (Kind::ToolError, 3));
+        assert_eq!((r[1].kind, r[1].sessions), (Kind::OtherSession, 2));
+        assert!(recurring_friction(&[with("a", &[(Kind::ToolError, "e", "Bash make")])], 3).is_empty());
+        assert_eq!(r[0].as_evidence().context, "in 3 sessions; before: Bash cargo test -p one");
     }
 }
