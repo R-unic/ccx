@@ -1,21 +1,74 @@
 //! Filters for `git status`, `git log`, `git diff` / `git show`.
 
-/// `git status`: the `(use "git add <file>..." ...)` hints go; every file and section header stays.
+/// Git's line-ending notice, printed by `add`, `diff` and others on Windows: `warning: in the working copy of 'f', LF
+/// will be replaced by CRLF the next time Git touches it`. It names no problem.
+fn is_eol_notice(l: &str) -> bool {
+    l.starts_with("warning: in the working copy of '") && (l.ends_with("the next time Git touches it") || l.contains(" will be replaced by "))
+}
+
+/// `git add`: the line-ending notices go; everything else (errors, `fatal:`, ignored-path advice) stays.
+pub fn add(lines: Vec<String>) -> Vec<String> {
+    lines.into_iter().filter(|l| !is_eol_notice(l)).collect()
+}
+
+/// `git status`: the `(use "git add <file>..." ...)` hints and line-ending notices go; every file and section header
+/// stays. The short format (`-s`, `--porcelain`) folds runs of files with one status in one folder into a line.
 pub fn status(lines: Vec<String>) -> Vec<String> {
-    lines
+    let lines: Vec<String> = lines
         .into_iter()
         .filter(|l| {
             let t = l.trim_start();
-            !(t.starts_with("(use \"git ") || t.starts_with("(commit or discard the untracked or modified content in submodules)"))
+            !(t.starts_with("(use \"git ") || t.starts_with("(commit or discard the untracked or modified content in submodules)") || is_eol_notice(l))
         })
-        .collect()
+        .collect();
+    fold_short(lines)
+}
+
+/// A short-format entry `XY path` with a plain, unquoted path that is a file (no `->`, no trailing `/`).
+fn short_entry(l: &str) -> Option<(&str, &str, &str)> {
+    let b = l.as_bytes();
+    if b.len() < 4 || b[2] != b' ' || !b[..2].iter().all(|c| b" MADRCUT?!".contains(c)) || b[3] == b'"' {
+        return None;
+    }
+    let path = &l[3..];
+    if path.ends_with('/') || path.contains(" -> ") || path.contains(", ") {
+        return None;
+    }
+    let (dir, name) = path.rsplit_once('/')?;
+    Some((&l[..2], dir, name))
+}
+
+/// `?? src/a/x.rs`, `?? src/a/y.rs`, `?? src/a/z.rs` become `?? src/a/: x.rs, y.rs, z.rs`. Only when three or more
+/// consecutive lines share status and folder; nothing is lost, and the long format is untouched.
+fn fold_short(lines: Vec<String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut i = 0;
+    while i < lines.len() {
+        let Some((st, dir, _)) = short_entry(&lines[i]) else {
+            out.push(lines[i].clone());
+            i += 1;
+            continue;
+        };
+        let mut j = i + 1;
+        while j < lines.len() && short_entry(&lines[j]).is_some_and(|(s2, d2, _)| s2 == st && d2 == dir) {
+            j += 1;
+        }
+        if j - i >= 3 {
+            let names: Vec<&str> = lines[i..j].iter().filter_map(|l| short_entry(l).map(|e| e.2)).collect();
+            out.push(format!("{st} {dir}/: {}", names.join(", ")));
+        } else {
+            out.extend_from_slice(&lines[i..j]);
+        }
+        i = j;
+    }
+    out
 }
 
 /// `git diff` / `git show`: drops the `index abc123..def456 100644` lines (blob ids the model never needs) and trims
 /// each hunk's context to [`KEEP_CONTEXT`] lines either side of a change. File headers, mode changes and every
 /// changed line stay. Lossy only when context lines were dropped.
 pub fn diff(lines: Vec<String>) -> (Vec<String>, bool) {
-    let lines: Vec<String> = lines.into_iter().filter(|l| !is_index_line(l)).collect();
+    let lines: Vec<String> = lines.into_iter().filter(|l| !is_index_line(l) && !is_eol_notice(l)).collect();
     trim_context(lines)
 }
 

@@ -21,6 +21,7 @@ pub enum FilterId {
     /// `git diff` and `git show`.
     GitDiff,
     GitBranch,
+    GitAdd,
     /// `cargo build`, `check`, `clippy`.
     CargoBuild,
     CargoTest,
@@ -39,6 +40,7 @@ impl FilterId {
             FilterId::GitLog => "git-log",
             FilterId::GitDiff => "git-diff",
             FilterId::GitBranch => "git-branch",
+            FilterId::GitAdd => "git-add",
             FilterId::CargoBuild => "cargo-build",
             FilterId::CargoTest => "cargo-test",
             FilterId::DotnetBuild => "dotnet-build",
@@ -60,16 +62,17 @@ impl FilterId {
             FilterId::GitDiff => (600, 100),
             FilterId::CargoBuild | FilterId::DotnetBuild => (300, 100),
             FilterId::CargoTest | FilterId::DotnetTest | FilterId::Pytest | FilterId::JsTest => (200, 150),
-            FilterId::GitStatus | FilterId::GitBranch | FilterId::Generic => (100, 80),
+            FilterId::GitStatus | FilterId::GitBranch | FilterId::GitAdd | FilterId::Generic => (100, 80),
         }
     }
 }
 
-pub const ALL: [FilterId; 11] = [
+pub const ALL: [FilterId; 12] = [
     FilterId::GitStatus,
     FilterId::GitLog,
     FilterId::GitDiff,
     FilterId::GitBranch,
+    FilterId::GitAdd,
     FilterId::CargoBuild,
     FilterId::CargoTest,
     FilterId::DotnetBuild,
@@ -108,6 +111,8 @@ pub fn classify(argv: &[String]) -> Option<FilterId> {
                 "log" => Some(FilterId::GitLog),
                 "diff" | "show" => Some(FilterId::GitDiff),
                 "branch" => Some(FilterId::GitBranch),
+                // `-p`, `-i` and `-e` wait for input, and a filtered run shows nothing until the command ends.
+                "add" => (!rest.iter().any(|a| matches!(a.as_str(), "-p" | "-i" | "-e" | "--patch" | "--interactive" | "--edit"))).then_some(FilterId::GitAdd),
                 _ => None,
             }
         }
@@ -242,6 +247,7 @@ pub fn filter(id: FilterId, raw: &str, exit: i32) -> Filtered {
     };
     let (lines, mut lossy) = match id {
         FilterId::GitStatus => (git::status(lines), false),
+        FilterId::GitAdd => (git::add(lines), false),
         FilterId::GitLog => git::log(lines),
         FilterId::GitDiff => git::diff(lines),
         FilterId::CargoBuild => (cargo::build(lines), false),

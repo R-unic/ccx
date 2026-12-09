@@ -236,3 +236,26 @@ fn diff_trim_restores_blank_context_that_ended_the_output() {
     let f = filter(FilterId::GitDiff, raw, 0);
     assert_eq!(f.text, "@@ -3,2 +3,3 @@\n c\n+x\n \n");
 }
+
+#[test]
+fn git_add_drops_line_ending_notices_only() {
+    assert_eq!(classify(&w("git add src/a.rs")), Some(FilterId::GitAdd));
+    assert_eq!(classify(&w("git add -p")), None);
+    let raw = "warning: in the working copy of 'a.rs', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'b.rs', LF will be replaced by CRLF the next time Git touches it\nfatal: pathspec 'zzz' did not match any files\n";
+    let f = filter(FilterId::GitAdd, raw, 128);
+    assert_eq!(f.text, "fatal: pathspec 'zzz' did not match any files\n");
+    assert!(!f.lossy);
+    // Other warnings stay.
+    let raw = "warning: adding embedded git repository: sub\n";
+    assert_eq!(filter(FilterId::GitAdd, raw, 0).text, raw);
+}
+
+#[test]
+fn short_status_folds_runs_in_one_folder() {
+    let raw = "## master...origin/master\n M src/a/x.rs\n M src/a/y.rs\n M src/a/z.rs\n M src/b/p.rs\n M src/b/q.rs\n?? top.txt\n?? new/\nR  old.rs -> new.rs\n?? \"sp ace/f.rs\"\n";
+    let f = filter(FilterId::GitStatus, raw, 0);
+    assert_eq!(f.text, "## master...origin/master\n M src/a/: x.rs, y.rs, z.rs\n M src/b/p.rs\n M src/b/q.rs\n?? top.txt\n?? new/\nR  old.rs -> new.rs\n?? \"sp ace/f.rs\"\n");
+    // The long format is not touched.
+    let raw = "On branch master\nChanges not staged for commit:\n\tmodified:   a/x.rs\n\tmodified:   a/y.rs\n\tmodified:   a/z.rs\n";
+    assert_eq!(filter(FilterId::GitStatus, raw, 0).text, raw);
+}
