@@ -61,3 +61,6 @@ When behavior, settings, UI or commands change, update docs in the same turn (se
 - The safety check also blocks `rm -rf` on scratch probe dirs (e.g. `D:/ccx-probe`). Put probe state under a fresh, specific subdir such as `D:/ccx-probe/<task>`, and name any leftover dir in your final message instead of retrying the removal.
 - `crates/ccx-app/src/build_lock.rs` and `guard_bash.rs` are each over 20k characters: Grep for the function or test you need, then Read it with offset/limit. Never Read either file whole.
 - Before editing a file, Read it in this session first (even in a worktree); Edit fails with "File has not been read yet" otherwise.
+- Cargo output filtering: pipe `cargo test --workspace` through `Select-String` only for `^test result|FAILED|panicked|^error`, and on exit 101 re-run just the failing test by name (`cargo test -p <crate> <name>`) instead of repeating the whole workspace run.
+- Backticks inside a Bash `grep` pattern (e.g. a Markdown fence) break the shell with `unexpected EOF`: use the Grep tool, or put the pattern in single quotes.
+- Keep each file's existing line endings (many docs are CRLF). Never rewrite a whole file via a script or full-file Write; use Edit, and check `git diff --stat <paths>` shows only your lines before committing.
