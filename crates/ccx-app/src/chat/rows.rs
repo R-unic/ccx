@@ -607,7 +607,33 @@ impl ChatView {
                     .on_click(cx.listener(move |this, _, _, cx| this.background_tool(&id, cx))),
             )
         });
+        // Auto mode's classifier refused the call: offer the narrowest allow rule right on the row, so the user decides
+        // instead of Claude being told to stop and explain.
+        let allow_offer = t.denied_by_classifier().then(|| t.input.as_ref().and_then(|i| ccx_config::rules::suggest(&t.name, i))).flatten().map(|s| {
+            let rule = s.rule.clone();
+            div()
+                .pl(px(if framed { 30. } else { 24. }))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .child(div().text_color(theme::dim()).child("Auto mode blocked this."))
+                .child(
+                    ui::button(("tool-allow-rule", item_ix), "Add allow rule", ui::Kind::Secondary)
+                        .px_2()
+                        .py(px(1.))
+                        .rounded(ui::radius(6.))
+                        .tooltip(ui::tip_owned(format!("Writes {} to .claude/settings.local.json ({})", s.rule, s.covers)))
+                        .on_click(cx.listener(move |this, _, _, cx| match this.always_allow(&rule, cx) {
+                            Ok(()) => this.transcript.push_notice(Notice::Info(format!("Allow rule added: {}. Ask Claude to retry; undo it in Settings > Permissions.", rule))),
+                            Err(e) => this.toast(Notice::Error(format!("Could not save the rule: {e}"))),
+                        })),
+                )
+                .child(div().font_family(ui::MONO).text_color(theme::dim()).child(ui::ellipsis(s.rule)))
+        });
         card.child(header)
+            .children(allow_offer)
             .children(bg_button)
             .children(answers)
             .children(detail.map(|d| div().pl(px(if framed { 30. } else { 24. })).text_xs().text_color(theme::danger()).truncate().child(ui::ellipsis(d))))

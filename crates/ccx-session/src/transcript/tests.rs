@@ -200,3 +200,15 @@ fn mcp_status_replaces_the_init_list_and_a_refused_toggle_is_shown() {
     assert_eq!((t.mcp_servers()[0].name.as_str(), t.mcp_servers()[0].status.as_str()), ("dummy", "disabled"));
     assert!(matches!(t.items.last(), Some(Item::Notice(Notice::Error(s))) if s.contains("Server not found: nosuch")));
 }
+
+#[test]
+fn a_classifier_denial_is_told_apart_from_other_errors() {
+    let mut t = Transcript::new(None);
+    let denied = "Error: Permission for this action was denied by the Claude Code auto mode classifier. Reason: [x].";
+    let none = "The server-side auto mode classifier gave no verdict for Bash: a hook changed this call's input.";
+    t.push_history_tool("a", "Bash", json!({"command":"python x.py"}), Some(denied.into()), true);
+    t.push_history_tool("b", "Bash", json!({"command":"ls"}), Some(none.into()), true);
+    t.push_history_tool("c", "Bash", json!({"command":"ls"}), Some(denied.into()), false);
+    let flags: Vec<bool> = t.items.iter().filter_map(|i| if let Item::Tool(x) = i { Some(x.denied_by_classifier()) } else { None }).collect();
+    assert_eq!(flags, [true, false, false]);
+}

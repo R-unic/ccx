@@ -58,6 +58,14 @@ pub struct ToolItem {
     pub started: std::time::Instant,
 }
 
+impl ToolItem {
+    /// Auto mode's classifier refused this call (a real denial, not the "gave no verdict" harness failure): a permission
+    /// rule would let the same call through next time.
+    pub fn denied_by_classifier(&self) -> bool {
+        self.status == ToolStatus::Error && self.result.as_deref().is_some_and(|r| r.contains("denied by the Claude Code auto mode classifier"))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Notice {
     Info(String),
