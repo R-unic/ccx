@@ -26,10 +26,27 @@ In build order. M10.0 and M10.1 start together, because the benchmark also answe
 | M10.2 | **Smaller starting context.** Built: a short skill list and a connectors switch ([how it works](../design/token-saving.md#2-starting-context)). Left: per-session switches for MCP servers and tools (X6, X9.5), suggested from what a project never uses | The first-response context falls in a real project, and nothing the project uses is suggested |
 | M10.3 | **Fresh-eyes review.** After a substantial edit, offer a one-shot reviewer that sees only the request, the diff and the project rules, not the author's reasoning. The user picks which findings go back to Claude | The pass rate rises, or it finds real bugs with few false alarms on a labelled sample |
 | M10.4 | **Bulk reading in a sub-agent.** Send wide searches and long logs to a sub-agent that returns the answer with file and line references | Tokens fall, counting the sub-agent's own, and the pass rate holds |
+| M10.5 | **Big-file read outline.** Whole-file reads of 20K+ characters are 21 % of Read characters in ccx sessions and almost never lead to an edit ([figures](../findings/measurements.md#where-read-characters-go-in-the-ccx-repository-2026-12-09)). Idea: for a first whole-file read of a big code file, give Claude a symbol outline with line numbers plus the head, and let it read ranges. Candidate mechanisms: a `PostToolUse` `updatedToolOutput`, or a `PreToolUse` `updatedInput` with `additionalContext` (no extra turn). Opt-in, never silent: the output says it is partial | Replay first: outline size against the characters the model later used. Then paired runs: tokens fall and the M10.0 quality scores (below) do not drop, counting any extra range reads |
+
+## Quality is more than the tests passing
+
+M10.0 scores each arm on more than the pass rate, because a change that reads or says less can make Claude lazier
+without failing a test. Each score comes from the transcript and the diff, with a fixed rubric:
+
+- **Laziness:** stubs, placeholders, "rest unchanged" elisions, TODOs left in new code, parts of the request not done,
+  tests skipped or weakened, claims of "done" without the check having run.
+- **Rule following:** the project's CLAUDE.md rules checked mechanically where possible (commit subject format, files
+  staged by path, docs updated, the check run before the commit), counted per task.
+- **Decision memory:** a later turn contradicts or redoes an earlier decision, constraint or rejected approach (the
+  note or `/compact` summary in M10.1 is tested here); measured with planted constraints in turn one and a probe in
+  a later turn.
+
+Every part of M10 that reads or carries less (M10.1, M10.2, M10.4, M10.5) must hold these scores, not only the pass rate.
 
 ## Rules
 
-- **Pass rate comes first.** M10.1, M10.2 and M10.4 are dropped or left opt-in if they save tokens but lower it.
+- **Pass rate and the quality scores come first.** M10.1, M10.2, M10.4 and M10.5 are dropped or left opt-in if they save
+  tokens but lower either.
 - **Nothing happens silently.** A handoff, a disabled server or tool, and a review are each offered, never automatic.
   The original session stays.
 - **Switch tools and servers at session start only**, unless it is shown that a change mid-session keeps the cache.

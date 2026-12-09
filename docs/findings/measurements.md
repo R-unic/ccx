@@ -500,3 +500,32 @@ treat differences of a few percent as noise; the tree changed between runs.
   [token-saving](../design/token-saving.md)). So ccx is not a superset of rtk's rewrites.
 - `rtk read` with its default level returns the file unchanged (37,314 bytes in and out), so the 30.8 M "tokens saved"
   `rtk gain` credits it is not a saving this scan can reproduce.
+
+## Where Read characters go in the ccx repository (2026-12-09)
+
+`python -I tools/usage_audit/read_waste.py C--Users-Riley-Peel-dev-rust-ccx`: main-chain transcripts of this repository,
+each tool call counted once by `tool_use_id` (resumed sessions repeat earlier lines). ccx = `sdk-cli` sessions from
+2026-12-06 (242 sessions), Claude Code = 2026-11-22 to 12-05 (45 sessions). Characters, not tokens.
+
+| | Claude Code | ccx |
+|---|---|---|
+| Reads / mean characters per Read | 146 / 7.3K | 1,544 / 6.1K |
+| Whole-file reads (no offset or limit), share of Read characters | 38 % | 51 % |
+| Whole-file reads of 20K+ characters, share of Read characters | 15 % (6 reads) | 21 % (66 reads) |
+| Re-read after an edit of the same file, share of Read characters | 1 % | 1 % |
+| Re-read with no edit between, share of Read characters | 32 % | 9 % |
+
+- The growth in Read volume per prompt (11.0K to 20.3K, usage audit) is mostly more work per prompt (1.83 edits against
+  0.75), not larger Reads: the mean Read got smaller.
+- **Edit-then-reread is not a lever** here (1 % of Read characters), and exact re-reads are 0.6 % (X9.1 above). The
+  2,294 edit-then-reread figure there counts any later read of an edited file across all projects.
+- **The lever is whole-file reads of big files.** The 64 such reads in ccx sessions (20K+ characters each, the same
+  files again and again: `session.py`, `view.rs`, `settings_view.rs`, `ui.rs`, `guard.rs`, `build_lock.rs`) total 1.97 M
+  characters, and only 3 were followed by an edit of that file within seven calls. They are reads to understand, not
+  reads to edit. The efficiency prompt has told Claude to read ranges of large files since the baseline commit, so
+  wording alone does not stop it.
+- **Not measured:** how much of each big file Claude needed. Without that, no saving is claimed; see M10.5 in
+  [../roadmap/context-and-quality.md](../roadmap/context-and-quality.md).
+- Hook facts (from the hooks documentation, not yet tried on this CLI): a `PreToolUse` hook can return `updatedInput`
+  and `additionalContext`; a `PostToolUse` hook can return `updatedToolOutput` for built-in tools too. The Read output
+  shape is not documented there and must be recorded from a real run.
