@@ -371,6 +371,9 @@ impl ChatView {
         let think = switch("set-think", self.settings.thinking_summaries, |s| s.thinking_summaries = !s.thinking_summaries, cx);
         let guard = switch("set-guard", self.settings.conflict_guard, |s| s.conflict_guard = !s.conflict_guard, cx);
         let lock = switch("set-build-lock", self.settings.build_lock, |s| s.build_lock = !s.build_lock, cx);
+        let out_filter = switch("set-output-filter", self.settings.output_filter, |s| s.output_filter = !s.output_filter, cx);
+        let filter_rtk = switch("set-filter-over-rtk", self.settings.filter_over_rtk, |s| s.filter_over_rtk = !s.filter_over_rtk, cx);
+        let dedup = switch("set-read-dedup", self.settings.read_dedup, |s| s.read_dedup = !s.read_dedup, cx);
         let s = &self.settings;
         let fixed = max_live_env();
         let cap = s.max_live;
@@ -440,6 +443,9 @@ impl ChatView {
             ("Messages between sessions", "Show what other Claude sessions on this PC send, name each session after its title, and ask you about held messages. Off: sessions refuse messages. Only a running session can receive one. New sessions.", messaging),
             ("Conflict guard", "Before Claude edits a file another session has uncommitted changes in, it is told who and how to message them. A git add or commit that would take only another session's files is refused once (the same command again goes through). Spends no tokens unless it fires. New sessions.", guard),
             ("One build at a time", "A build or test (cargo, gradlew, dotnet, npm, ...) waits while another session's runs in the same checkout, up to 10 minutes, and Claude is told how long it waited. New sessions.", lock),
+            ("Output filter", "Runs simple git, cargo and test-runner commands through ccx filter, which trims their output before Claude reads it. The raw output is kept on disk. New sessions.", out_filter),
+            ("Filter even with rtk", "Filter Bash output even when the global rtk hook is installed. Off: Bash is left to rtk, since two rewriting hooks would race. New sessions.", filter_rtk),
+            ("Read dedup", "Refuses a repeat Read of lines Claude already has and that have not changed. Its hook adds about 80 ms to every Read, so it is off by default. New sessions.", dedup),
             ("Thinking summaries", "Show what Claude thought in the Thought rows (otherwise the API sends no thinking text). New sessions.", think),
             ("Environment variables", "For every session, from \"env\" in settings.json (values not shown). Per-folder variables are in the context panel.", env.into_any_element()),
         ]);
