@@ -39,6 +39,21 @@ pub(super) struct Outbox {
     pub prewarm_seen: bool,
     /// Tells apart the drafts of several sessions in one folder that have no session id yet (see `draft_key_for`).
     pub new_slot: u32,
+    /// The row Alt+Up/Down moves (set by a click, a drag or a move; the newest row when `None`).
+    pub sel: Option<usize>,
+}
+
+/// Drag payload for reordering a queue row.
+#[derive(Clone)]
+struct QueueDrag(usize);
+
+/// The ghost shown under the pointer while a queue row is dragged.
+struct QueueGhost(String);
+
+impl Render for QueueGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().px_2().py_1().rounded_md().bg(theme::panel()).border_1().border_color(theme::accent()).text_sm().max_w(px(360.)).truncate().child(self.0.clone())
+    }
 }
 
 /// The id a session's draft is filed under. None until something was sent or resumed: a pre-warmed process reports an
@@ -284,11 +299,36 @@ impl ChatView {
     }
 
     fn move_queued_up(&mut self, i: usize, cx: &mut Context<Self>) {
-        if i > 0 && i < self.outbox.items.len() {
-            self.outbox.items.swap(i - 1, i);
-            self.schedule_flush(cx);
-            cx.notify();
+        self.move_queued(i, i.wrapping_sub(1), cx);
+    }
+
+    /// Move item `from` to position `to` (the others shift) and select it. Out-of-range moves do nothing.
+    pub(super) fn move_queued(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        let n = self.outbox.items.len();
+        if from >= n || to >= n || from == to {
+            return;
         }
+        let q = self.outbox.items.remove(from);
+        self.outbox.items.insert(to, q);
+        self.outbox.sel = Some(to);
+        self.schedule_flush(cx);
+        cx.notify();
+    }
+
+    /// Alt+Up / Alt+Down: move the selected queued message (the newest if none is selected) one place.
+    pub(super) fn queue_step(&mut self, dir: i8, cx: &mut Context<Self>) {
+        let n = self.outbox.items.len();
+        if n == 0 {
+            return;
+        }
+        let i = self.outbox.sel.filter(|&s| s < n).unwrap_or(n - 1);
+        let to = i as i64 + dir as i64;
+        if to < 0 {
+            self.outbox.sel = Some(i);
+            cx.notify();
+            return;
+        }
+        self.move_queued(i, to as usize, cx);
     }
 
     /// The queue card above the composer: one row per message, with a pause banner when it is held.
@@ -315,11 +355,23 @@ impl ChatView {
         let rows = self.outbox.items.iter().enumerate().map(|(i, q)| {
             let first = q.text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_owned();
             let extra = if q.attachments.is_empty() { String::new() } else { format!("  📎 {}", q.attachments.len()) };
+            let ghost = first.clone();
+            let selected = self.outbox.sel == Some(i);
             div()
+                .id(("queue-row", i))
                 .flex()
                 .items_center()
                 .gap_1()
                 .py(px(2.))
+                .rounded_md()
+                .when(selected, |d| d.bg(theme::surface()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.outbox.sel = Some(i);
+                    cx.notify();
+                }))
+                .on_drag(QueueDrag(i), move |_, _, _, cx| cx.new(|_| QueueGhost(ghost.clone())))
+                .drag_over::<QueueDrag>(|d, _, _, _| d.border_t_2().border_color(theme::accent()))
+                .on_drop(cx.listener(move |this, d: &QueueDrag, _, cx| this.move_queued(d.0, i, cx)))
                 .child(div().w(px(18.)).flex_none().text_xs().text_color(theme::dim()).child(format!("{}.", i + 1)))
                 .child(div().flex_1().min_w_0().truncate().child(ui::ellipsis(format!("{first}{extra}"))))
                 .child(ui::icon_button(("queue-up", i), "↑", false).tooltip(ui::tip("Move up")).on_click(cx.listener(move |this, _, _, cx| this.move_queued_up(i, cx))))
@@ -538,6 +590,30 @@ mod tests {
         view.update(cx, |v, cx| v.resume_queue(cx));
         wait(&view, cx, "second turn done", |v| v.turns == 2 && !v.busy() && !v.turn_active);
         view.read_with(cx, |v, _| assert!(v.outbox.items.is_empty()));
+    }
+
+    /// Alt+Up/Down and dragging reorder queued messages; the moved row stays selected.
+    #[gpui::test]
+    fn queue_rows_can_be_reordered(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts("stream:40,simple")));
+        view.update(cx, |v, cx| {
+            v.submit("run".into(), cx);
+            for t in ["a", "b", "c"] {
+                v.enqueue(t.into(), cx);
+            }
+            let texts = |v: &ChatView| v.outbox.items.iter().map(|q| q.text.clone()).collect::<Vec<_>>();
+            v.queue_step(-1, cx); // newest ("c") moves up
+            assert_eq!(texts(v), ["a", "c", "b"]);
+            v.queue_step(-1, cx);
+            v.queue_step(-1, cx); // already first: stays
+            assert_eq!(texts(v), ["c", "a", "b"]);
+            v.queue_step(1, cx);
+            assert_eq!(texts(v), ["a", "c", "b"]);
+            v.move_queued(0, 2, cx); // drag the first row onto the last
+            assert_eq!(texts(v), ["c", "b", "a"]);
+            assert_eq!(v.outbox.sel, Some(2));
+        });
     }
 
     /// A turn refused by a usage limit pauses the queue (a failed-on-limit turn is never followed automatically).

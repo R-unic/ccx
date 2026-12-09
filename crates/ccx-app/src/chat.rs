@@ -865,6 +865,7 @@ impl ChatView {
             }
             ComposerEvent::Menu(k) => this.menu_key(*k, cx),
             ComposerEvent::History(d) => this.recall_prompt(*d, cx),
+            ComposerEvent::QueueMove(d) => this.queue_step(*d, cx),
             ComposerEvent::PasteImage(mime, bytes) => {
                 this.pasted += 1;
                 let n = this.pasted;
@@ -1176,8 +1177,8 @@ impl ChatView {
             settings_stamp: None,
             git: git_view::GitUi::new(),
             gsearch: search_view::SearchUi::new(),
-            idx: { let mut i = search_view::IndexUi::new(); i.include_tool_results = crate::settings::Settings::load().index_tool_results; i },
             switcher: switcher::SwitcherUi::new(),
+            idx: { let mut i = search_view::IndexUi::new(); i.include_tool_results = crate::settings::Settings::load().index_tool_results; i },
             usage: usage_view::UsageUi::new(),
             hot: HotState { building: false, cancel: Default::default(), stamp: std::time::SystemTime::now(), fixes: 0, bounds: None, requested: false, from_claude: false, awaiting: false, built: None },
             toasts: Default::default(),

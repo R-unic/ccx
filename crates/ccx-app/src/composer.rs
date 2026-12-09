@@ -44,6 +44,8 @@ actions!(
         Undo,
         Redo,
         Complete,
+        QueueUp,
+        QueueDown,
     ]
 );
 
@@ -85,6 +87,8 @@ pub fn bind_keys(cx: &mut App) {
         k!("ctrl-y", Redo),
         k!("ctrl-shift-z", Redo),
         k!("tab", Complete),
+        k!("alt-up", QueueUp),
+        k!("alt-down", QueueDown),
     ]);
 }
 
@@ -98,6 +102,8 @@ pub enum ComposerEvent {
     Menu(MenuKey),
     /// Up on an empty box (or while walking back): `-1` = older prompt, `1` = newer.
     History(i8),
+    /// Alt+Up (`-1`) or Alt+Down (`1`): move the selected queued message (`chat/outbox.rs`).
+    QueueMove(i8),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -467,6 +473,12 @@ impl Composer {
         }
         self.vertical(1, false, cx);
     }
+    fn queue_up(&mut self, _: &QueueUp, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(ComposerEvent::QueueMove(-1));
+    }
+    fn queue_down(&mut self, _: &QueueDown, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(ComposerEvent::QueueMove(1));
+    }
     fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
         self.vertical(-1, true, cx);
     }
@@ -633,6 +645,8 @@ impl Render for Composer {
             .on_action(cx.listener(Self::right))
             .on_action(cx.listener(Self::up))
             .on_action(cx.listener(Self::down))
+            .on_action(cx.listener(Self::queue_up))
+            .on_action(cx.listener(Self::queue_down))
             .on_action(cx.listener(Self::select_left))
             .on_action(cx.listener(Self::select_right))
             .on_action(cx.listener(Self::select_up))
