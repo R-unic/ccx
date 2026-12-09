@@ -39,7 +39,7 @@ Up on an empty message box walks back through sent prompts.
 
 ccx's `claude.exe` processes are already direct children of `ccx.exe`. Separate `claude.exe` entries in Task Manager
 belong to the official desktop app. The exe's version info says "ccx", and a Processes card shows per-session pid,
-process count and private bytes.
+process count and private bytes, plus a first "ccx" row for ccx.exe and its non-session helper processes.
 
 ## W5. Workflows
 

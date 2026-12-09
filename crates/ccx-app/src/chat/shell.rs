@@ -460,6 +460,10 @@ impl ChatView {
             for p in &self.parked {
                 add(&p.transcript, &p.session, p.session_id());
             }
+            // ccx itself: its whole tree minus the session trees listed above (helpers, git, shells, ...).
+            let (all_count, all_bytes) = ccx_proc::tree::tree_usage(std::process::id());
+            let (s_count, s_bytes) = rows.iter().fold((0, 0u64), |(c, b), r| (c + r.count, b + r.bytes));
+            rows.insert(0, ProcRow { title: "ccx".into(), pid: std::process::id(), count: all_count.saturating_sub(s_count), bytes: all_bytes.saturating_sub(s_bytes) });
             *cache = Some((Instant::now(), rows));
         }
         let rows = &cache.as_ref()?.1;
@@ -479,7 +483,7 @@ impl ChatView {
                         .child(div().min_w_0().truncate().child(ui::ellipsis(r.title.clone())))
                         .child(div().flex_none().text_color(theme::dim()).child(format!("pid {} · {} proc · {}", r.pid, r.count, mb(r.bytes))))
                 }))
-                .child(div().text_color(theme::dim()).child(format!("Total {} (private bytes). These are child processes of ccx.exe in Task Manager.", mb(total)))),
+                .child(div().text_color(theme::dim()).child(format!("Total {} (private bytes). The ccx row is ccx.exe plus its helper processes; the rest are its `claude` children.", mb(total)))),
         )
     }
 }
