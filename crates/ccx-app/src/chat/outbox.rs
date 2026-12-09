@@ -252,7 +252,7 @@ impl ChatView {
         cx.notify();
     }
 
-    fn resume_queue(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn resume_queue(&mut self, cx: &mut Context<Self>) {
         self.outbox.paused = None;
         self.outbox.hold_until = None;
         if !self.busy() {
@@ -590,6 +590,21 @@ mod tests {
         view.update(cx, |v, cx| v.resume_queue(cx));
         wait(&view, cx, "second turn done", |v| v.turns == 2 && !v.busy() && !v.turn_active);
         view.read_with(cx, |v, _| assert!(v.outbox.items.is_empty()));
+    }
+
+    /// The tray's "Pause all queues" holds every queue with messages; "Resume all queues" releases them.
+    #[gpui::test]
+    fn tray_pause_and_resume_hold_every_queue(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts("simple")));
+        view.update(cx, |v, cx| {
+            assert_eq!(v.queue_counts(), (0, 0), "empty queues are not counted");
+            v.outbox.items.push(crate::chat::outbox::Queued { text: "a".into(), attachments: vec![] });
+            assert_eq!(v.queue_counts(), (1, 0));
+            v.pause_all_queues();
+            assert_eq!(v.queue_counts(), (0, 1));
+            v.resume_all_queues(cx);
+            assert!(v.outbox.paused.is_none());
+        });
     }
 
     /// Alt+Up/Down and dragging reorder queued messages; the moved row stays selected.

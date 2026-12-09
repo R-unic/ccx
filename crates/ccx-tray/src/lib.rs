@@ -35,6 +35,10 @@ pub enum TrayEvent {
     NewSession,
     /// "N need permission" in the menu: show the window on the first waiting session.
     OpenPermission,
+    /// "Pause all queues" in the menu.
+    PauseQueues,
+    /// "Resume all queues" in the menu.
+    ResumeQueues,
     /// The last balloon was clicked.
     BalloonClicked,
     Quit,
@@ -52,6 +56,8 @@ const ID_SHOW: usize = 1;
 const ID_NEW: usize = 2;
 const ID_PERMISSION: usize = 3;
 const ID_QUIT: usize = 4;
+const ID_PAUSE: usize = 5;
+const ID_RESUME: usize = 6;
 
 #[derive(Default)]
 struct Shared {
@@ -59,6 +65,11 @@ struct Shared {
     waiting: usize,
     /// Draw the dot on the icon while `waiting` is not zero.
     badge: bool,
+    /// Sessions with a turn in flight (blue dot).
+    working: usize,
+    /// Sessions with queued messages that are sending / held (menu items and the grey dot).
+    queues_active: usize,
+    queues_paused: usize,
     balloon: Option<(String, String)>,
 }
 
@@ -71,6 +82,30 @@ struct ThreadState {
     icon: HICON,
     /// `icon` with the dot; null if it could not be drawn.
     badged: HICON,
+    /// `icon` with the blue (working) and grey (queue paused) dots.
+    working_icon: HICON,
+    paused_icon: HICON,
+}
+
+/// Which icon the tray shows. A waiting session (with the badge on) wins, then a paused queue, then work in flight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Plain,
+    Working,
+    Paused,
+    Waiting,
+}
+
+fn look_of(s: &Shared) -> Look {
+    if s.badge && s.waiting > 0 {
+        Look::Waiting
+    } else if s.queues_paused > 0 {
+        Look::Paused
+    } else if s.working > 0 {
+        Look::Working
+    } else {
+        Look::Plain
+    }
 }
 
 /// The tray icon. Dropping it removes the icon and ends its thread.
@@ -114,7 +149,7 @@ impl Tray {
             if icon.is_null() {
                 icon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
             }
-            let state = Box::new(ThreadState { shared: sh, on_event: Box::new(on_event), taskbar_created: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), icon, badged: badge::badged(icon) });
+            let state = Box::new(ThreadState { shared: sh, on_event: Box::new(on_event), taskbar_created: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), icon, badged: badge::badged(icon, badge::DOT), working_icon: badge::badged(icon, badge::WORKING), paused_icon: badge::badged(icon, badge::PAUSED) });
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(state) as isize);
             add_icon(hwnd);
             let _ = tx.send(Ok(hwnd as isize));
@@ -135,6 +170,23 @@ impl Tray {
             changed = s.tip != tip || s.waiting != waiting;
             s.tip = tip.to_owned();
             s.waiting = waiting;
+        }
+        if changed {
+            self.post_update();
+        }
+    }
+
+    /// Sessions working and queued-message counts (sending, paused): they pick the icon's dot and the menu's
+    /// "Pause all queues" / "Resume all queues" items.
+    pub fn set_activity(&self, working: usize, queues_active: usize, queues_paused: usize) {
+        let mut changed = false;
+        if let Ok(mut s) = self.shared.lock() {
+            // The menu reads these counts when it opens; only a different icon needs a redraw.
+            let before = look_of(&s);
+            s.working = working;
+            s.queues_active = queues_active;
+            s.queues_paused = queues_paused;
+            changed = before != look_of(&s);
         }
         if changed {
             self.post_update();
@@ -193,31 +245,37 @@ unsafe fn add_icon(hwnd: HWND) {
     let mut d = icon_data(hwnd);
     d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     d.uCallbackMessage = WM_TRAY;
-    let (tip, dot) = st.shared.lock().map(|s| (s.tip.clone(), s.badge && s.waiting > 0)).unwrap_or_default();
-    d.hIcon = current_icon(st, dot);
+    let (tip, look) = st.shared.lock().map(|s| (s.tip.clone(), look_of(&s))).unwrap_or((String::new(), Look::Plain));
+    d.hIcon = current_icon(st, look);
     copy_into(&mut d.szTip, &tip);
     Shell_NotifyIconW(NIM_ADD, &d);
     d.Anonymous.uVersion = NOTIFYICON_VERSION;
     Shell_NotifyIconW(NIM_SETVERSION, &d);
 }
 
-fn current_icon(st: &ThreadState, dot: bool) -> HICON {
-    if dot && !st.badged.is_null() {
-        st.badged
-    } else {
+fn current_icon(st: &ThreadState, look: Look) -> HICON {
+    let dotted = match look {
+        Look::Plain => st.icon,
+        Look::Working => st.working_icon,
+        Look::Paused => st.paused_icon,
+        Look::Waiting => st.badged,
+    };
+    if dotted.is_null() {
         st.icon
+    } else {
+        dotted
     }
 }
 
 unsafe fn update_icon(hwnd: HWND) {
     let Some(st) = state(hwnd) else { return };
-    let (tip, dot, balloon) = match st.shared.lock() {
-        Ok(mut s) => (s.tip.clone(), s.badge && s.waiting > 0, s.balloon.take()),
+    let (tip, look, balloon) = match st.shared.lock() {
+        Ok(mut s) => (s.tip.clone(), look_of(&s), s.balloon.take()),
         Err(_) => return,
     };
     let mut d = icon_data(hwnd);
     d.uFlags = NIF_TIP | NIF_ICON;
-    d.hIcon = current_icon(st, dot);
+    d.hIcon = current_icon(st, look);
     copy_into(&mut d.szTip, &tip);
     if let Some((title, body)) = balloon {
         d.uFlags |= NIF_INFO;
@@ -230,13 +288,21 @@ unsafe fn update_icon(hwnd: HWND) {
 
 unsafe fn show_menu(hwnd: HWND) {
     let Some(st) = state(hwnd) else { return };
-    let waiting = st.shared.lock().map(|s| s.waiting).unwrap_or(0);
+    let (waiting, active, paused) = st.shared.lock().map(|s| (s.waiting, s.queues_active, s.queues_paused)).unwrap_or((0, 0, 0));
     let menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, ID_SHOW, wide("Show ccx").as_ptr());
     AppendMenuW(menu, MF_STRING, ID_NEW, wide("New session").as_ptr());
     if waiting > 0 {
         let label = if waiting == 1 { "1 session needs permission".to_owned() } else { format!("{waiting} sessions need permission") };
         AppendMenuW(menu, MF_STRING, ID_PERMISSION, wide(&label).as_ptr());
+    }
+    if active > 0 {
+        let label = if active == 1 { "Pause all queues (1 sending)".to_owned() } else { format!("Pause all queues ({active} sending)") };
+        AppendMenuW(menu, MF_STRING, ID_PAUSE, wide(&label).as_ptr());
+    }
+    if paused > 0 {
+        let label = if paused == 1 { "Resume all queues (1 paused)".to_owned() } else { format!("Resume all queues ({paused} paused)") };
+        AppendMenuW(menu, MF_STRING, ID_RESUME, wide(&label).as_ptr());
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
     AppendMenuW(menu, MF_STRING, ID_QUIT, wide("Quit ccx").as_ptr());
@@ -251,6 +317,8 @@ unsafe fn show_menu(hwnd: HWND) {
         ID_SHOW => TrayEvent::Show,
         ID_NEW => TrayEvent::NewSession,
         ID_PERMISSION => TrayEvent::OpenPermission,
+        ID_PAUSE => TrayEvent::PauseQueues,
+        ID_RESUME => TrayEvent::ResumeQueues,
         ID_QUIT => TrayEvent::Quit,
         _ => return,
     };
@@ -299,8 +367,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let p = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) as *mut ThreadState;
             if !p.is_null() {
                 let st = Box::from_raw(p);
-                if !st.badged.is_null() {
-                    DestroyIcon(st.badged);
+                for i in [st.badged, st.working_icon, st.paused_icon] {
+                    if !i.is_null() {
+                        DestroyIcon(i);
+                    }
                 }
             }
             DestroyWindow(hwnd);
@@ -404,6 +474,7 @@ mod tests {
         t.set_status("ccx test: idle", 0);
         t.set_badge(true);
         t.set_status("ccx test: waiting", 1);
+        t.set_activity(2, 1, 1);
         drop(t);
         let t = Tray::start(1, "ccx test 2", |_| {}).expect("second tray");
         drop(t);

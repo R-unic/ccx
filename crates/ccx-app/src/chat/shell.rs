@@ -56,6 +56,10 @@ impl ChatView {
             Ok(t) => {
                 t.set_badge(self.settings.loud_alerts);
                 self.shell.tray = Some(t);
+                // Start in the tray: only with an icon to bring the window back.
+                if self.settings.start_hidden {
+                    win::hide(hwnd);
+                }
             }
             Err(e) => ccx_log::warn!("tray icon unavailable: {e}"),
         }
@@ -188,6 +192,15 @@ impl ChatView {
                     self.switch_to(uid, cx);
                 }
             }
+            TrayEvent::PauseQueues => {
+                self.pause_all_queues();
+                cx.notify();
+                return;
+            }
+            TrayEvent::ResumeQueues => {
+                self.resume_all_queues(cx);
+                return;
+            }
             TrayEvent::BalloonClicked => {
                 if let Some(uid) = self.shell.balloon_uid.take() {
                     self.switch_to(uid, cx);
@@ -224,6 +237,10 @@ impl ChatView {
         let rows = self.live_rows();
         let waiting: HashSet<u64> = rows.iter().filter(|r| r.1 == LiveStatus::NeedsPermission).map(|r| r.0).collect();
         let working: HashSet<u64> = rows.iter().filter(|r| r.1 == LiveStatus::Working).map(|r| r.0).collect();
+        if let Some(tray) = &self.shell.tray {
+            let (active, paused) = self.queue_counts();
+            tray.set_activity(rows.iter().filter(|r| r.1 == LiveStatus::Working).count(), active, paused);
+        }
         crate::discord::publish((self.settings.discord_rpc && self.settings.discord_details).then(|| self.presence(&rows, working.len())));
         if waiting == self.shell.waiting && working == self.shell.working {
             return;
@@ -287,6 +304,30 @@ impl ChatView {
         }
     }
 
+    /// Sessions with queued messages: (sending, paused), the current one and the parked ones.
+    pub(super) fn queue_counts(&self) -> (usize, usize) {
+        let all = std::iter::once(&self.outbox).chain(self.parked.iter().map(|p| &p.outbox)).filter(|o| !o.items.is_empty());
+        all.fold((0, 0), |(a, p), o| if o.paused.is_some() { (a, p + 1) } else { (a + 1, p) })
+    }
+
+    /// Tray "Pause all queues": hold every queue that has messages. A turn in flight is not touched.
+    pub(super) fn pause_all_queues(&mut self) {
+        for o in std::iter::once(&mut self.outbox).chain(self.parked.iter_mut().map(|p| &mut p.outbox)) {
+            if !o.items.is_empty() && o.paused.is_none() {
+                o.paused = Some("paused from the tray");
+            }
+        }
+    }
+
+    /// Tray "Resume all queues": parked sessions send on their own once unpaused; the current one is nudged.
+    pub(super) fn resume_all_queues(&mut self, cx: &mut Context<Self>) {
+        for p in self.parked.iter_mut() {
+            p.outbox.paused = None;
+            p.outbox.hold_until = None;
+        }
+        self.resume_queue(cx);
+    }
+
     fn outbox_paused_of(&self, uid: u64) -> bool {
         if uid == self.uid {
             self.outbox.paused.is_some()
@@ -315,6 +356,7 @@ impl ChatView {
             Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_window_setting(|s| s.close_to_tray = i == 0, cx)))
         });
         let min = ui::toggle("set-min", s.minimize_to_tray).on_click(cx.listener(|t, _, _, cx| t.set_window_setting(|s| s.minimize_to_tray = !s.minimize_to_tray, cx)));
+        let hidden = ui::toggle("set-start-hidden", s.start_hidden).on_click(cx.listener(|t, _, _, cx| t.set_window_setting(|s| s.start_hidden = !s.start_hidden, cx)));
         let rpc = ui::toggle("set-rpc", s.discord_rpc).on_click(cx.listener(|t, _, _, cx| t.set_window_setting(|s| s.discord_rpc = !s.discord_rpc, cx)));
         let details = ui::toggle("set-rpc-details", s.discord_details).on_click(cx.listener(|t, _, _, cx| t.set_window_setting(|s| s.discord_details = !s.discord_details, cx)));
         let typed = self.discord_id_input.read(cx).text().trim().to_owned();
@@ -331,6 +373,7 @@ impl ChatView {
         vec![
             ("Close button", "Hide to tray keeps sessions running; quit from the tray icon or Ctrl+Q.", close.into_any_element()),
             ("Minimise to tray", "Minimising hides the window; click the tray icon to bring it back.", min.into_any_element()),
+            ("Start hidden in the tray", "ccx starts with its window hidden; click the tray icon to show it. Sessions started by a workflow schedule or a queue keep running. Ignored when the tray icon is unavailable.", hidden.into_any_element()),
             ("Discord Rich Presence", "Shows \"Coding with Claude in ccx\" and the elapsed time on your Discord profile. Needs the Discord desktop app running. Nothing to set up.", div().flex().flex_col().items_end().gap_1().child(rpc).child(div().text_xs().text_color(if rpc_id { theme::dim() } else { theme::warn() }).child(if rpc_id { "Ready" } else { "No application id in this build (see next row)" })).into_any_element()),
             ("Show session details in Discord", "Adds the session title, status, folder name, model and how many sessions are working. Anyone who can see your Discord activity sees them. Message text and full paths are never sent.", details.into_any_element()),
             ("Custom Discord application id (optional)", "Leave empty. Only for builds without a built-in id, or to show your own application name after \"Playing\". Saves as you paste, applies within seconds.", id_box.into_any_element()),

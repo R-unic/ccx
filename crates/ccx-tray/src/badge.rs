@@ -1,38 +1,42 @@
-//! The "a session is waiting" tray icon: the app icon with an orange dot in its lower right corner, drawn at runtime
+//! The status tray icons: the app icon with an orange (waiting), blue (working) or grey (queue paused) dot in its lower right corner, drawn at runtime
 //! so no second icon resource has to be kept in step with the first.
 
 use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, CreateDIBSection, DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS};
 use windows_sys::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, GetIconInfo, HICON, ICONINFO};
 
-/// Opaque orange, as a 0xAARRGGBB pixel.
-const DOT: u32 = 0xFFFF_8C00;
+/// Opaque orange (a session waits for the user), as a 0xAARRGGBB pixel.
+pub(crate) const DOT: u32 = 0xFFFF_8C00;
+/// Blue: sessions are working.
+pub(crate) const WORKING: u32 = 0xFF3B_82F6;
+/// Grey: a queue is paused.
+pub(crate) const PAUSED: u32 = 0xFF9C_A3AF;
 
 /// Paint the dot (a little over half the icon wide, so it reads at 16 px) into top-down 32-bit pixels.
-fn paint_dot(pixels: &mut [u32], w: usize, h: usize) {
+fn paint_dot(pixels: &mut [u32], w: usize, h: usize, color: u32) {
     let r = (w.min(h) as f32 * 0.3).max(1.0);
     let (cx, cy) = (w as f32 - r, h as f32 - r);
     for (i, p) in pixels.iter_mut().enumerate().take(w * h) {
         let (dx, dy) = ((i % w) as f32 + 0.5 - cx, (i / w) as f32 + 0.5 - cy);
         if dx * dx + dy * dy <= r * r {
-            *p = DOT;
+            *p = color;
         }
     }
 }
 
 /// A new icon (the caller destroys it) that is `icon` plus the dot, or null if any GDI step fails.
-pub(crate) unsafe fn badged(icon: HICON) -> HICON {
+pub(crate) unsafe fn badged(icon: HICON, color: u32) -> HICON {
     let mut info: ICONINFO = std::mem::zeroed();
     if GetIconInfo(icon, &mut info) == 0 {
         return std::ptr::null_mut();
     }
-    let result = draw(&info);
+    let result = draw(&info, color);
     // GetIconInfo hands out copies of both bitmaps.
     DeleteObject(info.hbmColor);
     DeleteObject(info.hbmMask);
     result
 }
 
-unsafe fn draw(info: &ICONINFO) -> HICON {
+unsafe fn draw(info: &ICONINFO, color_dot: u32) -> HICON {
     let null = std::ptr::null_mut();
     let mut bm: BITMAP = std::mem::zeroed();
     if info.hbmColor.is_null() || GetObjectW(info.hbmColor, std::mem::size_of::<BITMAP>() as i32, &mut bm as *mut _ as *mut _) == 0 {
@@ -57,7 +61,7 @@ unsafe fn draw(info: &ICONINFO) -> HICON {
         if pixels.iter().all(|p| p >> 24 == 0) {
             pixels.iter_mut().filter(|p| **p != 0).for_each(|p| *p |= 0xFF00_0000);
         }
-        paint_dot(pixels, w as usize, h as usize);
+        paint_dot(pixels, w as usize, h as usize, color_dot);
         // An all-zero mask: the 32-bit colour bitmap's alpha decides what shows.
         let zeros = vec![0u8; ((w as usize + 15) / 16) * 2 * h as usize];
         let mask = CreateBitmap(w, h, 1, 1, zeros.as_ptr() as *const _);
@@ -79,7 +83,7 @@ mod tests {
     #[test]
     fn dot_sits_in_the_lower_right() {
         let mut p = vec![0u32; 16 * 16];
-        paint_dot(&mut p, 16, 16);
+        paint_dot(&mut p, 16, 16, DOT);
         assert_eq!(p[11 * 16 + 11], DOT);
         assert_eq!(p[0], 0);
         assert_eq!(p[15], 0);
@@ -89,7 +93,7 @@ mod tests {
     #[test]
     fn badges_a_real_icon() {
         unsafe {
-            let icon = badged(LoadIconW(std::ptr::null_mut(), IDI_APPLICATION));
+            let icon = badged(LoadIconW(std::ptr::null_mut(), IDI_APPLICATION), WORKING);
             assert!(!icon.is_null());
             DestroyIcon(icon);
         }
