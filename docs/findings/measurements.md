@@ -449,3 +449,20 @@ project with 38 rules. Timed by logging the gap between settings renders, with t
 - Permissions, after moving the matching to a worker thread: no stall. The process still used about 6.5 CPU seconds in
   the 12 s after opening, so the "unused" markers arrive a few seconds late.
 - Extensions: no stall, in the project folder or the home folder.
+
+## Where Bash output goes, and what the filter can still reach (2026-12-09)
+
+Scan of the local session history (1,969 transcript files): every Bash `tool_use` paired with its `tool_result`, after
+stripping a leading `cd <dir> &&`. Character counts, not tokens.
+
+- Calls with a pipe, redirection, `$`, backtick or newline (the filter never wraps these) are the bulk: `grep |` 7,214
+  calls / 13.8 M chars, `sed |` 3,467 / 12.6 M, `cat |` 3,248 / 10.4 M. Their last stage (`head`, `tail`, `grep`) already
+  caps or selects the output, so wrapping the first command would save little. Pipeline support is a weak lever.
+- Of 5,741 `git status` calls (13.2 M chars), 1,266 were unpiped (2.2 M chars). `--short` is the form used in 3,655 of
+  the 5,151 calls scanned. Folding a short-format list by directory (lossless) would save about 8 % of those 2.2 M chars.
+- Unpiped `git diff`: 449 calls, 1.66 M chars, 70 % of them context lines (the default 3 per side). `.cs` files are 21 % of
+  it. No filter touches context today. Cutting it changes what the model sees, so it needs a quality check first.
+- `git add`: CRLF warnings are 53 k chars over 192 calls (about 275 chars a call). Small.
+- The owner's global `rtk` hook rewrites most Bash calls here (`rtk proxy` appears in 1,100 calls), and with `rtk`
+  installed ccx leaves Bash to it unless `filter_over_rtk` is on. So the ccx filter's reach on this machine is limited
+  by that setting, not only by the filter list.
