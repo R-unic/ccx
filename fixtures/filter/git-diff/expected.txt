@@ -1,7 +1,5 @@
 diff --git a/crates/ccx-session/src/transcript/limits.rs b/crates/ccx-session/src/transcript/limits.rs
 new file mode 100644
---- /dev/null
-+++ b/crates/ccx-session/src/transcript/limits.rs
 @@ -0,0 +1,59 @@
 +//! Turns that failed on a plan usage limit.
 +

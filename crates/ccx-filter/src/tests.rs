@@ -205,7 +205,7 @@ fn diff_context_is_cut_to_one_line_and_headers_are_recomputed() {
     assert!(f.lossy);
     assert_eq!(
         f.text,
-        "diff --git a/f.rs b/f.rs\n--- a/f.rs\n+++ b/f.rs\n@@ -12,3 +12,3 @@ fn main() {\n c3\n-old\n+new\n c4\n@@ -18,3 +18,3 @@\n c8\n-old2\n+new2\n c9\n"
+        "diff --git a/f.rs b/f.rs\n@@ -12,3 +12,3 @@ fn main() {\n c3\n-old\n+new\n c4\n@@ -18,3 +18,3 @@\n c8\n-old2\n+new2\n c9\n"
     );
     // Hunk pieces that touch stay one hunk.
     let raw = "@@ -1,8 +1,8 @@\n a\n b\n-x\n+y\n c\n-p\n+q\n d\n e\n f\n";

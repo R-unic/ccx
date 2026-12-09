@@ -69,7 +69,31 @@ fn fold_short(lines: Vec<String>) -> Vec<String> {
 /// changed line stay. Lossy only when context lines were dropped.
 pub fn diff(lines: Vec<String>) -> (Vec<String>, bool) {
     let lines: Vec<String> = lines.into_iter().filter(|l| !is_index_line(l) && !is_eol_notice(l)).collect();
-    trim_context(lines)
+    trim_context(drop_repeated_paths(lines))
+}
+
+/// `--- a/f.rs` and `+++ b/f.rs` right after `diff --git a/f.rs b/f.rs` name the same file a second and third time.
+/// They go, and so do the `/dev/null` sides of new and deleted files. Renames (two different paths) keep theirs.
+fn drop_repeated_paths(lines: Vec<String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut path: Option<String> = None;
+    for l in lines {
+        if let Some(rest) = l.strip_prefix("diff --git ") {
+            path = rest.len().checked_sub(1).filter(|n| n % 2 == 0).and_then(|n| {
+                let (a, b) = (&rest[..n / 2], &rest[n / 2 + 1..]);
+                (rest.as_bytes()[n / 2] == b' ' && a.strip_prefix("a/") == b.strip_prefix("b/") && a.starts_with("a/")).then(|| a[2..].to_owned())
+            });
+        } else if l.starts_with("@@") {
+            path = None;
+        } else if let Some(p) = &path {
+            // `new file mode` / `deleted file mode` already say which side is `/dev/null`.
+            if l.strip_prefix("--- a/") == Some(p) || l.strip_prefix("+++ b/") == Some(p) || l == "--- /dev/null" || l == "+++ /dev/null" {
+                continue;
+            }
+        }
+        out.push(l);
+    }
+    out
 }
 
 /// Context lines kept either side of a change. Git's default is 3 and 70 % of the characters in recorded `git diff`
