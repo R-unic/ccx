@@ -550,6 +550,15 @@ allow rules `Bash(cargo test:*)`, `Bash(tail:*)`, `Bash(head:*)`, and for the se
   test` 114, `cargo check` 50, git 31. Most are .NET, so what the filter saves there depends on the dotnet filter, not
   measured on these calls. The scan does not check allow rules, so fewer would be rewritten: `head` / `tail` and
   often `cd` need a rule.
+- Replay of those 2,178 recorded results through the filter (`cargo run -p ccx-filter --example replay -- <dir>`, one
+  file per result): `dotnet build` 926 calls, 1,392 k to 679 k characters (51 %); `dotnet test` 972 calls, 1,966 k to
+  891 k (55 %), 165 of them lossy (passing tests dropped); `cargo build/check` 166 calls, 164 k to 147 k (11 %);
+  `cargo test` 114 calls, 248 k to 196 k (21 %). No distinct `: error ` line of any result was lost. **This is not the
+  saving of the feature.** The recorded text is what `tail -N` already printed, and the feature filters first and
+  then lets `tail` take N lines, so a long output still returns about N lines: the characters shrink only where
+  the output was shorter than N lines or the noise lines were short, and the gain is mostly that the N lines hold more
+  useful content (fewer reruns). That second part is not measured. (A first replay showed 92-94 % because the dump
+  wrote `\r\r\n`, which the filter turns into blank lines; not a filter fault for real output.)
 - Not yet checked: that `head` / `tail` are refused without the allow rules (the rule requirement was kept on purpose).
 
 ## Where Read characters go in the ccx repository (2026-12-09)
