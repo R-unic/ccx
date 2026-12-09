@@ -100,6 +100,10 @@ wrapper adds about 1.2 s to a launch and 28 MB.
   waits until they have stopped. They come back as plain `claude` on their next message.
 - Live `rate_limit_event` figures are kept per account. Plan usage, the usage-limit card, pre-flight warnings, forecasts,
   session tags and workflow budgets use the session's own account.
+- The Plan usage card also shows "this session N%" under each window: the account's rise in that window since the
+  session's first reading on it (baseline: the last figure known for the account, else that first reading). It counts
+  other sessions on the same account at the same time too, restarts at a window reset, and clears when the session
+  moves to another account. Not measured against real usage.
 - The routing banner and the usage-limit card offer **Move this session to #n** first (a pin), before switching
   everything.
 - cswap's auto-switch already skips accounts with a live session profile; the popover says so.
