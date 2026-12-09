@@ -185,17 +185,35 @@ default timeout is taken to be the Bash tool's.
   git root after any `cd`). It then takes the lock. After 10 minutes it runs anyway. A wait of a second or more is
   reported to Claude in one line, with the other session's name and command, so the delay is not mistaken for a slow
   build.
-- **A long-blocked build is handed back.** Once the other session's build has run 30 s, counting the time it had
-  already run when this call arrived plus the time spent waiting (so a build found 40 s old is handed back at once,
-  not after another 30 s), a locked build is refused with the other session's command and what to do instead. Once
-  per session for each blocking build: the same command sent again waits. Whether this beats waiting is not
-  measured. The guard log before this rule (2026-12-09): 94 contended calls, 62 waited (median 69 s, longest 413 s)
-  and 32 were handed back after a fixed 30 s.
+- **A long-blocked build is moved or handed back.** Once the other session's build has run 30 s, counting the time
+  it had already run when this call arrived plus the time spent waiting (so a build found 40 s old is acted on at
+  once, not after another 30 s), a locked build is either **rewritten** into separate output (next item) or
+  **refused** with the other session's command and what to do instead. A refusal comes once per session for each
+  blocking build: the same command sent again waits. Whether this beats waiting is not measured. The guard log
+  before this rule (2026-12-09): 94 contended calls, 62 waited (median 69 s, longest 413 s) and 32 were handed back
+  after a fixed 30 s.
+- **The rewrite costs no turn.** A plain `cargo` (build, test, check, clippy) or `dotnet` (build, test, publish,
+  pack) command whose first word is the tool, that is the only build in the command and names no output of its
+  own, is returned from the hook with `updatedInput`: `--target-dir '<dir>'` (or `--artifacts-path`) goes right after
+  the subcommand and the rest is untouched (`cargo -q test -p x 2>&1 | tail` becomes `cargo -q test --target-dir '<dir>'
+  -p x 2>&1 | tail`). One line of context says it moved. The hook takes the lock of the separate dir, which the
+  release hook (it sees the rewritten command) finds again. The normal permission check runs on the new command.
+  Chains that start with `cd`, quoted or aliased programs, `rtk`-prefixed text and several builds in one command are
+  not rewritten and get the refusal. **Not verified with a real `claude`:** whether the CLI applies `updatedInput`
+  from this hook when `rtk` or ccx's output filter also rewrites the same call (parallel PreToolUse hooks). If the
+  other rewrite wins, the build runs as written beside the other session's, which cargo's own lock on its output
+  dir keeps safe.
+- **Only a warm side dir is used.** The `ccx-side` output is rewritten into or offered only if it already holds a
+  build. A first build there is a full one (minutes for a workspace this size), which costs more than waiting, so a
+  cold dir is not used and the call waits.
 - **Only a warm side dir is offered.** The `ccx-side` output is offered only if it already holds a build. A first
   build there is a full one (minutes for a workspace this size), which costs more than waiting, so a cold dir is not
   offered and the call waits.
 
-  | Blocked command | Offered |
+  The lock itself is not tied to Rust or to ccx's own repository: it covers the twelve tools above in any project,
+  and only the way round it differs per tool.
+
+  | Blocked command not rewritten | Offered |
   |---|---|
   | `cargo build`, `test`, `check`, `clippy`, `nextest` | `cargo <sub> --target-dir '<shared target>/ccx-side' -p <your crate>` (runs in both shells) |
   | `dotnet build`, `test`, `publish`, `pack` | `dotnet <sub> <your project> --artifacts-path '<checkout>/bin/ccx-side'` (.NET 8 SDK or later) |

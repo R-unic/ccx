@@ -260,6 +260,47 @@ fn side_command(builds: &[Build]) -> Offer {
     .unwrap_or(Offer::None)
 }
 
+/// The command rewritten to build into the separate output dir, and that dir, when it is safe to do so without asking
+/// the model: a single `cargo` (build, test, check, clippy) or `dotnet` (build, test, publish, pack) build that is the
+/// command's first word, names no output of its own, and whose separate output was built before. The flag goes right
+/// after the subcommand, so what follows (`-p x`, `-- --nocapture`, `2>&1 | tail`) is untouched, and the same text
+/// runs in Bash and PowerShell. Anything else (a chain that starts with `cd`, a quoted program, an alias) is left to
+/// [`advice`].
+fn redirect(cmd: &str, builds: &[Build]) -> Option<(String, PathBuf)> {
+    let [b] = builds else { return None };
+    if b.target.is_some() {
+        return None;
+    }
+    let prog = program(&b.words);
+    let (flag, dir, subs): (&str, PathBuf, &[&str]) = match prog.as_str() {
+        "cargo" => ("--target-dir", session_target(&b.dir).join(SIDE_TARGET), &["build", "b", "test", "t", "check", "c", "clippy"]),
+        "dotnet" => ("--artifacts-path", b.dir.join("bin").join(SIDE_TARGET), &["build", "test", "publish", "pack"]),
+        _ => return None,
+    };
+    let text = dir.to_string_lossy().replace('\\', "/");
+    if !is_warm(&dir) || text.contains(['\'', '`', '$']) {
+        return None;
+    }
+    let plain = |t: &str| !t.contains(['\'', '"', '`', '$', ';', '|', '&', '<', '>', '(', ')', '{', '}']);
+    let mut it = cmd.split_whitespace();
+    it.next().filter(|f| plain(f) && program(&[(*f).to_owned()]) == prog)?;
+    for tok in it {
+        if !plain(tok) {
+            return None;
+        }
+        if tok.starts_with(['+', '-']) {
+            continue;
+        }
+        if !subs.contains(&tok) {
+            return None;
+        }
+        // `tok` is a slice of `cmd`, so its offset is the difference of the addresses.
+        let end = tok.as_ptr() as usize - cmd.as_ptr() as usize + tok.len();
+        return Some((format!("{} {flag} '{text}'{}", &cmd[..end], &cmd[end..]), dir));
+    }
+    None
+}
+
 /// What to tell a build blocked on the checkout to do instead of waiting. `None` when it should wait: it waits on a
 /// separate output dir, or the only way round is a separate output that was never built.
 fn advice(builds: &[Build]) -> Option<String> {
@@ -520,7 +561,22 @@ pub fn acquire(store_dir: &Path, payload: &Value, max_wait: Duration, mut sleep:
         if !considered && waited + ran_before >= ADVISE_AFTER {
             considered = true;
             let cmd = payload["tool_input"]["command"].as_str().unwrap_or("");
-            let advice = advice(&builds(tool(payload), cmd, Path::new(payload["cwd"].as_str().unwrap_or(""))));
+            let bs = builds(tool(payload), cmd, Path::new(payload["cwd"].as_str().unwrap_or("")));
+            // Preferred: run it in the separate output at once, no refused turn. The release hook sees the rewritten
+            // command, so the lock that guards the separate dir is the one taken here. A hook that loses the race
+            // with another rewriter (rtk, the output filter) leaves the command as written, which then runs
+            // alongside the other build; cargo's own lock on its output dir keeps that safe.
+            if let Some((new_cmd, side)) = redirect(cmd, &bs) {
+                if hold {
+                    Lock::new(&locks_dir(store_dir), &side).force(&me);
+                }
+                let mut input = payload["tool_input"].clone();
+                input["command"] = new_cmd.into();
+                let w = who(&others, &Store::new(store_dir).peers());
+                let note = format!("{MARKER} {w} had been building in this checkout for {} s, so this ran into the separate output `{}` (built before) instead of waiting. It builds the working tree as it is now.", (waited + ran_before).as_secs(), side.to_string_lossy().replace('\\', "/"));
+                return ("redirected", Some(json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "updatedInput": input, "additionalContext": note } })));
+            }
+            let advice = advice(&bs);
             if let Some(advice) = advice.filter(|_| lock.tell(&me, &others[0].id)) {
                 let w = who(&others, &Store::new(store_dir).peers());
                 return ("advised", Some(refusal(format!("{MARKER} Not run: {w} has been building in this checkout for {} s. {advice}", (waited + ran_before).as_secs()))));
@@ -773,8 +829,9 @@ mod tests {
             assert_eq!(outcome, "advised");
             out.unwrap()["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().to_owned()
         };
-        let from_ps = reason(ps_call("B", "b1", "PreToolUse", r, "cargo test"));
-        let from_bash = reason(call("C", "c1", "PreToolUse", r, "cargo test"));
+        // Not first word `cargo`, so it cannot be rewritten and is refused instead.
+        let from_ps = reason(ps_call("B", "b1", "PreToolUse", r, "echo x; cargo test"));
+        let from_bash = reason(call("C", "c1", "PreToolUse", r, "echo x; cargo test"));
         assert_eq!(from_ps, from_bash);
         let offer = from_ps.split('`').nth(3).unwrap().replace("<your crate>", "x");
         assert!(offer.starts_with("cargo test --target-dir '") && offer.ends_with("/ccx-side' -p x") && !offer.contains("CARGO_TARGET_DIR"), "{offer}");
@@ -895,16 +952,16 @@ target-dir = \"out\"
         // A short wait is left alone.
         assert_eq!(run("B", "b0", "cargo test", 29).0, "gave_up");
         release(d, &call("B", "b0", "PostToolUse", r, "cargo test"));
-        let (outcome, out, slept) = run("B", "b1", "cargo t --workspace", 600);
+        let (outcome, out, slept) = run("B", "b1", "echo x; cargo t --workspace", 600);
         assert_eq!((outcome, slept), ("advised", ADVISE_AFTER));
         let out = out.unwrap();
         assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
         let t = out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
         assert!(t.contains("`cargo test --workspace`") && t.contains("`cargo test --target-dir '") && t.contains("ccx-side' -p <your crate>`"), "{t}");
         // The same call's other hooks refuse it too, instead of waiting on.
-        assert_eq!(run("B", "b1", "cargo t --workspace", 600).0, "advised");
+        assert_eq!(run("B", "b1", "echo x; cargo t --workspace", 600).0, "advised");
         // Sent again, it waits for the lock.
-        assert_eq!(run("B", "b2", "cargo t --workspace", 60).0, "gave_up");
+        assert_eq!(run("B", "b2", "echo x; cargo t --workspace", 60).0, "gave_up");
         release(d, &call("B", "b2", "PostToolUse", r, "cargo test"));
         // .NET gets its own separate output; a tool without any is told to work on something else meanwhile.
         let reason = |sid: &str, id: &str, cmd: &str| {
@@ -912,7 +969,7 @@ target-dir = \"out\"
             assert_eq!(outcome, "advised", "{cmd}");
             out.unwrap()["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().to_owned()
         };
-        let t = reason("C", "c1", "dotnet test -c Release");
+        let t = reason("C", "c1", "echo x; dotnet test -c Release");
         assert!(t.contains("`dotnet test <your project> --artifacts-path '") && t.contains("/bin/ccx-side'`"), "{t}");
         for (sid, cmd) in [("D", "npm test"), ("E", "./gradlew build"), ("F", "cargo run"), ("G", "make")] {
             let t = reason(sid, sid, cmd);
@@ -932,7 +989,7 @@ target-dir = \"out\"
         acquire(d, &call("A", "a1", "PreToolUse", r, "cargo test --workspace"), MAX_WAIT, |_| {}, || 1_000);
         let run = |id: &str, now: u64| {
             let slept = Cell::new(Duration::ZERO);
-            let (outcome, out) = acquire(d, &call("B", id, "PreToolUse", r, "cargo test -p x"), MAX_WAIT, |p| slept.set(slept.get() + p), move || now);
+            let (outcome, out) = acquire(d, &call("B", id, "PreToolUse", r, "echo x; cargo test -p x"), MAX_WAIT, |p| slept.set(slept.get() + p), move || now);
             (outcome, out, slept.get())
         };
         // 20 s into A's build: 10 s more to wait.
@@ -941,9 +998,52 @@ target-dir = \"out\"
         assert!(out.unwrap()["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().contains("for 30 s"));
         // 100 s in: no wait at all (a different session, so it is told again).
         let slept = Cell::new(Duration::ZERO);
-        let (outcome, out) = acquire(d, &call("C", "c1", "PreToolUse", r, "cargo test -p x"), MAX_WAIT, |p| slept.set(slept.get() + p), || 1_100);
+        let (outcome, out) = acquire(d, &call("C", "c1", "PreToolUse", r, "echo x; cargo test -p x"), MAX_WAIT, |p| slept.set(slept.get() + p), || 1_100);
         assert_eq!((outcome, slept.get()), ("advised", Duration::ZERO));
         assert!(out.unwrap()["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().contains("for 100 s"));
+    }
+
+    /// A plain cargo or dotnet build that would be handed back is rewritten into the built separate output instead, so
+    /// no turn is lost, and the rewritten command releases the lock that was taken for it.
+    #[test]
+    fn a_plain_build_is_rewritten_into_the_separate_output() {
+        let (s, repo) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (d, r) = (s.path(), repo.path());
+        let side = r.join("target").join(SIDE_TARGET);
+        let text = |p: &Path| p.to_string_lossy().replace('\\', "/");
+        acquire(d, &call("A", "a1", "PreToolUse", r, "cargo test --workspace"), MAX_WAIT, |_| {}, || 1_000);
+        let rewritten = |tool_call: Value| {
+            let (outcome, out) = acquire(d, &tool_call, MAX_WAIT, |_| {}, || 1_100);
+            (outcome, out)
+        };
+        // Never built there: waits (no rewrite).
+        assert_eq!(acquire(d, &call("B", "b0", "PreToolUse", r, "cargo test -p x"), Duration::ZERO, |_| {}, || 1_100).0, "gave_up");
+        release(d, &call("B", "b0", "PostToolUse", r, "cargo test -p x"));
+        warm(r);
+        let (outcome, out) = rewritten(call("B", "b1", "PreToolUse", r, "cargo -q test -p x -- --nocapture 2>&1 | tail -5"));
+        assert_eq!(outcome, "redirected");
+        let out = out.unwrap();
+        let h = &out["hookSpecificOutput"];
+        assert!(h.get("permissionDecision").is_none(), "the normal permission check runs on the new command");
+        assert_eq!(h["updatedInput"]["command"], format!("cargo -q test --target-dir '{}' -p x -- --nocapture 2>&1 | tail -5", text(&side)));
+        assert_eq!(h["updatedInput"]["timeout"], 300000, "the rest of the input is kept");
+        assert!(h["additionalContext"].as_str().unwrap().contains("for 100 s"));
+        // The same call's other hooks rewrite it the same way.
+        assert_eq!(rewritten(call("B", "b1", "PreToolUse", r, "cargo -q test -p x -- --nocapture 2>&1 | tail -5")).1.unwrap(), out);
+        // Another session's build into the same separate output waits for it; the rewritten command releases it.
+        let new_cmd = h["updatedInput"]["command"].as_str().unwrap();
+        assert_eq!(acquire(d, &call("C", "c1", "PreToolUse", r, new_cmd), Duration::ZERO, |_| {}, || 1_100).0, "gave_up");
+        release(d, &call("C", "c1", "PostToolUse", r, new_cmd));
+        assert_eq!(release(d, &call("B", "b1", "PostToolUse", r, new_cmd)), "released");
+        // PowerShell gets the same text; dotnet its own flag.
+        let ps = rewritten(ps_call("D", "d1", "PreToolUse", r, "cargo build")).1.unwrap();
+        assert_eq!(ps["hookSpecificOutput"]["updatedInput"]["command"], format!("cargo build --target-dir '{}'", text(&side)));
+        let dn = rewritten(call("E", "e1", "PreToolUse", r, "dotnet test src/x.csproj -c Release")).1.unwrap();
+        assert_eq!(dn["hookSpecificOutput"]["updatedInput"]["command"], format!("dotnet test --artifacts-path '{}' src/x.csproj -c Release", text(&r.join("bin").join(SIDE_TARGET))));
+        // Left to the refusal (or the wait): not a plain build.
+        for (id, cmd) in [("f1", "cd sub && cargo test"), ("f2", "cargo run"), ("f3", "cargo test && cargo build"), ("f4", "rtk cargo test"), ("f5", "make"), ("f6", "cargo nextest run")] {
+            assert_ne!(rewritten(call("F", id, "PreToolUse", r, cmd)).0, "redirected", "{cmd}");
+        }
     }
 
     #[test]
