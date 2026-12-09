@@ -421,7 +421,7 @@ impl ChatView {
             ("Short skill list", "Lists a few bundled skills by name only, so every request is about 2,600 tokens smaller. Claude can still use them. Skills you wrote or configured are not touched. New sessions.", skills),
             ("claude.ai connectors", "Loads the connectors from your claude.ai account (Docs, Gmail and the like). Off: sessions cannot use them, and each request is about 2,000 tokens smaller or more. New sessions.", connectors),
             ("Efficiency guidance", "A short guide in Claude's system prompt: trust output over misleading exit codes, fetch cut-off output, get line ranges right. New sessions.", eff),
-            ("Terse replies (experimental)", "Asks Claude to skip restating the request, recapping diffs and adding closing summaries. In testing it shortened short replies after edits but not analysis answers. Applies to new sessions.", terse),
+            ("Terse replies", "Asks Claude to skip restating the request, recapping diffs and adding closing summaries, and to lead analysis answers with the conclusion. Code and thoroughness are never shortened. Applies to new sessions.", terse),
             ("Fast mode chip", "A Fast chip in the composer: switch Claude Code's fast mode on or off for this session and see the measured output speed next to it.", fastchip),
             ("Background button", "Shows Run in background when you expand a command that has run for 20 seconds, so Claude carries on while it finishes. Claude is told where the output file is.", bghint),
             ("Turn timing", "Records where each turn's time went (model, tools, waiting for you) in turns.jsonl on this PC: numbers and tool names only. Run ccx speed-report to read it.", timing),
