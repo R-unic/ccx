@@ -243,7 +243,7 @@ pub fn filter(id: FilterId, raw: &str, exit: i32) -> Filtered {
     let (lines, mut lossy) = match id {
         FilterId::GitStatus => (git::status(lines), false),
         FilterId::GitLog => git::log(lines),
-        FilterId::GitDiff => (git::diff(lines), false),
+        FilterId::GitDiff => git::diff(lines),
         FilterId::CargoBuild => (cargo::build(lines), false),
         FilterId::CargoTest => cargo::test(lines),
         FilterId::DotnetBuild => (runners::dotnet_build(lines), false),

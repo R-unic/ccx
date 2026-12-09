@@ -11,10 +11,156 @@ pub fn status(lines: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// `git diff` / `git show`: drops the `index abc123..def456 100644` lines (blob ids the model never needs). Hunks,
-/// file headers and mode changes stay.
-pub fn diff(lines: Vec<String>) -> Vec<String> {
-    lines.into_iter().filter(|l| !is_index_line(l)).collect()
+/// `git diff` / `git show`: drops the `index abc123..def456 100644` lines (blob ids the model never needs) and trims
+/// each hunk's context to [`KEEP_CONTEXT`] lines either side of a change. File headers, mode changes and every
+/// changed line stay. Lossy only when context lines were dropped.
+pub fn diff(lines: Vec<String>) -> (Vec<String>, bool) {
+    let lines: Vec<String> = lines.into_iter().filter(|l| !is_index_line(l)).collect();
+    trim_context(lines)
+}
+
+/// Context lines kept either side of a change. Git's default is 3 and 70 % of the characters in recorded `git diff`
+/// output were context lines (docs/findings/measurements.md).
+const KEEP_CONTEXT: usize = 1;
+
+/// One line of a hunk body: its marker (`' '`, `'+'` or `'-'`), its text without the marker, and a following
+/// `\ No newline at end of file` line, which belongs to it.
+struct HunkLine {
+    kind: char,
+    text: String,
+    no_eol: Option<String>,
+}
+
+/// `@@ -a[,b] +c[,d] @@[ trailer]` as `(a, b, c, d)`. Combined diffs (`@@@`) do not match.
+fn parse_hunk_header(l: &str) -> Option<(usize, usize, usize, usize)> {
+    let rest = l.strip_prefix("@@ -")?;
+    let (ranges, _) = rest.split_once(" @@")?;
+    let (old, new) = ranges.split_once(" +")?;
+    let range = |r: &str| -> Option<(usize, usize)> {
+        match r.split_once(',') {
+            Some((s, n)) => Some((s.parse().ok()?, n.parse().ok()?)),
+            None => Some((r.parse().ok()?, 1)),
+        }
+    };
+    let (a, b) = range(old)?;
+    let (c, d) = range(new)?;
+    Some((a, b, c, d))
+}
+
+fn hunk_header(old: (usize, usize), new: (usize, usize), trailer: &str) -> String {
+    // Git writes the line *before* the range for an empty one, and leaves `,1` out.
+    let r = |(start, len): (usize, usize)| match len {
+        1 => start.to_string(),
+        0 => format!("{},0", start.saturating_sub(1)),
+        n => format!("{start},{n}"),
+    };
+    format!("@@ -{} +{} @@{trailer}", r(old), r(new))
+}
+
+/// The body of a hunk starting at `start`, read by its counted lengths so a message line or the next `diff --git`
+/// is never taken for it; and the index after it. `None` for output that does not add up, or for more than git's
+/// default 3 context lines on a side (the caller asked for `-U<n>`).
+fn read_hunk(lines: &[String], start: usize, old_len: usize, new_len: usize) -> Option<(Vec<HunkLine>, usize)> {
+    let (mut ro, mut rn) = (old_len, new_len);
+    let mut body: Vec<HunkLine> = Vec::new();
+    let mut j = start;
+    while j < lines.len() && (ro > 0 || rn > 0 || lines[j].starts_with('\\')) {
+        let l = &lines[j];
+        if let Some(m) = l.strip_prefix('\\') {
+            let last = body.last_mut().filter(|last| last.no_eol.is_none())?;
+            last.no_eol = Some(format!("\\{m}"));
+            j += 1;
+            continue;
+        }
+        let (kind, text) = match l.chars().next() {
+            Some(k @ (' ' | '+' | '-')) => (k, l[1..].to_owned()),
+            // A blank context line, its single space trimmed by `generic::clean`.
+            None => (' ', String::new()),
+            Some(_) => return None,
+        };
+        if kind != '+' {
+            ro = ro.checked_sub(1)?;
+        }
+        if kind != '-' {
+            rn = rn.checked_sub(1)?;
+        }
+        body.push(HunkLine { kind, text, no_eol: None });
+        j += 1;
+    }
+    // `generic::clean` drops the blank lines that end the output; a last hunk may have ended with blank context.
+    if j == lines.len() && ro == rn && ro > 0 {
+        body.extend((0..ro).map(|_| HunkLine { kind: ' ', text: String::new(), no_eol: None }));
+        ro = 0;
+        rn = 0;
+    }
+    let lead = body.iter().take_while(|h| h.kind == ' ').count();
+    let tail = body.iter().rev().take_while(|h| h.kind == ' ').count();
+    (ro == 0 && rn == 0 && lead <= 3 && tail <= 3).then_some((body, j))
+}
+
+/// Cut the context of every hunk down to [`KEEP_CONTEXT`] lines either side of a change, splitting a hunk where the
+/// context between two changes goes. A hunk that does not read cleanly (see [`read_hunk`]), and combined diffs, stay as they are.
+fn trim_context(lines: Vec<String>) -> (Vec<String>, bool) {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut trimmed = false;
+    let mut i = 0;
+    while i < lines.len() {
+        let Some((os, ol, ns, nl)) = parse_hunk_header(&lines[i]) else {
+            out.push(lines[i].clone());
+            i += 1;
+            continue;
+        };
+        let trailer = lines[i].split_once(" @@").map_or("", |(_, t)| t);
+        // A hunk that does not read cleanly stays as it is: its header goes through now, its body as plain lines.
+        let Some((body, j)) = read_hunk(&lines, i + 1, ol, nl) else {
+            out.push(lines[i].clone());
+            i += 1;
+            continue;
+        };
+        // Keep every change and the context lines next to one.
+        let n = body.len();
+        let mut keep = vec![false; n];
+        for (k, h) in body.iter().enumerate() {
+            if h.kind != ' ' {
+                keep[k.saturating_sub(KEEP_CONTEXT)..(k + KEEP_CONTEXT + 1).min(n)].fill(true);
+            }
+        }
+        if keep.iter().all(|&k| k) {
+            out.extend_from_slice(&lines[i..j]);
+            i = j;
+            continue;
+        }
+        trimmed = true;
+        // Lines before the first one of a hunk, on each side. An empty range starts after the line it names.
+        let (mut old_at, mut new_at) = (if ol == 0 { os + 1 } else { os }, if nl == 0 { ns + 1 } else { ns });
+        let mut k = 0;
+        let mut first = true;
+        while k < n {
+            if !keep[k] {
+                old_at += usize::from(body[k].kind != '+');
+                new_at += usize::from(body[k].kind != '-');
+                k += 1;
+                continue;
+            }
+            let start = k;
+            while k < n && keep[k] {
+                k += 1;
+            }
+            let run = &body[start..k];
+            let old_len = run.iter().filter(|h| h.kind != '+').count();
+            let new_len = run.iter().filter(|h| h.kind != '-').count();
+            out.push(hunk_header((old_at, old_len), (new_at, new_len), if first { trailer } else { "" }));
+            first = false;
+            for h in run {
+                out.push(format!("{}{}", h.kind, h.text));
+                out.extend(h.no_eol.clone());
+            }
+            old_at += old_len;
+            new_at += new_len;
+        }
+        i = j;
+    }
+    (out, trimmed)
 }
 
 fn is_index_line(l: &str) -> bool {
@@ -44,7 +190,7 @@ pub fn log(lines: Vec<String>) -> (Vec<String>, bool) {
         return (lines, false);
     }
     if lines.iter().any(|l| l.starts_with("diff --git")) {
-        return (diff(lines), false);
+        return diff(lines);
     }
     let mut out = Vec::new();
     let mut lossy = false;

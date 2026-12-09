@@ -186,3 +186,53 @@ fn cargo_summary_is_exact_and_silent_when_green() {
     let ok = "running 1 test\ntest a::ok ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
     assert!(!filter(FilterId::CargoTest, ok, 0).text.contains("ccx:"));
 }
+
+#[test]
+fn diff_context_is_cut_to_one_line_and_headers_are_recomputed() {
+    let raw = "diff --git a/f.rs b/f.rs\nindex 1111111..2222222 100644\n--- a/f.rs\n+++ b/f.rs\n@@ -10,13 +10,13 @@ fn main() {\n c1\n c2\n c3\n-old\n+new\n c4\n c5\n c6\n c7\n c8\n-old2\n+new2\n c9\n c10\n c11\n";
+    let f = filter(FilterId::GitDiff, raw, 0);
+    assert!(f.lossy);
+    assert_eq!(
+        f.text,
+        "diff --git a/f.rs b/f.rs\n--- a/f.rs\n+++ b/f.rs\n@@ -12,3 +12,3 @@ fn main() {\n c3\n-old\n+new\n c4\n@@ -18,3 +18,3 @@\n c8\n-old2\n+new2\n c9\n"
+    );
+    // Hunk pieces that touch stay one hunk.
+    let raw = "@@ -1,8 +1,8 @@\n a\n b\n-x\n+y\n c\n-p\n+q\n d\n e\n f\n";
+    let f = filter(FilterId::GitDiff, raw, 0);
+    assert_eq!(f.text, "@@ -2,5 +2,5 @@\n b\n-x\n+y\n c\n-p\n+q\n d\n");
+}
+
+#[test]
+fn diff_trim_handles_file_edges_blank_context_and_missing_newline() {
+    // An insert at the top of a file: empty old range, then a blank context line.
+    let raw = "@@ -0,0 +1,2 @@\n+a\n+b\n";
+    assert_eq!(filter(FilterId::GitDiff, raw, 0).text, raw);
+    let raw = "@@ -1,3 +1,4 @@\n+new\n \n x\n y\n";
+    let f = filter(FilterId::GitDiff, raw, 0);
+    assert_eq!(f.text, "@@ -1 +1,2 @@\n+new\n \n");
+    assert!(f.lossy);
+    let raw = "@@ -1,3 +1,3 @@\n a\n b\n-c\n\\ No newline at end of file\n+d\n\\ No newline at end of file\n";
+    let f = filter(FilterId::GitDiff, raw, 0);
+    assert_eq!(f.text, "@@ -2,2 +2,2 @@\n b\n-c\n\\ No newline at end of file\n+d\n\\ No newline at end of file\n");
+}
+
+#[test]
+fn diff_trim_leaves_alone_what_it_cannot_trust() {
+    // `-U5`: more than git's default 3 context lines, so the caller chose the amount.
+    let raw = "@@ -1,11 +1,11 @@\n 1\n 2\n 3\n 4\n 5\n-x\n+y\n 6\n 7\n 8\n 9\n 10\n";
+    assert!(!filter(FilterId::GitDiff, raw, 0).lossy);
+    assert_eq!(filter(FilterId::GitDiff, raw, 0).text, raw);
+    // Combined diff and a truncated hunk.
+    let raw = "@@@ -1,3 -1,3 +1,3 @@@\n  a\n- b\n++c\n";
+    assert_eq!(filter(FilterId::GitDiff, raw, 0).text, raw);
+    let raw = "@@ -1,9 +1,9 @@\n a\n-b\n+c\n";
+    assert_eq!(filter(FilterId::GitDiff, raw, 0).text, raw);
+}
+
+#[test]
+fn diff_trim_restores_blank_context_that_ended_the_output() {
+    // `generic::clean` drops the blank lines that end the output, so a last hunk looks two lines short.
+    let raw = "@@ -1,4 +1,5 @@\n a\n b\n c\n+x\n";
+    let f = filter(FilterId::GitDiff, raw, 0);
+    assert_eq!(f.text, "@@ -3,2 +3,3 @@\n c\n+x\n \n");
+}
