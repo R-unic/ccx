@@ -43,6 +43,42 @@ fn live_rate_limits_beat_a_stale_cswap_figure() {
     assert_eq!(a.live.len(), 1);
 }
 
+#[test]
+fn session_use_is_the_rise_since_the_session_started() {
+    let w = Arc::new(Waker::new(async_channel::unbounded().0));
+    let mut a = AccountsState::with_cswap(None, w);
+    a.set_running(1, Some(Run { account: 3, isolated: true }));
+    let ev = |five: f64, reset: u64| {
+        let line = format!(r#"{{"type":"rate_limit_event","rate_limit_info":{{"status":"allowed","rateLimitType":"five_hour","utilization":{five},"resetsAt":{reset},"unifiedWindows":{{"five_hour":{{"utilization":{five},"resetsAt":{reset}}}}}}}}}"#);
+        let ccx_proto::Event::RateLimit(r) = ccx_proto::parse_line(&line).unwrap().unwrap().event else { panic!() };
+        r
+    };
+    let future = epoch(SystemTime::now()) + 3_600;
+    assert_eq!(a.session_used(1, FIVE_HOUR), None);
+    a.observe(1, &ev(0.10, future));
+    assert!(a.session_used(1, FIVE_HOUR).unwrap().0.abs() < 1e-9, "first reading is the baseline");
+    a.observe(1, &ev(0.16, future));
+    assert!((a.session_used(1, FIVE_HOUR).unwrap().0 - 6.0).abs() < 1e-9);
+    // A second session on the same account starts from the last figure known for it (16%), so its first reading counts
+    // what it used since then.
+    a.set_running(2, Some(Run { account: 3, isolated: true }));
+    a.observe(2, &ev(0.20, future));
+    assert!((a.session_used(2, FIVE_HOUR).unwrap().0 - 4.0).abs() < 1e-9);
+    // Moving to another account drops the figure until that account reports.
+    a.set_running(1, Some(Run { account: 4, isolated: true }));
+    assert_eq!(a.session_used(1, FIVE_HOUR), None);
+}
+
+#[test]
+fn session_use_restarts_with_the_window() {
+    let l = |pct: f64, reset: u64| Limit { pct, resets_at: Some(reset), seen: SystemTime::now(), live: true };
+    let mut s = SessionUse { account: 1, base: 10.0, last: l(30., 5_000) };
+    assert!((s.points(SystemTime::UNIX_EPOCH) - 20.0).abs() < 1e-9);
+    assert_eq!(s.points(SystemTime::UNIX_EPOCH + Duration::from_secs(5_000)), 0.0);
+    s.advance(l(4., 23_000));
+    assert!((s.points(SystemTime::UNIX_EPOCH) - 4.0).abs() < 1e-9, "a new window counts from zero");
+}
+
 use core::prelude::v1::test; // `gpui::*` also exports a `test` macro; the harness attribute must be the std one
 use std::time::Duration;
 

@@ -93,8 +93,8 @@ impl ChatView {
         if five.is_none() && week.is_none() {
             return div().text_xs().text_color(theme::dim()).child("Plan usage appears after the first reply.");
         }
-        let col = |label: &'static str, l: Option<Limit>| {
-            let (pct, sub) = match l {
+        let col = |label: &'static str, l: Option<Limit>, used: Option<(f64, Option<u64>)>| {
+            let (pct, mut sub) = match l {
                 None => (None, "no data yet".to_string()),
                 Some(l) if l.has_reset(now) => (Some(0.0), "reset".to_string()),
                 Some(l) => (Some(l.pct), l.resets_at.map_or(String::new(), |r| {
@@ -102,6 +102,11 @@ impl ChatView {
                     format!("resets in {}\n{}", countdown(r.saturating_sub(n)), when(r, n))
                 })),
             };
+            // What this session drew from the window since it started on this account.
+            if let Some((pts, _)) = used.filter(|_| pct.is_some()) {
+                let amount = if pts < 0.05 { "0%".to_string() } else if pts < 1.0 { format!("{pts:.1}%") } else { format!("{pts:.0}%") };
+                sub = format!("this session {amount}\n{sub}");
+            }
             let c = match pct {
                 Some(p) if p >= 90.0 => theme::danger(),
                 Some(p) if p >= 75.0 => theme::warn(),
@@ -144,7 +149,7 @@ impl ChatView {
                     .child(div().text_color(theme::dim()).child("Plan usage"))
                     .child(div().min_w_0().truncate().text_color(if oldest > ccx_accounts::STALE_AFTER_SECS { theme::warn() } else { theme::dim() }).child(ui::ellipsis(format!("{who}{source}")))),
             )
-            .child(div().flex().gap_3().child(col("5-hour", five)).child(col("Weekly", week)))
+            .child(div().flex().gap_3().child(col("5-hour", five, self.accounts.session_used(self.uid, FIVE_HOUR))).child(col("Weekly", week, self.accounts.session_used(self.uid, SEVEN_DAY))))
     }
 
     /// Compact "5h 12% · 7d 95%" for the status-row chip; `None` without data.

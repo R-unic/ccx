@@ -73,6 +73,39 @@ pub(super) fn when(at: u64, now: u64) -> String {
     ccx_log::local_when(t(at), t(now))
 }
 
+/// Two reset times are the same window when they differ by under five minutes (the CLI rounds them).
+fn same_window(a: Option<u64>, b: Option<u64>) -> bool {
+    a.zip(b).is_some_and(|(x, y)| x.abs_diff(y) < 300)
+}
+
+/// What one session has drawn from one plan window of the account it runs on.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SessionUse {
+    pub account: u32,
+    /// Percent the window stood at when the session first saw it (0 once the window has rolled over since).
+    base: f64,
+    /// Latest reading of the window.
+    last: Limit,
+}
+
+impl SessionUse {
+    /// A newer reading of the same account's window. A new window starts from zero.
+    fn advance(&mut self, now: Limit) {
+        if !same_window(self.last.resets_at, now.resets_at) {
+            self.base = 0.0;
+        }
+        self.last = now;
+    }
+
+    /// Percentage points used by the session; zero once the window it was measured in has reset.
+    fn points(&self, at: SystemTime) -> f64 {
+        if self.last.has_reset(at) {
+            return 0.0;
+        }
+        (self.last.pct - self.base).max(0.0)
+    }
+}
+
 /// A fall within one window smaller than this (in points) is a lagging reading; a larger one is taken as real (the
 /// limit was raised).
 const LAG_PCT: f64 = 10.0;
@@ -99,6 +132,8 @@ pub struct AccountsState {
     /// Latest per-window figures from the sessions' `rate_limit_event`s, by the account number each process runs on.
     /// Account-level, so it is not swapped with the visible session.
     live: HashMap<u32, HashMap<String, Limit>>,
+    /// What each session (by uid) has used of each plan window since it started on its account.
+    used: HashMap<(u64, String), SessionUse>,
     confirm: Option<Confirm>,
     /// A `cswap switch` is running for this account.
     switching: Option<u32>,
@@ -169,6 +204,7 @@ impl AccountsState {
             fetched: None,
             fetched_at: None,
             live: HashMap::new(),
+            used: HashMap::new(),
             confirm: None,
             switching: None,
             queued_switch: None,
@@ -438,14 +474,32 @@ impl AccountsState {
     pub(super) fn observe(&mut self, uid: u64, r: &ccx_proto::RateLimit) {
         let Some(n) = self.session_number(uid) else { return };
         let now = SystemTime::now();
-        let live = self.live.entry(n).or_default();
         for w in &r.windows {
             if let Some(u) = w.utilization {
                 let new = Limit { pct: (u * 100.0).clamp(0.0, 100.0), resets_at: w.resets_at, seen: now, live: true };
+                // Where the window stood before this session's first reading of it: the best figure known so far.
+                let before = self.limit_of(n, &w.kind);
+                let live = self.live.entry(n).or_default();
                 let held = freshest(live.get(&w.kind).copied(), Some(new)).unwrap_or(new);
                 live.insert(w.kind.clone(), held);
+                let key = (uid, w.kind.clone());
+                match self.used.get_mut(&key).filter(|s| s.account == n) {
+                    Some(s) => s.advance(held),
+                    None => {
+                        let base = before.filter(|b| same_window(b.resets_at, held.resets_at)).map_or(held.pct, |b| b.pct.min(held.pct));
+                        self.used.insert(key, SessionUse { account: n, base, last: held });
+                    }
+                }
             }
         }
+    }
+
+    /// Points of the account's window `kind` that session `uid` has used since it started on this account, and the
+    /// window's reset time. It is the account's rise in that window, so it also counts other sessions running on the
+    /// same account at the same time. `None` before the session's first reading.
+    pub(super) fn session_used(&self, uid: u64, kind: &str) -> Option<(f64, Option<u64>)> {
+        let s = self.used.get(&(uid, kind.to_owned()))?;
+        (self.session_number(uid) == Some(s.account)).then(|| (s.points(SystemTime::now()), s.last.resets_at))
     }
 
     /// cswap's figure for account `n`'s window `kind`, dated by `usageAgeSeconds`.
