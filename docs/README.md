@@ -10,6 +10,7 @@ New to the project: read [handoff.md](handoff.md), then [architecture.md](archit
 | [architecture.md](architecture.md) | Crates, process model, data flow, where the first plan changed |
 | [settings.md](settings.md) | Every file ccx writes, setting, shortcut, flag and environment variable |
 | [releases.md](releases.md) | Versioning, automatic GitHub releases, self-update |
+| [wiki/README.md](wiki/README.md) | Code map generated from `Cargo.toml` and `//!` docs; `cargo run -p wiki -- --check` fails on drift |
 
 Preview screenshots: `powershell -File tools\screenshot.ps1 -Out shots\x.png -Scenario simple -Prompt "hi" [-Theme light] [-Keys "^,"] [-Size 1040x780] [-Build]`
 runs ccx against the mock claude (no tokens, isolated settings with `-Theme`) and saves the window as a PNG. It builds
