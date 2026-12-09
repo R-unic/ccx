@@ -282,7 +282,9 @@ unchanged. Off by default (`rc_new_session`). The hook starts a process before e
 CLI's shell), so it is added only to processes with Remote Control on. Turning Remote Control on for a process started
 without the hook restarts it with `--resume` (same session) so that `ccx new` works. An idle process restarts at once.
 A process that is mid-turn, has a permission card open or runs background tasks restarts as soon as none of that is
-true, parked or not. So the turn is never cut off. Turning Remote Control off again before then cancels the restart.
+true, parked or not, and 30 s after the last background task ended (the CLI starts a turn for the task's completion
+notification a moment later; a restart in between lost it and left the resumed session idle, as found 2026-12-09).
+The same 30 s applies to the restart that moves a session to another account. So the turn is never cut off. Turning Remote Control off again before then cancels the restart.
 The owner reports that turning it on mid-turn works (2026-12-09). Whether the Remote Control link stays the same across that restart is not verified, so a phone that connected during
 the turn may need the new link.
 
