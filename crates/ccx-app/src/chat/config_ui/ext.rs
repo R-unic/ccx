@@ -303,6 +303,7 @@ impl ChatView {
             .child(div().w_full().px_2().py_1p5().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::border()).font_family(ui::MONO).child(ext.input.clone()))
             .child(actions)
             .children(ext.msg.clone().map(|(ok, t)| div().text_xs().text_color(if ok { theme::dim() } else { theme::danger() }).child(t)))
+            .children(ext.dirty.then(|| crate::tips::cache_change_cost(crate::tips::CacheChange::Restart, self.transcript.context_tokens, self.idle_for())).flatten().map(|c| div().text_xs().text_color(theme::warn()).child(c)))
             .children(ext.dirty.then(|| ui::button("ext-restart", "Apply and restart session (resume)", Kind::Primary).text_xs().on_click(cx.listener(|t, _, _, cx| {
                 t.cfg.ext.dirty = false;
                 t.restart_for_settings(cx);

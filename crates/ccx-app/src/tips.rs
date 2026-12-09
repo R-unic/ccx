@@ -180,6 +180,34 @@ pub fn model_switch_cost(context_tokens: u64) -> Option<String> {
     (context_tokens >= CACHE_COLD_MIN_TOKENS).then(|| format!("Switching re-reads ~{} tokens at full price (the cache is per model). Cheaper at the start of a new session.", thousands(context_tokens as usize)))
 }
 
+/// A change made mid-session that is expected to start the prompt cache over (X9.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CacheChange {
+    /// Connecting or disconnecting an MCP server: the tool list leads the cached prefix, so everything after it changes.
+    McpServers,
+    /// A new effort level: applied by restarting the process and resuming, with different thinking settings.
+    Effort,
+    /// "Apply and restart session" after CLAUDE.md, skill, hook or server edits: the text at the head of the context
+    /// differs, so the resumed conversation is read again in full.
+    Restart,
+}
+
+/// What `change` costs the next message: the one-line warning shown beside the control, or `None` when the context is
+/// too small to matter, or when the cache has already expired (idle past [`CACHE_TTL`]), because the `cache_cold` tip
+/// says that and the change adds nothing. From the order of the cached prefix (tools, system, messages), not measured
+/// against a real session, so it says "expected". Advice only: the change itself is never blocked or delayed.
+pub fn cache_change_cost(change: CacheChange, context_tokens: u64, idle: Option<std::time::Duration>) -> Option<String> {
+    if context_tokens < CACHE_COLD_MIN_TOKENS || idle.is_some_and(|i| i >= CACHE_TTL) {
+        return None;
+    }
+    let n = thousands(context_tokens as usize);
+    Some(match change {
+        CacheChange::McpServers => format!("Changing servers changes the tool list, so the next message is expected to re-read ~{n} tokens at full price. Cheaper at the start of a session."),
+        CacheChange::Effort => format!("A new effort restarts the session; the next message is expected to re-read ~{n} tokens at full price."),
+        CacheChange::Restart => format!("Restarting re-reads the whole context on the next message (expected ~{n} tokens at full price), because what the session starts from changed."),
+    })
+}
+
 /// Turns before "unused" means something: early on, the user simply has not got to those tools yet.
 pub const MCP_UNUSED_MIN_TURNS: u64 = 3;
 /// Tools across unused MCP servers before it is worth a tip.
@@ -333,6 +361,15 @@ mod tests {
 
         assert!(model_switch_cost(CACHE_COLD_MIN_TOKENS - 1).is_none() && model_switch_cost(0).is_none());
         assert!(model_switch_cost(120_000).unwrap().starts_with("Switching re-reads ~120.0K tokens"));
+
+        // X9.2: the same threshold as a model switch, silent once the cache has expired anyway, and unknown idle time counts as warm.
+        for c in [CacheChange::McpServers, CacheChange::Effort, CacheChange::Restart] {
+            assert!(cache_change_cost(c, CACHE_COLD_MIN_TOKENS - 1, None).is_none() && cache_change_cost(c, 0, Some(h / 2)).is_none());
+            assert!(cache_change_cost(c, 120_000, Some(h)).is_none(), "already cold: {c:?}");
+            assert!(cache_change_cost(c, 120_000, Some(h - std::time::Duration::from_secs(1))).unwrap().contains("~120.0K tokens"), "{c:?}");
+            assert!(cache_change_cost(c, 120_000, None).unwrap().contains("expected"), "{c:?} must not claim a measurement");
+        }
+        assert!(cache_change_cost(CacheChange::McpServers, 50_000, None).unwrap().contains("tool list"));
 
         // Unused MCP servers: connected, never called, enough tools, enough turns; ccx's own server is exempt.
         let offered: Vec<String> = (0..6).map(|i| format!("mcp__claude_ai_Gmail__t{i}")).chain((0..4).map(|i| format!("mcp__ccx__t{i}"))).chain((0..3).map(|i| format!("mcp__db__q{i}"))).collect();

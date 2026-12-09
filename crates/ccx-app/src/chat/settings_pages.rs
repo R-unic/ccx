@@ -306,6 +306,8 @@ impl ChatView {
         if servers.is_empty() {
             return list.child(ui::button("mcp-refresh", "Load servers", Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.load_mcp_servers(cx))));
         }
+        let cost = crate::tips::cache_change_cost(crate::tips::CacheChange::McpServers, self.transcript.context_tokens, self.idle_for());
+        let list = list.children(cost.map(|c| div().w_full().text_color(theme::warn()).child(c)));
         list.children(servers.iter().enumerate().map(|(ix, m)| {
             let color = match m.status.as_str() {
                 "connected" => theme::ok(),
