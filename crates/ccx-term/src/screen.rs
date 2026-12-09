@@ -16,6 +16,9 @@ pub struct Palette {
     pub fg: Rgb,
     pub bg: Rgb,
     pub ansi: [Rgb; 16],
+    /// Background of selected cells, and the text colour on it.
+    pub selection_bg: Rgb,
+    pub selection_fg: Rgb,
 }
 
 impl Palette {
@@ -88,7 +91,10 @@ pub struct Screen {
     pub rows: Vec<Vec<Span>>,
     /// Visible cursor as (row, col), unless hidden or scrolled away.
     pub cursor: Option<(usize, usize)>,
+    /// Lines scrolled back from the prompt (0 at the bottom).
     pub scrolled: usize,
+    /// Lines of scrollback above the screen.
+    pub history: usize,
     pub alt_screen: bool,
 }
 
@@ -96,6 +102,7 @@ pub(crate) fn snapshot<T>(term: &Term<T>, pal: &Palette) -> Screen {
     let grid = term.grid();
     let (cols, lines) = (grid.columns(), grid.screen_lines());
     let offset = grid.display_offset();
+    let sel = term.selection.as_ref().and_then(|s| s.to_range(term));
     let mut rows = Vec::with_capacity(lines);
     for r in 0..lines {
         let line = Line(r as i32 - offset as i32);
@@ -115,6 +122,9 @@ pub(crate) fn snapshot<T>(term: &Term<T>, pal: &Palette) -> Screen {
             }
             if cell.flags.contains(Flags::HIDDEN) {
                 fg = bg;
+            }
+            if sel.is_some_and(|s| s.contains(Point::new(line, Column(c)))) {
+                (fg, bg) = (pal.selection_fg, pal.selection_bg);
             }
             let bold = cell.flags.contains(Flags::BOLD);
             let italic = cell.flags.contains(Flags::ITALIC);
@@ -154,7 +164,7 @@ pub(crate) fn snapshot<T>(term: &Term<T>, pal: &Palette) -> Screen {
     let cur = grid.cursor.point;
     let shown = term.mode().contains(alacritty_terminal::term::TermMode::SHOW_CURSOR) && offset == 0;
     let cursor = shown.then(|| (cur.line.0.max(0) as usize, cur.column.0));
-    Screen { cols, rows, cursor, scrolled: offset, alt_screen: term.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN) }
+    Screen { cols, rows, cursor, scrolled: offset, history: grid.history_size(), alt_screen: term.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN) }
 }
 
 /// Text of lines `from..to` (absolute: 0 is the oldest scrollback line), wrapped lines joined, trailing blanks cut.

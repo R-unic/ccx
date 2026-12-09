@@ -98,6 +98,66 @@ pub fn key_bytes(key: &str, key_char: Option<&str>, m: Mods, app_cursor: bool) -
     Some(out)
 }
 
+/// Mouse buttons a program can be told about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseBtn {
+    Left,
+    Middle,
+    Right,
+    /// Moving with no button down.
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseKind {
+    Press,
+    Release,
+    /// Movement (with or without a button).
+    Move,
+    WheelUp,
+    WheelDown,
+}
+
+/// The report for a mouse event at 0-based cell (`col`, `row`), or `None` when the old encoding cannot hold the
+/// position. `sgr` is the program's SGR mouse mode; without it the classic X10 form is used.
+pub fn mouse_bytes(btn: MouseBtn, kind: MouseKind, col: usize, row: usize, m: Mods, sgr: bool) -> Option<Vec<u8>> {
+    let mut b: u32 = match kind {
+        MouseKind::WheelUp => 64,
+        MouseKind::WheelDown => 65,
+        _ => match btn {
+            MouseBtn::Left => 0,
+            MouseBtn::Middle => 1,
+            MouseBtn::Right => 2,
+            MouseBtn::None => 3,
+        },
+    };
+    if kind == MouseKind::Move {
+        b += 32;
+    }
+    if m.shift {
+        b += 4;
+    }
+    if m.alt {
+        b += 8;
+    }
+    if m.ctrl {
+        b += 16;
+    }
+    let (x, y) = (col + 1, row + 1);
+    if sgr {
+        let end = if kind == MouseKind::Release { 'm' } else { 'M' };
+        return Some(format!("\x1b[<{b};{x};{y}{end}").into_bytes());
+    }
+    // Classic encoding: a release has no button, and every number is one byte offset by 32.
+    if kind == MouseKind::Release {
+        b = (b & !3) | 3;
+    }
+    if x > 222 || y > 222 {
+        return None;
+    }
+    Some(vec![0x1b, b'[', b'M', (32 + b) as u8, (32 + x) as u8, (32 + y) as u8])
+}
+
 /// Text pasted into the terminal, wrapped when the program asked for bracketed paste.
 pub fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
     // A pasted escape could end the bracket early and run the rest as typed.
@@ -129,6 +189,19 @@ mod tests {
         assert_eq!(key_bytes("tab", None, Mods { shift: true, ..NONE }, false).unwrap(), b"\x1b[Z");
         assert_eq!(key_bytes("enter", None, NONE, false).unwrap(), b"\r");
         assert_eq!(key_bytes("shift", None, NONE, false), None);
+    }
+
+    #[test]
+    fn mouse_reports() {
+        let sgr = |b, k, c, r, m| String::from_utf8(mouse_bytes(b, k, c, r, m, true).unwrap()).unwrap();
+        assert_eq!(sgr(MouseBtn::Left, MouseKind::Press, 0, 0, NONE), "\x1b[<0;1;1M");
+        assert_eq!(sgr(MouseBtn::Left, MouseKind::Release, 4, 2, NONE), "\x1b[<0;5;3m");
+        assert_eq!(sgr(MouseBtn::Right, MouseKind::Press, 9, 9, Mods { ctrl: true, ..NONE }), "\x1b[<18;10;10M");
+        assert_eq!(sgr(MouseBtn::Left, MouseKind::Move, 1, 1, NONE), "\x1b[<32;2;2M");
+        assert_eq!(sgr(MouseBtn::None, MouseKind::WheelDown, 1, 1, NONE), "\x1b[<65;2;2M");
+        assert_eq!(mouse_bytes(MouseBtn::Left, MouseKind::Press, 0, 0, NONE, false).unwrap(), b"\x1b[M !!");
+        assert_eq!(mouse_bytes(MouseBtn::Left, MouseKind::Release, 0, 0, NONE, false).unwrap(), b"\x1b[M#!!");
+        assert_eq!(mouse_bytes(MouseBtn::Left, MouseKind::Press, 300, 0, NONE, false), None);
     }
 
     #[test]

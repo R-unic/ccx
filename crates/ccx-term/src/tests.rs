@@ -22,7 +22,85 @@ fn wait<T>(mut f: impl FnMut() -> Option<T>) -> T {
 }
 
 fn pal() -> Palette {
-    Palette { fg: Rgb(200, 200, 200), bg: Rgb(0, 0, 0), ansi: [Rgb(1, 2, 3); 16] }
+    Palette { fg: Rgb(200, 200, 200), bg: Rgb(0, 0, 0), ansi: [Rgb(1, 2, 3); 16], selection_bg: Rgb(9, 9, 99), selection_fg: Rgb(250, 250, 250) }
+}
+
+fn ready(t: &Terminal) {
+    wait(|| t.tail_text(5).contains("PS ").then_some(()));
+}
+
+fn type_line(t: &Terminal, s: &str) {
+    t.write(format!("{s}\r").into_bytes());
+}
+
+fn on_screen(t: &Terminal, needle: &str) -> bool {
+    t.tail_text(40).contains(needle)
+}
+
+#[test]
+fn a_y_n_prompt_reads_the_typed_answer() {
+    let t = spawn(Shell::PowerShell);
+    ready(&t);
+    type_line(&t, "$r = Read-Host 'Proceed? (y/N)'; Write-Output \"answer=$r\"");
+    wait(|| t.tail_text(5).lines().any(|l| l.starts_with("Proceed? (y/N):")).then_some(()));
+    type_line(&t, "y");
+    wait(|| on_screen(&t, "answer=y").then_some(()));
+}
+
+#[test]
+fn a_python_repl_keeps_state_between_lines() {
+    if std::process::Command::new("python").arg("--version").output().map(|o| !o.status.success()).unwrap_or(true) {
+        return;
+    }
+    let t = spawn(Shell::PowerShell);
+    ready(&t);
+    type_line(&t, "python -q -i");
+    wait(|| t.tail_text(5).lines().any(|l| l.trim() == ">>>").then_some(()));
+    type_line(&t, "x = 6");
+    type_line(&t, "x * 7");
+    wait(|| t.tail_text(10).lines().any(|l| l.trim() == "42").then_some(()));
+    // Leaving the REPL returns to the shell prompt.
+    type_line(&t, "exit()");
+    wait(|| t.tail_text(3).lines().last().is_some_and(|l| l.starts_with("PS ")).then_some(()));
+}
+
+#[test]
+fn a_pager_uses_the_alternate_screen_and_pages() {
+    if std::process::Command::new("less").arg("--version").output().map(|o| !o.status.success()).unwrap_or(true) {
+        return;
+    }
+    let t = spawn(Shell::PowerShell);
+    ready(&t);
+    // More lines than the 30-row screen, so the pager stays open (what `git log` does through its pager).
+    type_line(&t, "1..120 | ForEach-Object { \"line $_\" } | less");
+    wait(|| t.screen(&pal()).alt_screen.then_some(()));
+    wait(|| on_screen(&t, "line 1").then_some(()));
+    // Space is one page down: the first line scrolls away and a later one shows.
+    t.write(b" ".to_vec());
+    wait(|| t.screen(&pal()).rows.iter().any(|r| r.iter().any(|s| s.text.contains("line 31"))).then_some(()));
+    assert!(t.mouse_mode().alt_screen);
+    t.write(b"q".to_vec());
+    wait(|| (!t.screen(&pal()).alt_screen).then_some(()));
+    ready(&t);
+}
+
+#[test]
+fn selecting_cells_copies_their_text() {
+    let t = spawn(Shell::PowerShell);
+    ready(&t);
+    type_line(&t, "Write-Output 'zzqq-pick me'");
+    let row = wait(|| t.screen(&pal()).rows.iter().position(|r| r.first().is_some_and(|s| s.text.starts_with("zzqq-pick me"))));
+    assert_eq!(t.selection_text(), None);
+    t.select_start(SelKind::Simple, row, 5, false);
+    t.select_update(row, 8, true);
+    assert_eq!(t.selection_text().as_deref(), Some("pick"));
+    // Selected cells are drawn in the selection colours.
+    let s = t.screen(&pal());
+    assert!(s.rows[row].iter().any(|sp| sp.bg == Some(Rgb(9, 9, 99)) && sp.text == "pick"), "{:?}", s.rows[row]);
+    t.select_start(SelKind::Word, row, 1, false);
+    assert_eq!(t.selection_text().as_deref(), Some("zzqq-pick"));
+    t.select_clear();
+    assert_eq!(t.selection_text(), None);
 }
 
 #[test]

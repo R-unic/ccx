@@ -11,12 +11,14 @@
 pub mod keys;
 mod screen;
 
-pub use screen::{Palette, Rgb, Screen, Span};
+pub use screen::{Palette, Rgb, Screen, Span};pub use keys::{mouse_bytes, MouseBtn, MouseKind};
 
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::{Config, TermMode};
 use alacritty_terminal::tty::{self, Options, Shell as PtyShell};
 use alacritty_terminal::Term;
@@ -131,6 +133,39 @@ impl EventListener for Listener {
             _ => {}
         }
     }
+}
+
+/// How a selection grows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelKind {
+    /// Cell by cell (click and drag).
+    Simple,
+    /// Whole words (double click).
+    Word,
+    /// Whole lines (triple click).
+    Line,
+}
+
+/// Mouse reporting modes the running program turned on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MouseMode {
+    /// Button presses and releases are reported.
+    pub click: bool,
+    /// Movement with a button down is reported.
+    pub drag: bool,
+    /// All movement is reported.
+    pub motion: bool,
+    /// Reports use the SGR form (`CSI < b ; x ; y M`).
+    pub sgr: bool,
+    /// A full-screen program is showing.
+    pub alt_screen: bool,
+}
+
+/// The grid point under a panel cell, counting the scrolled-back view.
+fn view_point<T>(term: &Term<T>, row: usize, col: usize) -> Point {
+    let g = term.grid();
+    let row = row.min(g.screen_lines().saturating_sub(1)) as i32;
+    Point::new(Line(row - g.display_offset() as i32), Column(col.min(g.columns().saturating_sub(1))))
 }
 
 struct Size(usize, usize);
@@ -316,6 +351,71 @@ impl Terminal {
     pub fn scroll(&self, lines: i32) {
         self.term.lock().scroll_display(Scroll::Delta(lines));
         self.shared.dirty.store(true, Ordering::Release);
+    }
+
+    /// Scroll to the prompt.
+    pub fn scroll_to_bottom(&self) {
+        self.term.lock().scroll_display(Scroll::Bottom);
+        self.shared.dirty.store(true, Ordering::Release);
+    }
+
+    /// Scroll to the oldest scrollback line.
+    pub fn scroll_to_top(&self) {
+        self.term.lock().scroll_display(Scroll::Top);
+        self.shared.dirty.store(true, Ordering::Release);
+    }
+
+    /// Start a selection at a visible cell (`row` and `col` count from the top left of the panel). `right` is true
+    /// when the pointer is on the right half of the cell, which decides whether a drag includes it.
+    pub fn select_start(&self, kind: SelKind, row: usize, col: usize, right: bool) {
+        let mut term = self.term.lock();
+        let p = view_point(&term, row, col);
+        let ty = match kind {
+            SelKind::Simple => SelectionType::Simple,
+            SelKind::Word => SelectionType::Semantic,
+            SelKind::Line => SelectionType::Lines,
+        };
+        term.selection = Some(Selection::new(ty, p, if right { Side::Right } else { Side::Left }));
+        drop(term);
+        self.shared.dirty.store(true, Ordering::Release);
+        (self.shared.wake)();
+    }
+
+    /// Extend the selection to a visible cell.
+    pub fn select_update(&self, row: usize, col: usize, right: bool) {
+        let mut term = self.term.lock();
+        let p = view_point(&term, row, col);
+        if let Some(s) = term.selection.as_mut() {
+            s.update(p, if right { Side::Right } else { Side::Left });
+        }
+        drop(term);
+        self.shared.dirty.store(true, Ordering::Release);
+        (self.shared.wake)();
+    }
+
+    pub fn select_clear(&self) {
+        let had = self.term.lock().selection.take().is_some();
+        if had {
+            self.shared.dirty.store(true, Ordering::Release);
+            (self.shared.wake)();
+        }
+    }
+
+    /// The selected text, `None` when nothing (or only an empty range) is selected.
+    pub fn selection_text(&self) -> Option<String> {
+        self.term.lock().selection_to_string().filter(|s| !s.is_empty())
+    }
+
+    /// What the program asked to be told about the mouse.
+    pub fn mouse_mode(&self) -> MouseMode {
+        let m = *self.term.lock().mode();
+        MouseMode {
+            click: m.contains(TermMode::MOUSE_REPORT_CLICK) || m.contains(TermMode::MOUSE_DRAG) || m.contains(TermMode::MOUSE_MOTION),
+            drag: m.contains(TermMode::MOUSE_DRAG) || m.contains(TermMode::MOUSE_MOTION),
+            motion: m.contains(TermMode::MOUSE_MOTION),
+            sgr: m.contains(TermMode::SGR_MOUSE),
+            alt_screen: m.contains(TermMode::ALT_SCREEN),
+        }
     }
 
     pub fn bracketed_paste(&self) -> bool {
