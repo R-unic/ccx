@@ -2,6 +2,17 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.27.0] - 2026-12-09
+
+### Features
+
+- filter: Filter the command in front of a head or tail pipe when the user allows head and tail (`4fac685`)
+- sidebar: Drag live and recent session rows to reorder them (`870be3e`)
+
+### Fixes
+
+- session: Wait 30 s after a background task ends before restarting the process, so its completion notification is not lost (`9334e73`)
+
 ## [0.26.0] - 2026-12-09
 
 ### Features
