@@ -21,6 +21,7 @@ members = [
     "crates/ccx-app",
     "tools/mock-claude",
     "tools/mock-cswap",
+    "tools/wiki",
 ]
 exclude = ["proto"]
 
