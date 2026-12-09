@@ -10,6 +10,15 @@ focused, the blink still redraws the whole window twice a second.
 1. Cache the transcript view (`AnyView::cached`), or paint the caret as its own layer.
 2. Re-sample with a per-thread profile on a quiet machine.
 
+Measured 2026-12-09 ([../findings/measurements.md](../findings/measurements.md#cost-of-a-frame-on-a-real-profile-2026-12-09)):
+idle is about 1.3%, but any live animation redraws the whole window at 21.4 frames/s. The Improvements card's cost per
+frame is fixed; what is left:
+
+3. **Live frames:** a pulsing sidebar dot, a spinner or the glow redraws everything. Lower the live rate (a status dot
+   does not need 21 frames/s), or draw the animated parts as their own cached layer. Measure CPU per live frame
+   before and after on the real profile.
+4. `processes_section` took 63 µs to 1.75 ms per frame; find out what varies (not looked at yet).
+
 ## Not measured
 
 - Session switch with 2,000 messages (target under 100 ms).

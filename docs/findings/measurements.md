@@ -64,6 +64,30 @@ the quiet-machine numbers above.
 about 8 ms. Fix: the blink task skips the notify while `ui::window_active()` is false. Idle CPU (2,000 rows, minimised,
 15 s): 1.88% (same machine, same day, before) to 1.04% of one core. Cold start 0.53 to 0.56 s, private working set 32 MB.
 
+## Cost of a frame on a real profile (2026-12-09)
+
+Question: why did ccx read 25 to 50% of a core during a turn? How obtained: a release build with a throwaway timer in
+`render()` (not committed), run with `--mock --stats` on the owner's real profile, window focused, 2 s averages.
+
+- **Truly idle is fine.** After startup the window drew 0 to 3 frames/s and the process used 1.3% of one core.
+- **Anything live redraws the whole window at 21.4 frames/s**: a spinner, the activity glow, or the pulsing dot on a
+  working session in the sidebar (any session, also another ccx window's). 21.4 is the 33 ms ticker rounded up to three
+  Windows timer ticks (3 × 15.6 ms). On the real profile with a stale `ccx.exe`, one such window read 52.7% of a core
+  (24 ms per frame); an empty profile read 6.4% at the same rate.
+- **`render()` itself took 14 to 17 ms per call on the real profile, 2 ms on an empty one.** Per section (µs, real
+  profile): sidebar 60 to 420, the other context-panel cards each under 250 except processes (240 to 1,750), and
+  **the Improvements card 11,100 to 11,600**. It matched 25 proposals against the open folder with `project_of`, which
+  reads `<folder>\.git` and canonicalises the path, three passes per frame.
+- **Fix** (`perf(improve)`): the counts are kept until the inbox or the folder changes (30 s at most). With it
+  `render()` averaged 0.8 ms in the first 2 s (170 frames) and 2.5 ms in a later 2 s window; the card took 13 to 27 µs.
+- **Not measured:** the whole-process CPU of a live turn on the real profile after the fix (a mock turn there would
+  write into the owner's history index). On an empty profile with the panel open, process CPU of old and fixed builds
+  overlapped (1.8 to 11% over 12 s windows, 21.4 frames/s both) and cannot tell them apart. The saving per live frame is
+  about 16 ms (measured as above); times 21 frames/s that is about a third of a core, but that product was not measured
+  end to end.
+- **Still open:** `processes_section` (up to 1.75 ms), and the 21 frames/s itself: a pulsing dot redraws the whole
+  window for a few pixels (see [../roadmap/performance.md](../roadmap/performance.md)).
+
 ## Several live sessions (M4b P4, 2026-12-05)
 
 `tools/measure.ps1` section 3, release build, `--mock` (so the child `claude` is the tiny mock: ccx's own cost per
