@@ -696,6 +696,9 @@ mod tests {
         assert_eq!(suggest("Edit", &json!({"file_path": "C:\\p\\a.rs"})).unwrap().rule, "Edit(C:/p/a.rs)");
         assert_eq!(suggest("WebFetch", &json!({"url": "https://docs.rs/x/1"})).unwrap().rule, "WebFetch(domain:docs.rs)");
         assert_eq!(suggest("mcp__a__b", &json!({})).unwrap().rule, "mcp__a__b");
+        // the call auto mode's classifier blocked in a real session: a single command, so an exact rule exists
+        let gate = json!({"command": "python tools/s_v4_gate.py 1", "run_in_background": true});
+        assert_eq!(suggest("Bash", &gate).unwrap().rule, "Bash(python tools/s_v4_gate.py 1)");
         // a suggested rule always matches the call it came from
         let input = json!({"command": "git log --oneline"});
         let rule = parse(&suggest("Bash", &input).unwrap().rule).unwrap();

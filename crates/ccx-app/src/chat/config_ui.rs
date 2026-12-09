@@ -89,7 +89,7 @@ impl ChatView {
         ccx_config::scope::home_dir().unwrap_or_default()
     }
 
-    fn rule_set(&self) -> Arc<RuleSet> {
+    pub(super) fn rule_set(&self) -> Arc<RuleSet> {
         let (home, cwd, w) = (self.cfg_home(), self.cwd.clone(), self.waker.clone());
         let key = cwd.clone();
         self.cfg.rules.get(&key, TTL, move || w.wake(), move || Shared(Arc::new(RuleSet::load(&home, &cwd)))).map(|s| s.0).unwrap_or_default()
@@ -143,7 +143,7 @@ impl ChatView {
         self.cfg.inv.get(&key, Duration::from_secs(5), move || w.wake(), move || Shared(Arc::new(Inventory::load(&home, &cwd)))).map(|s| s.0).unwrap_or_default()
     }
 
-    fn rule_ctx(&self) -> Ctx {
+    pub(super) fn rule_ctx(&self) -> Ctx {
         Ctx { cwd: Some(self.cwd.to_string_lossy().into_owned()), home: Some(self.cfg_home().to_string_lossy().into_owned()) }
     }
 

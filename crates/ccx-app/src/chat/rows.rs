@@ -609,7 +609,9 @@ impl ChatView {
         });
         // Auto mode's classifier refused the call: offer the narrowest allow rule right on the row, so the user decides
         // instead of Claude being told to stop and explain.
-        let allow_offer = t.denied_by_classifier().then(|| t.input.as_ref().and_then(|i| ccx_config::rules::suggest(&t.name, i))).flatten().map(|s| {
+        // Hidden once an allow rule covers the call (the cached rule set is invalidated when the button writes one).
+        let allowed = |input: &serde_json::Value| matches!(self.rule_set().decide(&ccx_config::rules::Call::from_input(&t.name, input), &self.rule_ctx()), ccx_config::rules::Decision::Rule { behavior: ccx_config::rules::Behavior::Allow, .. });
+        let allow_offer = t.denied_by_classifier().then(|| t.input.as_ref().filter(|i| !allowed(i)).and_then(|i| ccx_config::rules::suggest(&t.name, i))).flatten().map(|s| {
             let rule = s.rule.clone();
             div()
                 .pl(px(if framed { 30. } else { 24. }))
