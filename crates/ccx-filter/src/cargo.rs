@@ -61,7 +61,48 @@ pub fn test(lines: Vec<String>) -> (Vec<String>, bool) {
     let before = lines.len();
     lines.retain(|l| !is_passing_test(l));
     let lossy = lines.len() != before;
+    // A green run needs one line; nothing in it is worth a pointer to the full output.
+    if let Some(one) = green_line(&lines) {
+        return (vec![one], false);
+    }
     (lines, lossy)
+}
+
+/// What is left of a fully green `cargo test` (only `Running` / `Doc-tests` headers, `running N tests`, `Finished`
+/// and `test result: ok.` lines) as `ccx: 24 passed, 2 ignored (3 suites, 0.01s)`. `None` when anything else is there
+/// (a warning, test output, an ignored-test line, a failure), so nothing but boilerplate is ever collapsed.
+fn green_line(lines: &[String]) -> Option<String> {
+    let (mut passed, mut ignored, mut suites, mut secs) = (0u64, 0u64, 0u64, 0f64);
+    for l in lines {
+        let t = l.trim();
+        if t.is_empty() || t.starts_with("Finished ") || t.starts_with("Running ") || t.starts_with("Doc-tests ") || (t.starts_with("running ") && t.ends_with(" tests")) || t == "running 1 test" {
+            continue;
+        }
+        let rest = t.strip_prefix("test result: ok. ")?;
+        let mut failed = 1;
+        for part in rest.trim_end_matches('.').split(';') {
+            let part = part.trim();
+            let num = |key: &str| part.strip_suffix(key).and_then(|n| n.trim().parse::<u64>().ok());
+            if let Some(n) = num(" passed") {
+                passed += n;
+            } else if let Some(n) = num(" ignored") {
+                ignored += n;
+            } else if let Some(n) = num(" failed") {
+                failed = n;
+            } else if let Some(s) = part.strip_prefix("finished in ").and_then(|s| s.strip_suffix('s')) {
+                secs += s.parse::<f64>().ok()?;
+            }
+        }
+        if failed != 0 {
+            return None;
+        }
+        suites += 1;
+    }
+    if suites == 0 {
+        return None;
+    }
+    let ign = if ignored > 0 { format!(", {ignored} ignored") } else { String::new() };
+    Some(format!("ccx: {passed} passed{ign} ({suites} suite{}, {secs:.2}s)", if suites == 1 { "" } else { "s" }))
 }
 
 /// `error[E0308]: ...` or `error: ...` at column 0, other than cargo's own closing lines.

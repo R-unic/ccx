@@ -184,7 +184,18 @@ fn cargo_summary_is_exact_and_silent_when_green() {
     let f = filter(FilterId::CargoTest, raw, 101);
     assert!(f.text.starts_with("ccx: 4 passed, 1 failed (a::bad)\n"), "{}", f.text);
     let ok = "running 1 test\ntest a::ok ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
-    assert!(!filter(FilterId::CargoTest, ok, 0).text.contains("ccx:"));
+    // A green run is one line, without a pointer to the full output; anything else in it keeps the output.
+    let f = filter(FilterId::CargoTest, ok, 0);
+    assert_eq!((f.text.as_str(), f.lossy), ("ccx: 1 passed (1 suite, 0.00s)
+", false));
+    let warned = format!("warning: unused variable
+ --> a.rs:1:1
+{ok}");
+    assert!(filter(FilterId::CargoTest, &warned, 0).text.contains("warning: unused variable"));
+    let two = format!("{ok}
+{ok}").replace("0 ignored", "2 ignored");
+    assert_eq!(filter(FilterId::CargoTest, &two, 0).text, "ccx: 2 passed, 4 ignored (2 suites, 0.00s)
+");
 }
 
 #[test]
