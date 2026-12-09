@@ -162,13 +162,33 @@ pub fn timestamp(t: SystemTime) -> String {
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{ms:03}Z", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
-/// `09:41` in the machine's local time (offset sampled once at first use; DST changes mid-run are ignored).
+static TWELVE_HOUR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Show local times as `9:41 PM` (true) or `21:41` (false, the default).
+pub fn set_twelve_hour(on: bool) {
+    TWELVE_HOUR.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `hour:minute` of a day as `21:41`, or `9:41 PM` when `twelve` is set.
+pub fn format_hm(hour: i64, min: i64, twelve: bool) -> String {
+    if !twelve {
+        return format!("{hour:02}:{min:02}");
+    }
+    let h = match hour % 12 {
+        0 => 12,
+        h => h,
+    };
+    format!("{h}:{min:02} {}", if hour < 12 { "AM" } else { "PM" })
+}
+
+/// `09:41` (or `9:41 AM`, see [`set_twelve_hour`]) in the machine's local time (offset sampled once at first use;
+/// DST changes mid-run are ignored).
 pub fn local_hm(t: SystemTime) -> String {
     static OFFSET: OnceLock<i64> = OnceLock::new();
     let off = *OFFSET.get_or_init(local_offset_secs);
     let secs = t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64 + off;
     let rem = secs.rem_euclid(86_400);
-    format!("{:02}:{:02}", rem / 3600, rem % 3600 / 60)
+    format_hm(rem / 3600, rem % 3600 / 60, TWELVE_HOUR.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 /// A future moment as a local wall-clock label relative to `now`: `15:00` today, `tomorrow 09:00`, `Thu 15:00`
@@ -275,6 +295,16 @@ mod tests {
         assert_eq!(d, Level::Debug);
         assert_eq!(t, vec![("ccx_session".to_string(), Level::Trace)]);
         assert_eq!(parse_spec("").0, Level::Info);
+    }
+
+    #[test]
+    fn hm_formats_24_and_12_hour() {
+        assert_eq!(format_hm(0, 5, false), "00:05");
+        assert_eq!(format_hm(21, 41, false), "21:41");
+        assert_eq!(format_hm(0, 5, true), "12:05 AM");
+        assert_eq!(format_hm(9, 41, true), "9:41 AM");
+        assert_eq!(format_hm(12, 0, true), "12:00 PM");
+        assert_eq!(format_hm(21, 41, true), "9:41 PM");
     }
 
     #[test]

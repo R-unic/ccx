@@ -28,6 +28,7 @@ pub(super) fn section_start(page: SettingsPage, label: &str) -> Option<&'static 
         (Appearance, "Theme") => "Colours",
         (Appearance, "Theme file") => "Theme file",
         (Appearance, "Zoom") => "Size and layout",
+        (Appearance, "12-hour clock") => "Time",
         (Appearance, "Entrance animations") => "Motion",
         (Window, "Close button") => "Tray",
         (Window, "Discord Rich Presence") => "Discord",
@@ -321,6 +322,10 @@ impl ChatView {
             t.settings.animations = !t.settings.animations;
             t.apply_look(cx);
         }));
+        let clock_ctl = ui::toggle("set-twelve-hour", self.settings.twelve_hour).on_click(cx.listener(|t, _, _, cx| {
+            t.settings.twelve_hour = !t.settings.twelve_hour;
+            t.apply_look(cx);
+        }));
         let open = self.settings.context_open;
         let panel_ctl = ui::toggle("set-ctx", open).on_click(cx.listener(|t, _, _, cx| t.toggle_context(cx)));
         let low = crate::theme_file::low_contrast();
@@ -394,6 +399,7 @@ impl ChatView {
             ("Transcript width", "How wide the conversation column is. Drag the slider.", width_ctl.into_any_element()),
             ("Corner radius", "How round buttons, cards and boxes are.", radius_ctl.into_any_element()),
             ("Context panel", "Environment and usage on the right. Ctrl+Shift+B toggles.", panel_ctl.into_any_element()),
+            ("12-hour clock", "Show message times as 9:41 PM instead of 21:41.", clock_ctl.into_any_element()),
             ("Entrance animations", "Fade-and-rise when new rows appear. Off, they appear at once.", anim_ctl.into_any_element()),
             ("Animation frame rate", "Frames per second for spinners and the activity glow while Claude works.", fps_ctl.into_any_element()),
         ];
