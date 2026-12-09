@@ -860,6 +860,7 @@ dependencies = [
  "ccx-proc",
  "ccx-proto",
  "ccx-session",
+ "ccx-term",
  "ccx-tray",
  "ccx-usage",
  "ccx-workflow",

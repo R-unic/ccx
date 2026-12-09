@@ -8,7 +8,7 @@ comment at the top of each source file, so to change a line here, change the doc
 | Crate | Path | Depends on (workspace) |
 |---|---|---|
 | [`ccx-accounts`](#ccx-accounts) | `crates/ccx-accounts` | `ccx-log`, `ccx-proc` |
-| [`ccx-app`](#ccx-app) | `crates/ccx-app` | `ccx-accounts`, `ccx-checkpoint`, `ccx-config`, `ccx-dictate`, `ccx-diff`, `ccx-filter`, `ccx-git`, `ccx-history`, `ccx-index`, `ccx-log`, `ccx-md`, `ccx-proc`, `ccx-proto`, `ccx-session`, `ccx-tray`, `ccx-usage`, `ccx-workflow` |
+| [`ccx-app`](#ccx-app) | `crates/ccx-app` | `ccx-accounts`, `ccx-checkpoint`, `ccx-config`, `ccx-dictate`, `ccx-diff`, `ccx-filter`, `ccx-git`, `ccx-history`, `ccx-index`, `ccx-log`, `ccx-md`, `ccx-proc`, `ccx-proto`, `ccx-session`, `ccx-term`, `ccx-tray`, `ccx-usage`, `ccx-workflow` |
 | [`ccx-checkpoint`](#ccx-checkpoint) | `crates/ccx-checkpoint` | - |
 | [`ccx-config`](#ccx-config) | `crates/ccx-config` | - |
 | [`ccx-dictate`](#ccx-dictate) | `crates/ccx-dictate` | - |
@@ -83,6 +83,8 @@ _No crate doc comment._
 | `shell` | A shell tool's command as simple commands (word lists), read with the syntax of the tool that runs it: `Bash` with [`guard::segments`] and `ccx_filter::split_words`, `PowerShell` with the splitter here. The guard and the build lock only need program names, arguments, folder changes and `CARGO_TARGET_DIR`, so PowerShell's forms of those are rewritten to the Bash ones: `Set-Location`/`sl`/`pushd`/... become `cd`, `$env:NAME = 'v'` becomes `export NAME=v`, and a leading call operator (`& "C:\...\cargo.exe" test`) is dropped. |
 | `stall` | Finds what blocks the window. After a session is closed, a watcher thread checks for a while that the UI thread still answers and logs the last step it reached when it does not. It costs nothing the rest of the time. |
 | `task_list` | Claude's task list: turning it on, and reading it back for its checklist cards. |
+| `term_msg` | The message sent to Claude when a command run from the terminal panel finishes (M8.2): the command, its exit code and its output, filtered by `ccx-filter` and capped. Pure; the caller saves the unfiltered output when this reports that something was dropped. |
+| `term_view` | The terminal panel (M8.1): draws a `ccx_term::Terminal` and turns keys, paste and the wheel into input for it. |
 | `test_mock` | Finds the mock programs for tests. |
 | `theme` | Design tokens. One `Theme` struct, a dark and a light instance, and a process-wide current mode. Call sites keep using the free functions (`theme::bg()` ...), which read the current theme, so switching is live after a re-render. Original palette: soft, low-glare neutrals and a muted warm orange accent that blends gently into a coral (`accent_2`) on the primary action, the brand mark and progress. Surfaces step in small lightness deltas; borders are quiet; text is softened, not pure white. Contrast floors (checked in tests): body, muted, accent and status text 4.5:1 on every surface. |
 | `theme_file` | The user's theme: `%APPDATA%\ccx\theme.json`, applied live. Claude can write it ("make my theme pink") and so can the Appearance page. |

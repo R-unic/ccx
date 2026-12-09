@@ -2,7 +2,7 @@
 
 use crate::attach::Attachment;
 use crate::composer::{Composer, ComposerEvent};
-use crate::md_view::render_one;
+use crate::md_view::{self, render_one};
 use crate::select;
 use crate::theme;
 use crate::tool_card;
@@ -35,7 +35,7 @@ mod toasts;
 mod switcher;
 use accounts::AccountsState;
 
-actions!(ccx, [ToggleSearch, ToggleUsage, Interrupt, Quit, ToggleSidebar, ToggleTheme, CycleMode, FocusComposer, ToggleSettings, ToggleContext, NewSession, NextSession, PrevSession, NextAttention, Rebuild, ZoomIn, ZoomOut, ZoomReset, ToggleDictation, OpenPrompts, ToggleSwitcher]);
+actions!(ccx, [ToggleSearch, ToggleUsage, Interrupt, Quit, ToggleSidebar, ToggleTheme, CycleMode, FocusComposer, ToggleSettings, ToggleContext, NewSession, NextSession, PrevSession, NextAttention, Rebuild, ZoomIn, ZoomOut, ZoomReset, ToggleDictation, OpenPrompts, ToggleSwitcher, ToggleTerminal]);
 
 pub struct Options {
     pub claude: PathBuf,
@@ -150,6 +150,7 @@ fn effort_name(e: &str) -> String {
 enum Resize {
     Sidebar,
     Context,
+    Terminal,
 }
 
 /// State of one "Edited N files" card.
@@ -494,6 +495,10 @@ pub struct ChatView {
     outbox: outbox::Outbox,
     /// See `LiveSession::offer`.
     offer: crate::handoff::Offer,
+    /// This session's shell (per session, swapped by `swap_live!`; `terminal.rs`).
+    term: Option<terminal::TermSlot>,
+    /// The terminal panel is shown (for the session on screen).
+    terminal_open: bool,
     /// "New session from Remote Control" requests and the sessions waiting for their URL (`rc_spawn.rs`).
     rc_new: crate::new_session::Host,
     /// Unsent drafts and queues of every session, mirrored to `%APPDATA%/ccx/drafts.json`.
@@ -578,12 +583,14 @@ struct LiveSession {
     outbox: outbox::Outbox,
     /// M10.1: the handoff offered at the end of a task, per session.
     offer: crate::handoff::Offer,
+    /// The session's shell; it lives and dies with the session, not with the panel.
+    term: Option<terminal::TermSlot>,
 }
 
 /// Exchange every per-session field of `$a` and `$b` (same names on both).
 macro_rules! swap_live {
     ($a:expr, $b:expr) => {
-        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, fast, mode, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer)
+        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, fast, mode, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer, term)
     };
     (@ $a:expr, $b:expr; $($f:ident),*) => { $( std::mem::swap(&mut $a.$f, &mut $b.$f); )* };
 }
@@ -601,6 +608,7 @@ mod rows;
 mod slash_menu;
 mod prompt_lib;
 mod live;
+mod terminal;
 mod handover;
 mod history;
 mod hot_reload;
@@ -988,6 +996,12 @@ impl ChatView {
         cx.observe_window_activation(window, |_, _, cx| cx.notify()).detach();
         // Anything that notifies this view may change the transcript; a child's notify (the caret blink) does not.
         let weak_chat = cx.weak_entity();
+        // The Run button on shell code blocks reaches this view through a global.
+        let run_chat = cx.weak_entity();
+        cx.set_global(md_view::RunHandler(Rc::new(move |info, code, w, cx| {
+            let (info, code) = (info.to_owned(), code.to_owned());
+            let _ = run_chat.update(cx, |this, cx| this.run_in_terminal(&info, &code, w, cx));
+        })));
         let transcript_view_entity = cx.new(|_| transcript_view::TranscriptView::new(weak_chat));
         cx.observe(&cx.entity(), |this, _, cx| {
             this.self_notified = true;
@@ -1196,6 +1210,8 @@ impl ChatView {
             limit: None,
             outbox: Default::default(),
             offer: Default::default(),
+            term: None,
+            terminal_open: false,
             rc_new: Default::default(),
             drafts: if cfg!(test) { Default::default() } else { ccx_history::Drafts::default_path().map(|p| ccx_history::Drafts::load(&p)).unwrap_or_default() },
             drafts_flush_pending: false,

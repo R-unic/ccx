@@ -141,6 +141,13 @@ impl Render for ChatView {
         );
         let sidebar = self.settings.sidebar_open.then(|| self.sidebar(sidebar_w, cx));
         let context = self.settings.context_open.then(|| self.context_panel(context_w, &tips, cx));
+        let term_w = crate::settings::fit_terminal(
+            f32::from(window.bounds().size.width) / ui::zoom(),
+            if self.settings.sidebar_open { sidebar_w } else { 0.0 },
+            if self.settings.context_open { context_w } else { 0.0 },
+            self.settings.terminal_w,
+        );
+        let terminal = self.terminal_panel(term_w, cx);
         div()
             .size_full()
             .relative()
@@ -212,6 +219,7 @@ impl Render for ChatView {
             .on_action(cx.listener(|this, _: &FocusComposer, w, cx| w.focus(&this.composer.focus_handle(cx))))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &ToggleContext, _, cx| this.toggle_context(cx)))
+            .on_action(cx.listener(|this, _: &ToggleTerminal, w, cx| this.toggle_terminal(w, cx)))
             .on_action(cx.listener(|this, _: &OpenPrompts, w, cx| this.open_prompts(w, cx)))
             .on_action(cx.listener(|this, _: &ToggleDictation, _, cx| this.toggle_dictation(cx)))
             .on_action(cx.listener(|this, _: &ToggleSettings, w, cx| {
@@ -327,6 +335,8 @@ impl Render for ChatView {
                 ),
             )
             )
+            .children(terminal.is_some().then(|| self.resize_handle("rs-terminal", Resize::Terminal, cx)))
+            .children(terminal)
             .children(self.settings.context_open.then(|| self.resize_handle("rs-context", Resize::Context, cx)))
             .children(context)
             .children(self.settings_modal(cx))

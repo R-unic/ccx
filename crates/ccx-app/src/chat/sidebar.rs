@@ -120,8 +120,12 @@ impl ChatView {
                 self.settings.sidebar_w = x.clamp(SIDEBAR_W.0, SIDEBAR_W.2.min((total - crate::settings::MAIN_MIN_W - other).max(SIDEBAR_W.0)));
             }
             Resize::Context => {
-                let other = if self.settings.sidebar_open { self.settings.sidebar_w } else { 0.0 };
+                let other = if self.settings.sidebar_open { self.settings.sidebar_w } else { 0.0 } + if self.terminal_shown() { self.settings.terminal_w } else { 0.0 };
                 self.settings.context_w = (total - x).clamp(CONTEXT_W.0, CONTEXT_W.2.min((total - crate::settings::MAIN_MIN_W - other).max(CONTEXT_W.0)));
+            }
+            Resize::Terminal => {
+                let (s, c) = (if self.settings.sidebar_open { self.settings.sidebar_w } else { 0.0 }, if self.settings.context_open { self.settings.context_w } else { 0.0 });
+                self.settings.terminal_w = (total - c - x).clamp(crate::settings::TERMINAL_W.0, crate::settings::TERMINAL_W.2.min((total - crate::settings::MAIN_MIN_W - s - c).max(crate::settings::TERMINAL_W.0)));
             }
         }
         cx.notify();

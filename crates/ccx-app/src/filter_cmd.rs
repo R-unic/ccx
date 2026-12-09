@@ -258,7 +258,7 @@ fn not_found(prog: &str, e: &std::io::Error) -> i32 {
 const TEE_KEEP: usize = 100;
 
 /// Save the raw output to `%APPDATA%\ccx\tee\<time>-<pid>.txt` and prune old files.
-fn tee(raw: &[u8]) -> Option<PathBuf> {
+pub(crate) fn tee(raw: &[u8]) -> Option<PathBuf> {
     let dir = PathBuf::from(std::env::var_os("APPDATA")?).join("ccx").join("tee");
     std::fs::create_dir_all(&dir).ok()?;
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());

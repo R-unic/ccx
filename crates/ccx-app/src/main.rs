@@ -42,6 +42,8 @@ mod stall;
 mod selfupdate;
 mod settings;
 mod task_list;
+mod term_msg;
+mod term_view;
 #[cfg(test)]
 mod test_mock;
 mod theme;
@@ -53,7 +55,7 @@ mod turn_log;
 mod ui;
 mod updates;
 
-use chat::{OpenPrompts, ToggleSwitcher,ToggleSearch, ToggleUsage, ChatView, Interrupt, Options, Quit, ToggleSidebar, ToggleTheme, CycleMode, FocusComposer, ToggleSettings, ToggleContext, NewSession, NextSession, PrevSession, NextAttention, Rebuild, ZoomIn, ZoomOut, ZoomReset, ToggleDictation};
+use chat::{OpenPrompts, ToggleSwitcher,ToggleSearch, ToggleUsage, ChatView, Interrupt, Options, Quit, ToggleSidebar, ToggleTheme, CycleMode, FocusComposer, ToggleSettings, ToggleContext, NewSession, NextSession, PrevSession, NextAttention, Rebuild, ZoomIn, ZoomOut, ZoomReset, ToggleDictation, ToggleTerminal};
 use ccx_session::PermissionMode;
 use gpui::*;
 use std::sync::Arc;
@@ -264,7 +266,8 @@ fn main() {
     ui::set_fps(s.fps);
     Application::new().with_assets(assets::Assets).run(move |cx: &mut App| {
         composer::bind_keys(cx);
-        cx.bind_keys([KeyBinding::new("escape", Interrupt, None), KeyBinding::new("ctrl-q", Quit, None), KeyBinding::new("ctrl-b", ToggleSidebar, None), KeyBinding::new("shift-tab", CycleMode, None), KeyBinding::new("ctrl-l", FocusComposer, None), KeyBinding::new("ctrl-shift-l", ToggleTheme, None), KeyBinding::new("ctrl-,", ToggleSettings, None), KeyBinding::new("ctrl-shift-b", ToggleContext, None), KeyBinding::new("ctrl-n", NewSession, None), KeyBinding::new("ctrl-tab", NextSession, None), KeyBinding::new("ctrl-shift-tab", PrevSession, None), KeyBinding::new("ctrl-j", NextAttention, None), KeyBinding::new("ctrl-shift-f", ToggleSearch, None), KeyBinding::new("ctrl-k", ToggleSwitcher, None),KeyBinding::new("ctrl-shift-u", ToggleUsage, None), KeyBinding::new("ctrl-shift-p", OpenPrompts, None), KeyBinding::new("ctrl-shift-r", Rebuild, None), KeyBinding::new("ctrl-shift-d", ToggleDictation, None), KeyBinding::new("ctrl-=", ZoomIn, None), KeyBinding::new("ctrl-+", ZoomIn, None), KeyBinding::new("ctrl-shift-=", ZoomIn, None), KeyBinding::new("ctrl--", ZoomOut, None), KeyBinding::new("ctrl-0", ZoomReset, None), KeyBinding::new("ctrl-c", composer::Copy, None)]);
+        cx.bind_keys([KeyBinding::new("escape", Interrupt, None), KeyBinding::new("ctrl-q", Quit, None), KeyBinding::new("ctrl-b", ToggleSidebar, None), KeyBinding::new("shift-tab", CycleMode, None), KeyBinding::new("ctrl-l", FocusComposer, None), KeyBinding::new("ctrl-shift-l", ToggleTheme, None), KeyBinding::new("ctrl-,", ToggleSettings, None), KeyBinding::new("ctrl-shift-b", ToggleContext, None), KeyBinding::new("ctrl-n", NewSession, None), KeyBinding::new("ctrl-tab", NextSession, None), KeyBinding::new("ctrl-shift-tab", PrevSession, None), KeyBinding::new("ctrl-j", NextAttention, None), KeyBinding::new("ctrl-shift-f", ToggleSearch, None), KeyBinding::new("ctrl-k", ToggleSwitcher, None),KeyBinding::new("ctrl-shift-u", ToggleUsage, None), KeyBinding::new("ctrl-shift-p", OpenPrompts, None), KeyBinding::new("ctrl-shift-r", Rebuild, None), KeyBinding::new("ctrl-shift-d", ToggleDictation, None), KeyBinding::new("ctrl-=", ZoomIn, None), KeyBinding::new("ctrl-+", ZoomIn, None), KeyBinding::new("ctrl-shift-=", ZoomIn, None), KeyBinding::new("ctrl--", ZoomOut, None), KeyBinding::new("ctrl-0", ZoomReset, None), KeyBinding::new("ctrl-c", composer::Copy, None), KeyBinding::new("ctrl-`", ToggleTerminal, None)]);
+        term_view::bind_keys(cx);
         // Ctrl+Q is handled by the chat view (`request_quit`), which warns when sessions are busy.
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {

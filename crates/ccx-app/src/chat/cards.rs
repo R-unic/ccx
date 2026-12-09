@@ -278,6 +278,7 @@ impl ChatView {
                                     .children(self.turn_elapsed().map(|e| div().text_color(theme::dim()).child(e)))
                             }))
                             .children(self.pending_badge())
+                            .children(self.settings.terminal.then(|| ui::icon_button("hdr-terminal", ">_", self.terminal_open).tooltip(ui::tip("Terminal  ·  Ctrl+`")).on_click(cx.listener(|this, _, w, cx| this.toggle_terminal(w, cx)))))
                             .child(ui::icon_button("hdr-context", "◫", self.settings.context_open).tooltip(ui::tip("Context panel  ·  Ctrl+Shift+B")).on_click(cx.listener(|this, _, _, cx| this.toggle_context(cx))))
                             .child(ui::icon_button("hdr-settings", "⚙", self.settings_open).tooltip(ui::tip("Settings  ·  Ctrl+,")).on_click(cx.listener(|this, _, _, cx| this.toggle_settings(cx)))),
                     ),

@@ -8,11 +8,26 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 #[allow(unused_imports)]
 use crate::ui::px;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// The code block whose Copy button was clicked last, and when: drives the short "Copied" state.
 static COPIED: Mutex<Option<(usize, Instant)>> = Mutex::new(None);
+
+/// Shell code blocks get a Run button while the terminal is enabled (Settings > Code).
+static RUN_BUTTONS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_run_buttons(on: bool) {
+    RUN_BUTTONS.store(on, Ordering::Relaxed);
+}
+
+/// Where a click on Run goes: (fence language, code, window, app). Set once by the chat view.
+#[derive(Clone)]
+pub struct RunHandler(pub Rc<dyn Fn(&str, &str, &mut Window, &mut App)>);
+
+impl Global for RunHandler {}
 
 /// One block as one list row's content. `id` must be unique per row (copy-button element id); it is also the list
 /// row, which keys the block's selectable text pieces (numbered in document order).
@@ -167,6 +182,7 @@ fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
     let copy_text = c.text.clone();
     let copied = COPIED.lock().ok().and_then(|g| *g).is_some_and(|(i, t)| i == id && t.elapsed() < Duration::from_millis(1500));
     let lang = c.lang.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| "text".into());
+    let run_info = (RUN_BUTTONS.load(Ordering::Relaxed) && ccx_term::Lang::from_fence(&lang).is_some() && !c.text.trim().is_empty()).then(|| lang.to_string());
     div()
         .w_full()
         .my_1()
@@ -193,6 +209,29 @@ fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
                 .text_color(theme::dim())
                 .child(div().font_family(ui::MONO).child(lang))
                 .child(
+                    div().flex().items_center().gap_1().children(run_info.map(|info| {
+                        let code = c.text.clone();
+                        div()
+                            .id(("run", id))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .px_2()
+                            .py(px(2.))
+                            .rounded(ui::radius(6.))
+                            .cursor_pointer()
+                            .text_color(theme::accent())
+                            .hover(|s| s.bg(theme::surface()))
+                            .active(|s| s.opacity(0.7))
+                            .tooltip(ui::tip("Run in the terminal and send Claude the output"))
+                            .child(ui::spaced_glyph("▶ Run", 14., theme::accent()))
+                            .on_click(move |_, w, cx| {
+                                if let Some(h) = cx.try_global::<RunHandler>().cloned() {
+                                    (h.0)(&info, &code, w, cx);
+                                }
+                            })
+                    }))
+                .child(
                     div()
                         .id(("copy", id))
                         .flex()
@@ -218,6 +257,7 @@ fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
                             })
                             .detach();
                         }),
+                ),
                 ),
         )
         .child(div().px_3().py_2().font_family(ui::MONO).text_size(ui::code_size()).child(select::text(p.next(), body, text)))

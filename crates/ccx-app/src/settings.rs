@@ -38,7 +38,7 @@ pub struct Settings {
     pub fps: u32,
     /// Append ccx's efficiency guidance to Claude's system prompt (`efficiency.rs`).
     pub efficiency: bool,
-    /// Also append the terse-output rules (`efficiency::TERSE`): shorter replies, less generation time (V2.1). On by default: the blinded quality spike (`tools/spike_terse_quality.py`) found no loss.
+    /// Also append the terse-output rules (`efficiency::TERSE`): shorter replies, less generation time (V2.1). On by default: the blinded quality spike (tools/spike_terse_quality.py) found no loss.
     pub terse_output: bool,
     /// Show the Fast chip in the composer (fast mode toggle and measured tokens per second, V2.3).
     pub fast_chip: bool,
@@ -81,6 +81,12 @@ pub struct Settings {
     pub paste_clean: bool,
     /// Mask API keys, tokens, private keys and `NAME_SECRET=value` lines in pasted text (`paste_filter.rs`).
     pub paste_mask_secrets: bool,
+    /// The side terminal and the Run button on shell code blocks (M8). Off: no panel, no button, no shell is started.
+    pub terminal: bool,
+    /// `powershell` or `bash` (Git Bash): the shell the side terminal starts.
+    pub terminal_shell: String,
+    /// Terminal panel width, unzoomed px.
+    pub terminal_w: f32,
     /// Load the claude.ai connectors in sessions. Off saves their tools and instructions on every request.
     pub claude_connectors: bool,
     /// Filter even when the global `rtk` hook is on (otherwise Bash is left to rtk; two rewriting hooks would race).
@@ -203,6 +209,7 @@ impl Width {
 /// (min, default, max) panel widths.
 pub const SIDEBAR_W: (f32, f32, f32) = (220.0, 250.0, 480.0);
 pub const CONTEXT_W: (f32, f32, f32) = (220.0, 280.0, 520.0);
+pub const TERMINAL_W: (f32, f32, f32) = (300.0, 480.0, 900.0);
 /// The chat column keeps at least this much (unzoomed px) before the side panels give way.
 pub const MAIN_MIN_W: f32 = 560.0;
 
@@ -221,9 +228,22 @@ pub fn fit_panels(total: f32, sidebar: f32, context: f32, sidebar_open: bool, co
     (sidebar - ss * take, context - cs * take)
 }
 
+/// The width to draw the terminal panel at: the saved one, shrunk first when the chat column would fall below
+/// `MAIN_MIN_W` next to the (already fitted) side panels, but never below its own minimum.
+pub fn fit_terminal(total: f32, sidebar_drawn: f32, context_drawn: f32, saved: f32) -> f32 {
+    saved.min(total - MAIN_MIN_W - sidebar_drawn - context_drawn).max(TERMINAL_W.0)
+}
+
 #[cfg(test)]
 mod fit_tests {
     use super::*;
+
+    #[test]
+    fn terminal_gives_way_to_the_chat_column_down_to_its_minimum() {
+        assert_eq!(fit_terminal(2000.0, 250.0, 280.0, 480.0), 480.0);
+        assert_eq!(fit_terminal(1500.0, 250.0, 280.0, 480.0), 1500.0 - MAIN_MIN_W - 530.0);
+        assert_eq!(fit_terminal(900.0, 250.0, 280.0, 480.0), TERMINAL_W.0);
+    }
 
     #[test]
     fn roomy_windows_keep_saved_widths() {
@@ -250,7 +270,7 @@ mod fit_tests {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, ui_font: 14, code_font: 14, density: 1, corner_radius: 100, animations: true, fps: 60, efficiency: true, terse_output: true, fast_chip: true, bg_hint: true, turn_timing: true, session_messaging: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, start_hidden: false, notify_done: false, loud_alerts: true, auto_update: true, output_filter: true, read_dedup: false, conflict_guard: true, build_lock: true, prewarm: true, short_skill_list: true, paste_clean: true, paste_mask_secrets: true, claude_connectors: true, filter_over_rtk: false, discord_rpc: true, discord_details: false, discord_app_id: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, idle_exit_mins: IDLE_EXIT_DEFAULT, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true, commit_trailer: String::new(), system_prompt: String::new(), auto_retro: vec![], retro_weekly_cap_usd: 2.0 }
+        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, ui_font: 14, code_font: 14, density: 1, corner_radius: 100, animations: true, fps: 60, efficiency: true, terse_output: true, fast_chip: true, bg_hint: true, turn_timing: true, session_messaging: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, start_hidden: false, notify_done: false, loud_alerts: true, auto_update: true, output_filter: true, read_dedup: false, conflict_guard: true, build_lock: true, prewarm: true, short_skill_list: true, paste_clean: true, terminal: true, terminal_shell: "powershell".into(), terminal_w: TERMINAL_W.1, paste_mask_secrets: true, claude_connectors: true, filter_over_rtk: false, discord_rpc: true, discord_details: false, discord_app_id: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, idle_exit_mins: IDLE_EXIT_DEFAULT, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true, commit_trailer: String::new(), system_prompt: String::new(), auto_retro: vec![], retro_weekly_cap_usd: 2.0 }
     }
 }
 
@@ -283,6 +303,8 @@ impl Settings {
     /// Tell the composers (which have no handle on the settings) which paste cleanups are on.
     pub fn apply_paste_filter(&self) {
         crate::paste_filter::set_current(crate::paste_filter::Options { clean: self.paste_clean, secrets: self.paste_mask_secrets });
+        // Same two call sites: the Run button on shell code blocks follows the terminal switch.
+        crate::md_view::set_run_buttons(self.terminal);
     }
 
     pub fn from_bytes(b: &[u8]) -> Settings {
@@ -324,6 +346,9 @@ impl Settings {
             prewarm: v.get("prewarm").and_then(Value::as_bool).unwrap_or(d.prewarm),
             short_skill_list: v.get("short_skill_list").and_then(Value::as_bool).unwrap_or(d.short_skill_list),
             paste_clean: v.get("paste_clean").and_then(Value::as_bool).unwrap_or(d.paste_clean),
+            terminal: v.get("terminal").and_then(Value::as_bool).unwrap_or(d.terminal),
+            terminal_shell: v.get("terminal_shell").and_then(Value::as_str).filter(|s| matches!(*s, "powershell" | "bash")).map_or(d.terminal_shell.clone(), str::to_owned),
+            terminal_w: v.get("terminal_w").and_then(Value::as_f64).map_or(d.terminal_w, |w| (w as f32).clamp(TERMINAL_W.0, TERMINAL_W.2)),
             paste_mask_secrets: v.get("paste_mask_secrets").and_then(Value::as_bool).unwrap_or(d.paste_mask_secrets),
             claude_connectors: v.get("claude_connectors").and_then(Value::as_bool).unwrap_or(d.claude_connectors),
             filter_over_rtk: v.get("filter_over_rtk").and_then(Value::as_bool).unwrap_or(d.filter_over_rtk),
@@ -359,6 +384,9 @@ impl Settings {
         v["loud_alerts"] = self.loud_alerts.into();
         v["short_skill_list"] = self.short_skill_list.into();
         v["paste_clean"] = self.paste_clean.into();
+        v["terminal"] = self.terminal.into();
+        v["terminal_shell"] = self.terminal_shell.clone().into();
+        v["terminal_w"] = self.terminal_w.into();
         v["paste_mask_secrets"] = self.paste_mask_secrets.into();
         v["claude_connectors"] = self.claude_connectors.into();
         v["bg_hint"] = self.bg_hint.into();
@@ -493,7 +521,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_tolerates_junk() {
-        let s = Settings { short_skill_list: false, paste_clean: false, paste_mask_secrets: false, claude_connectors: false, theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, route_rules: vec![ccx_accounts::Rule { model: "opus".into(), pick: Some(ccx_accounts::Pick::MostWeeklyHeadroom), ..Default::default() }], zoom: 130, ui_font: 16, code_font: 12, density: 2, corner_radius: 50, animations: false, fps: 120, efficiency: false, terse_output: true, fast_chip: false, bg_hint: false, turn_timing: false, session_messaging: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, start_hidden: true, notify_done: true, loud_alerts: false, auto_update: false, output_filter: false, read_dedup: false, conflict_guard: false, build_lock: false, prewarm: false, filter_over_rtk: true, discord_rpc: true, discord_details: true, discord_app_id: "123456789012345678".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, idle_exit_mins: 0, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false, commit_trailer: "Co-Authored-By: X <x@example.com>".into(), system_prompt: "Answer in French.".into(),auto_retro: vec!["proj".into()], retro_weekly_cap_usd: 5.0 };
+        let s = Settings { short_skill_list: false, terminal: false, terminal_shell: "bash".into(), terminal_w: 400.0, paste_clean: false, paste_mask_secrets: false, claude_connectors: false, theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, route_rules: vec![ccx_accounts::Rule { model: "opus".into(), pick: Some(ccx_accounts::Pick::MostWeeklyHeadroom), ..Default::default() }], zoom: 130, ui_font: 16, code_font: 12, density: 2, corner_radius: 50, animations: false, fps: 120, efficiency: false, terse_output: true, fast_chip: false, bg_hint: false, turn_timing: false, session_messaging: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, start_hidden: true, notify_done: true, loud_alerts: false, auto_update: false, output_filter: false, read_dedup: false, conflict_guard: false, build_lock: false, prewarm: false, filter_over_rtk: true, discord_rpc: true, discord_details: true, discord_app_id: "123456789012345678".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, idle_exit_mins: 0, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false, commit_trailer: "Co-Authored-By: X <x@example.com>".into(), system_prompt: "Answer in French.".into(),auto_retro: vec!["proj".into()], retro_weekly_cap_usd: 5.0 };
         assert_eq!(Settings::from_bytes(&s.to_bytes()), s);
         assert_eq!(Settings::from_bytes(b"{ nope"), Settings::default());
         assert_eq!(Settings::from_bytes(br#"{"theme":"neon"}"#), Settings::default());

@@ -29,6 +29,7 @@ ccx-checkpoint.workspace = true
 ccx-session.workspace = true
 ccx-history.workspace = true
 ccx-tray.workspace = true
+ccx-term.workspace = true
 ccx-workflow.workspace = true
 ccx-filter.workspace = true
 ccx-usage.workspace = true
