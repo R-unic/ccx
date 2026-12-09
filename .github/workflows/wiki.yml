@@ -1,0 +1,53 @@
+# Publishes docs/wiki/ to the GitHub wiki whenever it changes on the default branch.
+# The wiki is a mirror: edit docs/wiki/ (and regenerate it), never the wiki itself.
+name: wiki
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "docs/wiki/**"
+      - ".github/workflows/wiki.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clone the wiki
+        # The wiki repo only exists after its first page is created once in the GitHub UI (Wiki tab > Create the first page).
+        run: git clone "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.wiki.git" wiki-out
+      - name: Convert pages
+        env:
+          REPO_URL: https://github.com/${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          # Mirror: drop old pages (keep .git) so deleted pages disappear from the wiki.
+          find wiki-out -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          for f in docs/wiki/*.md; do
+            name=$(basename "$f" .md)
+            [ "$name" = README ] && name=Home
+            # Sibling page links lose ".md"; README becomes Home; ../x links point at the file on GitHub.
+            sed -E \
+              -e "s#\]\(\.\./([^)]*)\)#](${REPO_URL}/blob/${BRANCH}/docs/\1)#g" \
+              -e 's#\]\(README\.md\)#](Home)#g' \
+              -e 's#\]\(([A-Za-z0-9_-]+)\.md(\#[^)]*)?\)#](\1\2)#g' \
+              "$f" > "wiki-out/${name}.md"
+          done
+      - name: Push
+        working-directory: wiki-out
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "wiki already up to date"; exit 0; fi
+          git commit -m "docs: sync wiki from ${GITHUB_SHA::7}"
+          git push
