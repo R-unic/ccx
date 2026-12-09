@@ -17,6 +17,7 @@
 //! run that proposes small changes) → [`inbox`] (Accept with backup / Reject with reason / Revert), tied together by
 //! [`improve::retro_session`].
 
+pub mod audit;
 pub mod builtin;
 pub mod check;
 pub mod cron;
