@@ -38,6 +38,23 @@ fn background_tasks_outlive_the_turn_and_end_with_the_process() {
 }
 
 #[test]
+fn a_task_that_just_ended_still_counts_as_background_busy_until_its_notification_turn_can_start() {
+    let mut t = Transcript::new(None);
+    assert!(!t.background_busy());
+    feed(&mut t, r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash","description":"cargo test"}]}"#);
+    assert!(t.background_busy());
+    feed(&mut t, r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#);
+    assert!(t.background.is_empty());
+    assert!(t.background_busy(), "the CLI has not started the notification turn yet: restarting now would lose it");
+    t.background_ended = std::time::Instant::now().checked_sub(BACKGROUND_SETTLE + std::time::Duration::from_secs(1));
+    assert!(!t.background_busy(), "settled: nothing is coming");
+    // An empty list when nothing ran is not an end.
+    let mut idle = Transcript::new(None);
+    feed(&mut idle, r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#);
+    assert!(!idle.background_busy());
+}
+
+#[test]
 fn background_tasks_listed_under_a_sub_agent_still_count() {
     let mut t = Transcript::new(None);
     feed(&mut t, r#"{"type":"system","subtype":"background_tasks_changed","parent_tool_use_id":"toolu_1","tasks":[{"task_id":"b1","task_type":"local_bash","description":"Dev server"}]}"#);

@@ -53,7 +53,7 @@ impl ChatView {
     fn lacks_prompt_hook(&self) -> bool {
         self.settings.rc_new_session
             && self.transcript.permissions.is_empty()
-            && self.transcript.background.is_empty()
+            && !self.transcript.background_busy()
             && self.session.as_ref().is_some_and(|s| s.is_alive() && !s.is_busy() && s.config.prompt_hook.is_none())
             && crate::new_session::hook_command(&self.settings).is_some()
     }

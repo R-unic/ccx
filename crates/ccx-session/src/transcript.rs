@@ -168,6 +168,9 @@ pub struct Transcript {
     /// Background tasks the CLI reports as still running (latest `background_tasks_changed`). They outlive the turn,
     /// so this is the one piece of live state that stays after `result`; cleared when the process ends.
     pub background: Vec<BackgroundTask>,
+    /// When `background` last went from non-empty to empty. A task that finishes makes the CLI start a turn for its
+    /// notification a moment later, so for that moment the session looks idle but is not.
+    pub background_ended: Option<std::time::Instant>,
     /// Output file of each background task this session started (task id -> path), from the Bash tool result
     /// "Command running in background with ID: <id>. Output is being written to: <path>". Kept after the task ends so
     /// its output can still be viewed.
@@ -196,7 +199,18 @@ pub struct Transcript {
     dirty_from: Option<usize>,
 }
 
+/// How long after the last background task ended the process still counts as busy: the CLI starts a turn for the
+/// task's completion notification, and killing the process before that turn begins loses the notification (the
+/// resumed session is told the task was "stopped" and then sits idle).
+pub const BACKGROUND_SETTLE: std::time::Duration = std::time::Duration::from_secs(30);
+
 impl Transcript {
+    /// A background task is running, or one ended so recently that its notification turn may not have started yet.
+    /// Restarting the process now would kill the task or lose its notification.
+    pub fn background_busy(&self) -> bool {
+        !self.background.is_empty() || self.background_ended.is_some_and(|t| t.elapsed() < BACKGROUND_SETTLE)
+    }
+
     pub fn new(highlighter: Option<Highlighter>) -> Self {
         Self {
             items: Vec::new(),
@@ -220,6 +234,7 @@ impl Transcript {
             context_usage: None,
             status: String::new(),
             background: Vec::new(),
+            background_ended: None,
             task_outputs: HashMap::new(),
             stderr_tail: Vec::new(),
             commands: Vec::new(),
@@ -396,6 +411,9 @@ impl Transcript {
             Event::PeerHold(h) => self.apply_hold(h),
             Event::BackgroundTasks(t) => {
                 ccx_log::info!("background tasks running={}", t.len());
+                if t.is_empty() && !self.background.is_empty() {
+                    self.background_ended = Some(std::time::Instant::now());
+                }
                 self.background = t.clone();
             }
             Event::RateLimit(r) => {

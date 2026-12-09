@@ -54,7 +54,7 @@ impl ChatView {
         // Killing the process kills its background shells and agents: leave them running on the old account and move
         // the session over on the user's next message instead (`restart_before_send`). A switch the user confirmed to
         // this session's pinned account cannot wait for that.
-        if !self.transcript.background.is_empty() && !evict {
+        if self.transcript.background_busy() && !evict {
             return;
         }
         self.restart_now();
