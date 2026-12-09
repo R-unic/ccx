@@ -260,45 +260,151 @@ fn side_command(builds: &[Build]) -> Offer {
     .unwrap_or(Offer::None)
 }
 
-/// The command rewritten to build into the separate output dir, and that dir, when it is safe to do so without asking
-/// the model: a single `cargo` (build, test, check, clippy) or `dotnet` (build, test, publish, pack) build that is the
-/// command's first word, names no output of its own, and whose separate output was built before. The flag goes right
-/// after the subcommand, so what follows (`-p x`, `-- --nocapture`, `2>&1 | tail`) is untouched, and the same text
-/// runs in Bash and PowerShell. Anything else (a chain that starts with `cd`, a quoted program, an alias) is left to
-/// [`advice`].
-fn redirect(cmd: &str, builds: &[Build]) -> Option<(String, PathBuf)> {
-    let [b] = builds else { return None };
-    if b.target.is_some() {
+/// Byte ranges of the words of each simple command in `cmd`: split at `;`, `|`, `||`, `&&` and newlines outside
+/// quotes, with `&` kept where it is the call operator or part of a redirect (`2>&1`). `None` for text whose words
+/// cannot be told apart this simply: a backtick, `$(...)`, parentheses, braces, a lone `&` after a command, an open
+/// quote. In Bash `\` escapes the next character; in PowerShell it is a plain character.
+fn word_spans(tool: &str, cmd: &str) -> Option<Vec<Vec<(usize, usize)>>> {
+    let ps = tool == "PowerShell";
+    let chars: Vec<(usize, char)> = cmd.char_indices().collect();
+    let mut segs: Vec<Vec<(usize, usize)>> = vec![Vec::new()];
+    let (mut start, mut quote): (Option<usize>, Option<char>) = (None, None);
+    let mut i = 0;
+    while i < chars.len() {
+        let (pos, c) = chars[i];
+        let next = chars.get(i + 1).map(|x| x.1);
+        let end_word = |segs: &mut Vec<Vec<(usize, usize)>>, start: &mut Option<usize>| {
+            if let Some(s) = start.take() {
+                segs.last_mut().unwrap().push((s, pos));
+            }
+        };
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            } else if q == '"' && (c == '`' || (c == '$' && next == Some('('))) {
+                return None;
+            } else if q == '"' && c == '\\' && !ps {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            '\'' | '"' => {
+                start.get_or_insert(pos);
+                quote = Some(c);
+            }
+            '`' | '(' | ')' | '{' | '}' => return None,
+            '\\' if !ps => {
+                start.get_or_insert(pos);
+                i += 1;
+            }
+            ' ' | '\t' | '\r' => end_word(&mut segs, &mut start),
+            '\n' | ';' | '|' => {
+                end_word(&mut segs, &mut start);
+                segs.push(Vec::new());
+            }
+            '&' if next == Some('&') => {
+                end_word(&mut segs, &mut start);
+                segs.push(Vec::new());
+                i += 1;
+            }
+            '&' if start.is_some() && (i > 0 && chars[i - 1].1 == '>' || next == Some('>')) => {}
+            '&' if start.is_none() && segs.last().is_some_and(Vec::is_empty) && next.is_some_and(char::is_whitespace) => {
+                segs.last_mut().unwrap().push((pos, pos + 1));
+            }
+            '&' => return None,
+            _ => {
+                start.get_or_insert(pos);
+            }
+        }
+        i += 1;
+    }
+    if quote.is_some() {
         return None;
     }
-    let prog = program(&b.words);
+    if let Some(s) = start {
+        segs.last_mut().unwrap().push((s, cmd.len()));
+    }
+    Some(segs)
+}
+
+/// A word without its quotes.
+fn unquoted(w: &str) -> &str {
+    w.trim_matches(['"', '\''])
+}
+
+/// `NAME=value`, which a shell takes as an environment variable for the command after it.
+fn is_env_word(w: &str) -> bool {
+    w.split_once('=').is_some_and(|(n, _)| n.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+}
+
+/// The command rewritten to build into the separate output dir, and that dir, when it is safe to do so without asking
+/// the model. Every build in it must be a `cargo` (build, check, test, clippy, run, bench, doc, `nextest run`) or
+/// `dotnet` (build, test, publish, pack, run) call of one tool and checkout that names no output of its own, and the
+/// separate output must have been built before. It may sit anywhere in a chain, after `cd`, `rtk`, `rtk proxy`,
+/// `ccx filter --`, environment variables, a PowerShell call operator, or behind a quoted path. The flag goes right
+/// after the subcommand, so what follows (`-p x`, `-- --nocapture`, `2>&1 | tail`) is untouched, and the same text
+/// runs in Bash and PowerShell. The result is read back with the lock's own parser and used only if every build in it
+/// then locks the separate dir; anything else is left to [`advice`].
+fn redirect(tool: &str, cmd: &str, cwd: &Path, orig: &[Build]) -> Option<(String, PathBuf)> {
+    let first = orig.first()?;
+    if orig.iter().any(|b| b.target.is_some() || b.dir != first.dir) {
+        return None;
+    }
+    let prog = program(&first.words);
     let (flag, dir, subs): (&str, PathBuf, &[&str]) = match prog.as_str() {
-        "cargo" => ("--target-dir", session_target(&b.dir).join(SIDE_TARGET), &["build", "b", "test", "t", "check", "c", "clippy"]),
-        "dotnet" => ("--artifacts-path", b.dir.join("bin").join(SIDE_TARGET), &["build", "test", "publish", "pack"]),
+        "cargo" => ("--target-dir", session_target(&first.dir).join(SIDE_TARGET), &["build", "b", "test", "t", "check", "c", "clippy", "run", "r", "bench", "doc", "nextest"]),
+        "dotnet" => ("--artifacts-path", first.dir.join("bin").join(SIDE_TARGET), &["build", "test", "publish", "pack", "run"]),
         _ => return None,
     };
     let text = dir.to_string_lossy().replace('\\', "/");
     if !is_warm(&dir) || text.contains(['\'', '`', '$']) {
         return None;
     }
-    let plain = |t: &str| !t.contains(['\'', '"', '`', '$', ';', '|', '&', '<', '>', '(', ')', '{', '}']);
-    let mut it = cmd.split_whitespace();
-    it.next().filter(|f| plain(f) && program(&[(*f).to_owned()]) == prog)?;
-    for tok in it {
-        if !plain(tok) {
-            return None;
+    let mut at: Vec<usize> = Vec::new();
+    for seg in word_spans(tool, cmd)? {
+        let w: Vec<&str> = seg.iter().map(|&(a, b)| &cmd[a..b]).collect();
+        let mut i = 0;
+        while let Some(&x) = w.get(i) {
+            let base = unquoted(x).rsplit(['/', '\\']).next().unwrap_or(x).to_ascii_lowercase();
+            if x == "&" || is_env_word(x) {
+                i += 1;
+            } else if matches!(base.as_str(), "rtk" | "rtk.exe") {
+                i += if w.get(i + 1) == Some(&"proxy") { 2 } else { 1 };
+            } else if matches!(base.as_str(), "ccx" | "ccx.exe") && w.get(i + 1) == Some(&"filter") {
+                i += if w.get(i + 2) == Some(&"--") { 3 } else { 2 };
+            } else {
+                break;
+            }
         }
-        if tok.starts_with(['+', '-']) {
+        if !w.get(i).is_some_and(|p| program(&[unquoted(p).to_owned()]) == prog) {
             continue;
         }
-        if !subs.contains(&tok) {
-            return None;
+        let mut j = i + 1;
+        while w.get(j).is_some_and(|a| a.starts_with(['+', '-'])) {
+            j += 1;
         }
-        // `tok` is a slice of `cmd`, so its offset is the difference of the addresses.
-        let end = tok.as_ptr() as usize - cmd.as_ptr() as usize + tok.len();
-        return Some((format!("{} {flag} '{text}'{}", &cmd[..end], &cmd[end..]), dir));
+        let Some(sub) = w.get(j).filter(|s| subs.contains(s)) else { continue };
+        if *sub == "nextest" {
+            j += 1;
+            if w.get(j) != Some(&"run") {
+                continue;
+            }
+        }
+        at.push(seg[j].1);
     }
-    None
+    if at.len() != orig.len() {
+        return None;
+    }
+    let mut new = cmd.to_owned();
+    for end in at.into_iter().rev() {
+        new.insert_str(end, &format!(" {flag} '{text}'"));
+    }
+    let read = builds(tool, &new, cwd);
+    let k = |p: &Path| guard::key(&p.to_string_lossy());
+    let same = read.len() == orig.len() && read.iter().zip(orig).all(|(a, b)| a.dir == b.dir && a.words.len() == b.words.len() + 2);
+    (same && lock_dir(&read).as_deref().map(k) == Some(k(&dir))).then_some((new, dir))
 }
 
 /// What to tell a build blocked on the checkout to do instead of waiting. `None` when it should wait: it waits on a
@@ -566,7 +672,8 @@ pub fn acquire(store_dir: &Path, payload: &Value, max_wait: Duration, mut sleep:
             // command, so the lock that guards the separate dir is the one taken here. A hook that loses the race
             // with another rewriter (rtk, the output filter) leaves the command as written, which then runs
             // alongside the other build; cargo's own lock on its output dir keeps that safe.
-            if let Some((new_cmd, side)) = redirect(cmd, &bs) {
+            let cwd = Path::new(payload["cwd"].as_str().unwrap_or(""));
+            if let Some((new_cmd, side)) = redirect(tool(payload), cmd, cwd, &bs) {
                 if hold {
                     Lock::new(&locks_dir(store_dir), &side).force(&me);
                 }
@@ -829,9 +936,9 @@ mod tests {
             assert_eq!(outcome, "advised");
             out.unwrap()["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().to_owned()
         };
-        // Not first word `cargo`, so it cannot be rewritten and is refused instead.
-        let from_ps = reason(ps_call("B", "b1", "PreToolUse", r, "echo x; cargo test"));
-        let from_bash = reason(call("C", "c1", "PreToolUse", r, "echo x; cargo test"));
+        // A `$(...)` argument cannot be rewritten, so it is refused instead.
+        let from_ps = reason(ps_call("B", "b1", "PreToolUse", r, "cargo test $(echo)"));
+        let from_bash = reason(call("C", "c1", "PreToolUse", r, "cargo test $(echo)"));
         assert_eq!(from_ps, from_bash);
         let offer = from_ps.split('`').nth(3).unwrap().replace("<your crate>", "x");
         assert!(offer.starts_with("cargo test --target-dir '") && offer.ends_with("/ccx-side' -p x") && !offer.contains("CARGO_TARGET_DIR"), "{offer}");
@@ -952,16 +1059,16 @@ target-dir = \"out\"
         // A short wait is left alone.
         assert_eq!(run("B", "b0", "cargo test", 29).0, "gave_up");
         release(d, &call("B", "b0", "PostToolUse", r, "cargo test"));
-        let (outcome, out, slept) = run("B", "b1", "echo x; cargo t --workspace", 600);
+        let (outcome, out, slept) = run("B", "b1", "cargo t --workspace $(echo)", 600);
         assert_eq!((outcome, slept), ("advised", ADVISE_AFTER));
         let out = out.unwrap();
         assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
         let t = out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
         assert!(t.contains("`cargo test --workspace`") && t.contains("`cargo test --target-dir '") && t.contains("ccx-side' -p <your crate>`"), "{t}");
         // The same call's other hooks refuse it too, instead of waiting on.
-        assert_eq!(run("B", "b1", "echo x; cargo t --workspace", 600).0, "advised");
+        assert_eq!(run("B", "b1", "cargo t --workspace $(echo)", 600).0, "advised");
         // Sent again, it waits for the lock.
-        assert_eq!(run("B", "b2", "echo x; cargo t --workspace", 60).0, "gave_up");
+        assert_eq!(run("B", "b2", "cargo t --workspace $(echo)", 60).0, "gave_up");
         release(d, &call("B", "b2", "PostToolUse", r, "cargo test"));
         // .NET gets its own separate output; a tool without any is told to work on something else meanwhile.
         let reason = |sid: &str, id: &str, cmd: &str| {
@@ -969,9 +1076,9 @@ target-dir = \"out\"
             assert_eq!(outcome, "advised", "{cmd}");
             out.unwrap()["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().to_owned()
         };
-        let t = reason("C", "c1", "echo x; dotnet test -c Release");
+        let t = reason("C", "c1", "dotnet test -c Release $(echo)");
         assert!(t.contains("`dotnet test <your project> --artifacts-path '") && t.contains("/bin/ccx-side'`"), "{t}");
-        for (sid, cmd) in [("D", "npm test"), ("E", "./gradlew build"), ("F", "cargo run"), ("G", "make")] {
+        for (sid, cmd) in [("D", "npm test"), ("E", "./gradlew build"), ("F", "cargo install x"), ("G", "make")] {
             let t = reason(sid, sid, cmd);
             assert!(t.contains("work that needs no build") && !t.contains("ccx-side"), "{t}");
         }
@@ -989,7 +1096,7 @@ target-dir = \"out\"
         acquire(d, &call("A", "a1", "PreToolUse", r, "cargo test --workspace"), MAX_WAIT, |_| {}, || 1_000);
         let run = |id: &str, now: u64| {
             let slept = Cell::new(Duration::ZERO);
-            let (outcome, out) = acquire(d, &call("B", id, "PreToolUse", r, "echo x; cargo test -p x"), MAX_WAIT, |p| slept.set(slept.get() + p), move || now);
+            let (outcome, out) = acquire(d, &call("B", id, "PreToolUse", r, "cargo test -p x $(echo)"), MAX_WAIT, |p| slept.set(slept.get() + p), move || now);
             (outcome, out, slept.get())
         };
         // 20 s into A's build: 10 s more to wait.
@@ -998,7 +1105,7 @@ target-dir = \"out\"
         assert!(out.unwrap()["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().contains("for 30 s"));
         // 100 s in: no wait at all (a different session, so it is told again).
         let slept = Cell::new(Duration::ZERO);
-        let (outcome, out) = acquire(d, &call("C", "c1", "PreToolUse", r, "echo x; cargo test -p x"), MAX_WAIT, |p| slept.set(slept.get() + p), || 1_100);
+        let (outcome, out) = acquire(d, &call("C", "c1", "PreToolUse", r, "cargo test -p x $(echo)"), MAX_WAIT, |p| slept.set(slept.get() + p), || 1_100);
         assert_eq!((outcome, slept.get()), ("advised", Duration::ZERO));
         assert!(out.unwrap()["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().contains("for 100 s"));
     }
@@ -1040,9 +1147,39 @@ target-dir = \"out\"
         assert_eq!(ps["hookSpecificOutput"]["updatedInput"]["command"], format!("cargo build --target-dir '{}'", text(&side)));
         let dn = rewritten(call("E", "e1", "PreToolUse", r, "dotnet test src/x.csproj -c Release")).1.unwrap();
         assert_eq!(dn["hookSpecificOutput"]["updatedInput"]["command"], format!("dotnet test --artifacts-path '{}' src/x.csproj -c Release", text(&r.join("bin").join(SIDE_TARGET))));
-        // Left to the refusal (or the wait): not a plain build.
-        for (id, cmd) in [("f1", "cd sub && cargo test"), ("f2", "cargo run"), ("f3", "cargo test && cargo build"), ("f4", "rtk cargo test"), ("f5", "make"), ("f6", "cargo nextest run")] {
-            assert_ne!(rewritten(call("F", id, "PreToolUse", r, cmd)).0, "redirected", "{cmd}");
+        // Where the flag goes in other shapes of command, in either shell.
+        let flag = format!(" --target-dir '{}'", text(&side));
+        let n = Cell::new(0);
+        let new_cmd_of = |tool_name: &str, c: &str| -> Option<String> {
+            n.set(n.get() + 1);
+            let id = format!("g{}", n.get());
+            let mut v = call("G", &id, "PreToolUse", r, c);
+            v["tool_name"] = tool_name.into();
+            let (outcome, out) = rewritten(v);
+            (outcome == "redirected").then(|| out.unwrap()["hookSpecificOutput"]["updatedInput"]["command"].as_str().unwrap().to_owned())
+        };
+        for (c, want) in [
+            ("rtk cargo test -p x", format!("rtk cargo test{flag} -p x")),
+            ("rtk proxy cargo build 2>&1 | tail -3", format!("rtk proxy cargo build{flag} 2>&1 | tail -3")),
+            ("FOO=1 cargo bench", format!("FOO=1 cargo bench{flag}")),
+            ("git status; cargo check", format!("git status; cargo check{flag}")),
+            ("cargo fmt && cargo test -p x", format!("cargo fmt && cargo test{flag} -p x")),
+            ("cargo test && cargo build --release", format!("cargo test{flag} && cargo build{flag} --release")),
+            ("cargo nextest run -p x", format!("cargo nextest run{flag} -p x")),
+            ("cargo run -- a b", format!("cargo run{flag} -- a b")),
+            ("cargo +nightly t", format!("cargo +nightly t{flag}")),
+            ("'/usr/bin/cargo' doc", format!("'/usr/bin/cargo' doc{flag}")),
+            ("cargo test\ncargo clippy", format!("cargo test{flag}\ncargo clippy{flag}")),
+            ("echo 'a;b' && cargo test", format!("echo 'a;b' && cargo test{flag}")),
+        ] {
+            for sh in ["Bash", "PowerShell"] {
+                assert_eq!(new_cmd_of(sh, c).as_deref(), Some(want.as_str()), "{sh}: {c}");
+            }
+        }
+        assert_eq!(new_cmd_of("PowerShell", r#"& "C:\Users\me\.cargo\bin\cargo.exe" test -p x"#).unwrap(), format!(r#"& "C:\Users\me\.cargo\bin\cargo.exe" test{flag} -p x"#));
+        // Left to the refusal (or the wait): not something that can be rewritten with certainty.
+        for c in ["make", "cargo install x", "cargo nextest list", "cargo test && npm test", "cargo test --target-dir out", "cargo test $(echo x)", "cargo test & echo", "cargo test `x`", "cargo test \"unclosed", "cargo build && dotnet build"] {
+            assert_eq!(new_cmd_of("Bash", c), None, "{c}");
         }
     }
 

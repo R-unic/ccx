@@ -192,14 +192,19 @@ default timeout is taken to be the Bash tool's.
   blocking build: the same command sent again waits. Whether this beats waiting is not measured. The guard log
   before this rule (2026-12-09): 94 contended calls, 62 waited (median 69 s, longest 413 s) and 32 were handed back
   after a fixed 30 s.
-- **The rewrite costs no turn.** A plain `cargo` (build, test, check, clippy) or `dotnet` (build, test, publish,
-  pack) command whose first word is the tool, that is the only build in the command and names no output of its
-  own, is returned from the hook with `updatedInput`: `--target-dir '<dir>'` (or `--artifacts-path`) goes right after
-  the subcommand and the rest is untouched (`cargo -q test -p x 2>&1 | tail` becomes `cargo -q test --target-dir '<dir>'
-  -p x 2>&1 | tail`). One line of context says it moved. The hook takes the lock of the separate dir, which the
-  release hook (it sees the rewritten command) finds again. The normal permission check runs on the new command.
-  Chains that start with `cd`, quoted or aliased programs, `rtk`-prefixed text and several builds in one command are
-  not rewritten and get the refusal. **Not verified with a real `claude`:** whether the CLI applies `updatedInput`
+- **The rewrite costs no turn.** When every build in the command is a `cargo` (build, check, test, clippy, run,
+  bench, doc, `nextest run`) or `dotnet` (build, test, publish, pack, run) call of one tool in one checkout, none
+  names an output of its own, the hook returns the command with `updatedInput`: `--target-dir '<dir>'` (or
+  `--artifacts-path`) goes right after each subcommand and the rest is untouched (`cargo -q test -p x 2>&1 | tail`
+  becomes `cargo -q test --target-dir '<dir>' -p x 2>&1 | tail`). The builds may be anywhere in a chain (`;`, `&&`,
+  `||`, `|`, newlines), behind `cd`, `rtk`, `rtk proxy`, `ccx filter --`, `NAME=value` prefixes or a PowerShell call
+  operator, and the program may be a quoted path (`& "C:\...\cargo.exe" test`). Only the split is read here, in a
+  small scanner that gives up (and leaves the refusal) on backticks, `$(...)`, parentheses, braces, a lone `&` and
+  open quotes. The rewritten text is then read back with the lock's own parser, and used only if it finds the same
+  builds in the same checkouts, all locking the separate dir. One line of context says it moved. The hook takes the
+  lock of the separate dir, which the release hook (it sees the rewritten command) finds again. The normal
+  permission check runs on the new command. `go`, `npm`, `yarn`, Gradle, Maven, `make` and `msbuild` have no flag
+  that moves their output, so they are never rewritten. **Not verified with a real `claude`:** whether the CLI applies `updatedInput`
   from this hook when `rtk` or ccx's output filter also rewrites the same call (parallel PreToolUse hooks). If the
   other rewrite wins, the build runs as written beside the other session's, which cargo's own lock on its output
   dir keeps safe.
