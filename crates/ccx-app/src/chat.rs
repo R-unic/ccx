@@ -855,7 +855,11 @@ impl ChatView {
 
         let files: Arc<std::sync::Mutex<(PathBuf, Vec<String>)>> = Arc::new(std::sync::Mutex::new((opts.cwd.clone(), Vec::new())));
         Self::index_files_for(&files, opts.cwd.clone());
-        let composer = cx.new(|cx| Composer::new(cx, "How can I help you today?"));
+        let composer = cx.new(|cx| {
+            let mut c = Composer::new(cx, "How can I help you today?");
+            c.filter_paste = true;
+            c
+        });
         cx.subscribe(&composer, |this, _, ev: &ComposerEvent, cx| match ev {
             ComposerEvent::Submit(text) => {
                 if this.busy() {
@@ -878,11 +882,17 @@ impl ChatView {
                 this.attachments.push(Attachment::Pasted { mime, bytes: bytes.clone(), n });
                 cx.notify();
             }
+            ComposerEvent::PasteFiltered(n) => this.toast(Notice::Info(n.clone())),
         })
         .detach();
-        let edit_composer = cx.new(|cx| Composer::new(cx, "Edit your message"));
+        let edit_composer = cx.new(|cx| {
+            let mut c = Composer::new(cx, "Edit your message");
+            c.filter_paste = true;
+            c
+        });
         cx.subscribe(&edit_composer, |this, _, ev: &ComposerEvent, cx| match ev {
             ComposerEvent::Submit(text) => this.save_edit(text.trim().to_owned(), cx),
+            ComposerEvent::PasteFiltered(n) => this.toast(Notice::Info(n.clone())),
             _ => {}
         })
         .detach();

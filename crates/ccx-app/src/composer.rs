@@ -41,6 +41,7 @@ actions!(
         Copy,
         Cut,
         Paste,
+        PasteRaw,
         Undo,
         Redo,
         Complete,
@@ -83,6 +84,7 @@ pub fn bind_keys(cx: &mut App) {
         k!("ctrl-x", Cut),
         k!("ctrl-v", Paste),
         k!("shift-insert", Paste),
+        k!("ctrl-shift-v", PasteRaw),
         k!("ctrl-z", Undo),
         k!("ctrl-y", Redo),
         k!("ctrl-shift-z", Redo),
@@ -96,6 +98,8 @@ pub enum ComposerEvent {
     Submit(String),
     /// The clipboard held an image and no text: `(mime type, bytes)`.
     PasteImage(&'static str, Vec<u8>),
+    /// A paste was changed by the paste filter (secrets masked, escape codes removed): what to tell the user.
+    PasteFiltered(String),
     /// Text or cursor changed (drives the `/` and `@` menus).
     Changed,
     /// A key pressed while `menu_open` that the menu wants instead of the editor.
@@ -138,6 +142,9 @@ pub struct Composer {
     pub menu_open: bool,
     /// Enter inserts a line break instead of submitting (for text boxes that save as you type).
     pub enter_newline: bool,
+    /// Pasted text goes through the paste filter (`paste_filter.rs`). Only for boxes whose text is sent to Claude: the
+    /// owner of the box must show `ComposerEvent::PasteFiltered`, so nothing changes without the user being told.
+    pub filter_paste: bool,
     blink_since: Instant,
     blink_key: (usize, usize, Range<usize>),
     blink_task: Option<Task<()>>,
@@ -178,6 +185,7 @@ impl Composer {
             recalling: false,
             menu_open: false,
             enter_newline: false,
+            filter_paste: false,
             blink_since: Instant::now(),
             blink_key: (0, 0, 0..0),
             blink_task: None,
@@ -494,9 +502,26 @@ impl Composer {
     }
 
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+        self.paste_clipboard(false, cx);
+    }
+
+    /// Ctrl+Shift+V: paste the text exactly as copied (no masking or cleanup).
+    fn paste_raw(&mut self, _: &PasteRaw, _: &mut Window, cx: &mut Context<Self>) {
+        self.paste_clipboard(true, cx);
+    }
+
+    fn paste_clipboard(&mut self, raw: bool, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else { return };
         if let Some(t) = item.text() {
-            self.insert(&t, cx);
+            if self.filter_paste && !raw {
+                let cleaned = crate::paste_filter::clean(&t, crate::paste_filter::current());
+                if let Some(notice) = cleaned.notice() {
+                    cx.emit(ComposerEvent::PasteFiltered(notice));
+                }
+                self.insert(&cleaned.text, cx);
+            } else {
+                self.insert(&t, cx);
+            }
             return;
         }
         // Screenshots and "copy image" put only an image on the clipboard. Only formats the API accepts are taken.
@@ -670,6 +695,7 @@ impl Render for Composer {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
+            .on_action(cx.listener(Self::paste_raw))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
             .on_action(cx.listener(Self::complete))

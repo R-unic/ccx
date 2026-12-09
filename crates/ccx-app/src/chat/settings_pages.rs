@@ -356,6 +356,8 @@ impl ChatView {
                 .into_any_element()
         };
         let skills = switch("set-short-skills", self.settings.short_skill_list, |s| s.short_skill_list = !s.short_skill_list, cx);
+        let paste_clean = switch("set-paste-clean", self.settings.paste_clean, |s| s.paste_clean = !s.paste_clean, cx);
+        let paste_mask = switch("set-paste-mask", self.settings.paste_mask_secrets, |s| s.paste_mask_secrets = !s.paste_mask_secrets, cx);
         let connectors = switch("set-connectors", self.settings.claude_connectors, |s| s.claude_connectors = !s.claude_connectors, cx);
         let eff = switch("set-eff", self.settings.efficiency, |s| s.efficiency = !s.efficiency, cx);
         let terse = switch("set-terse", self.settings.terse_output, |s| s.terse_output = !s.terse_output, cx);
@@ -420,6 +422,8 @@ impl ChatView {
             ("Stop idle sessions after", "A claude process with nothing running is stopped after this long to free memory; its history stays and the next message resumes it. Never with Remote Control on. Within an hour the prompt cache is usually still warm.", idle_ctl.into_any_element()),
             ("Context window limit", "Caps the context window Claude Code works with (it compacts near the cap) and the meter. New sessions; Model = the model's own window.", limit_ctl.into_any_element()),
             ("Short skill list", "Lists a few bundled skills by name only, so every request is about 2,600 tokens smaller. Claude can still use them. Skills you wrote or configured are not touched. New sessions.", skills),
+            ("Mask secrets in pastes", "Replaces API keys, tokens, private keys and NAME_SECRET=value lines in text you paste with [masked: kind] before it can be sent. You are told when it happens; Ctrl+Z undoes it and Ctrl+Shift+V pastes the original.", paste_mask),
+            ("Clean terminal pastes", "Removes colour codes and progress-bar redraws from pasted terminal output, so they are not sent as tokens. Ctrl+Shift+V pastes the original.", paste_clean),
             ("claude.ai connectors", "Loads the connectors from your claude.ai account (Docs, Gmail and the like). Off: sessions cannot use them, and each request is about 2,000 tokens smaller or more. New sessions.", connectors),
             ("Efficiency guidance", "A short guide in Claude's system prompt: trust output over misleading exit codes, fetch cut-off output, get line ranges right. New sessions.", eff),
             ("Custom system prompt", "Your own instructions, added to the end of Claude's system prompt. Saved as you type; Enter adds a line. Costs tokens on every request (cached), so keep it short. New sessions.", sys_box.into_any_element()),

@@ -36,6 +36,7 @@ mod md_view;
 mod menu;
 mod prompts;
 mod new_session;
+mod paste_filter;
 mod select;
 mod stall;
 mod selfupdate;
