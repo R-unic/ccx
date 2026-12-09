@@ -291,11 +291,12 @@ impl Render for ChatView {
                                         .flex()
                                         .items_end()
                                         .gap_1()
-                                        .child(self.glyph_button_fx("attach", ui::icon_button_plain("attach", "+", false).text_base().tooltip(ui::tip("Attach files  ·  or drop / paste")).on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))), false, cx))
-                                        .child(div().flex_1().min_w_0().px_1().child(self.composer.clone()))
+                                        .child(self.glyph_button_fx("attach", ui::icon_button_plain("attach", "+", false).mb(px(2.)).text_base().tooltip(ui::tip("Attach files  ·  or drop / paste")).on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))), false, cx))
+                                        .child(div().flex_1().min_w_0().min_h(px(32.)).flex().items_center().px_1().child(div().flex_1().min_w_0().child(self.composer.clone())))
                                         .child(self.glyph_button_fx(
                                             "dictate",
                                             ui::icon_button_plain("dictate", "", self.dictation.active())
+                                                .mb(px(2.))
                                                 .child(svg().path("icons/mic.svg").size(px(16.)).flex_none().text_color(if self.dictation.active() { theme::accent() } else { theme::dim() }))
                                                 .tooltip(ui::tip(if self.dictation.active() { "Stop dictation  ·  Ctrl+Shift+D" } else { "Dictate  ·  Ctrl+Shift+D" }))
                                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_dictation(cx))),
