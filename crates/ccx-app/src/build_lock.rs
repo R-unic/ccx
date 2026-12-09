@@ -213,10 +213,27 @@ fn lock_dir(builds: &[Build]) -> Option<PathBuf> {
     }
 }
 
+/// What can be offered instead of waiting.
+#[derive(Debug, PartialEq)]
+enum Offer {
+    /// A command that builds into separate output.
+    Side(String),
+    /// The tool could, but the separate output has never been built: its first build is a full one, which costs more
+    /// than the wait, so nothing is offered.
+    Cold,
+    /// The tool has no separate output.
+    None,
+}
+
+/// Has a build ever finished into this output dir? cargo writes `debug` or `release` under it, .NET its own folders.
+fn is_warm(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_some())
+}
+
 /// The command that builds one part of this into separate output, for the tools that can.
-fn side_command(builds: &[Build]) -> Option<String> {
-    let checkout = &builds.first()?.dir;
-    let slashed = |p: PathBuf| p.to_string_lossy().replace('\\', "/");
+fn side_command(builds: &[Build]) -> Offer {
+    let Some(checkout) = builds.first().map(|b| &b.dir) else { return Offer::None };
+    let slashed = |p: &Path| p.to_string_lossy().replace('\\', "/");
     builds.iter().find_map(|b| {
         let prog = program(&b.words);
         let sub = b.words[1..].iter().find(|a| !a.starts_with(['-', '+']))?.as_str();
@@ -229,24 +246,30 @@ fn side_command(builds: &[Build]) -> Option<String> {
             _ => return None,
         };
         // A flag, not a `CARGO_TARGET_DIR=` prefix, and single quotes: the same text runs in Bash and PowerShell.
-        Some(if prog == "cargo" {
-            let dir = slashed(session_target(checkout).join(SIDE_TARGET));
-            format!("`cargo {sub} --target-dir '{dir}' -p <your crate>`")
+        let (dir, text) = if prog == "cargo" {
+            let dir = session_target(checkout).join(SIDE_TARGET);
+            let text = format!("`cargo {sub} --target-dir '{}' -p <your crate>`", slashed(&dir));
+            (dir, text)
         } else {
-            let dir = slashed(checkout.join("bin").join(SIDE_TARGET));
-            format!("`dotnet {sub} <your project> --artifacts-path '{dir}'` (.NET 8 SDK or later)")
-        })
+            let dir = checkout.join("bin").join(SIDE_TARGET);
+            let text = format!("`dotnet {sub} <your project> --artifacts-path '{}'` (.NET 8 SDK or later)", slashed(&dir));
+            (dir, text)
+        };
+        Some(if is_warm(&dir) { Offer::Side(text) } else { Offer::Cold })
     })
+    .unwrap_or(Offer::None)
 }
 
-/// What to tell a build blocked on the checkout to do instead of waiting. `None` when it waits on a separate output dir.
+/// What to tell a build blocked on the checkout to do instead of waiting. `None` when it should wait: it waits on a
+/// separate output dir, or the only way round is a separate output that was never built.
 fn advice(builds: &[Build]) -> Option<String> {
     if lock_dir(builds)? != builds.first()?.dir {
         return None;
     }
     Some(match side_command(builds) {
-        Some(side) => format!("Don't wait it out if your own part is enough: build only that into separate output, which skips the lock: {side}; the first build there is a full one. To wait for the shared build instead, send the same command again."),
-        None => "Don't wait it out: do any work that needs no build first. Send the same command again when you are ready to wait for it.".to_owned(),
+        Offer::Side(side) => format!("Don't wait it out if your own part is enough: build only that into separate output, which skips the lock: {side}. The output was built before, so this is not a full build. To wait for the shared build instead, send the same command again."),
+        Offer::Cold => return None,
+        Offer::None => "Don't wait it out: do any work that needs no build first. Send the same command again when you are ready to wait for it.".to_owned(),
     })
 }
 
@@ -479,6 +502,10 @@ pub fn acquire(store_dir: &Path, payload: &Value, max_wait: Duration, mut sleep:
     let start = Instant::now();
     let mut waited = Duration::ZERO;
     let mut first: Option<Vec<Holder>> = None;
+    // How long the holder had already run when this call arrived: a build that is old is likely to run long, so it
+    // counts toward ADVISE_AFTER instead of making this call wait the full time again.
+    let mut ran_before = Duration::ZERO;
+    let mut considered = false;
     loop {
         let Some((others, entered)) = lock.try_take(&me, hold, clock()) else { return ("pass", None) };
         if others.is_empty() {
@@ -487,12 +514,16 @@ pub fn acquire(store_dir: &Path, payload: &Value, max_wait: Duration, mut sleep:
             }
             break;
         }
-        if waited == ADVISE_AFTER {
+        if first.is_none() {
+            ran_before = Duration::from_secs(clock().saturating_sub(others[0].since));
+        }
+        if !considered && waited + ran_before >= ADVISE_AFTER {
+            considered = true;
             let cmd = payload["tool_input"]["command"].as_str().unwrap_or("");
             let advice = advice(&builds(tool(payload), cmd, Path::new(payload["cwd"].as_str().unwrap_or(""))));
             if let Some(advice) = advice.filter(|_| lock.tell(&me, &others[0].id)) {
                 let w = who(&others, &Store::new(store_dir).peers());
-                return ("advised", Some(refusal(format!("{MARKER} Not run: {w} is still building in this checkout after {} s. {advice}", waited.as_secs()))));
+                return ("advised", Some(refusal(format!("{MARKER} Not run: {w} has been building in this checkout for {} s. {advice}", (waited + ran_before).as_secs()))));
             }
         }
         first.get_or_insert(others);
@@ -723,11 +754,19 @@ mod tests {
         }
     }
 
+    /// Mark both separate output dirs as built before, which is what makes them worth offering.
+    fn warm(repo: &Path) {
+        for dir in [repo.join("target").join(SIDE_TARGET).join("debug"), repo.join("bin").join(SIDE_TARGET).join("Debug")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+    }
+
     /// The offer of separate output is the same text in both shells, and taking it skips the lock in either.
     #[test]
     fn the_advice_runs_in_both_shells() {
         let (s, repo) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (d, r) = (s.path(), repo.path());
+        warm(r);
         acquire(d, &call("A", "a1", "PreToolUse", r, "cargo test --workspace"), MAX_WAIT, |_| {}, || 1_000);
         let reason = |v: Value| {
             let (outcome, out) = acquire(d, &v, MAX_WAIT, |_| {}, || 1_000);
@@ -846,6 +885,13 @@ target-dir = \"out\"
             (outcome, out, slept.get())
         };
         run("A", "a1", "cargo test --workspace", 0);
+        // Output never built is not offered, however long the wait: its first build costs more than waiting.
+        let (outcome, _, slept) = run("B", "b-cold", "cargo test", 90);
+        assert_eq!((outcome, slept), ("gave_up", Duration::from_secs(90)));
+        release(d, &call("B", "b-cold", "PostToolUse", r, "cargo test"));
+        assert_eq!(run("C", "c-cold", "dotnet test", 40).0, "gave_up");
+        release(d, &call("C", "c-cold", "PostToolUse", r, "dotnet test"));
+        warm(r);
         // A short wait is left alone.
         assert_eq!(run("B", "b0", "cargo test", 29).0, "gave_up");
         release(d, &call("B", "b0", "PostToolUse", r, "cargo test"));
@@ -875,6 +921,29 @@ target-dir = \"out\"
         // Taking the .NET offer skips the lock; naming the shared artifacts dir does not.
         assert_eq!(run("H", "h1", "dotnet test x --artifacts-path bin/ccx-side", 0).0, "held");
         assert_eq!(run("I", "i1", "dotnet build --artifacts-path=artifacts", 0).0, "gave_up");
+    }
+
+    /// The time the holder had already run counts toward the 30 s, so a build that is old is not waited on again.
+    #[test]
+    fn an_old_build_is_handed_back_sooner() {
+        let (s, repo) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (d, r) = (s.path(), repo.path());
+        warm(r);
+        acquire(d, &call("A", "a1", "PreToolUse", r, "cargo test --workspace"), MAX_WAIT, |_| {}, || 1_000);
+        let run = |id: &str, now: u64| {
+            let slept = Cell::new(Duration::ZERO);
+            let (outcome, out) = acquire(d, &call("B", id, "PreToolUse", r, "cargo test -p x"), MAX_WAIT, |p| slept.set(slept.get() + p), move || now);
+            (outcome, out, slept.get())
+        };
+        // 20 s into A's build: 10 s more to wait.
+        let (outcome, out, slept) = run("b1", 1_020);
+        assert_eq!((outcome, slept), ("advised", Duration::from_secs(10)));
+        assert!(out.unwrap()["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().contains("for 30 s"));
+        // 100 s in: no wait at all (a different session, so it is told again).
+        let slept = Cell::new(Duration::ZERO);
+        let (outcome, out) = acquire(d, &call("C", "c1", "PreToolUse", r, "cargo test -p x"), MAX_WAIT, |p| slept.set(slept.get() + p), || 1_100);
+        assert_eq!((outcome, slept.get()), ("advised", Duration::ZERO));
+        assert!(out.unwrap()["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().contains("for 100 s"));
     }
 
     #[test]

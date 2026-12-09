@@ -185,9 +185,15 @@ default timeout is taken to be the Bash tool's.
   git root after any `cd`). It then takes the lock. After 10 minutes it runs anyway. A wait of a second or more is
   reported to Claude in one line, with the other session's name and command, so the delay is not mistaken for a slow
   build.
-- **A long-blocked build is handed back.** After 30 s of waiting, any locked build is refused with the other
-  session's command and what to do instead. Once per session for each blocking build: the same command sent again
-  waits. Whether this beats waiting is not measured.
+- **A long-blocked build is handed back.** Once the other session's build has run 30 s, counting the time it had
+  already run when this call arrived plus the time spent waiting (so a build found 40 s old is handed back at once,
+  not after another 30 s), a locked build is refused with the other session's command and what to do instead. Once
+  per session for each blocking build: the same command sent again waits. Whether this beats waiting is not
+  measured. The guard log before this rule (2026-12-09): 94 contended calls, 62 waited (median 69 s, longest 413 s)
+  and 32 were handed back after a fixed 30 s.
+- **Only a warm side dir is offered.** The `ccx-side` output is offered only if it already holds a build. A first
+  build there is a full one (minutes for a workspace this size), which costs more than waiting, so a cold dir is not
+  offered and the call waits.
 
   | Blocked command | Offered |
   |---|---|
@@ -196,7 +202,9 @@ default timeout is taken to be the Bash tool's.
   | Everything else (`go`, `npm`, `yarn`, Gradle, Maven, `make`, `msbuild`, other `cargo`/`dotnet` subcommands) | No way round: do work that needs no build first |
 
   The shared target is `CARGO_TARGET_DIR`, else `target-dir` in `.cargo/config.toml`, else `target`. Both `ccx-side`
-  dirs sit where the project already ignores build output, and are kept, so only the first build there is a full one.
+  dirs sit where the project already ignores build output, and are kept between sessions. The first build there is
+  made by the owner or a session on purpose (for example `cargo build --target-dir <shared>/ccx-side`); the lock never
+  starts it.
 - **A build with its own output dir** (`CARGO_TARGET_DIR=`, `--target-dir`, `--artifacts-path`) shares no output with
   the checkout's builds, so it locks that dir instead. Naming the shared dir (for .NET, `artifacts`), or a chain that
   also builds there, locks the checkout.
