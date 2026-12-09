@@ -90,9 +90,27 @@ fn run(tx: &Sender<Event>, stop_rx: &mpsc::Receiver<()>) -> windows::core::Resul
         },
     ))?;
     // The engine ends a session after long silence; surface that so the UI can reset.
-    let (done_tx, done_rx) = mpsc::channel::<()>();
-    session.Completed(&TypedEventHandler::<SpeechContinuousRecognitionSession, SpeechContinuousRecognitionCompletedEventArgs>::new(move |_, _| {
-        let _ = done_tx.send(());
+    let (done_tx, done_rx) = mpsc::channel::<SpeechRecognitionResultStatus>();
+    session.Completed(&TypedEventHandler::<SpeechContinuousRecognitionSession, SpeechContinuousRecognitionCompletedEventArgs>::new(move |_, args| {
+        let status = args.as_ref().and_then(|a| a.Status().ok()).unwrap_or(SpeechRecognitionResultStatus::Success);
+        let _ = done_tx.send(status);
+        Ok(())
+    }))?;
+    // Say why nothing is being heard (muted mic, too quiet, noise) instead of sitting silently on "Listening".
+    let t = tx.clone();
+    rec.RecognitionQualityDegrading(&TypedEventHandler::<SpeechRecognizer, SpeechRecognitionQualityDegradingEventArgs>::new(move |_, args| {
+        if let Some(a) = args.as_ref() {
+            let msg = match a.Problem()? {
+                SpeechRecognitionAudioProblem::NoSignal => "No sound from the microphone: check it is not muted and is the default input device",
+                SpeechRecognitionAudioProblem::TooQuiet => "Microphone is too quiet",
+                SpeechRecognitionAudioProblem::TooLoud => "Microphone is too loud",
+                SpeechRecognitionAudioProblem::TooNoisy => "Too much background noise",
+                SpeechRecognitionAudioProblem::TooFast => "Speaking too fast",
+                SpeechRecognitionAudioProblem::TooSlow => "Speaking too slowly",
+                _ => return Ok(()),
+            };
+            let _ = t.try_send(Event::Notice(msg.into()));
+        }
         Ok(())
     }))?;
 
@@ -103,8 +121,12 @@ fn run(tx: &Sender<Event>, stop_rx: &mpsc::Receiver<()>) -> windows::core::Resul
         if stop_rx.recv_timeout(std::time::Duration::from_millis(150)).is_ok() || matches!(stop_rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)) {
             break;
         }
-        if done_rx.try_recv().is_ok() {
-            return Ok(());
+        if let Ok(status) = done_rx.try_recv() {
+            return match status {
+                SpeechRecognitionResultStatus::Success | SpeechRecognitionResultStatus::UserCanceled => Ok(()),
+                SpeechRecognitionResultStatus::TimeoutExceeded => Err(windows::core::Error::new(windows::core::HRESULT(0x8000_4005_u32 as i32), "no speech heard for a while")),
+                other => Err(windows::core::Error::new(windows::core::HRESULT(0x8000_4005_u32 as i32), format!("speech engine stopped ({other:?})"))),
+            };
         }
     }
     let _ = session.StopAsync().and_then(|op| op.get());

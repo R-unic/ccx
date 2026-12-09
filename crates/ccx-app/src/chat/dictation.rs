@@ -50,6 +50,7 @@ impl ChatView {
     fn on_dictation(&mut self, ev: Dict, cx: &mut Context<Self>) {
         match ev {
             Dict::Listening => self.dictation.line = Some(("Listening…".into(), false)),
+            Dict::Notice(t) => self.dictation.line = Some((t, true)),
             Dict::Partial(t) => self.dictation.line = Some((t, false)),
             Dict::Final(t) => {
                 self.composer.update(cx, |c, cx| c.insert_dictated(&t, cx));

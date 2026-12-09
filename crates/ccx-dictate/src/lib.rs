@@ -9,6 +9,8 @@ pub enum Event {
     Listening,
     /// A guess at what is being said right now; replaced by the next `Partial` or by a `Final`.
     Partial(String),
+    /// A warning about the audio (muted, too quiet, noisy); dictation keeps running.
+    Notice(String),
     /// A finished phrase to insert.
     Final(String),
     /// Dictation stopped on its own or failed; no more events follow.
