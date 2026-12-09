@@ -2,6 +2,18 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.30.0] - 2026-12-09
+
+### Features
+
+- mcp: Remember the MCP servers a session disconnected and turn them off again when it restarts (`5c4da27`)
+- sidebar: Mark sessions with a retro suggested until they are opened (`d573bc2`)
+- tips: Warn what an effort change, MCP server change or Apply and restart costs the prompt cache (`4333db8`)
+
+### Fixes
+
+- dictation: Report audio problems and engine stops instead of sitting silently on Listening (`833aacf`)
+
 ## [0.29.0] - 2026-12-09
 
 ### Features
