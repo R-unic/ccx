@@ -128,12 +128,15 @@ impl ChatView {
                 // X8: "This session" pins only this session here; "Everything" switches the active account.
                 .children((can_pin && pinned != Some(n) && !(acc.active && pinned.is_none())).then(|| {
                     ui::button(("acc-pop-pin", n as usize), "This session", Kind::Ghost).text_xs().tooltip(ui::tip("Run only this session on this account (through `cswap run`). The active account and other sessions stay; this session restarts on its next message with a cold prompt cache.")).on_click(cx.listener(move |this, _, _, cx| {
+                        // The row itself opens the switch confirmation; this button must not also trigger it.
+                        cx.stop_propagation();
                         this.set_session_pin(Some(n));
                         cx.notify();
                     }))
                 }))
                 .children((!acc.active && a.switching.is_none()).then(|| {
                     ui::button(("acc-pop-switch", n as usize), if can_pin { "Everything" } else { "Switch" }, Kind::Ghost).text_xs().tooltip(ui::tip("Switch the active account to this one for every terminal and every session that is not pinned (asks first)")).on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
                         this.accounts.confirm = Some(Confirm::Switch(n));
                         cx.notify();
                     }))
