@@ -6,7 +6,7 @@
 | [performance.md](performance.md) | Missed or unmeasured targets, multi-session CPU and RAM |
 | [speed.md](speed.md) | V-series: finish tasks sooner |
 | [features.md](features.md) | Gaps in existing features |
-| [terminal.md](terminal.md) | M8.3: Claude reading and writing the side terminal, planned (M8.0 to M8.2 built) |
+| [terminal.md](terminal.md) | M8: what is left to verify (M8.0 to M8.3 built): M8.3 with a real `claude`, the tool definitions' token cost, idle CPU with the panel open |
 | [parallel-sessions.md](parallel-sessions.md) | M9: sessions that do not slow each other down; M9.1 and M9.2 built, rest planned |
 | [context-and-quality.md](context-and-quality.md) | M10: smaller contexts, checked results; M10.1 built, rest planned |
 | [crews.md](crews.md) | M11: a group chat of agents with their own roles and models, planned |

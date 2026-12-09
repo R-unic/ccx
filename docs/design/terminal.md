@@ -1,6 +1,7 @@
-# Side terminal (M8.0 to M8.2)
+# Side terminal (M8.0 to M8.3)
 
-Built. `terminal_tools` (Claude's own access, M8.3) is not: see [../roadmap/terminal.md](../roadmap/terminal.md).
+Built. Claude's own access (M8.3, `terminal_tools`) is tested against mocks and the real `ccx mcp` process but not yet
+against a real `claude`: see [../roadmap/terminal.md](../roadmap/terminal.md).
 The spike's results are in [../findings/terminal-spike-2026-12-09.md](../findings/terminal-spike-2026-12-09.md).
 
 ## What it does
@@ -57,6 +58,46 @@ The spike's results are in [../findings/terminal-spike-2026-12-09.md](../finding
 - **Consent.** Nothing runs or is sent without a click on Run. Only one block runs at a time.
 - **Off switch.** Settings > Code > Side terminal removes the panel, the header button and the Run buttons.
 
+## Claude's access (M8.3)
+
+Settings > Code > **Claude may use the terminal** (`terminal_tools`, off by default, new sessions) gives a session two
+MCP tools for its own shell. The CLI lists them as `mcp__ccx-terminal__terminal_read` and
+`mcp__ccx-terminal__terminal_write`.
+
+- **`terminal_read`** (`lines`, default 40, at most 500): `running: yes|no`, `last exit code: N|none yet`, then the
+  recent screen and scrollback, filtered like the Run button's output. "Running" and the exit code cover commands that
+  were started by Run or by `terminal_write`'s `command`; typed keys are not tracked.
+- **`terminal_write`**: exactly one of `command` or `keys`, plus `timeout_secs` (default 30, at most 300).
+  - `command` runs through the same tracked run as the Run button, so the answer has the exact exit code and the
+    filtered output (`exit code: 0`, or `exit code: N (failed)`, then the output). One run at a time: while the user's
+    block or an earlier command runs, the answer says so and what to do. When the wait ends first the command keeps
+    running, is no longer tracked (its exit code will not be reported) and the answer says how to check it or
+    interrupt it. A PowerShell run interrupted with Ctrl+C reports exit code 130 (a `finally` in the helper writes it).
+  - `keys` are typed as they are (`\r` is Enter, `\u0003` is Ctrl+C) for a prompt or a running program. The answer is the
+    last 40 lines once the output has been quiet for half a second after printing something (or two seconds if it printed
+    nothing, or the timeout).
+  - In a WSL shell only `keys` work: a command's end cannot be tracked there.
+- **Shown, not hidden.** A call that types opens the terminal panel. A command appears in it as the helper call
+  (`ccxrun 3`); the exact text was on the permission card before it ran.
+- **Never starts a shell.** With no shell in the session, or after it ended, the call is refused with what to ask the
+  user to do. The user opening the panel is the consent to have a shell at all.
+- **Permissions.** Both tools go through the CLI's normal permission card; ccx adds no allow rule. The card does not
+  offer **Always allow in this project** for `terminal_write` (for an MCP tool that rule covers any input, here any
+  command, for good), nor the "allow it" offer after an auto-mode denial. The CLI's own per-session choice is
+  unchanged. The setting is also checked on every call, so turning it off stops a session that already has the tools.
+- **Transport.** `ccx.exe mcp` is a stdio MCP server the CLI starts from an inline `--mcp-config` (added to the user's
+  own servers; `--strict-mcp-config` is not passed). It holds no state: each call goes over loopback TCP to the app. The
+  port and a secret `<app token>.<session id>` reach it through its environment, not a file. The listener starts when the
+  first session with the tools spawns; a connection without the right token is dropped unanswered, and the session id in
+  the secret means a session's server can only reach that session's shell. A call for a closed session is refused. The
+  config is not passed into a WSL distro.
+- **Cost.** The two definitions are about 920 bytes (`ccx mcp` answering `tools/list`), roughly 230 tokens by the
+  usual four bytes per token: an estimate, not a tokenizer count. That is why the switch is off by default.
+
+The roadmap planned a named pipe; loopback TCP with a secret was used instead because the new-session hook
+([sessions](sessions.md)) already works that way and it needs no new Win32 code. Any local process can connect, but
+without the token it gets nothing.
+
 ## How a run is tracked
 
 `alacritty_terminal` ignores shell prompt markers, so ccx defines a `ccxrun` function when it starts the shell. Run
@@ -68,6 +109,8 @@ PowerShell and cmd blocks from bash.
 
 - A PowerShell block's exit code follows its last statement: a native command that failed earlier does not fail a
   block that ended well, and a failing last command reports its own code (1 for a cmdlet).
+- A block interrupted with Ctrl+C ends with exit code 130, and a terminating error (`throw`) with 1 and the error in the
+  output; before, either left the run tracked forever. (Bash blocks interrupted with Ctrl+C are not reported as ended.)
 - `exit` in a block ends the shell.
 - Output is read from the 2,000-line scrollback, so a longer run keeps its last 2,000 lines.
 
@@ -75,7 +118,8 @@ PowerShell and cmd blocks from bash.
 
 `crates/ccx-term` (no GPUI: ConPTY, grid, `Screen` snapshots, key encoding, run tracking),
 `crates/ccx-app/src/term_view.rs` (the panel view), `chat/terminal.rs` (per-session slot, Run, delivery),
-`term_msg.rs` (the message), `md_view.rs` (the button).
+`term_msg.rs` (the message), `md_view.rs` (the button), `term_mcp.rs` (the `ccx mcp` server, the listener and the
+argument checks), `chat/terminal_mcp.rs` (answering calls from the session's shell), `ccx-session` `mcp_config`.
 
 ## Not built
 

@@ -73,6 +73,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `context_limit` | 100000, 200000, 400000, 600000, or null | null (model's own) | Code | Caps the context window and the meter; applies to new sessions |
 | `paste_mask_secrets` | bool | true | Code | Mask secrets in text pasted into the message box (`paste_filter.rs`): `sk-ant-` and other API keys, GitHub, Slack and AWS tokens, JWTs, private key blocks, and upper-case `NAME_SECRET/TOKEN/PASSWORD/API_KEY=value` lines. Each becomes `[masked: kind]` and a toast says so. Typed text is never changed |
 | `terminal` | bool | true | Code | Side terminal, its header button and the Run button on shell code blocks ([design](design/terminal.md)) |
+| `terminal_tools` | bool | false | Code (Claude may use the terminal) | Gives new sessions two MCP tools, `terminal_read` and `terminal_write`, for their own shell; each use still asks ([design](design/terminal.md#claudes-access-m83)). Off because the definitions add about 230 tokens (estimated) to every request |
 | `terminal_shell` | `powershell`, `bash` | `powershell` | Code (Terminal uses Git Bash) | Shell new terminals start: Windows PowerShell or Git for Windows' bash. A WSL folder always gets a shell in its distro |
 | `terminal_w` | 300 to 900 (px) | 480 | drag the edge | Terminal panel width; drawn smaller in a narrow window, down to 300, so the chat column keeps 560 px |
 | `paste_clean` | bool | true | Code | Remove ANSI escape codes and the earlier redraws of `\r` progress lines from pasted text (same toast) |
@@ -225,7 +226,9 @@ its shell tools.
 
 `ccx speed-report [DIR]` prints where time went: from past transcripts (`DIR`, default `~/.claude/projects`), then from the
 turns ccx timed itself.
-`ccx.exe` also has hidden subcommands that `claude` calls: `hook ...` (the Bash and new-session hooks) and `filter`.
+`ccx.exe` also has hidden subcommands that `claude` calls: `hook ...` (the Bash and new-session hooks), `filter` and
+`mcp` (the stdio MCP server behind `terminal_tools`; it reads `CCX_MCP_PORT` and `CCX_MCP_SECRET`, which ccx sets in
+the inline `--mcp-config`, and does nothing useful without a running ccx).
 
 ## Environment variables
 

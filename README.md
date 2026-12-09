@@ -157,7 +157,7 @@ Windows 11, the [`claude` CLI](https://docs.claude.com/en/docs/claude-code), opt
 
 - **Windows 11 only.**
 - **WSL support is partial and untested on a real distro.** WSL history is missing from the sidebar and search, git and checkpoints do not work on UNC folders, and the hooks do not work inside WSL. There is no SSH backend.
-- **Claude cannot read or write the side terminal itself** (M8.3, planned).
+- **Claude's own access to the side terminal (M8.3) is off by default and untried with a real `claude`.** It is tested with mocks and a real shell only, and its token cost is an estimate.
 - **Running sessions on different accounts is new.** A session pinned to another account runs through `cswap run`, which is experimental upstream. Two sessions drawing on separate limits at once has not been measured yet.
 - **The output filter covers only the tools listed under [Token saving](#token-saving)**, alone or in `&&`, `||` and `;` chains. Pipelines pass through unfiltered, as do `ls`, `find`, `grep`, `rg`, package installs, docker and curl.
 - **No dollar figures for past sessions**, because the CLI's history records no cost.
@@ -176,7 +176,7 @@ Windows 11, the [`claude` CLI](https://docs.claude.com/en/docs/claude-code), opt
 | Accounts, auto-switch, usage-limit modal (M5) | Built. The event `cswap auto --json` emits on a real switch is still unverified |
 | Performance pass, comparison report, installer (M6) | Mostly done. Idle CPU, account-switch time and frame-rate targets are still open |
 | New session from a Remote Control prompt (M7) | Built. Needs a test from a real phone |
-| Side terminal and a Run button that sends Claude the output (M8.1, M8.2) | Built. Claude reading and writing it itself (M8.3) is planned |
+| Side terminal, a Run button that sends Claude the output, and tools that let Claude read and run commands in it (M8.1 to M8.3) | Built. The tools are off by default and not yet checked with a real `claude` |
 
 ### Claude pre-warming (V3.1)
 

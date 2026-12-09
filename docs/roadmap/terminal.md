@@ -1,35 +1,12 @@
 # M8: side terminal
 
-M8.3 is planned, not started. A real terminal in a panel beside the chat, opened in the session's folder, that Claude
-can read and write. M8.1 and M8.2 are built.
+M8.0 to M8.3 are built ([design](../design/terminal.md)). What is left here is what has not been checked against the
+real thing.
 
 ## Why
 
-That request now means copying the command, switching windows, running it, copying the output and pasting it back. The
-gain to prove is time per round trip, and less output sent (through `ccx-filter`).
-
-## Behaviour
-
-M8.0 to M8.2 (panel, Run button, sending the output) are built: [../design/terminal.md](../design/terminal.md). What is
-left is Claude's own access.
-
-**Claude's access**
-- Two tools: `terminal_read` (recent output, whether a command is running, last exit code) and `terminal_write` (send a
-  command or keys, then wait up to a timeout).
-- Served by `ccx.exe mcp`, a stdio MCP server passed with `--mcp-config`, talking to the app over a per-session named
-  pipe. A session only reaches its own terminal. `Terminal::tail_text` and `Terminal::write` already do the reading and
-  writing.
-
-## Safety
-
-- (Built) The button is the consent for that block and its output. The command is the one on screen, and nothing runs or
-  is sent without a click.
-- Both tools go through the normal permission card. `terminal_write` is as powerful as Bash: the card shows the exact
-  text, and ccx adds no allow rule of its own.
-- The pipe admits only the current user and needs a per-session secret.
-- The terminal may show secrets. Output leaves it only through the button or an allowed `terminal_read`.
-- Hard rule 6 applies: no console flash, and the whole tree dies with the session.
-- Off switches: `terminal` (panel and button, built) and `terminal_tools` (Claude's access).
+That request used to mean copying the command, switching windows, running it, copying the output and pasting it back.
+The gain to prove is time per round trip, and less output sent (through `ccx-filter`). Neither is measured yet.
 
 ## Steps
 
@@ -38,31 +15,34 @@ left is Claude's own access.
 | M8.0 | Spike ConPTY, `alacritty_terminal` under GPUI, and command-end detection in both shells | Done: [go](../findings/terminal-spike-2026-12-09.md) |
 | M8.1 | The panel | Built, with mouse selection, mouse reporting and tests for a `y/N` prompt, a Python REPL and `less` paging. Idle CPU with the panel open: not checked |
 | M8.2 | Run button and sending the output | Built, tested with the exact outgoing message for success, failure, send-now and a running turn |
-| M8.3 | `terminal_read` and `terminal_write` | Planned. Done when: mock tests for the pipe and permissions; one real-CLI check; token cost of the tool definitions recorded |
+| M8.3 | `terminal_read` and `terminal_write` | Built and tested with mocks, a real shell and the real `ccx mcp` process. **Not done until:** one check with a real `claude` (below) and the token cost of the definitions is recorded from a real request |
 
 Stop for review after M8.3.
 
-## Code (M8.3)
-
-- `ccx.exe mcp` subcommand, next to `hook` and `filter`; `ccx-session` adds the `--mcp-config` argument.
-- Idle exit stops `claude`, not the shell (already so: the shell belongs to the slot, not the process).
-
-## Limits
-
-- Scrollback is capped at 2,000 lines (built). What is sent is filtered; the full output goes to a file named in the
-  message (built).
-- One repaint per frame at most, none while hidden or idle. Report memory and idle CPU against
-  [the targets](../handoff.md).
-
 ## To verify
 
+- **M8.3 with a real `claude`** (spends tokens; needs the owner's OK and a stated account). That `--mcp-config` adds the
+  server to the user's own rather than replacing them (the CLI's help says it loads servers; it is untested in
+  stream-json mode); that the permission request for `mcp__ccx-terminal__terminal_write` arrives through
+  `--permission-prompt-tool stdio` and shows the exact command; that the tool is called with the argument names the
+  definitions give; and that Claude uses `keys` for a prompt. The tests drive the tools through `ccx mcp`'s own client,
+  not through the CLI. The missing "Always allow" button for `terminal_write` is covered only by a test of the rule
+  (`is_write_tool`); the permission card itself was not rendered in a test.
+- **Token cost of the definitions.** About 920 bytes, roughly 230 tokens by the four-bytes-per-token rule (an estimate).
+  Read the real figure from a request's usage with the tools on and off, then decide whether `terminal_tools` should
+  stay off by default. No gain is claimed until a round trip is timed against the copy-and-paste route.
+- **Bash blocks and Ctrl+C.** A PowerShell block interrupted with Ctrl+C reports exit code 130; a Bash block's run stays
+  tracked, so a `terminal_write` command ends only at its timeout. A `trap` in the Git Bash helper would end it, but
+  bash keeps running a sourced script after the trap, so it needs a different shape.
+- **A `terminal_write` command is not shown as typed.** The panel shows the helper call (`ccxrun 3`); the text was on
+  the permission card. Show the command in the panel too if that proves confusing.
 - No console window appears when `ccx.exe` (GUI subsystem) opens the pseudoconsole: looked at in screenshots only.
 - Idle CPU and memory with the panel open, against [the targets](../handoff.md); the binary size and build time added by
   `alacritty_terminal`.
 - Mouse reporting end to end: vim or tmux with `mouse on` in the panel, by hand (the byte encoding is tested; whether
   ConPTY forwards the sequences to the program is not).
-- `--mcp-config` (listed in `claude --help`) in stream-json mode: that it adds to the user's MCP servers rather than
-  replacing them, and how its permission requests arrive (M8.3).
+- Ctrl+C in the panel when ccx is started normally: the tests clear a disabled-Ctrl+C flag their launcher passes down
+  ([finding](../findings/terminal-ctrl-c-2026-12-09.md)); by hand it was not tried.
 
 ## Not in M8
 
