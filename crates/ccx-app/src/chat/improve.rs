@@ -44,7 +44,29 @@ pub(super) struct Improve {
     /// Signals of the session on screen and whether the inbox on disk says it had a retro, read off the UI thread;
     /// keyed by (session id, time of its last result).
     friction: crate::lazy::Lazy<(String, Option<Instant>), (SessionSignals, bool)>,
+    /// The card's counts for the folder on screen (see [`Improve::counts`]).
+    counts: std::cell::RefCell<Option<CountsCache>>,
 }
+
+/// How many proposals wait or were accepted in one folder, and how many wait in other folders.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Counts {
+    pub(super) pending: usize,
+    pub(super) accepted: usize,
+    pub(super) elsewhere: usize,
+}
+
+struct CountsCache {
+    cwd: PathBuf,
+    /// Hash of what the counts depend on in the inbox: each proposal's folder and whether it is pending or accepted.
+    sig: u64,
+    at: Instant,
+    counts: Counts,
+}
+
+/// A cached count is recomputed after this long even if nothing changed: matching folders reads `.git` files, and a
+/// worktree can appear or go.
+const COUNTS_TTL: Duration = Duration::from_secs(30);
 
 /// What the "retro suggested" chip says, or `None` if the session already had a retro or has too little friction to
 /// pay for one.
@@ -77,6 +99,36 @@ impl Improve {
 
     pub(super) fn is_running(&self, id: &str) -> bool {
         self.running.contains(id)
+    }
+
+    /// Counts for the card in the context panel, which draws every frame. Matching a proposal's folder to `cwd`
+    /// ([`same_folder`]) touches the file system (`.git`, canonical paths), which made the card cost most of a frame
+    /// (about 11 ms of 14 to 17 ms with 25 proposals, measured 2026-12-09), so the answer is kept until the inbox
+    /// or the folder changes.
+    pub(super) fn counts(&self, cwd: &Path) -> Counts {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for p in &self.inbox.items {
+            p.folder.hash(&mut h);
+            (p.status == PStatus::Pending, matches!(p.status, PStatus::Accepted { .. })).hash(&mut h);
+        }
+        let sig = h.finish();
+        if let Some(c) = self.counts.borrow().as_ref().filter(|c| c.sig == sig && c.cwd == cwd && c.at.elapsed() < COUNTS_TTL) {
+            return c.counts;
+        }
+        let here = ccx_history::project_of(cwd);
+        let mut counts = Counts::default();
+        for p in &self.inbox.items {
+            let mine = ccx_history::project_of(&p.folder) == here;
+            match (&p.status, mine) {
+                (PStatus::Pending, true) => counts.pending += 1,
+                (PStatus::Pending, false) => counts.elsewhere += 1,
+                (PStatus::Accepted { .. }, true) => counts.accepted += 1,
+                _ => {}
+            }
+        }
+        *self.counts.borrow_mut() = Some(CountsCache { cwd: cwd.to_path_buf(), sig, at: Instant::now(), counts });
+        counts
     }
 }
 
@@ -642,11 +694,7 @@ impl ChatView {
     /// Improvements card in the context panel: a short summary and the way into the Self-improvement view, where
     /// proposals are reviewed. Hidden until there is something to say.
     pub(super) fn improvements_section(&self, head: &dyn Fn(&str) -> Div, cx: &mut Context<Self>) -> Option<Div> {
-        let items = &self.improve.inbox.items;
-        let here = |p: &&Proposal| same_folder(&p.folder, &self.cwd);
-        let pending = items.iter().filter(here).filter(|p| p.status == PStatus::Pending).count();
-        let accepted = items.iter().filter(here).filter(|p| matches!(p.status, PStatus::Accepted { .. })).count();
-        let elsewhere = items.iter().filter(|p| p.status == PStatus::Pending && !same_folder(&p.folder, &self.cwd)).count();
+        let Counts { pending, accepted, elsewhere } = self.improve.counts(&self.cwd);
         let running = !self.improve.running.is_empty();
         if pending == 0 && accepted == 0 && elsewhere == 0 && !running {
             return None;
@@ -693,6 +741,29 @@ mod tests {
     }
     use ccx_workflow::retro::Draft;
     use ccx_workflow::signals::SessionSignals;
+
+    fn proposal(id: u64, folder: &std::path::Path, status: PStatus) -> ccx_workflow::inbox::Proposal {
+        ccx_workflow::inbox::Proposal { id, folder: folder.to_path_buf(), session_id: String::new(), created_unix_ms: 0, kind: ProposalKind::Note, text: String::new(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None }
+    }
+
+    /// The card draws every frame, so its counts are kept; they must still follow the inbox and the folder.
+    #[test]
+    fn card_counts_are_kept_but_follow_the_inbox_and_the_folder() {
+        let (a, b) = (std::env::temp_dir(), std::env::current_dir().unwrap());
+        let accepted = || PStatus::Accepted { at_unix_ms: 1, target: None, backup: None, baseline: None };
+        let mut imp = super::Improve::default();
+        imp.inbox.items = vec![proposal(1, &a, PStatus::Pending), proposal(2, &a, accepted()), proposal(3, &b, PStatus::Pending), proposal(4, &a, PStatus::Rejected { reason: String::new() })];
+        let c = imp.counts(&a);
+        assert_eq!((c.pending, c.accepted, c.elsewhere), (1, 1, 1));
+        assert_eq!(imp.counts(&a), c, "same inbox and folder: the kept answer");
+        let c = imp.counts(&b);
+        assert_eq!((c.pending, c.accepted, c.elsewhere), (1, 0, 1), "another folder is another answer");
+        imp.inbox.items[0].status = accepted();
+        let c = imp.counts(&b);
+        assert_eq!((c.pending, c.accepted, c.elsewhere), (1, 0, 0), "an accepted proposal no longer waits");
+        let c = imp.counts(&a);
+        assert_eq!((c.pending, c.accepted, c.elsewhere), (0, 2, 1));
+    }
 
     #[test]
     fn retro_hint_needs_friction_and_no_earlier_retro() {
