@@ -114,25 +114,19 @@ impl ChatView {
                     .child(speaker("You", when, true))
                     .children(thumbs)
                     .when(!text.trim().is_empty(), |d| {
-                        // A warm card with a gradient stripe down its left edge, left-aligned like the reply it starts.
+                        // A flat, washed-out accent card whose outline follows its rounded corners, left-aligned like the
+                        // reply it starts.
                         d.child(
                             div()
-                                .flex()
                                 .max_w(relative(0.94))
+                                .px_4()
+                                .py_2p5()
                                 .rounded(ui::radius(14.))
-                                .overflow_hidden()
                                 .border_1()
-                                .border_color(theme::accent().opacity(0.2))
-                                .bg(theme::gradient_of(90., theme::accent_bg(), theme::user_bg()))
+                                .border_color(theme::accent().opacity(0.28))
+                                .bg(theme::accent_bg())
                                 .text_color(theme::user_text())
-                                .child(div().flex_none().w(px(3.)).bg(theme::gradient(180.)))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .px_4()
-                                        .py_2p5()
-                                        .child(select::text((ix, 0), StyledText::new(text.clone()).with_highlights(mention_runs(text)), text.clone().into())),
-                                ),
+                                .child(select::text((ix, 0), StyledText::new(text.clone()).with_highlights(mention_runs(text)), text.clone().into())),
                         )
                     })
                     .child(actions)
