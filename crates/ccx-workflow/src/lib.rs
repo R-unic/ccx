@@ -28,6 +28,7 @@ pub mod retro;
 pub mod runner;
 pub mod signals;
 pub mod spec;
+pub mod spend;
 
 pub use check::{run_check, CheckResult};
 pub use record::RunRecord;

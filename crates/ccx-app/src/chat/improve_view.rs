@@ -333,6 +333,16 @@ impl ChatView {
                     cx.notify();
                 }))),
         );
+        let cap = self.settings.retro_weekly_cap_usd;
+        let spent = self.retro_week_spent();
+        review = review.child(div().flex().items_center().gap_2().child(
+            ui::button("imp-cap", if cap > 0.0 { format!("Weekly spend cap: ${cap:.0}") } else { "Weekly spend cap: off".to_owned() }, Kind::Ghost)
+                .tooltip(ui::tip("The most retros and skill evals may cost in any 7 days. Click to change it. A run that could go past it does not start."))
+                .on_click(cx.listener(|t, _, _, cx| {
+                    t.cycle_retro_cap();
+                    cx.notify();
+                })),
+        ).child(div().text_xs().text_color(if cap > 0.0 && spent >= cap { theme::warn() } else { theme::dim() }).child(format!("${spent:.2} used in the last 7 days"))));
         review = review.child(div().flex().child(
             ui::button("imp-retro", "Run retro on this session", if can_retro { Kind::Secondary } else { Kind::Ghost }).tooltip(ui::tip("One short claude run over this session's friction. Nothing is applied until you accept it.")).on_click(cx.listener(move |t, _, _, cx| {
                 if let Some(id) = t.current_session_id().filter(|id| !t.improve.is_running(id)).filter(|_| !t.busy()) {

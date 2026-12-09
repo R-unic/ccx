@@ -45,6 +45,16 @@ fn retro_hint(signals: &SessionSignals, reviewed: bool) -> Option<String> {
     (!reviewed && signals.worth_a_retro()).then(|| signals.summary())
 }
 
+/// Add a finished run's cost to the weekly ledger (not in tests).
+pub(super) fn record_spend(usd: f64, what: &str) {
+    if cfg!(test) {
+        return;
+    }
+    if let Some(p) = ccx_workflow::spend::SpendLog::default_path() {
+        ccx_workflow::spend::record_to(&p, usd, what);
+    }
+}
+
 /// Whether the inbox on disk records a retro of this session (another ccx window may have run it). Reads a file.
 fn reviewed_on_disk(id: &str) -> bool {
     Inbox::default_path().is_some_and(|p| Inbox::load(&p).was_reviewed(id))
@@ -73,7 +83,35 @@ fn auto_retro_key(folder: &Path) -> String {
     ccx_history::project_of(folder).to_string_lossy().into_owned()
 }
 
+/// Cap choices the Improvements view cycles through, in dollars a week (0 = no cap).
+pub(super) const CAP_CHOICES: [f64; 5] = [0.0, 1.0, 2.0, 5.0, 10.0];
+
 impl ChatView {
+    /// May a retro or eval that could cost up to `next` dollars start under the weekly cap? (Not checked in tests,
+    /// which must not read the user's ledger.)
+    fn spend_gate(&self, next: f64) -> Result<(), String> {
+        if cfg!(test) {
+            return Ok(());
+        }
+        ccx_workflow::spend::check_path(ccx_workflow::spend::SpendLog::default_path().as_deref(), self.settings.retro_weekly_cap_usd, next)
+    }
+
+    /// Dollars spent on retros and skill evals in the last 7 days.
+    pub(super) fn retro_week_spent(&self) -> f64 {
+        if cfg!(test) {
+            return 0.0;
+        }
+        ccx_workflow::spend::SpendLog::default_path().map_or(0.0, |p| ccx_workflow::spend::SpendLog::load(&p).week_spent(ccx_workflow::spend::now_ms()))
+    }
+
+    /// The next weekly cap in [`CAP_CHOICES`] after the current one.
+    pub(super) fn cycle_retro_cap(&mut self) {
+        let cur = self.settings.retro_weekly_cap_usd;
+        let next = CAP_CHOICES.iter().copied().find(|c| *c > cur + 1e-9).unwrap_or(CAP_CHOICES[0]);
+        self.settings.retro_weekly_cap_usd = next;
+        self.settings.save();
+    }
+
     /// Session menu → "Run retro": signals from the saved history, one tool-less `claude -p` run, proposals to the inbox.
     pub(super) fn run_retro(&mut self, id: String, cx: &mut Context<Self>) {
         if self.improve.running.contains(&id) {
@@ -85,6 +123,10 @@ impl ChatView {
             return cx.notify();
         };
         let Some(inbox_path) = Inbox::default_path() else { return };
+        if let Err(e) = self.spend_gate(RETRO_BUDGET_USD) {
+            self.transcript.push_notice(Notice::Error(format!("Retro not started: {e}")));
+            return cx.notify();
+        }
         let run = RetroRun {
             program: self.opts.claude.clone(),
             model: RETRO_MODEL.into(),
@@ -109,6 +151,7 @@ impl ChatView {
                 match r {
                     Ok((rep, inbox)) => {
                         this.improve.inbox = inbox;
+                        record_spend(rep.cost_usd, "retro");
                         let msg = if rep.signals.evidence.is_empty() {
                             "Retro: no friction found in this session; nothing to propose.".to_owned()
                         } else if rep.added == 0 {
@@ -233,6 +276,10 @@ impl ChatView {
         let Some(dir) = ccx_history::LocalBackend::default_dir() else { return };
         let Some(file) = ccx_history::session_path(&dir, &id) else { return };
         let Some(inbox_path) = Inbox::default_path() else { return };
+        if let Err(e) = self.spend_gate(RETRO_BUDGET_USD) {
+            ccx_log::info!("auto retro for {id} skipped: {e}");
+            return;
+        }
         let run = RetroRun { program: self.opts.claude.clone(), model: RETRO_MODEL.into(), max_budget_usd: RETRO_BUDGET_USD, timeout: RETRO_TIMEOUT, cwd: std::env::temp_dir().join("ccx-retro") };
         self.improve.auto_last.insert(key, now);
         self.improve.running.insert(id.clone());
@@ -252,6 +299,7 @@ impl ChatView {
                 match r {
                     Ok(Some((rep, inbox))) => {
                         this.improve.inbox = inbox;
+                        record_spend(rep.cost_usd, "retro");
                         ccx_log::info!("auto retro for {id}: {} proposals (${:.3})", rep.added, rep.cost_usd);
                         if rep.added > 0 {
                             let n = rep.added;
