@@ -994,7 +994,7 @@ dependencies = [
 
 [[package]]
 name = "ccx-term"
-version = "0.27.0"
+version = "0.28.0"
 dependencies = [
  "alacritty_terminal",
  "ccx-proc",
@@ -6723,7 +6723,7 @@ dependencies = [
 
 [[package]]
 name = "wiki"
-version = "0.27.0"
+version = "0.28.0"
 
 [[package]]
 name = "winapi"
