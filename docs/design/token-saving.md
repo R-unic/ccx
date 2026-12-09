@@ -84,6 +84,13 @@ part, or the whole line, leaves it alone. So the `allow` never covers a part tha
 **Settings.** `output_filter` (on) and `filter_over_rtk` (off). When the global `rtk` hook is installed, ccx leaves
 Bash to it, because two rewriting hooks would race.
 
+**rtk line in the system prompt.** When the global `rtk` hook is installed, new sessions started from ccx get a short
+`# rtk` paragraph (`customize::RTK`, through `--append-system-prompt`) telling Claude to write `rtk read`, `rtk grep`,
+`rtk ls`, `rtk git` and `rtk proxy` itself. rtk leaves commands that already start with `rtk` alone, so auto mode
+checks the command that actually runs instead of one the hook rewrites afterwards, and rtk still saves its tokens. It
+is added in every permission mode, so switching to auto mode mid-session needs no restart. Claude may still forget it,
+and then the call fails as before. Terminal `claude` sessions do not get it. Not measured yet.
+
 ## 4. Token ledger
 
 `ccx-usage` writes `%APPDATA%\ccx\ledger.jsonl` (rotated past 4 MB): `turn` lines from each `result` (input, cache
