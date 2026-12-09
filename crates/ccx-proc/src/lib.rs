@@ -119,6 +119,25 @@ impl JobObject {
         }
     }
 
+    /// Assign a process we did not spawn through `Command` (a ConPTY shell) by pid.
+    pub fn assign_pid(&self, pid: u32) -> io::Result<()> {
+        use windows_sys::Win32::System::Threading::{PROCESS_SET_QUOTA, PROCESS_TERMINATE};
+        unsafe {
+            let h = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
+            if h.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let ok = AssignProcessToJobObject(self.0.as_raw_handle() as HANDLE, h);
+            let err = io::Error::last_os_error();
+            CloseHandle(h);
+            if ok == 0 {
+                Err(err)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
     pub fn terminate(&self) {
         unsafe { TerminateJobObject(self.0.as_raw_handle() as HANDLE, 1) };
     }

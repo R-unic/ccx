@@ -17,6 +17,7 @@ members = [
     "crates/ccx-history",
     "crates/ccx-session",
     "crates/ccx-tray",
+    "crates/ccx-term",
     "crates/ccx-workflow",
     "crates/ccx-app",
     "tools/mock-claude",
@@ -53,6 +54,7 @@ ccx-checkpoint = { path = "crates/ccx-checkpoint" }
 ccx-history = { path = "crates/ccx-history" }
 ccx-session = { path = "crates/ccx-session" }
 ccx-tray = { path = "crates/ccx-tray" }
+ccx-term = { path = "crates/ccx-term" }
 ccx-workflow = { path = "crates/ccx-workflow" }
 
 # Same settings as proto/ so the GPUI dependency artifacts in D:/ccx-target are reused.

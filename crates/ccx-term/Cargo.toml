@@ -1,0 +1,9 @@
+[package]
+name = "ccx-term"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+alacritty_terminal = "0.26.0"
+ccx-proc.workspace = true

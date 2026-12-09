@@ -22,6 +22,7 @@ comment at the top of each source file, so to change a line here, change the doc
 | [`ccx-proc`](#ccx-proc) | `crates/ccx-proc` | - |
 | [`ccx-proto`](#ccx-proto) | `crates/ccx-proto` | - |
 | [`ccx-session`](#ccx-session) | `crates/ccx-session` | `ccx-checkpoint`, `ccx-log`, `ccx-md`, `ccx-proc`, `ccx-proto`, `ccx-usage` |
+| [`ccx-term`](#ccx-term) | `crates/ccx-term` | `ccx-proc` |
 | [`ccx-tray`](#ccx-tray) | `crates/ccx-tray` | - |
 | [`ccx-usage`](#ccx-usage) | `crates/ccx-usage` | - |
 | [`ccx-workflow`](#ccx-workflow) | `crates/ccx-workflow` | `ccx-git`, `ccx-history`, `ccx-proc` |
@@ -240,6 +241,18 @@ One live `claude` process (`Session`) and the pure reducer that turns its events
 | `session` | `Session`: owns one `claude` child, a reader thread that parses its stdout, and the stdin writer. |
 | `timing` | Live turn breakdown (V0.3): where one turn's time goes, from send to result. Transcripts cannot say this, because they have no record of a permission request or of the first token. |
 | `transcript` | Pure reducer: [`SessionEvent`]s in, transcript rows out. No threads, no UI types. |
+
+## ccx-term
+
+`crates/ccx-term`
+
+A shell in a pseudoconsole (ConPTY) with a terminal grid (`alacritty_terminal`) and command tracking. No GPUI: the panel in `ccx-app` draws [`Screen`] snapshots and feeds keys through [`keys`].
+
+| Module | Purpose |
+|---|---|
+| `keys` | Key presses to the bytes a terminal program expects. |
+| `screen` | What the panel draws: a snapshot of the visible grid as coloured spans, with colours already resolved. |
+| `tests` | _undocumented_ |
 
 ## ccx-tray
 
