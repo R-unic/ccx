@@ -27,8 +27,9 @@ against a real long command, so its time saved is unmeasured), and a pre-warmed 
   cheaper one.
 - **V3.3 Cache discipline:** before sending, show that the cache is cold and what re-reading costs.
 - **V3.2 MCP start cost:** show per-server start time and flag slow, unused servers.
-- **V4.3 (this PC):** the PowerShell profile errors on `fnm` and adds about 0.4 s per call. Fix the profile; nothing to
-  build.
+- **V4.3 (this PC):** the `fnm` error is fixed (guarded), but the profile still adds about 0.3 s per PowerShell start
+  (467 ms vs 150 to 175 ms with `-NoProfile`). Next: time the Chocolatey module import and lazy-load it; nothing to build
+  in ccx.
 
 ### 3. Serial round trips
 

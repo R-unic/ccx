@@ -299,6 +299,8 @@ The chip is built (toggle through `apply_flag_settings {fastMode}`, no restart, 
 
 Git Bash `-c true` 35 to 42 ms. PowerShell 5.1 `-NoProfile` 150 to 175 ms (the floor for powershell.exe). **PowerShell with the user profile 500 to 620 ms (first run 1.1 s), and the profile errors on every start (`fnm` not found at line 1 of `Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1`).** If the CLI's PowerShell tool loads the profile, that is about 0.4 s per call plus noise in output; fix is to remove or guard the `fnm` line. The Bash tool is unaffected (35 ms).
 
+**Update (2026-12-09):** the `fnm` line is now guarded with `if (Get-Command fnm -ErrorAction SilentlyContinue)`, so the error is gone. `fnm` is not installed on this PC. Re-measured with `powershell -NoLogo -Command exit`, 5 runs: 464 to 485 ms. The profile still costs about 300 ms over `-NoProfile`, so the guard fixed the noise but not the time. The remainder is probably the Chocolatey profile module import (not isolated yet).
+
 ## Output quality events (2026-12-06, CLI 2.1.337)
 
 Scanner: `ccx quality-report [dir]` (`ccx-history/src/quality.rs`, defaults to `~/.claude/projects`; about 1 minute on a
