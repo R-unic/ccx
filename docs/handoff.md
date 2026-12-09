@@ -31,6 +31,9 @@ claim a gain that has not been measured.
 7. Stop after each milestone for the owner's review, with tests passing and run instructions.
 8. Report anything not achievable through supported CLI behaviour and propose alternatives.
 9. Private data: don't put the owner's name, email or account details into outside requests or committed docs.
+10. ccx is a client for Claude, not an AI of its own. Nothing in the UI (names, avatars, bylines, empty-state or
+    greeting text, error wording) may present ccx as the assistant: replies are attributed to "Claude" with a generic
+    avatar and no Anthropic logo, and ccx branding stays on app chrome.
 
 Commit rules (commit as you go, conventional commits) are in the repository's `CLAUDE.md`.
 

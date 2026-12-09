@@ -13,6 +13,7 @@ Read [docs/handoff.md](docs/handoff.md) before changing code; never break its "H
 - Never pass `--dangerously-skip-permissions`.
 - No console window may flash on spawn.
 - No owner name, email or account details in outside requests or committed docs.
+- ccx is a client for Claude, never an AI of its own: no name, avatar, byline, greeting or wording may present ccx as the assistant. Replies are attributed to "Claude" (generic avatar, no Anthropic logo); ccx branding stays on app chrome (title bar, sidebar, settings).
 
 ## Commits (mandatory)
 - One logical change per commit (fix, feature step, refactor, doc update); split large diffs by file or hunk.
