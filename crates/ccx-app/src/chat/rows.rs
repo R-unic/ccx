@@ -611,8 +611,22 @@ impl ChatView {
         // instead of Claude being told to stop and explain.
         // Hidden once an allow rule covers the call (the cached rule set is invalidated when the button writes one).
         let allowed = |input: &serde_json::Value| matches!(self.rule_set().decide(&ccx_config::rules::Call::from_input(&t.name, input), &self.rule_ctx()), ccx_config::rules::Decision::Rule { behavior: ccx_config::rules::Behavior::Allow, .. });
-        let allow_offer = t.denied_by_classifier().then(|| t.input.as_ref().filter(|i| !allowed(i)).and_then(|i| ccx_config::rules::suggest(&t.name, i))).flatten().map(|s| {
-            let rule = s.rule.clone();
+        let denied_input = t.input.as_ref().filter(|i| t.denied_by_classifier() && !allowed(i));
+        let allow_offer = denied_input.and_then(|i| ccx_config::rules::suggest(&t.name, i).map(|s| (s, ccx_config::rules::suggest_broad(&t.name, i)))).map(|(exact, broad)| {
+            let mut rule_button = |id: &'static str, label: &'static str, s: &ccx_config::rules::Suggestion| {
+                let rule = s.rule.clone();
+                ui::button((id, item_ix), label, ui::Kind::Secondary)
+                    .px_2()
+                    .py(px(1.))
+                    .rounded(ui::radius(6.))
+                    .tooltip(ui::tip_owned(format!("Writes {} to .claude/settings.local.json ({})", s.rule, s.covers)))
+                    .on_click(cx.listener(move |this, _, _, cx| match this.always_allow(&rule, cx) {
+                        Ok(()) => this.transcript.push_notice(Notice::Info(format!("Allow rule added: {rule}. Ask Claude to retry; undo it in Settings > Permissions."))),
+                        Err(e) => this.toast(Notice::Error(format!("Could not save the rule: {e}"))),
+                    }))
+            };
+            let exact_button = rule_button("tool-allow-rule", "Add allow rule", &exact);
+            let broad_button = broad.as_ref().map(|b| rule_button("tool-allow-similar", "Allow similar calls", b));
             div()
                 .pl(px(if framed { 30. } else { 24. }))
                 .flex()
@@ -621,18 +635,9 @@ impl ChatView {
                 .gap_2()
                 .text_xs()
                 .child(div().text_color(theme::dim()).child("Auto mode blocked this."))
-                .child(
-                    ui::button(("tool-allow-rule", item_ix), "Add allow rule", ui::Kind::Secondary)
-                        .px_2()
-                        .py(px(1.))
-                        .rounded(ui::radius(6.))
-                        .tooltip(ui::tip_owned(format!("Writes {} to .claude/settings.local.json ({})", s.rule, s.covers)))
-                        .on_click(cx.listener(move |this, _, _, cx| match this.always_allow(&rule, cx) {
-                            Ok(()) => this.transcript.push_notice(Notice::Info(format!("Allow rule added: {}. Ask Claude to retry; undo it in Settings > Permissions.", rule))),
-                            Err(e) => this.toast(Notice::Error(format!("Could not save the rule: {e}"))),
-                        })),
-                )
-                .child(div().font_family(ui::MONO).text_color(theme::dim()).child(ui::ellipsis(s.rule)))
+                .child(exact_button)
+                .children(broad_button)
+                .child(div().font_family(ui::MONO).text_color(theme::dim()).child(ui::ellipsis(broad.map_or(exact.rule.clone(), |b| format!("{}  or  {}", exact.rule, b.rule)))))
         });
         card.child(header)
             .children(allow_offer)

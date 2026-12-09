@@ -522,6 +522,32 @@ pub fn suggest(tool: &str, input: &Value) -> Option<Suggestion> {
     parse(&rule).ok().map(|_| Suggestion { rule, covers })
 }
 
+/// A wider rule for "allow similar calls": a shell command keeps its program and first argument (a subcommand or script)
+/// and allows any further arguments; a file call allows its whole folder. `None` when that is no wider than [`suggest`],
+/// when the call has no safe exact form, or when the wider rule would trip a [`hygiene`] warning (`rm`, `curl`, shells).
+pub fn suggest_broad(tool: &str, input: &Value) -> Option<Suggestion> {
+    let narrow = suggest(tool, input)?;
+    let call = Call::from_input(tool, input);
+    let arg = call.arg.trim();
+    let (rule, covers) = if is_shell(tool) {
+        let words: Vec<&str> = arg.split_whitespace().collect();
+        let keep = if words.get(1).is_some_and(|w| !w.starts_with('-')) { 2 } else { 1 };
+        if words.len() <= keep || arg.contains(['"', '\'']) {
+            return None;
+        }
+        let prefix = words[..keep].join(" ");
+        (format!("{tool}({prefix}:*)"), format!("`{prefix}` with any arguments"))
+    } else if is_file_tool(tool) {
+        let path = arg.replace('\\', "/");
+        let dir = path.rsplit_once('/').map(|(d, _)| d).filter(|d| !d.is_empty() && !d.ends_with(':'))?;
+        (format!("{tool}({dir}/**)"), format!("every file under {dir}"))
+    } else {
+        return None;
+    };
+    let parsed = parse(&rule).ok()?;
+    (rule != narrow.rule && hygiene(&parsed).is_empty()).then_some(Suggestion { rule, covers })
+}
+
 // ---- edits -----------------------------------------------------------------------------------------------------------
 
 fn permissions_array<'a>(m: &'a mut serde_json::Map<String, Value>, key: &str) -> Result<&'a mut Vec<Value>, Error> {
@@ -703,6 +729,24 @@ mod tests {
         let input = json!({"command": "git log --oneline"});
         let rule = parse(&suggest("Bash", &input).unwrap().rule).unwrap();
         assert!(matches(&rule, &Call::from_input("Bash", &input), Behavior::Allow, &Ctx::default()));
+    }
+
+    #[test]
+    fn broader_suggestion() {
+        let gate = json!({"command": "python tools/s_v4_gate.py 1"});
+        let b = suggest_broad("Bash", &gate).unwrap();
+        assert_eq!(b.rule, "Bash(python tools/s_v4_gate.py:*)");
+        let rule = parse(&b.rule).unwrap();
+        assert!(matches(&rule, &Call::from_input("Bash", &json!({"command": "python tools/s_v4_gate.py 2 --x"})), Behavior::Allow, &Ctx::default()));
+        assert!(!matches(&rule, &Call::from_input("Bash", &json!({"command": "python other.py"})), Behavior::Allow, &Ctx::default()));
+        assert_eq!(suggest_broad("Bash", &json!({"command": "cargo test -p x"})).unwrap().rule, "Bash(cargo test:*)");
+        assert_eq!(suggest_broad("Bash", &json!({"command": "cargo build --release"})).unwrap().rule, "Bash(cargo build:*)");
+        assert!(suggest_broad("Bash", &json!({"command": "make"})).is_none(), "nothing wider than the exact command");
+        assert!(suggest_broad("Bash", &json!({"command": "rm -rf x"})).is_none(), "risky programs stay exact");
+        assert!(suggest_broad("Bash", &json!({"command": "curl https://a.b/c"})).is_none());
+        assert_eq!(suggest_broad("Edit", &json!({"file_path": "C:\\p\\src\\a.rs"})).unwrap().rule, "Edit(C:/p/src/**)");
+        assert!(suggest_broad("Edit", &json!({"file_path": "a.rs"})).is_none());
+        assert!(suggest_broad("WebFetch", &json!({"url": "https://docs.rs/x"})).is_none());
     }
 
     #[test]
