@@ -16,6 +16,10 @@ const RETRO_TIMEOUT: Duration = Duration::from_secs(180);
 /// Accepted proposals listed (newest first) with a Revert button.
 /// Least time between automatic retros in one folder.
 const AUTO_RETRO_GAP: Duration = Duration::from_secs(3600);
+/// A skill evaluation is three short runs (old, new, judge) on this model, each capped.
+const EVAL_MODEL: &str = "sonnet";
+const EVAL_RUN_BUDGET_USD: f64 = 0.30;
+const EVAL_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Default)]
 pub(super) struct Improve {
@@ -26,6 +30,9 @@ pub(super) struct Improve {
     pub(super) confirm: Option<u64>,
     /// Session whose "Retro suggested" chip was clicked and is asking before it runs.
     pub(super) retro_confirm: Option<String>,
+    /// Skill edits (by proposal id) being tried against the current skill, and the one asking before it runs.
+    pub(super) evaluating: HashSet<u64>,
+    eval_confirm: Option<u64>,
     /// The proposal being edited and its editor (Enter saves, Cancel drops the change).
     editing: Option<(u64, Entity<Composer>)>,
     /// The proposal being rejected and its one-line reason box (Enter or Reject confirms; an empty reason is fine).
@@ -315,6 +322,67 @@ impl ChatView {
         .detach();
     }
 
+    /// "Evaluate" on a pending skill edit: run the old and the new SKILL.md on the proposal's task in throwaway worktrees
+    /// and have a judge compare the answers (`ccx_workflow::skill_eval`). Three capped claude runs, counted against the
+    /// weekly cap; the first click only asks.
+    fn eval_proposal(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.improve.evaluating.contains(&id) {
+            return;
+        }
+        let Some(p) = self.improve.inbox.get(id).cloned() else { return };
+        let (Some(skill), Some(task)) = (p.skill.clone(), p.eval_task.clone()) else { return };
+        if p.kind != ProposalKind::SkillEdit || p.status != PStatus::Pending {
+            return;
+        }
+        if self.improve.eval_confirm != Some(id) {
+            self.improve.eval_confirm = Some(id);
+            return cx.notify();
+        }
+        self.improve.eval_confirm = None;
+        let run = ccx_workflow::skill_eval::EvalRun { program: self.opts.claude.clone(), model: EVAL_MODEL.into(), budget_usd: EVAL_RUN_BUDGET_USD, timeout: EVAL_TIMEOUT, scratch: std::env::temp_dir().join("ccx-skill-eval") };
+        if let Err(e) = self.spend_gate(run.worst_case_usd()) {
+            self.toast(Notice::Error(format!("Evaluation not started: {e}")));
+            return cx.notify();
+        }
+        let Ok(old_text) = std::fs::read_to_string(ccx_workflow::skills::skill_path(&p.folder, &skill)) else {
+            self.toast(Notice::Error(format!("The skill `{skill}` is not in {} any more.", p.folder.display())));
+            return cx.notify();
+        };
+        let Some(inbox_path) = Inbox::default_path() else { return };
+        self.improve.evaluating.insert(id);
+        self.toast(Notice::Info("Evaluating the skill edit: three short claude runs (old, new, judge)…".into()));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_executor()
+                .spawn(async move {
+                    let res = ccx_workflow::skill_eval::evaluate(&p.folder, &skill, &old_text, &p.text, &task, id, &run)?;
+                    // Re-read the inbox so decisions made meanwhile are kept.
+                    let mut inbox = Inbox::load(&inbox_path);
+                    let _ = inbox.set_eval(id, res.clone());
+                    inbox.save(&inbox_path).map_err(|e| format!("could not save the inbox: {e}"))?;
+                    Ok::<_, String>((res, inbox))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.improve.evaluating.remove(&id);
+                match r {
+                    Ok((res, inbox)) => {
+                        this.improve.inbox = inbox;
+                        record_spend(res.cost_usd, "skill_eval");
+                        this.toast(Notice::Info(res.summary()));
+                    }
+                    Err(e) => {
+                        ccx_log::warn!("skill evaluation {id} failed: {e}");
+                        this.toast(Notice::Error(format!("Skill evaluation failed: {e}")));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn save_inbox(&mut self) {
         if cfg!(test) {
             return;
@@ -468,8 +536,16 @@ impl ChatView {
             ProposalKind::PermissionRule if confirm => "Click again to allow",
             ProposalKind::PermissionRule => "Allow",
             ProposalKind::Workflow => "Add workflow",
+            ProposalKind::SkillEdit => "Replace skill",
             ProposalKind::Note => "Got it",
         };
+        let evaluating = self.improve.evaluating.contains(&id);
+        let eval_ask = self.improve.eval_confirm == Some(id);
+        let eval_line = (p.kind == ProposalKind::SkillEdit).then(|| match (&p.eval, evaluating) {
+            (_, true) => "Evaluating…".to_owned(),
+            (Some(e), _) => e.summary(),
+            (None, _) => format!("Not tried yet. Evaluate runs the old and new text on: “{}”", p.eval_task.as_deref().unwrap_or("")),
+        });
         let evidence = p.evidence.iter().take(3).map(|e| div().text_color(theme::dim()).child(format!("“{}”", e.excerpt)));
         div()
             .flex()
@@ -484,6 +560,7 @@ impl ChatView {
             .child(text)
             .child(div().child(p.why.clone()))
             .children(evidence)
+            .children(eval_line.map(|l| div().text_color(if p.eval.as_ref().is_some_and(|e| e.verdict == ccx_workflow::skill_eval::Verdict::Worse) { theme::warn() } else { theme::dim() }).child(l)))
             .children(rejecting.clone().map(|ed| div().p_1().rounded(ui::radius(6.)).bg(theme::surface()).border_1().border_color(theme::accent()).child(ed)))
             .child(
                 div()
@@ -510,6 +587,13 @@ impl ChatView {
                             d.child(ui::button(("imp-edit", id as usize), "Edit", Kind::Ghost).tooltip(ui::tip("Change the text before accepting it")).on_click(cx.listener(move |this, _, w, cx| this.start_edit_proposal(id, w, cx))))
                         }
                     })
+                    .children((p.kind == ProposalKind::SkillEdit && p.eval_task.is_some() && !editing).then(|| {
+                        let cap = EVAL_RUN_BUDGET_USD * 3.0;
+                        let label = if evaluating { "Evaluating…".to_owned() } else if eval_ask { format!("Click again (≤${cap:.2})") } else if p.eval.is_some() { "Evaluate again".to_owned() } else { "Evaluate".to_owned() };
+                        ui::button(("imp-eval", id as usize), label, if eval_ask { Kind::Primary } else { Kind::Ghost })
+                            .tooltip(ui::tip("Runs the current and the new skill on the proposal's task in two throwaway worktrees, then has a judge compare the answers. Three capped claude runs; counts toward the weekly spend cap."))
+                            .on_click(cx.listener(move |this, _, _, cx| this.eval_proposal(id, cx)))
+                    }))
                     .child(ui::button(("imp-reject", id as usize), "Reject", Kind::Ghost).on_click(cx.listener(move |this, _, w, cx| match this.improve.rejecting.clone().filter(|(e, _)| *e == id) {
                         Some((_, ed)) => {
                             let t = ed.read(cx).text().to_owned();
@@ -590,6 +674,7 @@ pub(super) fn kind_label(k: ProposalKind) -> &'static str {
         ProposalKind::ClaudeMd => "CLAUDE.md",
         ProposalKind::PermissionRule => "Allow rule",
         ProposalKind::Workflow => "Workflow",
+        ProposalKind::SkillEdit => "Skill edit",
         ProposalKind::Note => "Note",
     }
 }
@@ -654,7 +739,7 @@ mod tests {
         let id = view.update(cx, |v, _| {
             v.improve_ui.open = true;
             let folder = v.cwd.clone();
-            let d = Draft { kind: ProposalKind::ClaudeMd, text: "Use rtk.".into(), why: "w".into(), evidence: vec![] };
+            let d = Draft { kind: ProposalKind::ClaudeMd, text: "Use rtk.".into(), why: "w".into(), evidence: vec![] , skill: None, eval_task: None };
             v.improve.inbox.add_from_retro(&folder, &SessionSignals::default(), &[], vec![d]);
             v.improve.inbox.items[0].id
         });
@@ -678,7 +763,7 @@ mod tests {
             // The editor is drawn by the Self-improvement view.
             v.improve_ui.open = true;
             let folder = v.cwd.clone();
-            let d = |kind, text: &str| Draft { kind, text: text.into(), why: "w".into(), evidence: vec![] };
+            let d = |kind, text: &str| Draft { kind, text: text.into(), why: "w".into(), evidence: vec![] , skill: None, eval_task: None };
             v.improve.inbox.add_from_retro(&folder, &SessionSignals::default(), &[], vec![d(ProposalKind::ClaudeMd, "Use rtk."), d(ProposalKind::PermissionRule, "Bash(cargo test:*)")]);
             (v.improve.inbox.items[0].id, v.improve.inbox.items[1].id)
         });

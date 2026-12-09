@@ -27,6 +27,8 @@ mod recovery;
 pub mod retro;
 pub mod runner;
 pub mod signals;
+pub mod skill_eval;
+pub mod skills;
 pub mod spec;
 pub mod spend;
 

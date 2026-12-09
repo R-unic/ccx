@@ -51,9 +51,26 @@ fn main() {
     let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     // One-shot structured run (`-p --output-format json --json-schema …`), as the W6 retro uses: read the prompt, answer
     // with one result object in the shape of fixtures/claude/retro_json_schema.json.
+    // Skill evaluation (`ccx_workflow::skill_eval`): a task run answers from the SKILL.md in its folder (fewer turns when
+    // the skill says "concise"), and the judge always names answer A.
+    if args.iter().any(|a| a == "-p") && flag("--output-format").as_deref() == Some("json") && !args.iter().any(|a| a == "--json-schema") {
+        let mut prompt = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut prompt);
+        let skills = std::path::Path::new(".claude").join("skills");
+        let skill: String = std::fs::read_dir(&skills).into_iter().flatten().flatten().filter_map(|e| std::fs::read_to_string(e.path().join("SKILL.md")).ok()).collect();
+        let turns = if skill.contains("concise") { 2 } else { 5 };
+        let out = json!({"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.002,"num_turns":turns,"session_id":new_id(),"result":format!("Mock answer to {:?} following the skill ({} chars).", prompt.lines().next().unwrap_or(""), skill.len())});
+        println!("{out}");
+        return;
+    }
     if args.iter().any(|a| a == "--json-schema") && flag("--output-format").as_deref() == Some("json") {
         let mut prompt = String::new();
         let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut prompt);
+        if flag("--json-schema").is_some_and(|s| s.contains("\"winner\"")) {
+            let answer = json!({"winner":"a","reason":"Mock judge: answer A."});
+            println!("{}", json!({"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.001,"result":answer.to_string(),"structured_output":answer}));
+            return;
+        }
         let proposals = if prompt.contains("1. [") {
             json!([
                 {"kind":"claude_md","text":"Run cargo commands through `rtk` (mock proposal).","why":"Mock: the evidence shows a correction.","evidence":[1]},

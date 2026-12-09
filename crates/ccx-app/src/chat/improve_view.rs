@@ -472,7 +472,7 @@ mod tests {
         view.update(cx, |v, cx| {
             v.settings.context_open = true;
             let folder = v.cwd.clone();
-            let d = |kind, text: &str| Draft { kind, text: text.into(), why: "w".into(), evidence: vec![] };
+            let d = |kind, text: &str| Draft { kind, text: text.into(), why: "w".into(), evidence: vec![] , skill: None, eval_task: None };
             let wf = "name = \"fix-clippy\"
 [[step]]
 prompt = \"fix it\"

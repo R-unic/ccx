@@ -21,9 +21,11 @@ use crate::signals::{Kind, SessionSignals};
 pub const MAX_PROPOSALS: usize = 5;
 /// CLAUDE.md text included in the prompt, at most.
 const CLAUDE_MD_CHARS: usize = 8_000;
+/// Project skill text included in the prompt, at most, in total.
+const SKILLS_CHARS: usize = 16_000;
 
 /// JSON Schema passed to `--json-schema`.
-pub const SCHEMA: &str = r#"{"type":"object","properties":{"proposals":{"type":"array","maxItems":5,"items":{"type":"object","properties":{"kind":{"type":"string","enum":["claude_md","permission_rule","workflow","note"]},"text":{"type":"string"},"why":{"type":"string"},"evidence":{"type":"array","items":{"type":"integer"}}},"required":["kind","text","why","evidence"]}}},"required":["proposals"]}"#;
+pub const SCHEMA: &str = r#"{"type":"object","properties":{"proposals":{"type":"array","maxItems":5,"items":{"type":"object","properties":{"kind":{"type":"string","enum":["claude_md","permission_rule","workflow","skill_edit","note"]},"text":{"type":"string"},"skill":{"type":"string"},"eval_task":{"type":"string"},"why":{"type":"string"},"evidence":{"type":"array","items":{"type":"integer"}}},"required":["kind","text","why","evidence"]}}},"required":["proposals"]}"#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,6 +36,9 @@ pub enum ProposalKind {
     PermissionRule,
     /// A complete workflow file (TOML) for the project's `.ccx\workflows\`. Checked by [`workflow_proposal`].
     Workflow,
+    /// A complete replacement SKILL.md for one of the project's skills (`Draft::skill` names it). Checked by
+    /// [`crate::skills::valid_skill_text`]; ccx can try the old and the new skill on a task (`skill_eval`) before it is accepted.
+    SkillEdit,
     /// Advice for the user; nothing to apply.
     Note,
 }
@@ -47,6 +52,13 @@ pub struct Draft {
     /// 1-based indices into the evidence list given in the prompt.
     #[serde(default)]
     pub evidence: Vec<usize>,
+    /// For [`ProposalKind::SkillEdit`]: the skill's folder name.
+    #[serde(default)]
+    pub skill: Option<String>,
+    /// For [`ProposalKind::SkillEdit`]: a short, read-only task the skill should make go better, used to try the old
+    /// and the new text against each other.
+    #[serde(default)]
+    pub eval_task: Option<String>,
 }
 
 /// Everything a retro prompt is built from.
@@ -60,6 +72,8 @@ pub struct RetroInput<'a> {
     /// Earlier proposals for this folder the user rejected (text, reason) or accepted (text, ""), so they are not repeated.
     pub rejected: &'a [(String, String)],
     pub accepted: &'a [String],
+    /// The project's own skills (`.claude/skills/*/SKILL.md`), which a `skill_edit` proposal may rewrite.
+    pub skills: &'a [crate::skills::Skill],
 }
 
 /// The prompt (sent on stdin). Evidence is numbered so proposals can cite it.
@@ -73,6 +87,7 @@ Below is evidence of friction, extracted automatically. Propose at most 5 small,
 - kind \"claude_md\": `text` is the exact Markdown to append to the project's CLAUDE.md (one to three short lines, imperative, specific to this project). Never repeat what CLAUDE.md already says.\n\
 - kind \"permission_rule\": `text` is one Claude Code allow rule such as `Bash(cargo test:*)`. Only for a narrow, read-only or test command the evidence shows the user approving or needing repeatedly. Never broad rules (`Bash`, `Bash(*)`, `Edit`, `Write`), never anything destructive.\n\
 - kind \"workflow\": `text` is one complete workflow file in TOML, only when the evidence shows the same multi-step routine being done by hand again and again (typed in several sessions, or one failing command retried many times). Keys: name (letters, digits, - and _), description, env = \".\", trigger = { manual = true }, budget = { max_turns, max_minutes }, optional allowed_tools (narrow `Bash(cmd:*)` rules only, never Edit or Write), and one or more [[step]] with prompt, and optionally check (a plain build, test or lint command: cargo, npm, dotnet, go, pytest, make, ...; no pipes, no `&&`), max_iterations and on_fail (a prompt sent once if the check never passes). A prompt may use {{project}}, {{past_runs}} and {{check_output}}.\n\
+- kind \"skill_edit\": only when the evidence shows one of the project skills listed below being followed and still causing the friction (or missing a step the user kept asking for). `skill` is that skill's folder name, `text` is its COMPLETE new SKILL.md (front matter with the same `name:` and a `description:`, then the body; change as little as the evidence needs), and `eval_task` is one short read-only task (a question to answer or a file to review, no edits) that shows whether the new text is better. Never invent a skill that is not listed.\n\
 - kind \"note\": advice for the user that is not a file change (for example a habit, a missing tool, a workflow).\n\
 - `why` is one sentence a busy person can check against the evidence.\n\
 - Prefer proposals that prevent whole wasted turns (wrong command, misleading exit code, retrying the same failing call, doing something the user keeps correcting).\n\
@@ -116,6 +131,16 @@ Below is evidence of friction, extracted automatically. Propose at most 5 small,
         p.push_str(&format!("{}. [typed in {sessions} sessions] {sentence}\n", base + k + 1));
     }
     p.push_str("</evidence>\n\n");
+    // A retro is a cheap run: show skills only while they fit this budget (a skill is never shown cut, since an edit must replace it whole).
+    let mut skill_room = SKILLS_CHARS;
+    for s in i.skills.iter().take_while(|s| {
+        let n = s.text.chars().count();
+        let fits = n <= skill_room;
+        skill_room = skill_room.saturating_sub(n);
+        fits
+    }) {
+        p.push_str(&format!("Project skill `{}` (.claude/skills/{}/SKILL.md):\n<skill name=\"{}\">\n{}\n</skill>\n\n", s.name, s.name, s.name, s.text));
+    }
     match i.claude_md {
         Some(md) if !md.trim().is_empty() => {
             let md: String = md.chars().take(CLAUDE_MD_CHARS).collect();
@@ -184,6 +209,11 @@ pub fn parse_output(stdout: &str, evidence_count: usize) -> Result<RetroOutput, 
             let ok = match d.kind {
                 ProposalKind::PermissionRule => allow_rule_ok(&d.text),
                 ProposalKind::Workflow => workflow_proposal(&d.text).is_ok(),
+                ProposalKind::SkillEdit => {
+                    d.eval_task = d.eval_task.take().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+                    d.skill = d.skill.take().map(|s| s.trim().to_owned());
+                    d.eval_task.is_some() && d.skill.as_deref().is_some_and(|s| crate::skills::valid_skill_text(s, &d.text).is_ok())
+                }
                 _ => true,
             };
             (!d.text.is_empty() && ok).then_some(d)
@@ -291,46 +321,54 @@ impl RetroRun {
 
     /// Run the retro (blocking; call it off the UI thread). The prompt goes on stdin.
     pub fn run(&self, prompt: &str, evidence_count: usize) -> Result<RetroOutput, String> {
-        let _ = std::fs::create_dir_all(&self.cwd);
-        let spec = ccx_proc::SpawnSpec::new(&self.program).args(self.args()).cwd(&self.cwd);
-        let mut child = ccx_proc::spawn_hidden(&spec).map_err(|e| format!("could not start claude: {e}"))?;
-        let mut stdin = child.stdin.take().ok_or("no stdin")?;
-        let prompt = prompt.to_owned();
-        let writer = std::thread::spawn(move || {
-            let _ = stdin.write_all(prompt.as_bytes());
-        });
-        let mut out = child.stdout.take().ok_or("no stdout")?;
-        let reader = std::thread::spawn(move || {
-            let mut s = String::new();
-            let _ = out.read_to_string(&mut s);
-            s
-        });
-        let mut err = child.stderr.take().ok_or("no stderr")?;
-        let err_reader = std::thread::spawn(move || {
-            let mut s = String::new();
-            let _ = err.read_to_string(&mut s);
-            s
-        });
-        let started = Instant::now();
-        loop {
-            match child.try_wait() {
-                Ok(Some(_)) => break,
-                Ok(None) if started.elapsed() > self.timeout => {
-                    child.kill_tree();
-                    return Err(format!("the retro took longer than {} s and was stopped", self.timeout.as_secs()));
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(100)),
-                Err(e) => return Err(e.to_string()),
-            }
-        }
-        let _ = writer.join();
-        let stdout = reader.join().unwrap_or_default();
-        let stderr = err_reader.join().unwrap_or_default();
-        parse_output(&stdout, evidence_count).map_err(|e| {
-            let tail: String = stderr.lines().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
-            if tail.is_empty() { e } else { format!("{e}\n{tail}") }
-        })
+        let (stdout, stderr) = run_json(&self.program, &self.args(), prompt, &self.cwd, self.timeout, "the retro")?;
+        parse_output(&stdout, evidence_count).map_err(|e| with_stderr_tail(e, &stderr))
     }
+}
+
+/// `e` followed by the last lines of `stderr`, when there are any.
+pub(crate) fn with_stderr_tail(e: String, stderr: &str) -> String {
+    let tail: String = stderr.lines().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+    if tail.is_empty() { e } else { format!("{e}\n{tail}") }
+}
+
+/// Run `program args` hidden in `cwd` with `prompt` on stdin, and return (stdout, stderr) once it exits; kill its whole
+/// tree after `timeout`. Blocking. `what` names the run in the timeout message.
+pub(crate) fn run_json(program: &Path, args: &[String], prompt: &str, cwd: &Path, timeout: Duration, what: &str) -> Result<(String, String), String> {
+    let _ = std::fs::create_dir_all(cwd);
+    let spec = ccx_proc::SpawnSpec::new(program).args(args.to_vec()).cwd(cwd);
+    let mut child = ccx_proc::spawn_hidden(&spec).map_err(|e| format!("could not start claude: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("no stdin")?;
+    let prompt = prompt.to_owned();
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(prompt.as_bytes());
+    });
+    let mut out = child.stdout.take().ok_or("no stdout")?;
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = out.read_to_string(&mut s);
+        s
+    });
+    let mut err = child.stderr.take().ok_or("no stderr")?;
+    let err_reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = err.read_to_string(&mut s);
+        s
+    });
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() > timeout => {
+                child.kill_tree();
+                return Err(format!("{what} took longer than {} s and was stopped", timeout.as_secs()));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    let _ = writer.join();
+    Ok((reader.join().unwrap_or_default(), err_reader.join().unwrap_or_default()))
 }
 
 #[cfg(test)]
@@ -365,6 +403,29 @@ mod tests {
         assert_eq!(r.proposals[0].evidence, vec![1, 2]);
         assert_eq!(r.proposals[1].text, "Bash(cargo test:*)");
         assert!(parse_output(r#"{"is_error":true,"result":"limit"}"#, 0).unwrap_err().contains("limit"));
+    }
+
+    #[test]
+    fn skill_edits_need_a_valid_whole_skill_and_a_task() {
+        let skill = "---
+name: review
+description: d
+---
+Read the diff first.";
+        let item = |text: &str, name: &str, task: &str| serde_json::json!({"kind":"skill_edit","text":text,"skill":name,"eval_task":task,"why":"w","evidence":[1]});
+        let out = serde_json::json!({"structured_output":{"proposals":[
+            item(skill, "review", " Review src/lib.rs. "),
+            item(skill, "other", "t"),
+            item(skill, "review", "   "),
+            item("just a line", "review", "t"),
+            item(skill, "../review", "t"),
+        ]}})
+        .to_string();
+        let r = parse_output(&out, 1).unwrap();
+        assert_eq!(r.proposals.len(), 1);
+        assert_eq!(r.proposals[0].skill.as_deref(), Some("review"));
+        assert_eq!(r.proposals[0].eval_task.as_deref(), Some("Review src/lib.rs."));
+        assert!(SCHEMA.contains("skill_edit") && serde_json::from_str::<serde_json::Value>(SCHEMA).is_ok());
     }
 
     #[test]
@@ -413,7 +474,14 @@ mod tests {
             claude_md: None,
             rejected: &rejected,
             accepted: &[],
+            skills: &[crate::skills::Skill { name: "review".into(), path: "x".into(), text: "---
+name: review
+description: d
+---
+Read the diff.".into() }],
         });
+        assert!(p.contains("<skill name=\"review\">") && p.contains("Read the diff."), "{p}");
+        assert!(p.contains("skill_edit"));
         assert!(p.contains("1. [user correction] No, use rtk.\n   before: ran cargo"), "{p}");
         assert!(p.contains("2. [typed in 3 sessions] use rtk for cargo output"));
         assert!(p.contains("Always run clippy (reason: too slow)"));

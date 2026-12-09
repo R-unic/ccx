@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::retro::{allow_rule_ok, workflow_proposal, Draft, ProposalKind};
 use crate::signals::{Evidence, Kind, SessionSignals};
+use crate::skill_eval::EvalResult;
+use crate::skills::{skill_path, valid_skill_text};
 
 /// Heading the accepted CLAUDE.md lines go under.
 pub const SECTION: &str = "## Learned from retros";
@@ -35,6 +37,13 @@ pub struct Proposal {
     /// The evidence it cites, copied so the inbox can show it without the session.
     pub evidence: Vec<Evidence>,
     pub status: Status,
+    /// For a skill edit: the skill's folder name, the task its old and new text were tried on, and how that went.
+    #[serde(default)]
+    pub skill: Option<String>,
+    #[serde(default)]
+    pub eval_task: Option<String>,
+    #[serde(default)]
+    pub eval: Option<EvalResult>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -168,6 +177,9 @@ impl Inbox {
                 why: d.why,
                 evidence,
                 status: Status::Pending,
+                skill: d.skill,
+                eval_task: d.eval_task,
+                eval: None,
             });
             added += 1;
         }
@@ -210,7 +222,22 @@ impl Inbox {
         if p.kind == ProposalKind::Workflow {
             workflow_proposal(text).map_err(|e| format!("not a valid workflow: {e}"))?;
         }
+        if p.kind == ProposalKind::SkillEdit {
+            valid_skill_text(p.skill.as_deref().unwrap_or(""), text).map_err(|e| format!("not a valid skill: {e}"))?;
+            // What was tried is no longer what would be written.
+            p.eval = None;
+        }
         p.text = text.to_owned();
+        Ok(())
+    }
+
+    /// Keep the result of trying a pending skill edit against the skill it would replace.
+    pub fn set_eval(&mut self, id: u64, result: EvalResult) -> Result<(), String> {
+        let p = self.items.iter_mut().find(|p| p.id == id).ok_or("no such proposal")?;
+        if p.kind != ProposalKind::SkillEdit || p.status != Status::Pending {
+            return Err("only a pending skill edit can be evaluated".into());
+        }
+        p.eval = Some(result);
         Ok(())
     }
 
@@ -252,6 +279,19 @@ impl Inbox {
                 atomic_write(&target, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", target.display()))?;
                 (Some(target), None)
             }
+            ProposalKind::SkillEdit => {
+                let name = p.skill.clone().ok_or("the proposal names no skill")?;
+                valid_skill_text(&name, &p.text).map_err(|e| format!("not a valid skill: {e}"))?;
+                let target = skill_path(&p.folder, &name);
+                if !target.is_file() {
+                    return Err(format!("{} does not exist any more; a proposal can only edit an existing skill.", target.display()));
+                }
+                let backup = backup_of(&target, backups, p.id)?;
+                let mut text = p.text.trim().to_owned();
+                text.push_str("\n");
+                atomic_write(&target, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", target.display()))?;
+                (Some(target), backup)
+            }
             ProposalKind::PermissionRule => {
                 if !allow_rule_ok(&p.text) {
                     return Err(format!("`{}` is too broad to add as an allow rule", p.text));
@@ -281,6 +321,13 @@ impl Inbox {
                 // Already gone: nothing to undo.
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(format!("could not read {}: {e}", t.display())),
+            },
+            (ProposalKind::SkillEdit, Some(t)) => match (std::fs::read_to_string(t), backup) {
+                (Ok(now), Some(b)) if now.trim() == p.text.trim() => {
+                    std::fs::copy(b, t).map_err(|e| format!("could not restore {}: {e}", t.display()))?;
+                }
+                (Ok(_), _) => return Err(format!("{} was edited since the change, so it was left alone.{}", t.display(), hint())),
+                (Err(e), _) => return Err(format!("could not read {}: {e}", t.display())),
             },
             _ => {}
         }
@@ -436,7 +483,7 @@ mod tests {
     }
 
     fn draft(kind: ProposalKind, text: &str) -> Draft {
-        Draft { kind, text: text.into(), why: "w".into(), evidence: vec![1, 2] }
+        Draft { kind, text: text.into(), why: "w".into(), evidence: vec![1, 2], skill: None, eval_task: None }
     }
 
     #[test]
@@ -533,6 +580,72 @@ check = \"cargo clippy\"
 ")).unwrap();
         assert!(inbox.revert(id2).unwrap_err().contains("edited since"));
         assert!(file.exists());
+    }
+
+    #[test]
+    fn skill_edits_rewrite_one_existing_skill_and_revert_from_the_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let old = "---
+name: review
+description: d
+---
+Read everything.
+";
+        let new = "---
+name: review
+description: d
+---
+Read the diff only.";
+        let target = skill_path(d.path(), "review");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, old).unwrap();
+        let backups = d.path().join("backups");
+        let mut inbox = Inbox::default();
+        let mut dr = draft(ProposalKind::SkillEdit, new);
+        dr.skill = Some("review".into());
+        dr.eval_task = Some("Review the repo".into());
+        assert_eq!(inbox.add_from_retro(d.path(), &signals(), &[], vec![dr.clone()]), 1);
+        let id = inbox.items[0].id;
+        assert_eq!(inbox.items[0].eval_task.as_deref(), Some("Review the repo"));
+        let result = EvalResult { at_unix_ms: 1, verdict: crate::skill_eval::Verdict::Better, reason: "clearer".into(), old: Default::default(), new: Default::default(), cost_usd: 0.1 };
+        inbox.set_eval(id, result).unwrap();
+        assert!(inbox.get(id).unwrap().eval.is_some());
+        // Editing the text invalidates the evaluation and is checked like the model's own text.
+        assert!(inbox.edit(id, "no front matter").unwrap_err().contains("not a valid skill"));
+        inbox.edit(id, &format!("{new} Skip generated files.")).unwrap();
+        assert!(inbox.get(id).unwrap().eval.is_none());
+        inbox.accept(id, None, &backups, None).unwrap();
+        assert!(std::fs::read_to_string(&target).unwrap().contains("Skip generated files."));
+        assert_eq!(std::fs::read_to_string(backups.join(format!("{id}-SKILL.md"))).unwrap(), old);
+        assert!(inbox.set_eval(id, EvalResult { at_unix_ms: 1, verdict: crate::skill_eval::Verdict::Same, reason: String::new(), old: Default::default(), new: Default::default(), cost_usd: 0.0 }).is_err(), "only pending ones");
+        inbox.revert(id).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), old);
+
+        // A hand edit since the change is never overwritten.
+        let mut dr2 = dr.clone();
+        dr2.text = "---
+name: review
+description: d
+---
+Another way.".into();
+        inbox.add_from_retro(d.path(), &signals(), &[], vec![dr2]);
+        let id2 = inbox.items[1].id;
+        inbox.accept(id2, None, &backups, None).unwrap();
+        std::fs::write(&target, "mine").unwrap();
+        assert!(inbox.revert(id2).unwrap_err().contains("edited since"));
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "mine");
+
+        // Only an existing skill can be edited.
+        let mut dr3 = dr;
+        dr3.skill = Some("gone".into());
+        dr3.text = "---
+name: gone
+description: d
+---
+x".into();
+        inbox.add_from_retro(d.path(), &signals(), &[], vec![dr3]);
+        let id3 = inbox.items[2].id;
+        assert!(inbox.accept(id3, None, &backups, None).unwrap_err().contains("does not exist"));
     }
 
     #[test]
