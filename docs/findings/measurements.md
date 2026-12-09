@@ -559,6 +559,13 @@ allow rules `Bash(cargo test:*)`, `Bash(tail:*)`, `Bash(head:*)`, and for the se
   the output was shorter than N lines or the noise lines were short, and the gain is mostly that the N lines hold more
   useful content (fewer reruns). That second part is not measured. (A first replay showed 92-94 % because the dump
   wrote `\r\r\n`, which the filter turns into blank lines; not a filter fault for real output.)
+- Rerun scan, the only turn-saving evidence the history can give (the full output behind a `tail` was never recorded,
+  so the replay above cannot be redone on it): of 2,214 such `cargo` and `dotnet` calls, the next tool call was an Edit
+  or Write in 438, the session ended in 51, and in **62 (2.8 %)** the next call re-ran the same command in another form
+  with no edit between (`| grep "\[FAIL\]"`, `| tail -40` after `| tail -60`, a `grep -A 4` on `Failed`). That is the
+  most turns a head and tail pipeline filter could remove, and it would remove only those where the filtered
+  N lines already held the answer. So the filter gives a small turn saving here; its value is the cut characters above,
+  which are an upper bound. A before-and-after trial on real calls would be needed to claim more.
 - Not yet checked: that `head` / `tail` are refused without the allow rules (the rule requirement was kept on purpose).
 
 ## Where Read characters go in the ccx repository (2026-12-09)
