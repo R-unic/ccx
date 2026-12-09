@@ -135,8 +135,9 @@ impl ChatView {
         let shown: Vec<(ccx_history::SessionInfo, Option<String>)> = if searching {
             self.search_hits.iter().map(|h| (h.session.clone(), Some(format!("{} · {}", h.session.env.name(), h.snippet)))).collect()
         } else {
-            self.saved.iter().filter(|s| self.state.is_archived(&s.id) == self.show_archived).map(|s| (s.clone(), None)).collect()
+            self.saved.iter().filter(|s| self.state.is_archived(&s.id) == self.show_archived && (!self.drafts_only || self.drafts.get(&s.id).is_some())).map(|s| (s.clone(), None)).collect()
         };
+        let drafts_here = self.saved.iter().filter(|s| !self.state.is_archived(&s.id) && self.drafts.get(&s.id).is_some()).count();
         let archived_here = self.saved.iter().filter(|s| self.state.is_archived(&s.id)).count();
         let dark = self.settings.theme == theme::Mode::Dark;
         let cur_uid = self.uid;
@@ -410,22 +411,39 @@ impl ChatView {
                             if self.search_hits.is_empty() { "No matches".to_owned() } else { format!("{} matches, all folders", self.search_hits.len()) }
                         } else if self.show_archived {
                             "Archived sessions".to_owned()
+                        } else if self.drafts_only && shown.is_empty() {
+                            "No drafts here".to_owned()
+                        } else if self.drafts_only {
+                            "Sessions with a draft".to_owned()
                         } else if shown.is_empty() {
                             "No saved sessions here".to_owned()
                         } else {
                             "Recent sessions".to_owned()
                         })
-                    }).children((!searching && (archived_here > 0 || self.show_archived)).then(|| {
-                        div()
-                            .id("saved-archived-toggle")
-                            .cursor_pointer()
-                            .hover(|d| d.text_color(theme::accent()))
-                            .child(ui::spaced_glyph(&if self.show_archived { "← Recent".to_owned() } else { format!("Archived ({archived_here})") }, 12., theme::sidebar_dim()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.show_archived = !this.show_archived;
-                                cx.notify();
-                            }))
-                    })))
+                    }).child(div().flex().items_center().gap_2()
+                        .children((!searching && !self.show_archived && (drafts_here > 0 || self.drafts_only)).then(|| {
+                            div()
+                                .id("saved-drafts-toggle")
+                                .cursor_pointer()
+                                .hover(|d| d.text_color(theme::accent()))
+                                .child(ui::spaced_glyph(&if self.drafts_only { "← All".to_owned() } else { format!("Drafts ({drafts_here})") }, 12., if self.drafts_only { theme::accent() } else { theme::sidebar_dim() }))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.drafts_only = !this.drafts_only;
+                                    cx.notify();
+                                }))
+                        }))
+                        .children((!searching && (archived_here > 0 || self.show_archived)).then(|| {
+                            div()
+                                .id("saved-archived-toggle")
+                                .cursor_pointer()
+                                .hover(|d| d.text_color(theme::accent()))
+                                .child(ui::spaced_glyph(&if self.show_archived { "← Recent".to_owned() } else { format!("Archived ({archived_here})") }, 12., theme::sidebar_dim()))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.show_archived = !this.show_archived;
+                                    this.drafts_only = false;
+                                    cx.notify();
+                                }))
+                        }))))
                     .children(shown.into_iter().enumerate().map(|(i, (s, extra))| {
                         let info = s.clone();
                         let title = self.state.display_title(&s.id, &s.title).to_owned();

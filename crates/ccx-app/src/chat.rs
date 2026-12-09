@@ -323,6 +323,8 @@ pub struct ChatView {
     session_menu: Option<session_menu::SessionMenu>,
     /// The saved list shows archived sessions instead of recent ones.
     show_archived: bool,
+    /// The saved-session list shows only sessions with an unsent draft.
+    drafts_only: bool,
     /// Sidebar search over every saved session (all folders).
     search: Entity<Composer>,
     search_cancel: Arc<AtomicBool>,
@@ -1132,6 +1134,7 @@ impl ChatView {
             rename_composer,
             session_menu: None,
             show_archived: false,
+            drafts_only: false,
             search_cancel: Arc::new(AtomicBool::new(false)),
             search_gen: 0,
             searching: false,
