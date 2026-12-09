@@ -37,7 +37,8 @@ pub enum Call {
     Read { lines: usize },
     /// Run a command in the shell and wait for it to end (or the timeout).
     Command { command: String, timeout: Duration },
-    /// Type these keys (`\r` is Enter, `\u0003` is Ctrl+C) and wait until the output goes quiet (or the timeout).
+    /// Type these bytes as they are (Ctrl+C is 0x03, Enter is `\r`, both added by the flags) and wait until the output
+    /// goes quiet (or the timeout).
     Keys { keys: String, timeout: Duration },
 }
 
@@ -59,11 +60,19 @@ pub fn parse_call(tool: &str, args: &Value) -> Result<Call, String> {
         "terminal_write" => {
             let timeout = Duration::from_secs(int("timeout_secs").unwrap_or(DEFAULT_TIMEOUT).clamp(1, MAX_TIMEOUT));
             let text = |k: &str| args.get(k).and_then(Value::as_str).map(str::to_owned);
-            match (text("command"), text("keys")) {
-                (Some(c), None) if !c.trim().is_empty() => Ok(Call::Command { command: c, timeout }),
-                (None, Some(k)) if !k.is_empty() => Ok(Call::Keys { keys: k, timeout }),
-                (Some(_), Some(_)) => Err("Send either `command` or `keys`, not both.".into()),
-                _ => Err("Send a non-empty `command` (run it and wait for it to end) or `keys` (type them, for a prompt or a running program).".into()),
+            let flag = |k: &str| args.get(k).and_then(Value::as_bool).unwrap_or(false);
+            let (command, typed) = (text("command"), text("keys").filter(|k| !k.is_empty()));
+            let (enter, interrupt) = (flag("enter"), flag("interrupt"));
+            let keys_given = typed.is_some() || enter || interrupt;
+            match command {
+                Some(_) if keys_given => Err("Send either `command`, or `keys` / `enter` / `interrupt`, not both.".into()),
+                Some(c) if !c.trim().is_empty() => Ok(Call::Command { command: c, timeout }),
+                None if keys_given => {
+                    // Typed as written: a backslash is a backslash. Ctrl+C first, then the text, then Enter.
+                    let keys = format!("{}{}{}", if interrupt { "\u{3}" } else { "" }, typed.unwrap_or_default(), if enter { "\r" } else { "" });
+                    Ok(Call::Keys { keys, timeout })
+                }
+                _ => Err("Send a non-empty `command` (run it and wait for it to end), or `keys` / `enter` / `interrupt` (type into a prompt or a running program).".into()),
             }
         }
         other => Err(format!("Unknown tool {other}.")),
@@ -80,10 +89,12 @@ fn tools() -> Value {
         },
         {
             "name": "terminal_write",
-            "description": "Run a command in the user's visible side terminal, or type keys into it. Give `command` to run it and get its exit code and output, or `keys` to answer a prompt or drive a running program (\\r is Enter, \\u0003 is Ctrl+C).",
+            "description": "Run a command in the user's visible side terminal, or type into it. `command` runs it and returns its exit code and output. For a prompt or a running program use `keys` (typed literally: a backslash is not an escape), `enter` (press Enter) and `interrupt` (Ctrl+C).",
             "inputSchema": { "type": "object", "properties": {
                 "command": { "type": "string", "description": "A command to run in the terminal's shell" },
-                "keys": { "type": "string", "description": "Keystrokes to type instead of a command" },
+                "keys": { "type": "string", "description": "Text to type, literally" },
+                "enter": { "type": "boolean", "description": "Press Enter after the keys" },
+                "interrupt": { "type": "boolean", "description": "Press Ctrl+C first" },
                 "timeout_secs": { "type": "integer", "description": "How long to wait (default 30, at most 300). A command still running then keeps running." }
             } }
         }
@@ -287,8 +298,18 @@ mod tests {
         assert_eq!(parse_call("terminal_read", &json!({})), Ok(Call::Read { lines: DEFAULT_LINES }));
         assert_eq!(parse_call("terminal_read", &json!({ "lines": 99999 })), Ok(Call::Read { lines: MAX_LINES }));
         assert_eq!(parse_call("terminal_write", &json!({ "command": "ls", "timeout_secs": 9999 })), Ok(Call::Command { command: "ls".into(), timeout: Duration::from_secs(MAX_TIMEOUT) }));
-        assert_eq!(parse_call("terminal_write", &json!({ "keys": "y\r" })), Ok(Call::Keys { keys: "y\r".into(), timeout: Duration::from_secs(DEFAULT_TIMEOUT) }));
-        assert!(parse_call("terminal_write", &json!({ "command": "ls", "keys": "y" })).is_err());
+        let keys = |a: Value| parse_call("terminal_write", &a);
+        let k = |s: &str| Ok(Call::Keys { keys: s.into(), timeout: Duration::from_secs(DEFAULT_TIMEOUT) });
+        // Typed as written: a model that writes `y\r` types a backslash and an r, which is why Enter is a flag.
+        assert_eq!(keys(json!({ "keys": "y", "enter": true })), k("y\r"));
+        assert_eq!(keys(json!({ "keys": "y\\r" })), k("y\\r"));
+        assert_eq!(keys(json!({ "keys": "C:\\new" })), k("C:\\new"));
+        assert_eq!(keys(json!({ "interrupt": true })), k("\u{3}"));
+        assert_eq!(keys(json!({ "interrupt": true, "keys": "q", "enter": true })), k("\u{3}q\r"));
+        assert_eq!(keys(json!({ "enter": true })), k("\r"));
+        assert!(keys(json!({ "keys": "", "enter": false })).is_err());
+        assert!(keys(json!({ "command": "ls", "keys": "y" })).is_err());
+        assert!(keys(json!({ "command": "ls", "enter": true })).is_err());
         assert!(parse_call("terminal_write", &json!({})).is_err());
         assert!(parse_call("terminal_write", &json!({ "command": "  " })).is_err());
         assert!(parse_call("rm_rf", &json!({})).is_err());

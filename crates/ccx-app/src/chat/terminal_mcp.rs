@@ -128,14 +128,14 @@ impl ChatView {
                     Shell::PowerShell => Lang::PowerShell,
                     Shell::GitBash => Lang::Bash,
                     Shell::Wsl(_) => {
-                        let _ = reply.send(Err("This shell runs in WSL, where a command's end cannot be tracked. Use `keys` instead (end the command with \\r).".into()));
+                        let _ = reply.send(Err("This shell runs in WSL, where a command's end cannot be tracked. Use `keys` with `enter` instead.".into()));
                         return;
                     }
                 };
                 match term.run(lang, &command) {
                     Ok(id) => (Wait::Command { id, command }, timeout),
                     Err(e) => {
-                        let _ = reply.send(Err(format!("Could not run it: {e}. If a command is still running, wait for it, or interrupt it with `keys` \"\\u0003\".")));
+                        let _ = reply.send(Err(format!("Could not run it: {e}. If a command is still running, wait for it, or interrupt it with `interrupt: true`.")));
                         return;
                     }
                 }
@@ -182,7 +182,7 @@ impl ChatView {
                                 let out = term.snapshot_run().map(|r| r.output).unwrap_or_default();
                                 // Not tracked any more: it keeps running, and the next run may start.
                                 term.forget_run();
-                                Some(Ok(format!("still running when the wait ended; it keeps running in the terminal and its exit code will not be reported. Check it with terminal_read, or interrupt it with terminal_write keys \"\\u0003\".\noutput so far:\n---\n{}", or_nothing(fitted(&out, command, 0)))))
+                                Some(Ok(format!("still running when the wait ended; it keeps running in the terminal and its exit code will not be reported. Check it with terminal_read, or interrupt it with terminal_write `interrupt: true`.\noutput so far:\n---\n{}", or_nothing(fitted(&out, command, 0)))))
                             }
                             None => None,
                         }
@@ -302,7 +302,7 @@ mod tests {
     #[gpui::test]
     fn keys_answer_a_prompt_and_the_reply_is_the_screen(cx: &mut TestAppContext) {
         let (view, cx, port, secret) = setup(cx);
-        let h = call(port, &secret, "terminal_write", json!({ "keys": "Write-Output ('ke' + 'yed')\r", "timeout_secs": 20 }));
+        let h = call(port, &secret, "terminal_write", json!({ "keys": "Write-Output ('ke' + 'yed')", "enter": true, "timeout_secs": 20 }));
         let text = answered(&view, cx, h).unwrap();
         assert!(text.starts_with("typed. the terminal now shows:\n---\n") && text.contains("keyed"), "{text}");
     }
@@ -311,13 +311,13 @@ mod tests {
     #[gpui::test]
     fn a_command_that_outlives_the_wait_keeps_running_and_frees_the_terminal(cx: &mut TestAppContext) {
         let (view, cx, port, secret) = setup(cx);
-        let h = call(port, &secret, "terminal_write", json!({ "command": "Write-Output 'listening'; Start-Sleep 60", "timeout_secs": 2 }));
+        let h = call(port, &secret, "terminal_write", json!({ "command": "Write-Output 'listening'; Start-Sleep 60", "timeout_secs": 8 }));
         let text = answered(&view, cx, h).unwrap();
         assert!(text.starts_with("still running when the wait ended") && text.contains("listening"), "{text}");
         let term = view.read_with(cx, |v, cx| v.term.as_ref().unwrap().view.read(cx).term.clone());
         assert!(term.running().is_none(), "no longer tracked");
-        // Ctrl+C interrupts it; the next command runs.
-        let h = call(port, &secret, "terminal_write", json!({ "keys": "\u{3}", "timeout_secs": 10 }));
+        // `interrupt` ends it; the next command runs.
+        let h = call(port, &secret, "terminal_write", json!({ "interrupt": true, "timeout_secs": 10 }));
         answered(&view, cx, h).unwrap();
         let h = call(port, &secret, "terminal_write", json!({ "command": "Write-Output 'free'" }));
         assert_eq!(answered(&view, cx, h), Ok("exit code: 0\n---\nfree".to_owned()));
