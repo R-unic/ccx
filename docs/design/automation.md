@@ -131,7 +131,9 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    effect after two weeks, proposals pending 14+ days, a kind of proposal that is always rejected, spend per accepted
    change. Findings are advice; the audit never changes a file or the inbox. The before/after figure is the same
    rule as the inbox rows (3 sessions minimum; 0.5 friction per session is the smallest difference counted). These
-   thresholds are untuned guesses, not measured.
+   thresholds are untuned guesses, not measured. The retro suggestion thresholds were checked against 200 real sessions
+   and the inbox's outcomes ([findings](../findings/retro-thresholds-2026-12-09.md)): 4 clashes with other sessions
+   (was 3) now suggest one; the rest stayed.
 
 **Guardrails.** Transcripts may contain injected text, so proposals are data and are never executed. Broad or
 destructive allow rules are dropped whatever the model says; proposed workflows are manual-trigger only with narrow
