@@ -205,7 +205,7 @@ pub struct Terminal {
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-const PS_HELPER: &str = r#"function global:ccxrun { param($id,$exe) $d=$env:CCX_TERM_DIR; $f=(Get-ChildItem -LiteralPath $d -Filter "run-$id.*" | Select-Object -First 1).FullName; $global:LASTEXITCODE=0; if($exe){ if($exe -eq 'cmd'){ & cmd /c $f.Replace('/','\') } else { & $exe $f }; $c=[int]$LASTEXITCODE } else { & ([scriptblock]::Create((Get-Content -Raw -Encoding UTF8 -LiteralPath $f) + [char]10 + '$global:ccxok=$?')); $c=if($global:ccxok){0}elseif($LASTEXITCODE){$LASTEXITCODE}else{1} }; Set-Content -LiteralPath "$d/done-$id" -Value $c; $e=[char]27; Write-Host "$e[8mCCXDONE-$id-END$e[0m" }"#;
+const PS_HELPER: &str = r#"function global:ccxrun { param($id,$exe) $d=$env:CCX_TERM_DIR; $f=(Get-ChildItem -LiteralPath $d -Filter "run-$id.*" | Select-Object -First 1).FullName; $global:LASTEXITCODE=0; $c=130; try { if($exe){ if($exe -eq 'cmd'){ & cmd /c $f.Replace('/','\') } else { & $exe $f }; $c=[int]$LASTEXITCODE } else { & ([scriptblock]::Create((Get-Content -Raw -Encoding UTF8 -LiteralPath $f) + [char]10 + '$global:ccxok=$?')); $c=if($global:ccxok){0}elseif($LASTEXITCODE){$LASTEXITCODE}else{1} } } catch { $c=1; $_ | Out-String | Write-Host } finally { Set-Content -LiteralPath "$d/done-$id" -Value $c; $e=[char]27; Write-Host "$e[8mCCXDONE-$id-END$e[0m" } }"#;
 
 const BASH_RC: &str = r#"[ -f ~/.bashrc ] && . ~/.bashrc
 ccxrun() { local id="$1" f c; shift; f=$(ls "$CCX_TERM_DIR"/run-"$id".* | head -n 1); if [ $# -gt 0 ]; then "$@" "$f"; else . "$f"; fi; c=$?; echo $c > "$CCX_TERM_DIR/done-$id"; printf '\033[8mCCXDONE-%s-END\033[0m\n' "$id"; }

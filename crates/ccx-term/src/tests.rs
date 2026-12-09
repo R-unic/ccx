@@ -130,6 +130,47 @@ fn powershell_run_reports_exit_and_output() {
     t.forget_run();
 }
 
+/// A process started by something that disabled Ctrl+C (a build tool, a test runner) passes that on to its children,
+/// shells included. Cleared here so the tests see what a normally launched ccx sees.
+fn allow_ctrl_c() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetConsoleCtrlHandler(handler: *const core::ffi::c_void, add: i32) -> i32;
+    }
+    // SAFETY: a null handler with `add` false only restores the default Ctrl+C handling of this process.
+    unsafe { SetConsoleCtrlHandler(std::ptr::null(), 0) };
+}
+
+/// Ctrl+C (byte 3, as the panel and `terminal_write` keys send it) ends a tracked command, which reports exit code
+/// 130 instead of staying "running" for good, and the shell takes the next one.
+#[test]
+fn ctrl_c_ends_a_running_command_and_the_shell_takes_the_next() {
+    allow_ctrl_c();
+    let t = spawn(Shell::PowerShell);
+    ready(&t);
+    t.run(Lang::PowerShell, "Write-Output 'sleeping'; Start-Sleep 60").unwrap();
+    wait(|| t.snapshot_run().filter(|s| s.output.contains("sleeping")).map(|_| ()));
+    let at = Instant::now();
+    t.write(vec![3u8]);
+    let r = wait(|| t.poll_run());
+    assert!(at.elapsed() < Duration::from_secs(15), "the interrupt took {:?}: {r:?}", at.elapsed());
+    assert_eq!((r.exit, r.output.as_str()), (Some(130), "sleeping"), "{r:?}");
+    t.run(Lang::PowerShell, "Write-Output 'next'").unwrap();
+    let r = wait(|| t.poll_run());
+    assert_eq!((r.exit, r.output.as_str()), (Some(0), "next"), "{r:?}");
+}
+
+/// A terminating error in a block ends the run (exit 1, the error in the output) instead of leaving it tracked forever.
+#[test]
+fn a_terminating_error_ends_the_run_with_exit_1() {
+    let t = spawn(Shell::PowerShell);
+    ready(&t);
+    t.run(Lang::PowerShell, "throw 'boom'").unwrap();
+    let r = wait(|| t.poll_run());
+    assert_eq!(r.exit, Some(1), "{r:?}");
+    assert!(r.output.contains("boom"), "{r:?}");
+}
+
 /// A native command that failed earlier does not fail a block whose last statement succeeded, and a failing last
 /// statement (native or cmdlet) still does.
 #[test]
