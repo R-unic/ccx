@@ -117,6 +117,9 @@ pub struct SessionConfig {
     /// X8: run on a stored account other than the active one, through `cswap run` (its own profile; the default
     /// login is untouched). `None` = plain `claude` on the active account. Ignored for WSL folders.
     pub pin: Option<Pin>,
+    /// `--mcp-config` with this inline JSON: ccx's terminal tools (M8.3, `ccx-app` `term_mcp.rs`). The CLI adds the
+    /// server to the user's own. Not for WSL folders, where a Windows `ccx.exe` path means nothing. `None` = none.
+    pub mcp_config: Option<String>,
 }
 
 /// `cswap run <account> --require-session --share-history -- <claude args>`: `claude` is then whatever cswap finds on
@@ -136,7 +139,7 @@ impl Default for SessionConfig {
 
 impl SessionConfig {
     pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
-        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false, pin: None }
+        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false, pin: None, mcp_config: None }
     }
 
     /// The exact argument list. There is no code path that adds `--dangerously-skip-permissions`.
@@ -172,6 +175,10 @@ impl SessionConfig {
         if let Some(s) = self.inline_settings() {
             a.push("--settings".into());
             a.push(s.into());
+        }
+        if let Some(m) = self.mcp_config.as_ref().filter(|_| self.wsl_distro().is_none()) {
+            a.push("--mcp-config".into());
+            a.push(m.into());
         }
         if let Some(d) = &self.thinking_display {
             a.push("--thinking-display".into());
@@ -873,6 +880,20 @@ mod tests {
         let off = c.args();
         assert!(!off.iter().any(|a| a == "--name" || a == "--replay-user-messages"));
         assert_eq!(off[off.iter().position(|a| a == "--settings").unwrap() + 1], r#"{"crossSessionInbound":"refuse"}"#);
+    }
+
+    #[test]
+    fn mcp_config_is_passed_once_and_never_into_a_wsl_distro() {
+        let mut c = SessionConfig::new("claude", ".");
+        assert!(!c.args().iter().any(|a| a == "--mcp-config"));
+        c.mcp_config = Some(r#"{"mcpServers":{}}"#.into());
+        let a = c.args();
+        assert_eq!(a.iter().filter(|x| *x == "--mcp-config").count(), 1);
+        assert_eq!(a[a.iter().position(|x| x == "--mcp-config").unwrap() + 1], r#"{"mcpServers":{}}"#);
+        assert!(!a.iter().any(|x| x == "--strict-mcp-config"), "the user's own servers stay");
+        let mut w = SessionConfig::new("claude", r"\\wsl.localhost\Ubuntu\home\a");
+        w.mcp_config = c.mcp_config.clone();
+        assert!(!w.args().iter().any(|a| a == "--mcp-config"));
     }
 
     #[test]

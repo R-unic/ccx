@@ -42,6 +42,7 @@ mod stall;
 mod selfupdate;
 mod settings;
 mod task_list;
+mod term_mcp;
 mod term_msg;
 mod term_view;
 #[cfg(test)]

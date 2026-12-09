@@ -637,7 +637,7 @@ impl ChatView {
         // instead of Claude being told to stop and explain.
         // Hidden once an allow rule covers the call (the cached rule set is invalidated when the button writes one).
         let allowed = |input: &serde_json::Value| matches!(self.rule_set().decide(&ccx_config::rules::Call::from_input(&t.name, input), &self.rule_ctx()), ccx_config::rules::Decision::Rule { behavior: ccx_config::rules::Behavior::Allow, .. });
-        let denied_input = t.input.as_ref().filter(|i| t.denied_by_classifier() && !allowed(i));
+        let denied_input = t.input.as_ref().filter(|i| t.denied_by_classifier() && !crate::term_mcp::is_write_tool(&t.name) && !allowed(i));
         let allow_offer = denied_input.and_then(|i| ccx_config::rules::suggest(&t.name, i).map(|s| (s, ccx_config::rules::suggest_broad(&t.name, i)))).map(|(exact, broad)| {
             let mut rule_button = |id: &'static str, label: &'static str, s: &ccx_config::rules::Suggestion| {
                 let rule = s.rule.clone();

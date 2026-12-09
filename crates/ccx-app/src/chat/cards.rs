@@ -329,7 +329,7 @@ impl ChatView {
                 w.focus(&this.composer.focus_handle(cx));
             })));
         }
-        let always = (!matches!(p.tool_name.as_str(), "AskUserQuestion" | "ExitPlanMode")).then(|| ccx_config::rules::suggest(&p.tool_name, &p.input)).flatten();
+        let always = (!matches!(p.tool_name.as_str(), "AskUserQuestion" | "ExitPlanMode") && !crate::term_mcp::is_write_tool(&p.tool_name)).then(|| ccx_config::rules::suggest(&p.tool_name, &p.input)).flatten();
         if let Some(s) = always.clone() {
             buttons = buttons.child(ui::button("perm-always", "Always allow in this project", Kind::Secondary).tooltip(ui::tip_owned(format!("Writes {} to .claude/settings.local.json ({})", s.rule, s.covers))).on_click(cx.listener(move |this, _, w, cx| {
                 match this.always_allow(&s.rule, cx) {

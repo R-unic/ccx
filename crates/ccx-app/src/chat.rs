@@ -501,6 +501,10 @@ pub struct ChatView {
     terminal_open: bool,
     /// "New session from Remote Control" requests and the sessions waiting for their URL (`rc_spawn.rs`).
     rc_new: crate::new_session::Host,
+    /// Listener for Claude's terminal tools, started when the first session that gets them spawns (`terminal_mcp.rs`).
+    term_mcp: Option<crate::term_mcp::Server>,
+    /// Numbers the tool calls waiting on a terminal, so each one's timer finds its own.
+    term_call_seq: u64,
     /// Unsent drafts and queues of every session, mirrored to `%APPDATA%/ccx/drafts.json`.
     drafts: ccx_history::Drafts,
     drafts_flush_pending: bool,
@@ -609,6 +613,7 @@ mod slash_menu;
 mod prompt_lib;
 mod live;
 mod terminal;
+mod terminal_mcp;
 mod handover;
 mod history;
 mod hot_reload;
@@ -1213,6 +1218,8 @@ impl ChatView {
             term: None,
             terminal_open: false,
             rc_new: Default::default(),
+            term_mcp: None,
+            term_call_seq: 0,
             drafts: if cfg!(test) { Default::default() } else { ccx_history::Drafts::default_path().map(|p| ccx_history::Drafts::load(&p)).unwrap_or_default() },
             drafts_flush_pending: false,
             shell: Default::default(),

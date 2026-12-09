@@ -431,6 +431,11 @@ impl Terminal {
         screen::snapshot(&*self.term.lock(), pal)
     }
 
+    /// How long the program has printed nothing. Used to tell when typed keys have had their effect.
+    pub fn idle_for(&self) -> std::time::Duration {
+        self.shared.last_output.lock().unwrap().elapsed()
+    }
+
     /// The last `n` non-empty lines of the screen and scrollback, as plain text.
     pub fn tail_text(&self, n: usize) -> String {
         let term = self.term.lock();

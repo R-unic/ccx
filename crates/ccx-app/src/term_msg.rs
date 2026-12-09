@@ -36,7 +36,7 @@ fn lang_label(l: Lang) -> &'static str {
 }
 
 /// The filter for a one-line command, as the Bash hook would pick it; anything else gets the generic one.
-fn filter_for(command: &str) -> ccx_filter::FilterId {
+pub(crate) fn filter_for(command: &str) -> ccx_filter::FilterId {
     let one_line = !command.trim().contains('\n');
     one_line
         .then(|| ccx_filter::split_words(command.trim()))

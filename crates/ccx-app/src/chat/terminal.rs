@@ -16,8 +16,12 @@ struct ActiveRun {
 
 /// A session's shell (swapped with the rest of `LiveSession`).
 pub(super) struct TermSlot {
-    view: Entity<TerminalView>,
+    pub(super) view: Entity<TerminalView>,
     run: Option<ActiveRun>,
+    /// Exit code of the last command that ended with a tracked run (Run button or Claude's own), for `terminal_read`.
+    pub(super) last_exit: Option<i32>,
+    /// Claude's tool calls waiting on this shell (`terminal_mcp.rs`). Dropped with the shell, which answers them.
+    pub(super) calls: Vec<super::terminal_mcp::Pending>,
     _sub: Subscription,
 }
 
@@ -47,12 +51,12 @@ impl ChatView {
         };
         let uid = self.uid;
         let sub = cx.subscribe_in(&view, window, move |this, _, ev: &TermEvent, window, cx| this.term_event(uid, ev, window, cx));
-        self.term = Some(TermSlot { view: view.clone(), run: None, _sub: sub });
+        self.term = Some(TermSlot { view: view.clone(), run: None, last_exit: None, calls: Vec::new(), _sub: sub });
         Some(view)
     }
 
     /// Run `f` as session `uid` (the one on screen, or a parked one swapped in for the call).
-    fn with_session<R>(&mut self, uid: u64, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
+    pub(super) fn with_session<R>(&mut self, uid: u64, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
         if self.uid == uid {
             return Some(f(self));
         }
@@ -195,6 +199,9 @@ impl ChatView {
 
     /// The command ended (or "Send output now"): the message to Claude, and the run is over.
     fn finish_run(&mut self, report: RunReport, lang: Lang, cx: &mut Context<Self>) {
+        if let (Some(slot), Some(code)) = (&mut self.term, report.exit) {
+            slot.last_exit = Some(code);
+        }
         let msg = term_msg::build(&term_msg::Run { lang, command: &report.command, exit: report.exit, output: &report.output });
         let text = if msg.lossy {
             match crate::filter_cmd::tee(report.output.as_bytes()) {
