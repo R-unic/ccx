@@ -51,7 +51,7 @@ impl ChatView {
                         .child(ui::spaced_glyph(label, 12., color))
                 };
                 let thumbs = self.user_images.get(&item_ix).cloned().map(|set| {
-                    let mut strip = div().flex().flex_wrap().justify_end().gap_2().max_w(relative(0.85));
+                    let mut strip = div().flex().flex_wrap().justify_start().gap_2().max_w(relative(0.85));
                     for (n, s) in set.iter().enumerate() {
                         let (tw, th) = super::images::user_thumb_size(s.w, s.h);
                         let (image, w, h) = (s.image.clone(), s.w, s.h);
@@ -102,25 +102,37 @@ impl ChatView {
                         .child(action(("edit", item_ix), "✎ Edit", theme::dim()).on_click(cx.listener(move |this, _, w, cx| this.open_edit(&a1, &t, w, cx))))
                         .child(action(("rewind", item_ix), "↺ Rewind", theme::dim()).on_click(cx.listener(move |this, _, _, cx| this.open_rewind(&a, cx))));
                 }
+                let when = self.transcript.times.get(item_ix).map(|t| ccx_log::local_hm(*t));
                 div()
                     .group(g)
                     .w_full()
                     .pt_3()
                     .flex()
                     .flex_col()
-                    .items_end()
+                    .items_start()
                     .gap_1()
+                    .child(speaker("You", when, true))
                     .children(thumbs)
                     .when(!text.trim().is_empty(), |d| {
+                        // A warm card with a gradient stripe down its left edge, left-aligned like the reply it starts.
                         d.child(
                             div()
-                                .max_w(relative(0.85))
-                                .px_4()
-                                .py_2p5()
-                                .rounded(ui::radius(16.))
-                                .bg(theme::user_bg())
+                                .flex()
+                                .max_w(relative(0.94))
+                                .rounded(ui::radius(14.))
+                                .overflow_hidden()
+                                .border_1()
+                                .border_color(theme::accent().opacity(0.2))
+                                .bg(theme::gradient_of(90., theme::accent_bg(), theme::user_bg()))
                                 .text_color(theme::user_text())
-                                .child(select::text((ix, 0), StyledText::new(text.clone()).with_highlights(mention_runs(text)), text.clone().into())),
+                                .child(div().flex_none().w(px(3.)).bg(theme::gradient(180.)))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .px_4()
+                                        .py_2p5()
+                                        .child(select::text((ix, 0), StyledText::new(text.clone()).with_highlights(mention_runs(text)), text.clone().into())),
+                                ),
                         )
                     })
                     .child(actions)
@@ -256,24 +268,26 @@ impl ChatView {
             Item::Tool(t) => t.nested,
             _ => false,
         };
-        // The first row of each reply gets a small "ccx" byline.
+        // The first row of each reply gets a small "Claude" byline.
         let byline = block_ix == 0
             && !nested
             && item_ix > 0
             && matches!(self.transcript.items[item_ix - 1], Item::User { .. } | Item::Peer { .. })
             && matches!(item, Item::Text { .. } | Item::Thinking { .. } | Item::Tool(_));
-        let stamp = (block_ix == 0 && !nested && !matches!(item, Item::Tool(_) | Item::Edited { .. }))
-            .then(|| self.transcript.times.get(item_ix).map(|t| ccx_log::local_hm(*t)))
+        // User rows and the first row of a reply carry their time in a header; other rows keep it in the gutter.
+        let headed = byline || matches!(item, Item::User { .. });
+        let when = self.transcript.times.get(item_ix).map(|t| ccx_log::local_hm(*t));
+        let stamp = (block_ix == 0 && !nested && !headed && !matches!(item, Item::Tool(_) | Item::Edited { .. }))
+            .then_some(when.clone())
             .flatten();
         let row = div()
             .w_full()
             .max_w(px(self.settings.width.px()))
             .when(nested, |d| d.pl_6().border_l_2().border_color(theme::border()))
-            .when(byline, |d| d.pt_1())
+            .when(byline, |d| d.pt_2().child(speaker("Claude", when, false).pb_1()))
             .child(inner);
         // Times sit in a gutter at the far left of the transcript, level with the row's first line, so they never push
         // the message down. The gutter is mirrored on the right to keep the column centred.
-        let user = matches!(item, Item::User { .. });
         let outer = div()
             .relative()
             .w_full()
@@ -283,7 +297,7 @@ impl ChatView {
             .py(ui::dpx(3.))
             // Breathing room between the end of the conversation and the composer (and whatever sits above it).
             .when(ix + 1 == *self.starts.last().unwrap(), |d| d.pb(px(TAIL_PAD)))
-            .children(stamp.map(|t| div().absolute().left_3().top(px(if user { 22. } else { 6. })).text_xs().text_color(theme::dim()).opacity(0.65).child(t)));
+            .children(stamp.map(|t| div().absolute().left_3().top(px(6.)).text_xs().text_color(theme::dim()).opacity(0.65).child(t)));
         if item_ix >= self.live_from && item_ix + 4 >= self.transcript.items.len() {
             outer.child(ui::enter(row, ("row-in", ix), 360, 8.)).into_any_element()
         } else {
@@ -804,6 +818,45 @@ impl ChatView {
             .child(div().w_full().max_w(px(600.)).grid().grid_cols(2).gap_2().children(cards));
         div().relative().size_full().child(home).child(ui::scrollbar("home", self.scrolls.home.clone()))
     }
+}
+
+/// The small header over a message: an avatar (a gradient sparkle for Claude, an accent-ringed initial for the
+/// user), the speaker's name and the time.
+fn speaker(name: &'static str, when: Option<String>, user: bool) -> Div {
+    let avatar = if user {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(18.))
+            .rounded_full()
+            .bg(theme::accent_bg())
+            .border_1()
+            .border_color(theme::accent().opacity(0.45))
+            .text_size(px(10.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme::accent())
+            .child("Y")
+    } else {
+        // A gradient disc with a sparkle: a generic assistant avatar, not any company's logo.
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(18.))
+            .rounded_full()
+            .bg(theme::gradient(135.))
+            .child(ui::glyph("✦", 10., theme::on_accent()))
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(avatar)
+        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme::heading()).child(name))
+        .children(when.map(|t| div().text_xs().text_color(theme::dim()).opacity(0.7).child(t)))
 }
 
 /// Highlight runs for `/command` and `@file` tokens in a user message (a token starts the text or follows whitespace).
