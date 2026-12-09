@@ -9,6 +9,7 @@
 //! The context panel keeps only a one-line summary and a button that opens this. Numbers are computed off the UI
 //! thread from the saved history and run records (nothing is sent anywhere).
 
+use super::dropdown::DropOpt;
 use super::improve::{kind_label, same_folder};
 use super::search_view::fmt_n;
 use super::*;
@@ -335,14 +336,16 @@ impl ChatView {
         );
         let cap = self.settings.retro_weekly_cap_usd;
         let spent = self.retro_week_spent();
-        review = review.child(div().flex().items_center().gap_2().child(
-            ui::button("imp-cap", if cap > 0.0 { format!("Weekly spend cap: ${cap:.0}") } else { "Weekly spend cap: off".to_owned() }, Kind::Ghost)
-                .tooltip(ui::tip("The most retros and skill evals may cost in any 7 days. Click to change it. A run that could go past it does not start."))
-                .on_click(cx.listener(|t, _, _, cx| {
-                    t.cycle_retro_cap();
-                    cx.notify();
-                })),
-        ).child(div().text_xs().text_color(if cap > 0.0 && spent >= cap { theme::warn() } else { theme::dim() }).child(format!("${spent:.2} used in the last 7 days"))));
+        let cap_label = |c: f64| if c > 0.0 { format!("${c:.0}") } else { "Off".to_owned() };
+        let cap_options = super::improve::CAP_CHOICES.iter().map(|c| DropOpt::new(cap_label(*c), None, (*c - cap).abs() < 1e-9)).collect();
+        let cap_drop = self.dropdown("imp-cap", cap_label(cap), cap_options, cx, |t, i, cx| {
+            t.settings.retro_weekly_cap_usd = super::improve::CAP_CHOICES[i];
+            t.settings.save();
+            cx.notify();
+        });
+        review = review.child(div().flex().items_start().gap_2().child(
+            div().id("imp-cap-label").py_1().text_color(theme::dim()).child("Weekly spend cap").tooltip(ui::tip("The most retros and skill evals may cost in any 7 days. A run that could go past it does not start.")),
+        ).child(cap_drop).child(div().text_xs().text_color(if cap > 0.0 && spent >= cap { theme::warn() } else { theme::dim() }).child(format!("${spent:.2} used in the last 7 days"))));
         review = review.child(div().flex().child(
             ui::button("imp-retro", "Run retro on this session", if can_retro { Kind::Secondary } else { Kind::Ghost }).tooltip(ui::tip("One short claude run over this session's friction. Nothing is applied until you accept it.")).on_click(cx.listener(move |t, _, _, cx| {
                 if let Some(id) = t.current_session_id().filter(|id| !t.improve.is_running(id)).filter(|_| !t.busy()) {

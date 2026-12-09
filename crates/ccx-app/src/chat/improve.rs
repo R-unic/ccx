@@ -142,7 +142,7 @@ fn auto_retro_key(folder: &Path) -> String {
     ccx_history::project_of(folder).to_string_lossy().into_owned()
 }
 
-/// Cap choices the Improvements view cycles through, in dollars a week (0 = no cap).
+/// Cap choices the Improvements view's dropdown offers, in dollars a week (0 = no cap).
 pub(super) const CAP_CHOICES: [f64; 5] = [0.0, 1.0, 2.0, 5.0, 10.0];
 
 impl ChatView {
@@ -161,14 +161,6 @@ impl ChatView {
             return 0.0;
         }
         ccx_workflow::spend::SpendLog::default_path().map_or(0.0, |p| ccx_workflow::spend::SpendLog::load(&p).week_spent(ccx_workflow::spend::now_ms()))
-    }
-
-    /// The next weekly cap in [`CAP_CHOICES`] after the current one.
-    pub(super) fn cycle_retro_cap(&mut self) {
-        let cur = self.settings.retro_weekly_cap_usd;
-        let next = CAP_CHOICES.iter().copied().find(|c| *c > cur + 1e-9).unwrap_or(CAP_CHOICES[0]);
-        self.settings.retro_weekly_cap_usd = next;
-        self.settings.save();
     }
 
     /// Session menu → "Run retro": signals from the saved history, one tool-less `claude -p` run, proposals to the inbox.

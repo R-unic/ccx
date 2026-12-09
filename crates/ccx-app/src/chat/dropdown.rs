@@ -1,0 +1,65 @@
+//! One dropdown for every "pick one of a few" setting, so no button has to cycle through the options.
+
+use super::*;
+
+/// One entry of [`ChatView::dropdown`]: its label, an optional one-line explanation, and whether it is the current one.
+pub(super) struct DropOpt {
+    pub label: String,
+    pub note: Option<&'static str>,
+    pub on: bool,
+}
+
+impl DropOpt {
+    pub(super) fn new(label: impl Into<String>, note: Option<&'static str>, on: bool) -> Self {
+        DropOpt { label: label.into(), note, on }
+    }
+}
+
+impl ChatView {
+    /// A dropdown: a head showing `shown`, and a list of `options` that opens in the flow of the row (not floating)
+    /// so the settings page's scroll area never clips it. A click on an option passes its index to `pick` and closes
+    /// the list. Only one dropdown is open at a time (`dropdown_open` holds its id).
+    pub(super) fn dropdown(&self, id: &'static str, shown: String, options: Vec<DropOpt>, cx: &mut Context<Self>, pick: fn(&mut ChatView, usize, &mut Context<ChatView>)) -> AnyElement {
+        let open = self.dropdown_open == Some(id);
+        let head = div()
+            .id((id, usize::MAX))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .rounded(ui::radius(8.))
+            .bg(theme::panel())
+            .border_1()
+            .border_color(theme::border())
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.dropdown_open = if this.dropdown_open == Some(id) { None } else { Some(id) };
+                cx.notify();
+            }))
+            .child(shown)
+            .child(ui::glyph(if open { "▴" } else { "▾" }, 12., theme::dim()));
+        let list = open.then(|| {
+            div().flex().flex_col().mt_1().rounded(ui::radius(8.)).border_1().border_color(theme::border()).bg(theme::panel()).overflow_hidden().children(options.into_iter().enumerate().map(|(i, o)| {
+                div()
+                    .id((id, i))
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .px_2()
+                    .py_1p5()
+                    .cursor_pointer()
+                    .when(o.on, |d| d.bg(theme::border()))
+                    .hover(|d| d.bg(theme::border()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.dropdown_open = None;
+                        pick(this, i, cx);
+                    }))
+                    .child(div().flex().items_center().gap_1().font_weight(FontWeight::SEMIBOLD).children(o.on.then(|| ui::glyph("✓", 14., theme::accent()))).child(o.label))
+                    .children(o.note.map(|n| div().text_xs().text_color(theme::dim()).child(n)))
+            }))
+        });
+        div().w(px(320.)).flex().flex_col().child(head).children(list).into_any_element()
+    }
+}

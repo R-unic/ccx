@@ -2,6 +2,7 @@
 //! restarting sessions after a switch.
 
 use super::*;
+use crate::chat::dropdown::DropOpt;
 
 impl ChatView {
     /// Called from `pump`: applies results and, for every live session that ran under the old account, restarts the
@@ -586,81 +587,42 @@ pub(super) fn describe(o: &AutoOptions) -> String {
 }
 
 impl ChatView {
-    /// A dropdown of the auto-switch strategies, each with a one-line explanation. The list opens in the flow of the
-    /// row (not floating) so the settings page's scroll area never clips it.
+    /// A dropdown of the auto-switch strategies, each with a one-line explanation.
     fn strategy_dropdown(&self, current: Option<Strategy>, cx: &mut Context<Self>) -> AnyElement {
-        let open = self.strategy_open;
         let shown = current.unwrap_or(Strategy::Best);
-        let head = div()
-            .id("set-acc-strat")
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .px_2()
-            .py_1()
-            .rounded(ui::radius(8.))
-            .bg(theme::panel())
-            .border_1()
-            .border_color(theme::border())
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.strategy_open = !this.strategy_open;
-                cx.notify();
-            }))
-            .child(format!("{}{}", shown.label(), if current.is_none() { " (default)" } else { "" }))
-            .child(ui::glyph(if open { "▴" } else { "▾" }, 12., theme::dim()));
-        let list = open.then(|| {
-            div().flex().flex_col().mt_1().rounded(ui::radius(8.)).border_1().border_color(theme::border()).bg(theme::panel()).overflow_hidden().children(Strategy::ALL.into_iter().enumerate().map(|(i, s)| {
-                let on = s == shown;
-                div()
-                    .id(("set-acc-strat-opt", i))
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .px_2()
-                    .py_1p5()
-                    .cursor_pointer()
-                    .when(on, |d| d.bg(theme::border()))
-                    .hover(|d| d.bg(theme::border()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.settings.auto.strategy = Some(s);
-                        this.strategy_open = false;
-                        this.settings.save();
-                        cx.notify();
-                    }))
-                    .child(div().flex().items_center().gap_1().font_weight(FontWeight::SEMIBOLD).children(on.then(|| ui::glyph("✓", 14., theme::accent()))).child(s.label()))
-                    .child(div().text_xs().text_color(theme::dim()).child(s.describe()))
-            }))
-        });
-        div().w(px(320.)).flex().flex_col().child(head).children(list).into_any_element()
+        let options = Strategy::ALL.into_iter().map(|s| DropOpt::new(s.label(), Some(s.describe()), s == shown)).collect();
+        let head = format!("{}{}", shown.label(), if current.is_none() { " (default)" } else { "" });
+        self.dropdown("set-acc-strat", head, options, cx, |this, i, cx| {
+            this.settings.auto.strategy = Some(Strategy::ALL[i]);
+            this.settings.save();
+            cx.notify();
+        })
     }
 
-    /// Cycles the folder's preferred account: none, then each account number.
+    /// The account numbers a folder can prefer.
+    fn account_numbers(&self) -> Vec<u32> {
+        self.accounts.list.as_ref().map(|l| l.accounts.iter().map(|a| a.number).collect()).unwrap_or_default()
+    }
+
+    /// A dropdown of the folder's preferred account: none, then each account number.
     fn folder_pref_control(&self, cx: &mut Context<Self>) -> AnyElement {
         let env = ccx_history::Environment::from_path(&self.cwd);
         let cur = self.state.preferred_account(&env);
-        let nums: Vec<u32> = self.accounts.list.as_ref().map(|l| l.accounts.iter().map(|a| a.number).collect()).unwrap_or_default();
-        let label = cur.map_or("none".to_owned(), |n| format!("#{n}"));
+        let nums = self.account_numbers();
         if nums.len() < 2 {
             return div().text_color(theme::dim()).child("needs two or more accounts").into_any_element();
         }
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(div().min_w(px(48.)).child(label))
-            .child(ui::button("set-acc-pref", "Change", Kind::Secondary).py(px(1.)).on_click(cx.listener(move |this, _, _, cx| {
-                let env = ccx_history::Environment::from_path(&this.cwd);
-                let next = match this.state.preferred_account(&env).and_then(|c| nums.iter().position(|n| *n == c)) {
-                    None => nums.first().copied(),
-                    Some(i) => nums.get(i + 1).copied(),
-                };
-                this.state.set_preferred_account(&env, next);
-                this.save_state();
-                cx.notify();
-            })))
-            .into_any_element()
+        let mut options = vec![DropOpt::new("none", None, cur.is_none())];
+        options.extend(nums.iter().map(|n| DropOpt::new(format!("#{n}"), None, cur == Some(*n))));
+        let shown = cur.map_or("none".to_owned(), |n| format!("#{n}"));
+        self.dropdown("set-acc-pref", shown, options, cx, |this, i, cx| {
+            // Index 0 is "none"; the rest follow the account list.
+            let next = i.checked_sub(1).and_then(|i| this.account_numbers().get(i).copied());
+            let env = ccx_history::Environment::from_path(&this.cwd);
+            this.state.set_preferred_account(&env, next);
+            this.save_state();
+            cx.notify();
+        })
     }
 
     /// Rows of the Settings > Accounts page: label, description, control.
@@ -698,7 +660,7 @@ impl ChatView {
                 "Auto-switch itself is always off at start. These only apply when you turn it on.",
                 ui::button("set-acc-reset", "Reset", Kind::Secondary).on_click(cx.listener(|this, _, _, cx| {
                     this.settings.auto = AutoOptions::default();
-                    this.strategy_open = false;
+                    this.dropdown_open = None;
                     this.settings.save();
                     cx.notify();
                 })).into_any_element(),

@@ -447,8 +447,8 @@ pub struct ChatView {
     /// What the CLI picks for model and effort when ccx leaves them unset: (read at, for cwd, result). Re-read every few seconds.
     cli_defaults: std::cell::RefCell<Option<(Instant, PathBuf, crate::cli_defaults::CliDefaults)>>,
     settings_open: bool,
-    /// The auto-switch strategy dropdown in Settings > Accounts is expanded.
-    strategy_open: bool,
+    /// The id of the settings dropdown that is expanded, if any (see `dropdown.rs`).
+    dropdown_open: Option<&'static str>,
     /// Which page of the settings modal is showing.
     settings_page: SettingsPage,
     settings_search: Entity<Composer>,
@@ -592,6 +592,7 @@ macro_rules! swap_live {
 mod session_ctl;
 mod peers_view;
 mod defaults;
+mod dropdown;
 mod remote;
 mod attachments;
 mod dictation;
@@ -1128,7 +1129,7 @@ impl ChatView {
             live_from,
             copied: None,
             settings_open: false,
-            strategy_open: false,
+            dropdown_open: None,
             settings_page: SettingsPage::Appearance,
             settings_search,
             discord_id_input,
