@@ -52,7 +52,7 @@ impl ChatView {
         cfg.ultracode = self.ultracode;
         cfg.fast = self.fast;
         cfg.thinking_display = self.settings.thinking_summaries.then(|| "summarized".to_owned());
-        cfg.append_system_prompt = crate::customize::system_prompt(self.settings.efficiency, self.settings.terse_output, self.settings.claude_customize);
+        cfg.append_system_prompt = crate::customize::system_prompt(self.settings.efficiency, self.settings.terse_output, self.settings.claude_customize, crate::filter_cmd::rtk_hook_present());
         cfg.bash_hook = crate::filter_cmd::hook_command(&self.settings);
         cfg.read_hook = crate::read_dedup::hook_command(&self.settings);
         // Conflict guard and build lock: no process starts for Bash calls other than `git add`/`git commit` and builds.

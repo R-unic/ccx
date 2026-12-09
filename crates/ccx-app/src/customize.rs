@@ -22,9 +22,19 @@ fn theme_text(theme: &Path, settings: &Path) -> String {
     THEME.replace("{theme}", &theme.display().to_string()).replace("{settings}", &settings.display().to_string())
 }
 
-/// The text appended to Claude's system prompt, or `None` when both parts are off.
-pub fn system_prompt(efficiency: bool, terse: bool, customize: bool) -> Option<String> {
+/// Added whenever the global `rtk` hook is installed. rtk leaves commands that already start with `rtk` alone, so
+/// auto mode checks exactly what runs instead of a command the hook rewrites afterwards. Added in every mode, not only
+/// auto, so switching to auto mode mid-session needs no restart.
+pub const RTK: &str = "# rtk
+An rtk hook rewrites Bash commands. Write the rtk form yourself so the checked command is the one that runs: `rtk read <file>` (not cat/head/tail), `rtk grep`, `rtk ls`, `rtk git ...`; for full unfiltered output, `rtk proxy <cmd>`.
+";
+
+/// The text appended to Claude's system prompt, or `None` when every part is off. `rtk`: the global rtk hook is on.
+pub fn system_prompt(efficiency: bool, terse: bool, customize: bool, rtk: bool) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
+    if rtk {
+        parts.push(RTK.to_owned());
+    }
     if efficiency {
         parts.push(crate::efficiency::PROMPT.to_owned());
     }
@@ -65,7 +75,18 @@ mod tests {
 
     #[test]
     fn both_parts_can_be_off() {
-        assert!(system_prompt(false, false, false).is_none());
-        assert_eq!(system_prompt(true, false, false).as_deref(), Some(crate::efficiency::PROMPT));
+        assert!(system_prompt(false, false, false, false).is_none());
+        assert_eq!(system_prompt(true, false, false, false).as_deref(), Some(crate::efficiency::PROMPT));
+    }
+
+    #[test]
+    fn rtk_line_only_with_the_hook() {
+        assert_eq!(system_prompt(false, false, false, true).as_deref(), Some(RTK));
+        assert!(!system_prompt(true, true, false, false).unwrap().contains("rtk"));
+        for w in ["rtk read", "rtk grep", "rtk ls", "rtk git", "rtk proxy"] {
+            assert!(RTK.contains(w), "{w}");
+        }
+        // Rides along with every API call (cached): keep it short.
+        assert!(RTK.len() < 350, "{} bytes", RTK.len());
     }
 }
