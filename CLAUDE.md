@@ -57,3 +57,5 @@ When behavior, settings, UI or commands change, update docs in the same turn (se
 - In a worktree, spell Read/Edit paths exactly as the session's working directory does, including case (`\dev\rust\ccx`, not `\Dev\...`), or Edit is refused as a shared-checkout path.
 - In a worktree-isolated session the guard refuses commands it can't verify: run `git` as plain single Bash calls (no chaining, `for` loops or `$(...)`), using `git for-each-ref` format fields (e.g. `%(upstream:track)`) for per-branch info; change files with Edit/Write, not heredoc scripts.
 - The safety check also blocks `rm -rf` on scratch probe dirs (e.g. `D:/ccx-probe`). Put probe state under a fresh, specific subdir such as `D:/ccx-probe/<task>`, and name any leftover dir in your final message instead of retrying the removal.
+- `crates/ccx-app/src/build_lock.rs` and `guard_bash.rs` are each over 20k characters: Grep for the function or test you need, then Read it with offset/limit. Never Read either file whole.
+- Before editing a file, Read it in this session first (even in a worktree); Edit fails with "File has not been read yet" otherwise.
