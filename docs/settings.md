@@ -184,6 +184,9 @@ id is `APP_ID` in `discord.rs`, or set `CCX_DISCORD_APP_ID` when building.
 | Ctrl+B | Toggle sidebar |
 | Ctrl+Shift+B | Toggle context panel |
 | Ctrl+` | Show or hide the side terminal (with it focused, Esc, Ctrl+B, Ctrl+C, Ctrl+L, Ctrl+N, Ctrl+J, Ctrl+K and Shift+Tab go to the shell) |
+| Ctrl+Shift+C, Ctrl+C with text selected | Copy the terminal selection (Ctrl+C with nothing selected interrupts the program) |
+| Ctrl+V, Shift+Insert | Paste into the terminal |
+| Shift+PageUp / PageDown, Shift+Home / End | Scroll the terminal's scrollback (a full-screen program such as `less` gets the keys itself) |
 | Ctrl+Shift+L | Dark / light |
 | Ctrl+L | Focus the composer |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous live session |
