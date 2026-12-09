@@ -2,6 +2,23 @@
 
 use super::*;
 
+/// Drag payload for reordering a live-session row (by uid).
+#[derive(Clone)]
+struct LiveDrag(u64);
+
+/// Drag payload for reordering a recent-session row (by session id).
+#[derive(Clone)]
+struct SavedDrag(String);
+
+/// The ghost shown under the pointer while a session row is dragged.
+struct RowGhost(String);
+
+impl Render for RowGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().px_2().py_1().rounded_md().bg(theme::panel()).border_1().border_color(theme::accent()).text_sm().max_w(px(260.)).truncate().child(self.0.clone())
+    }
+}
+
 impl ChatView {
     pub(super) fn set_theme(&mut self, m: theme::Mode, cx: &mut Context<Self>) {
         self.settings.theme = m;
@@ -135,7 +152,7 @@ impl ChatView {
         let shown: Vec<(ccx_history::SessionInfo, Option<String>)> = if searching {
             self.search_hits.iter().map(|h| (h.session.clone(), Some(format!("{} · {}", h.session.env.name(), h.snippet)))).collect()
         } else {
-            self.saved.iter().filter(|s| self.state.is_archived(&s.id) == self.show_archived && (!self.drafts_only || self.drafts.get(&s.id).is_some())).map(|s| (s.clone(), None)).collect()
+            self.ordered_saved().into_iter().filter(|s| self.state.is_archived(&s.id) == self.show_archived && (!self.drafts_only || self.drafts.get(&s.id).is_some())).map(|s| (s, None)).collect()
         };
         let drafts_here = self.saved.iter().filter(|s| !self.state.is_archived(&s.id) && self.drafts.get(&s.id).is_some()).count();
         let archived_here = self.saved.iter().filter(|s| self.state.is_archived(&s.id)).count();
@@ -385,6 +402,12 @@ impl ChatView {
                                         this.close_live(uid, cx)
                                     })),
                             )
+                            .on_drag(LiveDrag(uid), {
+                                let ghost = title.clone();
+                                move |_, _, _, cx| cx.new(|_| RowGhost(ghost.clone()))
+                            })
+                            .drag_over::<LiveDrag>(|d, _, _, _| d.border_t_2().border_color(theme::accent()))
+                            .on_drop(cx.listener(move |this, d: &LiveDrag, _, cx| this.move_live(d.0, uid, cx)))
                             .on_click(cx.listener(move |this, _, _, cx| this.switch_to(uid, cx)))
                             .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
@@ -477,6 +500,12 @@ impl ChatView {
                             .gap_1()
                             .rounded(ui::radius(8.))
                             .hover(|d| d.bg(theme::hover_bg()))
+                            .when(!searching, |d| {
+                                let (gid, tid, ghost) = (s.id.clone(), s.id.clone(), mtitle.clone());
+                                d.on_drag(SavedDrag(gid), move |_, _, _, cx| cx.new(|_| RowGhost(ghost.clone())))
+                                    .drag_over::<SavedDrag>(|d, _, _, _| d.border_t_2().border_color(theme::accent()))
+                                    .on_drop(cx.listener(move |this, d: &SavedDrag, _, cx| this.move_saved(&d.0, &tid, cx)))
+                            })
                             .child(
                                 div()
                                     .id(("saved-open", i))

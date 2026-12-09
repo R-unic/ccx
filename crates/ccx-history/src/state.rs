@@ -43,6 +43,19 @@ pub struct State {
     /// X8: session id -> the account number it is pinned to (runs through `cswap run` while that account is not the
     /// active one). Sessions without an entry follow the active account.
     pub account_pins: BTreeMap<String, u32>,
+    /// Session ids in the order the user dragged them into in the sidebar's recent list. Sessions not listed (new
+    /// ones) come first, in recency order.
+    pub session_order: Vec<String>,
+}
+
+/// Move `items[from]` to index `to` (the others shift). Out-of-range or equal indices do nothing; true if it moved.
+pub fn move_item<T>(items: &mut Vec<T>, from: usize, to: usize) -> bool {
+    if from >= items.len() || to >= items.len() || from == to {
+        return false;
+    }
+    let x = items.remove(from);
+    items.insert(to, x);
+    true
 }
 
 /// A session started (or carried on) under account `account` at `from_ts` (Unix seconds).
@@ -211,6 +224,16 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn move_item_shifts_the_others_and_ignores_bad_indices() {
+        let mut v = vec!['a', 'b', 'c'];
+        assert!(move_item(&mut v, 0, 2));
+        assert_eq!(v, ['b', 'c', 'a']);
+        assert!(!move_item(&mut v, 1, 1));
+        assert!(!move_item(&mut v, 3, 0));
+        assert!(!move_item(&mut v, 0, 3));
+    }
 
     #[test]
     fn account_tags_are_a_list_without_repeats_and_hold_no_email() {

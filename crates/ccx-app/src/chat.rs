@@ -479,6 +479,8 @@ pub struct ChatView {
     parked: Vec<LiveSession>,
     /// Session whose close button was pressed once while busy or waiting for a permission (second press closes).
     confirm_close: Option<u64>,
+    /// Order of the live-session rows (uids) the user dragged them into; rows not listed follow by uid.
+    live_order: Vec<u64>,
     /// Quit was asked for while sessions were busy: the "Quit anyway?" banner is up (a second Ctrl+Q confirms).
     confirm_quit: bool,
     /// Most `claude` processes alive at once; creating another stops the least recently active idle one.
@@ -1153,6 +1155,7 @@ impl ChatView {
             next_uid: 1,
             parked: Vec::new(),
             confirm_close: None,
+            live_order: Vec::new(),
             confirm_quit: false,
             images: Default::default(),
             lightbox: None,

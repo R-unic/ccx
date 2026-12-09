@@ -18,7 +18,7 @@ mod state;
 pub use index::{display_text, load_history, load_messages, peer_entry, idle_notices_after, pending_tasks, HistoryEntry, PendingTask, recent_dirs, scan_dir, search, session_name, session_path, Role, SearchHit, SessionInfo};
 pub use drafts::{new_session_key, Draft, Drafts, QueuedDraft};
 pub use branches::{assistant_text, read_lines, Divergence, Fork, Line, Node, Row, Tree};
-pub use state::{AccountTag, State, StateError};
+pub use state::{move_item, AccountTag, State, StateError};
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;

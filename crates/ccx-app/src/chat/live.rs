@@ -241,8 +241,37 @@ impl ChatView {
         let title_of = |t: &Transcript, id: Option<String>| self.title_for(t, id);
         let mut rows: Vec<_> = self.parked.iter().map(|p| (p.uid, p.status(), title_of(&p.transcript, p.session_id()), p.cwd.clone())).collect();
         rows.push((self.uid, LiveStatus::of(&self.transcript, &self.session, self.turn_active), title_of(&self.transcript, self.current_session_id()), self.cwd.clone()));
-        rows.sort_by_key(|r| r.0);
+        rows.sort_by_key(|r| (self.live_order.iter().position(|u| *u == r.0).unwrap_or(usize::MAX), r.0));
         rows
+    }
+
+    /// Drag-drop in the live list: put row `from` at row `to`'s place and remember the order.
+    pub(super) fn move_live(&mut self, from: u64, to: u64, cx: &mut Context<Self>) {
+        let mut order: Vec<u64> = self.live_rows().iter().map(|r| r.0).collect();
+        let (Some(a), Some(b)) = (order.iter().position(|u| *u == from), order.iter().position(|u| *u == to)) else { return };
+        if ccx_history::move_item(&mut order, a, b) {
+            self.live_order = order;
+            cx.notify();
+        }
+    }
+
+    /// Saved sessions in the user's dragged order (see `State::session_order`); unlisted ones first, newest first.
+    pub(super) fn ordered_saved(&self) -> Vec<ccx_history::SessionInfo> {
+        let pos = |id: &str| self.state.session_order.iter().position(|o| o == id);
+        let mut v = self.saved.clone();
+        v.sort_by_key(|s| pos(&s.id).map_or(0, |p| p + 1)); // stable: unlisted (0) keep recency order
+        v
+    }
+
+    /// Drag-drop in the recent list: put session `from` at `to`'s place and save the order.
+    pub(super) fn move_saved(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
+        let mut order: Vec<String> = self.ordered_saved().into_iter().map(|s| s.id).collect();
+        let (Some(a), Some(b)) = (order.iter().position(|u| u == from), order.iter().position(|u| u == to)) else { return };
+        if ccx_history::move_item(&mut order, a, b) {
+            self.state.session_order = order;
+            self.save_state();
+            cx.notify();
+        }
     }
 
     /// True when saved session `id` has no process of ours but its file was written a moment ago, i.e. another app
