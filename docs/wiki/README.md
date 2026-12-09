@@ -18,6 +18,12 @@ The wiki does not repeat the written docs; it points at them.
 - What each feature does and how it was built: [design](../design/features.md)
 - Everything not built yet: [roadmap](../roadmap/README.md)
 
+## GitHub wiki
+
+`.github/workflows/wiki.yml` mirrors this folder to the repository's GitHub wiki on every push to the default branch that
+touches `docs/wiki/` (README becomes Home; links to the other docs point at the files on GitHub). Edit here, never in the
+wiki. One-time setup: create any first page in the repo's Wiki tab so the wiki repo exists.
+
 ## How it stays in sync with the code
 
 - Pages marked "Generated" are written by `cargo run -p wiki` from `Cargo.toml` files and the `//!` doc comment at the
