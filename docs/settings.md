@@ -56,6 +56,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `sidebar_w`, `context_w` | 180 to 480, 220 to 520 (px) | 250, 280 | drag the edge | Panel widths |
 | `close_to_tray` | bool | true | Window | Close button hides to the tray instead of quitting (Ctrl+Q always quits) |
 | `minimize_to_tray` | bool | false | Window | Minimise hides to the tray |
+| `start_hidden` | bool | false | Window | Start with the window hidden in the tray (ignored without the tray icon) |
 | `discord_rpc` | bool | true | Window | Discord Rich Presence, see [Discord Rich Presence](#discord-rich-presence) |
 | `discord_details` | bool | false | Window | Show the session on screen in the presence |
 | `discord_app_id` | 15 to 22 digits | empty | Window | Application id for the presence; pasted in the Window page. Invalid values are dropped |
@@ -91,6 +92,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `index_tool_results` | bool | true | Usage | Also index tool results in the search index (`ccx-index`) |
 | `route_rules` | list of rule objects | empty | settings.json only | Account-routing rules over folder, model, effort and tag; first match wins, only ever asks (X10) |
 | `auto_retro` | list of folder paths | empty | Self-improvement view (per folder toggle) | Folders where a retro runs automatically when a session ends ([W6](design/automation.md#w6-self-improvement-loop)) |
+| `retro_weekly_cap_usd` | number (dollars) | 2 | Self-improvement view (cycles Off, $1, $2, $5, $10) | Most retros and skill evaluations may cost in any 7 days; a run that could pass it does not start. 0 = no cap. The spend is kept in `%APPDATA%\ccx\retro_spend.json`. Edits to this key in `settings.json` are refused while ccx runs, like `auto_retro` |
 | `env` | object of strings | empty | Code (names only) | Extra environment variables for every `claude` process. Values are never shown. Per-folder variables are in the context panel |
 | `auto` | object | cswap defaults | Accounts | `cswap auto` options, below |
 
@@ -186,6 +188,7 @@ id is `APP_ID` in `discord.rs`, or set `CCX_DISCORD_APP_ID` when building.
 | Ctrl+Shift+D | Voice dictation |
 | Shift+Tab | Cycle permission mode |
 | Esc | Interrupt the running turn |
+| Alt+Up / Alt+Down (in the message box) | Move the selected queued message earlier / later (the newest one if none is selected; click a row to select it) |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Zoom in / out / reset |
 | Ctrl+Shift+R | Rebuild and relaunch (needs `--hot`) |
 | Ctrl+Q | Quit (even with close-to-tray on) |

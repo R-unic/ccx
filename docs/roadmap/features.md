@@ -33,12 +33,17 @@
 
 ## Automation
 
-- Queue: drag or Alt+Up/Down reordering.
-- Drafts: a "Drafts" filter.
-- Tray: status icon variants, "Pause all queues", start hidden.
-- Workflows: the `git_commit` trigger; `rebuild-and-fix` as a real port of the hot-reload loop (needs a built-in check
-  hook rather than a shell command).
-- Retro: skill edit proposals with evals (old against new skill in a throwaway worktree); weekly spend cap.
+Built, in [design/automation.md](../design/automation.md), and covered by tests (queue reordering, Drafts filter, tray
+pause and resume, status dots, start hidden, `git_commit`, `check_first`, `rebuild-and-fix`, skill edits and their
+evaluation against mock-claude, the weekly cap). Not yet checked by eye or against the real thing:
+
+- Look at the queue drag, the Drafts link, the tray dots (blue, grey, orange) and `start_hidden` in a real window.
+- Run a skill evaluation and a retro that proposes a skill edit against the real `claude` (about 3 short runs, up to
+  $0.90; needs the owner's OK and a project with a skill). The judge's schema and the read-only `--tools` list are
+  from `--help` and the mock, not a recorded run.
+- Run `rebuild-and-fix` once end to end in ccx's own checkout (a real build and restart).
+- `git_commit` looks at `HEAD` after a turn ends or a commit from ccx, so a commit made in a terminal while no turn runs
+  is noticed only at the next one. A file watch on `.git` would catch it at once.
 
 ## Interface
 

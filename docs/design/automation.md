@@ -5,7 +5,8 @@ Open items are in [../roadmap/features.md](../roadmap/features.md#automation).
 ## W1. Message queue
 
 `chat/outbox.rs`. Enter while a turn runs queues the message, with its attachments. Rows can be cancelled (the message
-goes back into the message box), moved up, or sent now (interrupts first). Background sessions drain their own queues, and a session with an unpaused queue
+goes back into the message box), moved up, dragged to another place, or sent now (interrupts first). Alt+Up and Alt+Down in the message
+box move the selected row (the newest one if none is selected). Background sessions drain their own queues, and a session with an unpaused queue
 counts as busy.
 
 The next item is sent only after a successful result. The queue **pauses** on an error, a dead process, a usage limit
@@ -16,7 +17,7 @@ a pending permission, a user stop or a spawn failure; Resume continues it. Resto
 
 `ccx_history::Drafts`, `drafts.json`. Each session keeps its own draft, including unsent new sessions (several in
 one folder stay separate); switching or quitting never loses typed text. Pasted images are not written to disk. Saved
-sessions with a draft show a pencil, and
+sessions with a draft show a pencil, a "Drafts (n)" link above the list shows only those sessions, and
 Up on an empty message box walks back through sent prompts.
 
 ## W3. Tray and window
@@ -25,6 +26,10 @@ Up on an empty message box walks back through sent prompts.
 
 - Close hides to the tray by default; minimise-to-tray is optional. Ctrl+Q and tray Quit quit.
 - The tooltip carries status ("1 needs permission, 2 working") and the menu lists waiting sessions.
+- The icon carries a dot for the state: orange while a session waits for you (with `loud_alerts`), grey while a queue is
+  paused, blue while a turn runs, none when idle. The menu offers "Pause all queues" (holds every queue that has
+  messages; a turn in flight is not touched) and "Resume all queues".
+- `start_hidden` starts with the window hidden in the tray (only when the tray icon exists).
 - Permission requests always notify when the window is hidden or unfocused; "turn finished" is opt-in.
 - GPUI draws nothing while a window is hidden or minimised, so the wake-up task pumps sessions itself then.
 - **Single instance** (named mutex): a second launch forwards its arguments and exits; `--cwd` opens a session there.
@@ -47,7 +52,7 @@ env = "."                       # project files only
 model = "sonnet"
 permission_mode = "default"     # bypassPermissions and dontAsk are refused
 allowed_tools = ["Read", "Grep", "Edit", "Bash(cargo test:*)"]
-trigger = { manual = true }     # or { schedule = "0 9 * * 1-5" }, session_end, turn_end
+trigger = { manual = true }     # or { schedule = "0 9 * * 1-5" }, { on = "session_end" }, "turn_end", "git_commit"
 budget = { max_turns = 8, max_minutes = 30, stop_if_5h_usage_over = 80 }
 
 [[step]]
@@ -67,6 +72,16 @@ prompt = "Summarise what you changed in five bullets."
 - Without `worktree = true`, a run refuses to start while another session in the folder is busy or waiting.
 - Prompts expand `{{project}}`, `{{past_runs}}` and `{{check_output}}`.
 - Records go to `%APPDATA%\ccx\runs\`, with turns and cost.
+- **`git_commit`** fires when the commit a workflow's folder is at changes. ccx reads `HEAD` from `.git` (no process;
+  plain repos, linked worktrees and packed refs) after each turn ends and after a commit made from ccx, so it sees
+  commits Claude made. The first look at a folder only records a baseline, and a workflow run's own commits are
+  absorbed so it cannot start itself.
+- **`check_first = true`** on a step runs its check before any turn: a passing check finishes the step without
+  spending one, a failing one sends the prompt with `{{check_output}}` filled in, then the usual fix rounds follow.
+- **Built-in check `builtin:rebuild-ccx`** builds ccx from its source the way `--hot` does (no shell command). The
+  **`rebuild-and-fix`** template (offered only in ccx's own checkout) is `--hot`'s loop as a workflow: build first,
+  ask Claude to fix the errors only when it fails (up to 3 rounds), and after a passing build restart into the new
+  build through the same hand-over `--hot` uses.
 - **Built-in templates** follow the project type (Cargo, npm, Go, Python, .NET): `fix-build`, `test-until-green`,
   `fix-lint`, plus `review-diff` and `claude-md-audit` (read-only) anywhere.
 
@@ -87,12 +102,27 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    A git worktree counts as its project throughout: proposals are filed under (and applied to) the main checkout, and
    the Improvements card, trend, friction before and after and `auto_retro` include its worktrees' sessions, also
    after a `.claude/worktrees` folder is removed.
-3. **Inbox** (`improvements.json`): kinds are CLAUDE.md line, permission allow rule, note, and workflow file. Each
+3. **Inbox** (`improvements.json`): kinds are CLAUDE.md line, permission allow rule, note, workflow file, and skill edit. Each
    shows its evidence with Accept, Edit, Reject (with a reason fed to later retros) and Revert. Accepted and rejected proposals expand to show why they were made and their evidence (older rejected ones are counted, not listed). Targets are backed up
    first.
 4. **Measure:** accepted changes show friction per session before and after.
+5. **Skill edits** (`skills`, `skill_eval`): the retro sees the project's own skills (`.claude/skills/*/SKILL.md`, up
+   to 16,000 characters in all) and may propose a complete new SKILL.md for one of them, with a short read-only task
+   that shows whether it is better. Only an existing project skill can be edited (never a new or user-level one),
+   and the text must keep the front matter (same `name`, a `description`) and stay under 12,000 characters. Accept
+   writes it with a backup; Revert restores the backup, unless the file was edited by hand since. **Evaluate** (two
+   clicks, up to $0.90) makes two throwaway git worktrees of the project at `HEAD`, one with the current skill and one
+   with the proposal, runs the task in each (`--tools Read,Grep,Glob,Skill`, no saved session, $0.30 cap each), then a
+   tool-less judge run picks the better answer without being told which is new (the order alternates). The result
+   (better, same, worse, and each side's turns and cost) shows on the proposal; it informs the reviewer and never
+   accepts anything. The worktrees are removed afterwards.
+6. **Weekly spend cap** (`retro_weekly_cap_usd`, default $2, 0 = off): retros (manual and automatic) and skill
+   evaluations add what the CLI reported to `%APPDATA%\ccx\retro_spend.json`. A run whose worst case (its
+   `--max-budget-usd`, three times that for an evaluation) would pass the cap in the last 7 days does not start. The
+   cap and the week's spend show in the Self-improvement view.
 
 **Guardrails.** Transcripts may contain injected text, so proposals are data and are never executed. Broad or
 destructive allow rules are dropped whatever the model says; proposed workflows are manual-trigger only with narrow
 tools and a single known check program. Credentials, accounts, hooks, `deny` rules and the global CLAUDE.md are never
-targets.
+targets. A skill edit can only replace an existing skill file of the project, whole and validated; the evaluation's
+runs are read-only and happen in worktrees, never in the project folder.
