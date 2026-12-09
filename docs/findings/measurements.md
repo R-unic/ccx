@@ -541,6 +541,15 @@ allow rules `Bash(cargo test:*)`, `Bash(tail:*)`, `Bash(head:*)`, and for the se
 - Without the hook: both runs tried the **PowerShell** tool first (it refused `2>&1 | tail` as needing approval), and the
   hook-less run stopped there. The hook run recovered by retrying in Bash. The hook only sees Bash calls, so any
   pipeline Claude sends through PowerShell is not filtered, and on this setup Claude picks PowerShell first.
+- Reach in the recorded history (all `~/.claude/projects` transcripts, 2026-12-09; a regex scan, so approximate): 56,033
+  Bash and 2,056 PowerShell calls. PowerShell is 3.5 % of the two, and only 183 PowerShell calls pipe a
+  git, cargo or dotnet command to `head`, `tail` or `Select-Object -First/-Last` (190 k result characters). So a
+  PowerShell-side filter would reach little. Single-line Bash calls of the exact shape the filter takes (a filterable
+  command, `2>&1`, then `| head|tail <count>`, last in its chain): 2,217 calls in 265 sessions, 3.8 M result
+  characters, about 1.7 k per call. By command: `dotnet test` 972, `dotnet build` 926, `cargo build` 116, `cargo
+  test` 114, `cargo check` 50, git 31. Most are .NET, so what the filter saves there depends on the dotnet filter, not
+  measured on these calls. The scan does not check allow rules, so fewer would be rewritten: `head` / `tail` and
+  often `cd` need a rule.
 - Not yet checked: that `head` / `tail` are refused without the allow rules (the rule requirement was kept on purpose).
 
 ## Where Read characters go in the ccx repository (2026-12-09)
