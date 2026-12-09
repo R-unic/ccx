@@ -454,6 +454,7 @@ pub struct ChatView {
     settings_search: Entity<Composer>,
     /// Settings > Window: where the Discord application id is pasted.
     discord_id_input: Entity<Composer>,
+    system_prompt_input: Entity<Composer>,
     /// Settings > Privacy: what ccx keeps on disk, (read at, rows); re-read at most every few seconds while shown.
     privacy_files: crate::lazy::Lazy<(), (Vec<settings_pages::StoredItem>, Vec<PathBuf>)>,
     /// Saved sessions another app wrote to a moment ago, looked up on a worker (the sidebar must not touch disk per frame).
@@ -934,6 +935,22 @@ impl ChatView {
             }
         })
         .detach();
+        let system_prompt_input = cx.new(|cx| {
+            let mut c = Composer::new(cx, "Instructions added to Claude's system prompt");
+            c.enter_newline = true;
+            c.set_text(&crate::settings::Settings::load().system_prompt, cx);
+            c
+        });
+        cx.subscribe(&system_prompt_input, |this, input, ev: &ComposerEvent, cx| {
+            if matches!(ev, ComposerEvent::Changed) {
+                let t: String = input.read(cx).text().trim().chars().take(crate::settings::SYSTEM_PROMPT_MAX).collect();
+                if t != this.settings.system_prompt {
+                    this.set_window_setting(|s| s.system_prompt = t, cx);
+                }
+                cx.notify();
+            }
+        })
+        .detach();
         let rename_composer = cx.new(|cx| Composer::new(cx, "Session name"));
         cx.subscribe(&rename_composer, |this, _, ev: &ComposerEvent, cx| {
             if let ComposerEvent::Submit(text) = ev {
@@ -1115,6 +1132,7 @@ impl ChatView {
             settings_page: SettingsPage::Appearance,
             settings_search,
             discord_id_input,
+            system_prompt_input,
             privacy_files: Default::default(),
             elsewhere: Default::default(),
             cfg,

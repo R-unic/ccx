@@ -413,6 +413,7 @@ impl ChatView {
                     Self::reveal(&p);
                 }
             })));
+        let sys_box = div().w(px(360.)).flex().flex_col().items_end().gap_1().child(div().w_full().px_2().py_1().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::border()).child(self.system_prompt_input.clone())).child(div().text_xs().text_color(theme::dim()).child(format!("{} / {} characters", self.system_prompt_input.read(cx).text().trim().chars().count(), crate::settings::SYSTEM_PROMPT_MAX)));
         let mut rows = self.session_default_rows(cx);
         rows.extend([
             ("Live session limit", "Most claude processes at once (1-8). Starting another stops the least recently used idle one.", stepper),
@@ -421,6 +422,7 @@ impl ChatView {
             ("Short skill list", "Lists a few bundled skills by name only, so every request is about 2,600 tokens smaller. Claude can still use them. Skills you wrote or configured are not touched. New sessions.", skills),
             ("claude.ai connectors", "Loads the connectors from your claude.ai account (Docs, Gmail and the like). Off: sessions cannot use them, and each request is about 2,000 tokens smaller or more. New sessions.", connectors),
             ("Efficiency guidance", "A short guide in Claude's system prompt: trust output over misleading exit codes, fetch cut-off output, get line ranges right. New sessions.", eff),
+            ("Custom system prompt", "Your own instructions, added to the end of Claude's system prompt. Saved as you type; Enter adds a line. Costs tokens on every request (cached), so keep it short. New sessions.", sys_box.into_any_element()),
             ("Terse replies", "Asks Claude to skip restating the request, recapping diffs and adding closing summaries, and to lead analysis answers with the conclusion. Code and thoroughness are never shortened. Applies to new sessions.", terse),
             ("Fast mode chip", "A Fast chip in the composer: switch Claude Code's fast mode on or off for this session and see the measured output speed next to it.", fastchip),
             ("Background button", "Shows Run in background when you expand a command that has run for 20 seconds, so Claude carries on while it finishes. Claude is told where the output file is.", bghint),
@@ -488,7 +490,7 @@ impl ChatView {
             ("Keyboard shortcuts", "Ctrl+Shift+R needs ccx started with --hot.", l(&["Ctrl+,  Settings", "Ctrl+N  New session", "Ctrl+Tab / Ctrl+Shift+Tab  Next / previous session", "Ctrl+J  Jump to a session that needs you", "Ctrl+B  Sidebar", "Ctrl+Shift+B  Context panel", "Ctrl+Shift+L  Dark / light", "Ctrl+L  Focus the composer", "Shift+Tab  Cycle permission mode", "Esc  Interrupt the turn", "Ctrl+= / Ctrl+- / Ctrl+0  Zoom", "Ctrl+Shift+R  Rebuild and relaunch", "Ctrl+Q  Quit"])),
             ("Composer", "Type / at the start of a message for slash commands, @ to mention a file (gitignore-aware).", l(&["/  commands", "@  files"])),
             ("Editing settings.json", "Hand edits and Claude's edits apply live. A file that does not parse is ignored; a bad value falls back to its default. Every key, range and default: docs/settings.md.", l(&["Open it from About > Settings file", "Asking Claude to edit it works too"])),
-            ("Settings only in the file", "No switch in this window.", l(&["system_prompt  your own text appended to Claude's system prompt (new sessions, up to 4000 characters)", "commit_trailer  line added to commits made from Git, e.g. Co-Authored-By", "rc_prefix  Remote Control new-session prefix", "filter_over_rtk  filter even with the rtk hook", "env  variables for every claude process"])),
+            ("Settings only in the file", "No switch in this window.", l(&["commit_trailer  line added to commits made from Git, e.g. Co-Authored-By", "rc_prefix  Remote Control new-session prefix", "filter_over_rtk  filter even with the rtk hook", "env  variables for every claude process"])),
             ("Environment variables", "Read at launch.", l(&["CCX_LOG  log filter (debug)", "CCX_MAX_LIVE  live session limit", "CCX_DISCORD_APP_ID  Discord id (optional)", "CCX_NEW_PREFIX  Remote Control prefix", "CCX_CSWAP  path to cswap", "CCX_RAW  unfiltered ccx filter output"])),
             ("Command line", "Run ccx.exe with these. The full list is at the top of crates/ccx-app/src/main.rs.", l(&["--cwd DIR  --model  --mode", "--mock  no tokens, no real account", "--hot  rebuild and relaunch", "--log debug  more detail in the log", "--idle-exit SECS  (overrides Settings > Code, 0 = never)"])),
             ("Theme file", "theme.json in the data folder. Ask Claude: \"make my theme pink\". Contrast floors always apply and ok / warn / danger cannot be changed.", l(&["Appearance > Theme file", "Appearance > Undo theme change"])),

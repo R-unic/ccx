@@ -136,6 +136,8 @@ pub struct Composer {
     pub recalling: bool,
     /// While a menu is showing, Up/Down/Enter/Tab go to it (as `ComposerEvent::Menu`).
     pub menu_open: bool,
+    /// Enter inserts a line break instead of submitting (for text boxes that save as you type).
+    pub enter_newline: bool,
     blink_since: Instant,
     blink_key: (usize, usize, Range<usize>),
     blink_task: Option<Task<()>>,
@@ -175,6 +177,7 @@ impl Composer {
             enabled: true,
             recalling: false,
             menu_open: false,
+            enter_newline: false,
             blink_since: Instant::now(),
             blink_key: (0, 0, 0..0),
             blink_task: None,
@@ -348,6 +351,10 @@ impl Composer {
     fn send(&mut self, _: &Send, _: &mut Window, cx: &mut Context<Self>) {
         if self.menu_open {
             cx.emit(ComposerEvent::Menu(MenuKey::Accept));
+            return;
+        }
+        if self.enter_newline {
+            self.insert("\n", cx);
             return;
         }
         if !self.enabled || self.content.trim().is_empty() {
