@@ -33,6 +33,30 @@ The app must canonicalise paths (`dunce::canonicalize` / `GetLongPathNameW`) bef
 - Real `claude` children, observed on the running ccx: 154 to 200 MB private each (a debug-build ccx parent at 338 MB). Four live sessions are about 0.7 GB plus ccx, against 0.76 GB for the official app with no session running. The cap of 4 plus idle-exit stays the guard.
 - **Not measured:** session switch time with 2,000 messages, scroll and streaming fps (needs interactive input; the mock stream is too short, 48 draws/s during a one-second burst). The official-app numbers are one launch; the app was closed afterwards and nothing of it was left running.
 
+## Re-run of `tools/measure.ps1` (2026-12-09)
+
+`powershell -NoProfile -File tools\measure.ps1` with defaults (2,000 rows, 8 runs, 15 s idle), release build from
+00:39 (one commit older than `master`), `--mock`, so no tokens and no real account. The machine was busy: the CPU load
+counter read 100 % just before the run, and another ccx was running. Treat it as a rough check, not a replacement for
+the quiet-machine numbers above.
+
+| Metric | Result | Earlier (2026-12-06) |
+|---|---|---|
+| Cold start to first frame, 8 runs | median 1.01 s (0.65 to 1.23) | median 0.76 s (0.65 to 0.86) |
+| Private working set, idle, 2,000 rows | 36.0 MB | 32.7 to 33.8 MB |
+| Idle CPU, 2,000 rows, 15 s | 0.21 % of one core | 1.04 % (minimised), 2.03 % (visible) |
+| ccx private working set, 1 / 2 / 4 mock sessions | 53.1 / 41.8 / 48.2 MB | 39.7 / 36.7 / 43.4 MB |
+
+- Cold start slowed to a median just over the 1 s target. The best run (0.65 s) equals the earlier best and the
+  first runs were the slowest, so a busy machine or the AV scan is the likely cause, but it was not isolated. Repeat on a
+  quiet machine before calling it a regression.
+- Idle CPU read far below the earlier 1 to 2 %. This script's idle window may not be the same state (focus, minimised)
+  as the earlier samples and the load made it noisy, so it is **not** evidence that the idle-CPU miss is fixed.
+- Memory stays far under 150 MB. The 1-session figure (53.1 MB) is above the 2-session one, which points to noise in a
+  single sample, not a per-session cost.
+- Still not measured: session switch with 2,000 messages, scroll and streaming fps, total memory with real `claude`
+  children (the last two need interactive input or tokens).
+
 ## Idle CPU bisect (2026-12-06)
 
 `--stats` at idle showed 2 to 2.5 full-window draws per second with nothing happening: the composer's caret blink
