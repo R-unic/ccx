@@ -4,7 +4,8 @@
 //! the chain: `cd` (with an allow rule) still moves the later parts, each wrapped part keeps its own exit code (so `&&` and `||` branch
 //! exactly as before), and each part that drops anything names its own raw output file. The whole command is
 //! rewritten only if every part would be allowed anyway (see [`crate::perm`]), because the hook answers `allow`
-//! for the rewritten command. Pipes are never wrapped: filtering before `grep` or `head` would change what they get.
+//! for the rewritten command. Pipes are wrapped only for `<cmd> 2>&1 | head|tail <count>` with the user's allow rule
+//! for `head` / `tail`: filtering before `grep` would change what it matches.
 
 use crate::perm::{bash_rule_matches, may_wrap, rule_might_match};
 use crate::split_words;
@@ -55,6 +56,8 @@ pub fn split_chain(cmd: &str) -> Option<Vec<(&str, Option<Sep>)>> {
                 }
                 '\n' | '\r' => return None,
                 '&' if prev == '>' => {}
+                // A single `|` stays inside its part; [`part`] decides whether that pipeline may be filtered.
+                '|' if !matches!(it.peek().map(|x| x.1), Some('|' | '&')) => {}
                 '&' | '|' => {
                     if it.peek().map(|x| x.1) != Some(c) {
                         return None;
@@ -106,6 +109,9 @@ pub fn rewrite(cmd: &str, exe: &str, allow: &[String], deny_or_ask: &[String]) -
 /// `Some(true)` to wrap the part, `Some(false)` to keep it as it is (allowed, not filterable), `None` if it would
 /// not be allowed anyway. A trailing `2>&1` is allowed: the filter merges both streams already.
 fn part(seg: &str, allow: &[String], deny_or_ask: &[String]) -> Option<bool> {
+    if let Some((left, right)) = split_pipe(seg) {
+        return pipeline(seg, left, right, allow, deny_or_ask);
+    }
     let body = seg.strip_suffix("2>&1").filter(|b| b.ends_with(' ')).map_or(seg, str::trim_end);
     if body.is_empty() || body.contains(['\n', '|', '&', ';', '<', '>', '(', ')', '$', '`']) {
         return None;
@@ -127,6 +133,58 @@ fn part(seg: &str, allow: &[String], deny_or_ask: &[String]) -> Option<bool> {
     allow.iter().any(|r| bash_rule_matches(r, seg) || bash_rule_matches(r, body)).then_some(false)
 }
 
+/// The two sides of the one top-level `|` in a part (not inside quotes or after a backslash), or `None` for no pipe or
+/// more than one.
+fn split_pipe(seg: &str) -> Option<(&str, &str)> {
+    let (mut sq, mut dq) = (false, false);
+    let mut at = None;
+    let mut it = seg.char_indices();
+    while let Some((i, c)) = it.next() {
+        if sq {
+            sq = c != '\'';
+        } else if dq {
+            match c {
+                '"' => dq = false,
+                '\\' => {
+                    it.next();
+                }
+                _ => {}
+            }
+        } else {
+            match c {
+                '\'' => sq = true,
+                '"' => dq = true,
+                '\\' => {
+                    it.next();
+                }
+                '|' if at.replace(i).is_some() => return None,
+                _ => {}
+            }
+        }
+    }
+    at.map(|i| (seg[..i].trim(), seg[i + 1..].trim()))
+}
+
+/// `head` or `tail` with only a line or byte count (`-20`, `-n 20`, `-n20`, `-c 500`, `5`) and nothing else.
+fn is_head_tail(cmd: &str) -> bool {
+    let Some(w) = split_words(cmd) else { return false };
+    let counts = |a: &str| !a.is_empty() && a.chars().all(|c| c.is_ascii_digit());
+    matches!(w.first().map(String::as_str), Some("head" | "tail"))
+        && w.iter().skip(1).all(|a| a == "-n" || a == "-c" || counts(a) || a.strip_prefix('-').is_some_and(|x| counts(x) || x.strip_prefix(['n', 'c']).is_some_and(counts)))
+}
+
+/// `<filterable> 2>&1 | head|tail <count>`: the left side is wrapped and the pipe stays. Filtering first only changes
+/// which lines `head` and `tail` count, and the user's own allow rule must cover the `head` / `tail` side, because the
+/// hook answers `allow` for the whole line. `2>&1` is required so that stderr, which the filter merges into stdout,
+/// was going through the pipe anyway.
+fn pipeline(seg: &str, left: &str, right: &str, allow: &[String], deny_or_ask: &[String]) -> Option<bool> {
+    let body = left.strip_suffix("2>&1").filter(|b| b.ends_with(' '))?.trim_end();
+    if !is_head_tail(right) || deny_or_ask.iter().any(|r| rule_might_match(r, right) || rule_might_match(r, seg)) || !allow.iter().any(|r| bash_rule_matches(r, right)) {
+        return None;
+    }
+    (part(body, allow, deny_or_ask)? && !body.is_empty()).then_some(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,9 +201,27 @@ mod tests {
         assert_eq!(split_chain("git log --format='%h && %s'").unwrap().len(), 1);
         assert_eq!(split_chain(r#"echo "a;b" \; x"#).unwrap().len(), 1);
         assert_eq!(split_chain("cargo test 2>&1 && git status").unwrap()[0].0, "cargo test 2>&1");
-        for c in ["a | b", "a & b", "a &&", "a;", "&& a", "a\nb", "a 'b", "a |& b", "a &> f"] {
+        for c in ["a & b", "a &&", "a;", "&& a", "a\nb", "a 'b", "a |& b", "a &> f"] {
             assert_eq!(split_chain(c), None, "{c}");
         }
+        assert_eq!(split_chain("a 2>&1 | tail -5 && b").unwrap(), vec![("a 2>&1 | tail -5", Some(Sep::And)), ("b", None)]);
+    }
+
+    #[test]
+    fn filters_the_left_of_a_head_or_tail_pipe() {
+        let none: Vec<String> = vec![];
+        let allow = v(&["Bash(cargo test:*)", "Bash(tail:*)", "Bash(head:*)"]);
+        let r = |c: &str| rewrite(c, EXE, &allow, &none);
+        assert_eq!(r("cargo test -p x 2>&1 | tail -20").as_deref(), Some("'C:/x/ccx.exe' filter -- cargo test -p x 2>&1 | tail -20"));
+        assert_eq!(r("git log -n 30 2>&1 | head -n 10").as_deref(), Some("'C:/x/ccx.exe' filter -- git log -n 30 2>&1 | head -n 10"));
+        assert_eq!(r("git status && cargo test 2>&1 | tail -3").as_deref(), Some("'C:/x/ccx.exe' filter -- git status && 'C:/x/ccx.exe' filter -- cargo test 2>&1 | tail -3"));
+        // Without the user's rule for the right side, without `2>&1`, for anything but a count, a second pipe, a
+        // part that is not filterable, or a deny rule: left alone.
+        assert_eq!(rewrite("cargo test 2>&1 | tail -20", EXE, &v(&["Bash(cargo test:*)"]), &none), None);
+        for c in ["cargo test | tail -20", "cargo test 2>&1 | tail -f x", "cargo test 2>&1 | tail -n 5 file", "cargo test 2>&1 | grep ok", "cargo test 2>&1 | tail -5 | head -2", "cargo fmt 2>&1 | tail -5", "2>&1 | tail -5", "git log --format='%h|%s' 2>&1 | tail -5"] {
+            assert_eq!(r(c), None, "{c}");
+        }
+        assert_eq!(rewrite("cargo test 2>&1 | tail -20", EXE, &allow, &v(&["Bash(tail:*)"])), None);
     }
 
     #[test]
@@ -182,6 +258,7 @@ mod tests {
             "CCX_RAW=1 cargo test && git status",
             "git status && 'C:/x/ccx.exe' filter -- git log",
             "git status | head",
+            "git status | grep x",
             "git status && echo $HOME",
             "git status > out.txt",
         ] {
