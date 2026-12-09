@@ -180,6 +180,7 @@ id is `APP_ID` in `discord.rs`, or set `CCX_DISCORD_APP_ID` when building.
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous live session |
 | Ctrl+J | Jump to the next session that needs attention |
 | Ctrl+Shift+F | Search all sessions (`ccx-index`) |
+| Ctrl+K | Quick switcher: type part of a session's name or folder, Enter jumps to a live session or opens a recent saved one |
 | Ctrl+Shift+U | Token history |
 | Ctrl+Shift+P | Prompt library |
 | Ctrl+Shift+D | Voice dictation |

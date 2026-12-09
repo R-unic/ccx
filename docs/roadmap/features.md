@@ -44,7 +44,6 @@
 
 - Code-block wrap toggle.
 - Popover for the context chip (it opens the panel).
-- Ctrl+K quick switcher.
 
 ## Platforms
 
