@@ -522,6 +522,9 @@ treat differences of a few percent as noise; the tree changed between runs.
 - rtk's `ls -la` drops sizes and dates, `find` ends in `+141 more`, `grep` cuts lines to 80 characters. ccx has no
   filter for these: they are Git Bash tools, and wrapping them would change their arguments (see section 3 of
   [token-saving](../design/token-saving.md)). So ccx is not a superset of rtk's rewrites.
+- Small git commands (same method, 2026-12-09): `git show --stat HEAD~3` 560 raw, 560 rtk, 556 ccx; `git branch -a`
+  140, 122, 140; `git diff --stat HEAD~10 HEAD` 2,060, 2,059, 2,060; `git remote -v` and an empty `git stash list`
+  unchanged by both. No gap worth a filter: the only difference is `git branch -a`, 18 bytes.
 - `rtk read` with its default level returns the file unchanged (37,314 bytes in and out), so the 30.8 M "tokens saved"
   `rtk gain` credits it is not a saving this scan can reproduce.
 
