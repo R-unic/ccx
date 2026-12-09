@@ -102,6 +102,8 @@ pub struct Runner {
     last_check: String,
     /// The step's `on_fail` turn is in flight; when it ends the run ends as `CheckFailed`.
     in_on_fail: bool,
+    /// The check in flight is a `check_first` one, run before any turn of its step.
+    pre_check: bool,
 }
 
 impl Runner {
@@ -118,6 +120,7 @@ impl Runner {
             past_runs: String::new(),
             last_check: String::new(),
             in_on_fail: false,
+            pre_check: false,
         }
     }
 
@@ -164,7 +167,20 @@ impl Runner {
             return Action::Wait;
         }
         self.record.steps.push(StepRecord { index: 0, turns: 0, checks: Vec::new() });
-        let p = self.expand(&self.wf.steps[0].prompt);
+        self.begin_step(b)
+    }
+
+    /// First action of the current step: its check when `check_first` (no turn spent yet), else its prompt.
+    fn begin_step(&mut self, b: &BudgetInput) -> Action {
+        let step = &self.wf.steps[self.step];
+        if step.check_first {
+            if let Some(c) = step.check.clone() {
+                self.pre_check = true;
+                self.state = State::AwaitingCheck;
+                return Action::RunCheck { command: c, timeout: step.check_timeout() };
+            }
+        }
+        let p = self.expand(&self.wf.steps[self.step].prompt);
         self.send(p, b)
     }
 
@@ -200,6 +216,13 @@ impl Runner {
         let tail = r.output_tail.clone();
         self.current_step_record().checks.push(CheckRecord::from(&r));
         self.last_check = tail.clone();
+        if std::mem::take(&mut self.pre_check) {
+            if passed {
+                return self.next_step(b);
+            }
+            let p = self.expand(&self.wf.steps[self.step].prompt);
+            return self.send(p, b);
+        }
         if passed {
             return self.next_step(b);
         }
@@ -241,8 +264,7 @@ impl Runner {
             return self.finish(Outcome::Completed);
         }
         self.record.steps.push(StepRecord { index: self.step, turns: 0, checks: Vec::new() });
-        let p = self.expand(&self.wf.steps[self.step].prompt);
-        self.send(p, b)
+        self.begin_step(b)
     }
 
     /// The budget guard, then a send.
@@ -315,6 +337,41 @@ max_iterations = 3
 [[step]]
 prompt = "summarise"
 "#;
+
+    #[test]
+    fn check_first_skips_the_turn_when_the_check_already_passes() {
+        let w = wf("name = \"t\"
+[[step]]
+prompt = \"fix: {{check_output}}\"
+check = \"build\"
+check_first = true
+max_iterations = 2
+");
+        let b = BudgetInput::default();
+        let mut r = Runner::new(w.clone(), ".");
+        assert!(matches!(r.start(&b), Action::RunCheck { ref command, .. } if command == "build"));
+        assert_eq!(r.check_done(check(0), &b), Action::Finished(Outcome::Completed));
+        assert_eq!(r.record().turns, 0, "no turn was spent");
+        // Failing first: the prompt goes out with the check's output, then the normal fix rounds follow.
+        let mut r = Runner::new(w, ".");
+        r.start(&b);
+        let Action::Send(p) = r.check_done(check(1), &b) else { panic!("expected a send") };
+        assert_eq!(p, "fix: exit 1");
+        assert!(matches!(r.turn_ended(TurnEnd::Success, &b), Action::RunCheck { .. }));
+        let Action::Send(p) = r.check_done(check(1), &b) else { panic!("expected a fix round") };
+        assert!(p.contains("round 2 of 2"), "{p}");
+        assert!(matches!(r.turn_ended(TurnEnd::Success, &b), Action::RunCheck { .. }));
+        assert_eq!(r.check_done(check(0), &b), Action::Finished(Outcome::Completed));
+    }
+
+    #[test]
+    fn check_first_needs_a_check() {
+        assert!(Workflow::parse("name = \"t\"
+[[step]]
+prompt = \"x\"
+check_first = true
+").is_err());
+    }
 
     fn check(code: i32) -> CheckResult {
         CheckResult { exit_code: Some(code), timed_out: false, duration: Duration::from_millis(5), output_tail: format!("exit {code}") }

@@ -249,6 +249,7 @@ impl ChatView {
         let worktree = self.git.worktree.clone();
         let trailer = Some(self.settings.commit_trailer.clone()).filter(|t| !t.is_empty());
         let run_action = action.clone();
+        let is_commit = matches!(action, GitAction::Commit);
         cx.spawn(async move |this, cx| {
             let r: Result<String, String> = cx
                 .background_executor()
@@ -269,6 +270,10 @@ impl ChatView {
                     Ok(_) => {
                         t.git.pending = None;
                         t.git.selected.clear();
+                        if is_commit {
+                            let cwd = t.cwd.clone();
+                            t.workflows.check_commit(&cwd);
+                        }
                     }
                     // A refused removal offers the explicit override instead of closing.
                     Err(_) => {

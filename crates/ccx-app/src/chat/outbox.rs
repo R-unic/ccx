@@ -212,10 +212,14 @@ impl ChatView {
         let force = std::mem::take(&mut self.outbox.force);
         // A workflow run is driven by its runner, not by a queue; any other session's turn can trigger workflows.
         if self.is_job() {
+            // A run's own commits must not start `git_commit` workflows.
+            self.workflows.note_head(&self.cwd.clone());
             return self.job_turn_ended(ok, cx);
         }
         if ok.is_some() {
-            self.workflows.fire_event(ccx_workflow::spec::Event::TurnEnd, &self.cwd.clone());
+            let cwd = self.cwd.clone();
+            self.workflows.fire_event(ccx_workflow::spec::Event::TurnEnd, &cwd);
+            self.workflows.check_commit(&cwd);
         }
         if self.offer_turn_ended(ok, cx) || self.outbox.items.is_empty() || self.outbox.paused.is_some() || self.busy() {
             return;

@@ -11,6 +11,10 @@ use std::path::Path;
 
 use crate::spec::Workflow;
 
+/// The built-in check that builds ccx itself from its source (the `--hot` loop), run by the app instead of a shell
+/// command. Exit 0 = built; otherwise the compiler errors are the output.
+pub const CHECK_REBUILD_CCX: &str = "builtin:rebuild-ccx";
+
 /// What a folder is, from its project files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Project {
@@ -158,6 +162,38 @@ max_iterations = 2
             ));
         }
     }
+    if folder.join("crates").join("ccx-app").join("Cargo.toml").is_file() {
+        v.push((
+            "rebuild-and-fix".into(),
+            format!(
+                r#"name = "rebuild-and-fix"
+description = "ccx's own source: build it; if that fails, have Claude fix the errors and build again, then restart into the new build. No turn is spent when the build already passes."
+env = "."
+allowed_tools = [{tools}]
+trigger = {{ manual = true }}
+budget = {{ max_turns = 4, max_minutes = 45 }}
+
+[[step]]
+prompt = """ccx does not build. Fix every error below, changing nothing unrelated, then stop: ccx is built again when you finish.
+
+{{{{check_output}}}}
+
+Earlier runs of this workflow in {{{{project}}}}:
+{{{{past_runs}}}}
+
+Do not repeat an approach that already failed there."""
+check = "{check}"
+check_first = true
+max_iterations = 3
+check_timeout_secs = 1800
+on_fail = """Write what is still failing to `.ccx/last-failure.md` (create the folder if needed). Last build output:
+{{{{check_output}}}}"""
+"#,
+                tools = tools_list(&["Read", "Grep", "Glob", "Edit"], &["Bash(cargo check:*)"]),
+                check = CHECK_REBUILD_CCX,
+            ),
+        ));
+    }
     let read_git = ["Read", "Grep", "Glob", "Bash(git diff:*)", "Bash(git status:*)", "Bash(git log:*)"];
     v.push((
         "review-diff".into(),
@@ -262,6 +298,20 @@ mod tests {
         let names = names_for(d.path());
         assert_eq!(names, ["review-diff", "claude-md-audit"]);
         assert_eq!(detect(d.path()), None);
+    }
+
+    #[test]
+    fn rebuild_and_fix_is_offered_only_in_ccxs_own_source() {
+        let other = project(&["Cargo.toml"]);
+        assert!(template(other.path(), "rebuild-and-fix").is_none());
+        let d = project(&["Cargo.toml"]);
+        std::fs::create_dir_all(d.path().join("crates/ccx-app")).unwrap();
+        std::fs::write(d.path().join("crates/ccx-app/Cargo.toml"), "").unwrap();
+        let wf = template(d.path(), "rebuild-and-fix").expect("offered");
+        assert!(wf.is_manual());
+        assert!(wf.steps[0].check_first);
+        assert_eq!(wf.steps[0].check.as_deref(), Some(CHECK_REBUILD_CCX));
+        assert!(wf.steps[0].prompt.contains("{{check_output}}"));
     }
 
     #[test]

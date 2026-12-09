@@ -136,6 +136,10 @@ pub struct Step {
     /// stuck, so the next run starts from it. The run still ends as `CheckFailed`.
     #[serde(default)]
     pub on_fail: Option<String>,
+    /// Run the check before the first turn: if it already passes, the step costs no turn at all; if it fails, the
+    /// prompt is sent with `{{check_output}}` filled in (the hot-reload loop: build first, ask Claude only on errors).
+    #[serde(default)]
+    pub check_first: bool,
 }
 
 impl Step {
@@ -217,6 +221,9 @@ impl Workflow {
                 if m == 0 || m > MAX_ITERATIONS_CAP {
                     return Err(format!("step {n}: max_iterations must be 1..={MAX_ITERATIONS_CAP}"));
                 }
+            }
+            if s.check_first && s.check.is_none() {
+                return Err(format!("step {n}: check_first needs a check"));
             }
             if let Some(f) = &s.on_fail {
                 if s.check.is_none() {

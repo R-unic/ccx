@@ -5,8 +5,9 @@
 //! `check` command off the UI thread, and turns the session's `result` events back into [`TurnEnd`]s.
 //!
 //! * **Triggers**: manual (Workflows card), `schedule` (one timer armed to the next run, no polling; a run missed while
-//!   ccx was closed starts once on launch if `catch_up = true`), `session_end` and `turn_end` (for a workflow whose
-//!   folder is the one that session ran in). `git_commit` needs X2 and is not wired.
+//!   ccx was closed starts once on launch if `catch_up = true`), `session_end`, `turn_end` and `git_commit` (for a workflow whose
+//!   folder is the one that session ran in; `git_commit` looks at the folder's HEAD after each turn and after a commit
+//!   made from ccx, so it also sees commits Claude made).
 //! * **Safety**: `allowed_tools` is the only pre-approval (`--allowedTools`); permissions stay interactive and a
 //!   pending one raises the normal tray balloon. A usage limit, error, interrupt or dead process **pauses** the run
 //!   and nothing is resent until Resume. Without `worktree = true` a run refuses to start in a folder where another
@@ -73,6 +74,8 @@ pub(super) struct Workflows {
     /// Local seconds up to which schedules have been looked at.
     sched_from: i64,
     message: Option<String>,
+    /// The commit each folder's checkout was last seen at, for the `git_commit` trigger.
+    heads: HashMap<PathBuf, Option<String>>,
 }
 
 fn global_dir() -> Option<PathBuf> {
@@ -109,6 +112,23 @@ pub(super) fn past_runs_summary(env: &Path, workflow: &str) -> String {
     let Some(root) = RunRecord::default_root() else { return String::new() };
     let here: Vec<RunRecord> = RunRecord::list(&root, workflow).into_iter().filter(|r| ccx_history::canonical(&r.env) == ccx_history::canonical(env)).collect();
     ccx_workflow::record::summarize(&here)
+}
+
+/// The `builtin:rebuild-ccx` check: build ccx from its source like `--hot` does. Blocking; runs on a worker thread.
+fn rebuild_check() -> CheckResult {
+    let started = Instant::now();
+    let done = |code: Option<i32>, out: String| CheckResult { exit_code: code, timed_out: false, duration: started.elapsed(), output_tail: out };
+    if cfg!(test) {
+        return done(None, "builds are not run in tests".into());
+    }
+    let Some(root) = crate::hot::workspace_root() else {
+        return done(None, "ccx's source folder was not found (looked next to the exe in `src`, then at the checkout this build came from).".into());
+    };
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    match crate::hot::build(&root, &cancel) {
+        Ok(()) => done(Some(0), "built".into()),
+        Err(errors) => done(Some(1), ccx_workflow::check::tail(&errors)),
+    }
 }
 
 fn outcome_text(o: &Outcome) -> String {
@@ -195,9 +215,39 @@ impl Workflows {
         }
     }
 
+    /// Remember the commit `folder` is at without triggering anything (a run's own commits, a fresh baseline).
+    pub(super) fn note_head(&mut self, folder: &Path) {
+        let folder = ccx_history::canonical(folder);
+        let head = ccx_git::head_sha(&folder);
+        self.heads.insert(folder, head);
+    }
+
+    /// Fire `git_commit` workflows when the commit `folder` is at moved since it was last seen. Commits made by Claude,
+    /// by ccx's commit button, or from a terminal all show up here the next time this is asked (after a turn ends or
+    /// a ccx commit). The first look only records a baseline.
+    pub(super) fn check_commit(&mut self, folder: &Path) {
+        let key = ccx_history::canonical(folder);
+        let now = ccx_git::head_sha(&key);
+        let moved = commit_moved(self.heads.get(&key), now.as_deref());
+        self.heads.insert(key, now);
+        if moved {
+            self.fire_event(WfEvent::GitCommit, folder);
+        }
+    }
+
     /// Earliest next run among the scheduled definitions, in local seconds.
     fn next_run(&self, after: i64) -> Option<i64> {
         self.defs.iter().filter_map(|d| d.wf.trigger.schedule.as_deref()).filter_map(|s| Cron::parse(s).ok()).filter_map(|c| c.next_after(after)).min()
+    }
+}
+
+/// A commit happened: there was a baseline with a commit, and the commit now differs from it (a first commit in an
+/// empty repository counts; losing the head, or a folder never seen, does not).
+fn commit_moved(before: Option<&Option<String>>, now: Option<&str>) -> bool {
+    match (before, now) {
+        (Some(Some(b)), Some(n)) => b != n,
+        (Some(None), Some(_)) => true,
+        _ => false,
     }
 }
 
@@ -227,6 +277,10 @@ impl ChatView {
         self.workflows.defs = defs;
         self.workflows.errors = errors;
         self.workflows.loaded_for = Some(self.cwd.clone());
+        let cwd = self.cwd.clone();
+        if !self.workflows.heads.contains_key(&ccx_history::canonical(&cwd)) {
+            self.workflows.note_head(&cwd);
+        }
         self.arm_schedules(cx);
     }
 
@@ -312,6 +366,16 @@ impl ChatView {
                 let Some(ix) = this.workflows.job_of(uid) else { return };
                 this.workflows.jobs[ix].checking = false;
                 let b = this.budget_input(ix);
+                // A passed ccx build leaves a new exe in place: restart into it once nothing blocks that
+                // (the same hand-over `--hot` uses, which carries these sessions along).
+                let built = {
+                    let runner = &this.workflows.jobs[ix].runner;
+                    let check = runner.workflow().steps.get(runner.step()).and_then(|s| s.check.as_deref());
+                    (check == Some(builtin::CHECK_REBUILD_CCX) && r.passed()).then_some(r.duration)
+                };
+                if let Some(took) = built {
+                    this.hot.built = Some(took);
+                }
                 let a = this.workflows.jobs[ix].runner.check_done(r, &b);
                 this.job_apply(ix, a, cx);
             });
@@ -411,7 +475,7 @@ impl ChatView {
                 let waker = self.waker.clone();
                 self.workflows.jobs[ix].checking = true;
                 std::thread::spawn(move || {
-                    let r = ccx_workflow::run_check(&command, &cwd, timeout);
+                    let r = if command == builtin::CHECK_REBUILD_CCX { rebuild_check() } else { ccx_workflow::run_check(&command, &cwd, timeout) };
                     sink.lock().unwrap_or_else(|e| e.into_inner()).push((uid, r));
                     waker.wake();
                 });
@@ -644,6 +708,50 @@ mod tests {
         let t = w.next_run(0).unwrap();
         assert_eq!(cron::tm_of(t).hour, 6);
         assert_eq!(cron::tm_of(t).minute, 30);
+    }
+
+    #[test]
+    fn only_a_changed_head_after_a_baseline_is_a_commit() {
+        let a = Some("a".to_owned());
+        assert!(!commit_moved(None, Some("a")), "never seen: baseline only");
+        assert!(!commit_moved(Some(&a), Some("a")));
+        assert!(commit_moved(Some(&a), Some("b")));
+        assert!(commit_moved(Some(&None), Some("a")), "first commit of a new repository");
+        assert!(!commit_moved(Some(&a), None));
+    }
+
+    #[test]
+    fn git_commit_workflows_fire_when_head_moves() {
+        let d = tempfile::tempdir().unwrap();
+        let g = d.path().join(".git");
+        std::fs::create_dir_all(g.join("refs/heads")).unwrap();
+        std::fs::write(g.join("HEAD"), "ref: refs/heads/main
+").unwrap();
+        let sha = |c: char| c.to_string().repeat(40);
+        std::fs::write(g.join("refs/heads/main"), sha('a')).unwrap();
+        let wdir = d.path().join(".ccx/workflows");
+        std::fs::create_dir_all(&wdir).unwrap();
+        std::fs::write(wdir.join("c.toml"), "name = \"c\"
+env = \".\"
+trigger = { on = \"git_commit\" }
+[[step]]
+prompt = \"x\"
+").unwrap();
+        let (defs, errors) = Workflows::load(d.path());
+        assert!(errors.is_empty(), "{errors:?}");
+        let mut w = Workflows { defs, ..Default::default() };
+        w.check_commit(d.path());
+        assert!(w.pending.is_empty(), "the first look is a baseline");
+        std::fs::write(g.join("refs/heads/main"), sha('b')).unwrap();
+        w.check_commit(d.path());
+        assert_eq!(w.pending, ["c"]);
+        w.pending.clear();
+        w.check_commit(d.path());
+        assert!(w.pending.is_empty(), "the same commit fires once");
+        std::fs::write(g.join("refs/heads/main"), sha('c')).unwrap();
+        w.note_head(d.path());
+        w.check_commit(d.path());
+        assert!(w.pending.is_empty(), "a run's own commit is absorbed by note_head");
     }
 
     use core::prelude::v1::test;

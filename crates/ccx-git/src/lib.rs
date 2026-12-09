@@ -8,9 +8,11 @@ use ccx_proc::SpawnSpec;
 use std::path::{Path, PathBuf};
 
 pub mod draft;
+mod head;
 mod parse;
 mod worktree;
 
+pub use head::head_sha;
 pub use parse::{parse_status, Change, Entry, Status};
 pub use worktree::{list_worktrees, remove_worktree, Worktree};
 
