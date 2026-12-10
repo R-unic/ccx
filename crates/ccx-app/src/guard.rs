@@ -806,12 +806,16 @@ pub fn check_commit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
     if !recs.iter().any(|r| r.kind == Kind::Edit && r.sid != sid) {
         return None;
     }
-    let st = ccx_git::status(&root).ok().flatten()?;
-    let (files, commits) = candidates(&ops, &root, &st.entries);
+    // Every untracked file by name: the ledger knows files, not the new folder git would show for them.
+    let st = ccx_git::status_all(&root).ok().flatten()?;
+    let (mut files, commits) = candidates(&ops, &root, &st.entries);
+    let root_key = key(&root.to_string_lossy());
+    // The limit is on the files git has to be asked about, which are the ones another session edited.
+    let theirs: std::collections::HashSet<&str> = recs.iter().filter(|r| r.kind == Kind::Edit && r.sid != sid).map(|r| r.path.as_str()).collect();
+    files.retain(|f| theirs.contains(format!("{}/{}", root_key.trim_end_matches('/'), f.to_lowercase()).as_str()));
     if files.is_empty() || files.len() > MAX_FILES {
         return None;
     }
-    let root_key = key(&root.to_string_lossy());
     let (mut foreign, mut shared): (Vec<(String, Vec<Other>)>, Vec<(String, Vec<Other>)>) = (Vec::new(), Vec::new());
     for f in &files {
         let k = format!("{}/{}", root_key.trim_end_matches('/'), f.to_lowercase());
@@ -901,7 +905,7 @@ pub fn check_failed_build(store: &Store, payload: &Value, now: u64) -> Option<Va
     if last.is_empty() {
         return None;
     }
-    let st = ccx_git::status(&root).ok().flatten()?;
+    let st = ccx_git::status_all(&root).ok().flatten()?;
     let dirty: HashMap<String, &str> = st.entries.iter().map(|e| (e.path.to_lowercase(), e.path.as_str())).collect();
     let files: BTreeSet<&str> = last.keys().filter_map(|(_, f)| dirty.get(*f).copied()).collect();
     if files.is_empty() || files.len() > MAX_FILES {
@@ -1221,6 +1225,20 @@ mod tests {
             s = s.wrapping_mul(6364136223846793005).wrapping_add(1);
             let _ = git_ops(&cmd, Path::new(r"C:\r"));
         }
+    }
+
+    #[test]
+    fn another_sessions_file_in_a_new_folder_is_still_noticed() {
+        let (r, s) = (repo(), tempfile::tempdir().unwrap());
+        let (store, root, t0) = (Store::new(s.path().to_path_buf()), r.path(), now());
+        std::fs::create_dir_all(root.join("fresh/deep")).unwrap();
+        edits(&store, "B", root, "fresh/deep/new.rs", t0);
+        // So many other untracked files that a plain count would give up.
+        for i in 0..MAX_FILES + 20 {
+            std::fs::write(root.join(format!("junk{i}.txt")), "x").unwrap();
+        }
+        let d = check_commit(&store, &bash("A", root, "git add -A && git commit -m x"), t0).expect("refused");
+        assert!(text(&d).contains("fresh/deep/new.rs"), "{}", text(&d));
     }
 
     #[test]
