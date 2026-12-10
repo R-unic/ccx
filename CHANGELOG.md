@@ -2,6 +2,18 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.34.2] - 2026-12-10
+
+### Fixes
+
+- settings: Read files saved with a byte-order mark and keep ones that do not parse (`f077374`)
+- accounts: Keep reading cswap output past a line that is not UTF-8 (`39d01ca`)
+- usage: Lose only the damaged line of a torn ledger, not the whole history (`2900a65`)
+- history: Keep showing a session past a line broken by a crash (`a2c6e59`)
+- workflows: Keep your own CLAUDE.md lines and rules when reverting, and stop schedules crashing (`6e52c08`)
+- search: Accept quoted filter values and survive any typed query (`cfc9ff9`)
+- checkpoint: Never restore over newer work, a damaged snapshot or the wrong version of a file (`804ca9e`)
+
 ## [0.34.1] - 2026-12-10
 
 ### Fixes
