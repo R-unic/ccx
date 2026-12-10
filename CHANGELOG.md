@@ -2,6 +2,17 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.34.0] - 2026-12-10
+
+### Features
+
+- permissions: Keyboard shortcuts for allow and deny, with hints on the buttons (`3f70e6e`)
+- composer: Show "Queue a message" as the placeholder while a turn is running (`50ed672`)
+
+### Fixes
+
+- terminal: Finish runs once the scrollback is full, and read output back as printed (`8f3c2fa`)
+
 ## [0.33.0] - 2026-12-10
 
 ### Features
