@@ -30,8 +30,12 @@ per folder. Finished runs in `--out` are skipped, so after a usage limit the sam
 
 `tools/bench/tasks.json`: 20 single commits and 3 two-commit chains. `discover` takes `feat`, `fix` and `perf` commits
 that changed source and separate test files (at most 400 added source lines), and keeps one only if its tests pass at
-the commit, compile against the parent, and at least one fails there. The prompt is the commit message without
+the commit, compile against the parent, and at least one fails there. The prompt starts as the commit message without
 trailers. A chain's commits are asked for one after another, with a constraint given once in the first message.
+
+A commit message often leaves out behaviour its tests require, which no setup could then pass. So a prompt also states
+that behaviour (what must happen, not how to write it); this was added by hand to the current tasks. Do the same after
+`discover` or `add`.
 
 A run passes when every such test passes and no other test of those crates fails.
 
@@ -63,8 +67,8 @@ They are text rules: read a run's diff before leaning on a single mark.
 
 ## Limits
 
-- Tests can demand details the commit message does not give (exact output text in the `ccx-filter` tasks). Such a task
-  fails in every arm and tells nothing; drop it once a baseline shows it.
+- Tests can still demand details a prompt does not give, above all exact output text. Such a task fails in every arm
+  and tells nothing; drop it or complete its prompt once a baseline shows it.
 - The chains are far too short to reach 200K of context.
 - Twenty-odd tasks show only large effects.
 

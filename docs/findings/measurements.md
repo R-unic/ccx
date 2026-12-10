@@ -684,3 +684,6 @@ Not a baseline.
 - 2900a65 is not a fair task: its request says only "lose only the damaged line of a torn ledger", the diff does that,
   and the failed run is the missing second test about figures that overflow, which the request never mentions.
 - What the 17 refused calls were was not recorded (records name them since).
+- Afterwards all 20 single-commit prompts were read against their target tests. 17 left out behaviour the tests require
+  and were completed (the three chains share those prompts). So these three results used older prompts than a baseline
+  will.
