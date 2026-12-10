@@ -78,7 +78,7 @@ impl Render for ChatView {
                 .active(|s| s.opacity(0.75))
                 .tooltip(ui::tip("Send  ·  Enter"))
                 .child(ui::glyph("↑", 16., if ready { theme::on_accent() } else { theme::dim() }))
-                .on_hover(cx.listener(|this, h: &bool, _, cx| this.set_hot_btn("send", *h, cx)))
+                .on_hover(cx.listener(|this, h: &bool, _, cx| this.set_hot_btn(("send", 0), *h, cx)))
                 .on_click(cx.listener(|this, _, w, cx| {
                     let text = this.composer.read(cx).text().to_owned();
                     if !text.trim().is_empty() {
@@ -87,7 +87,7 @@ impl Render for ChatView {
                     }
                     w.focus(&this.composer.focus_handle(cx));
                 }));
-            let (hot, fading) = self.btn_fx("send");
+            let (hot, fading) = self.btn_fx(("send", 0));
             ui::hover_fx(send, ["send-out", "send-in"], hot, fading, move |el, d| {
                 let el = el.relative().top(px(-1.5 * d));
                 if ready { el.opacity(1. - 0.12 * d) } else { el.text_color(theme::text().opacity(0.4 + 0.6 * d)).border_color(theme::accent().opacity(0.6 * d)) }
@@ -377,8 +377,8 @@ impl Render for ChatView {
 }
 
 impl ChatView {
-    /// Records which composer button the pointer is over; the one it left eases out.
-    fn set_hot_btn(&mut self, name: &'static str, hovered: bool, cx: &mut Context<Self>) {
+    /// Records which button the pointer is over; the one it left eases out.
+    pub(super) fn set_hot_btn(&mut self, name: (&'static str, u64), hovered: bool, cx: &mut Context<Self>) {
         if hovered {
             self.hot_btn = Some(name);
             self.cooled_btn = None;
@@ -389,16 +389,16 @@ impl ChatView {
         cx.notify();
     }
 
-    /// (hovered, easing out) for a composer button.
-    fn btn_fx(&self, name: &'static str) -> (bool, bool) {
+    /// (hovered, easing out) for a button.
+    pub(super) fn btn_fx(&self, name: (&'static str, u64)) -> (bool, bool) {
         (self.hot_btn == Some(name), self.cooled_btn == Some(name))
     }
 
     /// A composer icon button whose hover look (background, colour, a small lift) eases in and out.
     fn glyph_button_fx(&self, name: &'static str, btn: Stateful<Div>, on: bool, cx: &mut Context<Self>) -> AnyElement {
-        let (hot, fading) = self.btn_fx(name);
+        let (hot, fading) = self.btn_fx((name, 0));
         let ids = if name == "attach" { ["attach-out", "attach-in"] } else { ["dictate-out", "dictate-in"] };
-        let btn = btn.on_hover(cx.listener(move |this, h: &bool, _, cx| this.set_hot_btn(name, *h, cx)));
+        let btn = btn.on_hover(cx.listener(move |this, h: &bool, _, cx| this.set_hot_btn((name, 0), *h, cx)));
         ui::hover_fx(btn, ids, hot, fading, move |el, d| {
             let el = el.relative().top(px(-1.5 * d)).text_color(theme::text().opacity(0.55 + 0.45 * d));
             if on { el } else { el.bg(theme::hover_bg().opacity(d)) }

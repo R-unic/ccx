@@ -372,9 +372,9 @@ pub struct ChatView {
     pasted: usize,
     /// Voice dictation into the composer (`dictation.rs`).
     dictation: dictation::DictationUi,
-    /// Composer button under the pointer, and the one it just left (eases out), for hover animation.
-    hot_btn: Option<&'static str>,
-    cooled_btn: Option<&'static str>,
+    /// Button under the pointer, and the one it just left (eases out), for hover animation: name and session uid (0 for the composer).
+    hot_btn: Option<(&'static str, u64)>,
+    cooled_btn: Option<(&'static str, u64)>,
     /// Edit/Write diffs, computed once per tool call when first shown.
     previews: HashMap<String, Option<Rc<EditPreview>>>,
     session: Option<Session>,

@@ -437,10 +437,29 @@ impl ChatView {
                                     })
                                     // A line of its own: beside the label it would cut off the name waited for.
                                     .children(waits.is_some().then(|| {
-                                        div().flex().text_xs().text_color(theme::sidebar_dim()).child(div().id(("live-unwait", i)).cursor_pointer().hover(|d| d.text_color(theme::accent())).child("Stop waiting").on_click(cx.listener(move |this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            this.stop_waiting(uid, cx)
-                                        })))
+                                        let key = ("unwait", uid);
+                                        let button = div()
+                                            .id(("live-unwait", i))
+                                            .px_1p5()
+                                            .mt(px(2.))
+                                            .rounded(ui::radius(6.))
+                                            .border_1()
+                                            .border_color(theme::sidebar_dim().opacity(0.4))
+                                            .cursor_pointer()
+                                            .active(|d| d.opacity(0.7))
+                                            .child("Stop waiting")
+                                            .on_hover(cx.listener(move |this, h: &bool, _, cx| this.set_hot_btn(key, *h, cx)))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                // The button goes away with the wait, so no leave event follows.
+                                                this.set_hot_btn(key, false, cx);
+                                                this.stop_waiting(uid, cx)
+                                            }));
+                                        let (hot, fading) = self.btn_fx(key);
+                                        div().flex().text_xs().text_color(theme::sidebar_dim()).child(ui::hover_fx(button, ["unwait-out", "unwait-in"], hot, fading, |el, d| {
+                                            let el = el.relative().top(px(-d)).bg(theme::accent().opacity(0.18 * d));
+                                            if d > 0.5 { el.border_color(theme::accent()).text_color(theme::accent()) } else { el }
+                                        }))
                                     })),
                             )
                             .child(
