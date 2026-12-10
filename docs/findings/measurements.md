@@ -650,3 +650,9 @@ binaries.
 | terse | 21/24 | 770 (-18 %) |
 
 Per-prompt passes were identical in both arms. The rule passed, so `terse_output` now defaults to on. Limits: 3 runs per prompt, one generation model, LLM-judged rubrics (replies and verdicts are saved by the script for hand review), so a small regression could be missed. An earlier regex-based check was dropped: it passed partly wrong replies.
+
+## Listing a folder's saved sessions (2026-12-10)
+
+Release build, a temporary probe on the real history (about 2,000 session files, 4 GB, 84 project directories), listing a
+folder with 378 sessions, 3 runs with a warm file cache. Scanning everything and filtering took 0.68 to 1.03 s;
+`recent_sessions` took 14 to 19 ms and returned the same newest 30. Time to repaint the sidebar was not measured.

@@ -13,6 +13,8 @@ Leaving a session parks it instead of killing it. The per-session fields are a `
   it. Its text and attached files stay as that folder's draft; pasted images are not kept. A session with Remote Control
   on is parked as usual, as is one left for another session in the same folder.
 - Opening a saved session that is already live switches to it.
+- The saved list changes with the folder. Lists are kept in memory per folder and re-read in the background, and opening
+  the folder picker reads the lists of the folders it offers. Only the listed folder's newest files are opened.
 - Two live sessions in one folder get a warning (no locking). Worktree sessions are the real isolation.
 - Live sessions are not persisted. After quitting and starting ccx again they show as saved sessions.
 - A rebuild is not a quit. The new build takes over every running `claude` process, so nothing is `--resume`d and
