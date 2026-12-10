@@ -772,13 +772,8 @@ impl ChatView {
     /// Home state before the first message: the mark, a greeting, the folder, starter prompts and the main shortcuts.
     pub(super) fn empty_state(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let env = self.cwd.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.cwd.display().to_string());
-        let starters: [(&'static str, &'static str, &'static str, Hsla); 4] = [
-            ("◧", "Explain this codebase", "Give me a tour of how this project is put together and where to start reading.", theme::accent()),
-            ("⌕", "Hunt for bugs", "Look through the code I changed recently for likely bugs and explain each one.", theme::accent()),
-            ("✎", "Write tests", "Find the least-tested module in this project and add focused tests for it.", theme::accent()),
-            ("✦", "Review my changes", "Review my uncommitted changes and suggest concrete improvements.", theme::accent()),
-        ];
-        let cards = starters.into_iter().enumerate().map(|(i, (glyph, title, prompt, color))| {
+        let greeting = greeting::for_session(self.uid);
+        let cards = greeting.starters.into_iter().enumerate().map(|(i, (glyph, title, prompt))| {
             ui::enter_staggered(
                 div()
                     .id(("starter", i))
@@ -803,7 +798,7 @@ impl ChatView {
                             .flex()
                             .items_start()
                             .gap_2()
-                            .child(div().flex_none().h(rems(1.35)).flex().items_center().child(ui::glyph(glyph, 16., color)))
+                            .child(div().flex_none().h(rems(1.35)).flex().items_center().child(ui::glyph(glyph, 16., theme::accent())))
                             .child(div().flex_1().min_w_0().line_height(rems(1.35)).font_weight(FontWeight::SEMIBOLD).child(title)),
                     )
                     .child(div().pl_5().text_xs().line_height(rems(1.2)).text_color(theme::dim()).child(prompt))
@@ -836,7 +831,7 @@ impl ChatView {
                     .items_center()
                     .gap_3()
                     .child(ui::brand_mark(40.))
-                    .child(div().pt_2().text_xl().font_weight(FontWeight::SEMIBOLD).child("What are we building today?"))
+                    .child(div().pt_2().text_xl().font_weight(FontWeight::SEMIBOLD).child(greeting.title))
                     .child(div().text_color(theme::dim()).child(format!("in {env}"))),
                 "home-hero",
                 560,

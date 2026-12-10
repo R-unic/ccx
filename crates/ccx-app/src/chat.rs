@@ -659,6 +659,7 @@ mod workflows;
 mod env_vars;
 mod settings_pages;
 mod config_ui;
+mod greeting;
 
 // After `swap_live!`, which it uses.
 mod limit;
@@ -886,7 +887,8 @@ impl ChatView {
         let files: Arc<std::sync::Mutex<(PathBuf, Vec<String>)>> = Arc::new(std::sync::Mutex::new((opts.cwd.clone(), Vec::new())));
         Self::index_files_for(&files, opts.cwd.clone());
         let composer = cx.new(|cx| {
-            let mut c = Composer::new(cx, "How can I help you today?");
+            // The first session's uid is 0.
+            let mut c = Composer::new(cx, greeting::for_session(0).placeholder);
             c.filter_paste = true;
             c
         });

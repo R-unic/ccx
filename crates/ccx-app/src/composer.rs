@@ -194,6 +194,12 @@ impl Composer {
         }
     }
 
+    /// The dimmed text shown while the box is empty.
+    pub fn set_placeholder(&mut self, placeholder: &'static str, cx: &mut Context<Self>) {
+        self.placeholder = placeholder.into();
+        cx.notify();
+    }
+
     /// While focused, wake once per blink phase so the caret toggles. Costs nothing when unfocused (the task ends itself).
     fn ensure_blink(&mut self, cx: &mut Context<Self>) {
         if self.blink_task.is_some() || self.blink_since.elapsed().as_millis() >= BLINK_TIMEOUT_MS {

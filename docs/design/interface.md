@@ -11,6 +11,8 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
   instead) under Today, Yesterday, Previous 7 days, Previous 30 days and Older; dragging reorders sessions
   within a date group.
 - **Top bar:** session title, folder chip, branch chip.
+- **Home** (before the first message): a title, the folder and four task cards that fill the composer. The title, the
+  composer's placeholder and the cards are picked at random from larger sets, and stay the same for that session.
 - **Transcript:** a centred column (narrow, medium or wide). Tool calls are collapsed rows, grouped runs get captions
   ("Read 4 files, ran 2 searches"), thinking is one collapsed "Thought" row, edits end in an Edited-files card with
   Undo, and a Jump to latest pill appears when scrolled up.
