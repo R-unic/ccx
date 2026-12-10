@@ -9,7 +9,7 @@
 
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 /// Usage of one turn, from the CLI's `result` line. Verified on recorded fixtures: `usage` and `total_cost_usd`
@@ -30,16 +30,17 @@ pub struct TurnUsage {
 impl TurnUsage {
     /// Every prompt token sent: fresh input plus cache writes and reads.
     pub fn prompt_tokens(&self) -> u64 {
-        self.input + self.cache_write + self.cache_read
+        self.input.saturating_add(self.cache_write).saturating_add(self.cache_read)
     }
 
+    // The figures come from a file that can be damaged: every sum saturates.
     fn add(&mut self, o: &TurnUsage) {
-        self.input += o.input;
-        self.output += o.output;
-        self.cache_write += o.cache_write;
-        self.cache_read += o.cache_read;
+        self.input = self.input.saturating_add(o.input);
+        self.output = self.output.saturating_add(o.output);
+        self.cache_write = self.cache_write.saturating_add(o.cache_write);
+        self.cache_read = self.cache_read.saturating_add(o.cache_read);
         self.cost_usd += o.cost_usd;
-        self.duration_ms += o.duration_ms;
+        self.duration_ms = self.duration_ms.saturating_add(o.duration_ms);
     }
 
     fn to_json(self) -> Value {
@@ -114,7 +115,7 @@ fn bytes_per_token_x10(kind: &str) -> u64 {
 
 /// Estimated tokens for `bytes` of the given content kind (a filter id, or `"read"` for a refused file read).
 pub fn est_tokens_for(kind: &str, bytes: u64) -> u64 {
-    bytes * 10 / bytes_per_token_x10(kind)
+    bytes.saturating_mul(10) / bytes_per_token_x10(kind)
 }
 
 /// A ledger line.
@@ -185,12 +186,12 @@ pub struct FilterSummary {
 impl FilterSummary {
     pub fn add(&mut self, f: &FilterRun) {
         self.runs += 1;
-        self.raw_bytes += f.raw_bytes;
-        self.filtered_bytes += f.filtered_bytes;
+        self.raw_bytes = self.raw_bytes.saturating_add(f.raw_bytes);
+        self.filtered_bytes = self.filtered_bytes.saturating_add(f.filtered_bytes);
         let e = self.per_filter.entry(f.filter.clone()).or_default();
         e.0 += 1;
-        e.1 += f.raw_bytes;
-        e.2 += f.filtered_bytes;
+        e.1 = e.1.saturating_add(f.raw_bytes);
+        e.2 = e.2.saturating_add(f.filtered_bytes);
     }
 
     pub fn saved_bytes(&self) -> u64 {
@@ -199,7 +200,7 @@ impl FilterSummary {
 
     /// Estimated tokens kept out of the context, using each filter's own bytes-per-token ratio.
     pub fn est_tokens_saved(&self) -> u64 {
-        self.per_filter.iter().map(|(k, (_, raw, filt))| est_tokens_for(k, raw.saturating_sub(*filt))).sum()
+        self.per_filter.iter().map(|(k, (_, raw, filt))| est_tokens_for(k, raw.saturating_sub(*filt))).fold(0, u64::saturating_add)
     }
 }
 
@@ -210,7 +211,7 @@ pub fn read_dedup_summary(entries: &[Entry], since: u64, n: usize) -> (u64, u64,
         if let Entry::ReadDedup { ts, path, bytes, .. } = e {
             if *ts >= since {
                 c += 1;
-                b += bytes;
+                b = u64::saturating_add(b, *bytes);
                 if recent.len() < n {
                     recent.push((*ts, path.clone(), *bytes));
                 }
@@ -223,7 +224,7 @@ pub fn read_dedup_summary(entries: &[Entry], since: u64, n: usize) -> (u64, u64,
 /// New sessions with a shortened skill list at or after `since`: (sessions, bytes left out).
 pub fn skill_list_summary(entries: &[Entry], since: u64) -> (u64, u64) {
     entries.iter().fold((0, 0), |(n, b), e| match e {
-        Entry::SkillList { ts, bytes, .. } if *ts >= since => (n + 1, b + bytes),
+        Entry::SkillList { ts, bytes, .. } if *ts >= since => (n + 1, u64::saturating_add(b, *bytes)),
         _ => (n, b),
     })
 }
@@ -231,7 +232,7 @@ pub fn skill_list_summary(entries: &[Entry], since: u64) -> (u64, u64) {
 /// Terse turns at or after `since`: (turns, reply text bytes written).
 pub fn terse_summary(entries: &[Entry], since: u64) -> (u64, u64) {
     entries.iter().fold((0, 0), |(n, b), e| match e {
-        Entry::Terse { ts, bytes, .. } if *ts >= since => (n + 1, b + bytes),
+        Entry::Terse { ts, bytes, .. } if *ts >= since => (n + 1, u64::saturating_add(b, *bytes)),
         _ => (n, b),
     })
 }
@@ -243,7 +244,7 @@ pub const TERSE_CUT_PCT: u64 = 18;
 /// Estimated output tokens not written, given the reply bytes that were. A projection of the measured cut onto reply
 /// text only (tool calls and thinking are left out), not a measurement of these turns.
 pub fn terse_saved_tokens(bytes: u64) -> u64 {
-    est_tokens_for("reply", bytes) * TERSE_CUT_PCT / (100 - TERSE_CUT_PCT)
+    est_tokens_for("reply", bytes).saturating_mul(TERSE_CUT_PCT) / (100 - TERSE_CUT_PCT)
 }
 
 /// `%APPDATA%\ccx\ledger.jsonl`.
@@ -263,15 +264,20 @@ pub fn append(path: &Path, e: &Entry) -> std::io::Result<()> {
     if std::fs::metadata(path).is_ok_and(|m| m.len() > ROTATE_BYTES) {
         let _ = std::fs::rename(path, path.with_extension("1.jsonl"));
     }
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
-    let mut line = e.to_line();
+    let mut f = std::fs::OpenOptions::new().create(true).read(true).append(true).open(path)?;
+    // A line a crash cut short is ended first, or this one would be lost with it.
+    let mut last = [b'\n'];
+    if f.seek(SeekFrom::End(-1)).is_ok() {
+        f.read_exact(&mut last)?;
+    }
+    let mut line = if last == [b'\n'] { e.to_line() } else { format!("\n{}", e.to_line()) };
     line.push('\n');
     f.write_all(line.as_bytes())
 }
 
-/// Every entry in the file (missing file = none), oldest first.
+/// Every entry in the file (missing file = none), oldest first. A damaged line loses only itself.
 pub fn read(path: &Path) -> Vec<Entry> {
-    std::fs::read_to_string(path).map(|s| s.lines().filter_map(Entry::parse).collect()).unwrap_or_default()
+    std::fs::read(path).map(|b| String::from_utf8_lossy(&b).lines().filter_map(Entry::parse).collect()).unwrap_or_default()
 }
 
 /// Filter savings of the runs at or after `since` (unix seconds; 0 = all).
