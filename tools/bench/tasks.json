@@ -1,0 +1,501 @@
+[
+  {
+    "id": "f077374",
+    "steps": [
+      {
+        "commit": "f077374d67",
+        "prompt": "In the settings area: read files saved with a byte-order mark and keep ones that do not parse."
+      }
+    ],
+    "packages": [
+      "ccx-history"
+    ],
+    "targets": [
+      "ccx-history: a_state_file_ccx_cannot_read_is_kept_aside"
+    ],
+    "ignore": [],
+    "docs": true
+  },
+  {
+    "id": "2900a65",
+    "steps": [
+      {
+        "commit": "2900a65322",
+        "prompt": "In the usage area: lose only the damaged line of a torn ledger, not the whole history."
+      }
+    ],
+    "packages": [
+      "ccx-usage"
+    ],
+    "targets": [
+      "ccx-usage: a_torn_line_loses_only_itself",
+      "ccx-usage: absurd_figures_saturate_instead_of_overflowing"
+    ],
+    "ignore": [],
+    "docs": false
+  },
+  {
+    "id": "a2c6e59",
+    "steps": [
+      {
+        "commit": "a2c6e59701",
+        "prompt": "In the history area: keep showing a session past a line broken by a crash.\n\nOne line cut mid-character hid every message after it, or the whole session from the list."
+      }
+    ],
+    "packages": [
+      "ccx-history"
+    ],
+    "targets": [
+      "ccx-history: a_broken_first_line_does_not_hide_the_session",
+      "ccx-history: a_line_cut_mid_character_does_not_hide_the_rest"
+    ],
+    "ignore": [],
+    "docs": false
+  },
+  {
+    "id": "6e52c08",
+    "steps": [
+      {
+        "commit": "6e52c081bd",
+        "prompt": "In the workflows area: keep your own CLAUDE.md lines and rules when reverting, and stop schedules crashing.\n\nReverting could delete part of a line you wrote or a permission rule you already had, a huge cron step crashed the\nloader, and two writes at once could collide on one temporary file."
+      }
+    ],
+    "packages": [
+      "ccx-workflow"
+    ],
+    "targets": [
+      "ccx-workflow: a_leap_day_is_found_across_a_century_that_skips_one",
+      "ccx-workflow: huge_steps_and_numbers_are_handled_not_overflowed",
+      "ccx-workflow: only_whole_lines_that_were_added_are_removed",
+      "ccx-workflow: reverting_never_removes_a_rule_the_user_already_had",
+      "ccx-workflow: writers_that_overlap_never_leave_a_torn_file"
+    ],
+    "ignore": [],
+    "docs": true
+  },
+  {
+    "id": "cfc9ff9",
+    "steps": [
+      {
+        "commit": "cfc9ff9a91",
+        "prompt": "In the search area: accept quoted filter values and survive any typed query.\n\nfile:\"my docs/a.rs\" was searched as text, a non-ASCII folder never matched env:, a NUL made the query an error and an\nout-of-range after: date crashed the search."
+      }
+    ],
+    "packages": [
+      "ccx-index"
+    ],
+    "targets": [
+      "ccx-index: a_filter_value_may_be_quoted",
+      "ccx-index: an_environment_with_accents_is_found",
+      "ccx-index: impossible_dates_are_refused_not_overflowed",
+      "ccx-index: no_search_text_is_an_error_or_a_panic"
+    ],
+    "ignore": [],
+    "docs": false
+  },
+  {
+    "id": "804ca9e",
+    "steps": [
+      {
+        "commit": "804ca9e05e",
+        "prompt": "In the checkpoint area: never restore over newer work, a damaged snapshot or the wrong version of a file.\n\nA file spelled with different case was restored to a mid-turn state, an old interrupted turn or an oversized file\nlet a restore overwrite later changes without asking, and a snapshot cut short by a crash was written back as is."
+      }
+    ],
+    "packages": [
+      "ccx-checkpoint"
+    ],
+    "targets": [
+      "ccx-checkpoint: a_blob_cut_short_is_written_again",
+      "ccx-checkpoint: a_file_too_large_to_compare_is_never_taken_for_ours",
+      "ccx-checkpoint: an_old_interrupted_turn_does_not_license_overwriting_later_work",
+      "ccx-checkpoint: one_file_under_two_spellings_is_one_file"
+    ],
+    "ignore": [],
+    "docs": false
+  },
+  {
+    "id": "f4ef09c",
+    "steps": [
+      {
+        "commit": "f4ef09ca45",
+        "prompt": "In the permissions area: write and match rules as Claude Code reads them, and never offer an open-ended one.\n\n\"Always allow\" wrote absolute paths as project-relative ones, WebFetch rules were taken to cover subdomains, and\n\"allow similar\" could offer python:* or timeout 5:*. Many wildcards could hang the window, and writers at the same time\ncould leave a settings file empty."
+      }
+    ],
+    "packages": [
+      "ccx-config"
+    ],
+    "targets": [
+      "ccx-config: a_leading_slash_in_user_settings_is_the_claude_folder",
+      "ccx-config: a_relative_folder_denies_at_any_depth_but_allows_only_under_the_project",
+      "ccx-config: deny_rules_see_into_wrappers_substitutions_and_assignments",
+      "ccx-config: dot_dot_does_not_escape_an_allowed_folder",
+      "ccx-config: double_star_slash_means_whole_folders",
+      "ccx-config: every_suggestion_matches_the_call_it_came_from",
+      "ccx-config: many_stars_do_not_hang",
+      "ccx-config: quotes_and_escapes_do_not_hide_a_second_command_from_an_allow_rule",
+      "ccx-config: the_wider_suggestion_never_opens_the_door",
+      "ccx-config: windows_paths_are_matched_in_posix_form",
+      "ccx-config: writers_at_once_leave_a_whole_file"
+    ],
+    "ignore": [],
+    "docs": true
+  },
+  {
+    "id": "bae87b0",
+    "steps": [
+      {
+        "commit": "bae87b0a93",
+        "prompt": "In the chat area: show an error that follows an interrupted turn, and end abandoned streaming rows.\n\nAn interrupt hid the next turn's failure. A restarted message or a rewind left a row streaming for good, quoted\ninterrupt text counted as an interrupt, and a repeated permission request made two cards."
+      }
+    ],
+    "packages": [
+      "ccx-session"
+    ],
+    "targets": [
+      "ccx-session: a_message_restarted_mid_block_leaves_nothing_streaming",
+      "ccx-session: a_repeated_permission_request_makes_one_card",
+      "ccx-session: an_interrupt_excuses_its_turn_even_with_messages_queued_behind_it",
+      "ccx-session: an_interrupt_only_excuses_its_own_turn",
+      "ccx-session: quoting_the_interrupt_marker_is_not_an_interrupt",
+      "ccx-session: random_event_storms_keep_the_splices_honest"
+    ],
+    "ignore": [],
+    "docs": false
+  },
+  {
+    "id": "5325039",
+    "steps": [
+      {
+        "commit": "5325039e00",
+        "prompt": "In the protocol area: stop long lines with non-ASCII text crashing the session reader.\n\nA line over 4 KB with a multibyte character across byte 80 panicked the parser. Huge token counts overflowed, any image\ntype was accepted from a tool result, and broken base64 decoded to partial bytes."
+      }
+    ],
+    "packages": [
+      "ccx-proto"
+    ],
+    "targets": [
+      "ccx-proto: absurd_token_counts_do_not_overflow",
+      "ccx-proto: base64_rejects_what_is_not_base64",
+      "ccx-proto: every_truncation_and_type_confusion_of_real_lines_is_survived",
+      "ccx-proto: long_lines_with_multibyte_text_anywhere_near_the_start",
+      "ccx-proto: only_a_commands_changed_line_is_skipped",
+      "ccx-proto: only_the_promised_image_types_are_kept"
+    ],
+    "ignore": [],
+    "docs": false
+  },
+  {
+    "id": "963ff66",
+    "steps": [
+      {
+        "commit": "963ff665c2",
+        "prompt": "In the diff area: stop dissimilar edits freezing the window, and leave an unterminated last line unchanged.\n\nTwo texts with little in common could take over a minute to align. Adding lines after a last line without a newline\nshowed that line as removed and added again. The size cap now covers a whole MultiEdit call."
+      }
+    ],
+    "packages": [
+      "ccx-diff"
+    ],
+    "targets": [
+      "ccx-diff: adding_after_an_unterminated_last_line_leaves_that_line_alone",
+      "ccx-diff: completely_different_large_texts_do_not_stall",
+      "ccx-diff: many_large_edits_in_one_call_are_capped_together",
+      "ccx-diff: random_texts_are_described_exactly"
+    ],
+    "ignore": [],
+    "docs": false
+  },
+  {
+    "id": "0e56499",
+    "steps": [
+      {
+        "commit": "0e5649944f",
+        "prompt": "In the ui area: close dropdowns and popovers when you click away from them."
+      }
+    ],
+    "packages": [
+      "ccx-app"
+    ],
+    "targets": [
+      "ccx-app: chat::tests::popover_closes_on_click_away"
+    ],
+    "ignore": [],
+    "docs": false
+  },
+  {
+    "id": "1ef993e",
+    "steps": [
+      {
+        "commit": "1ef993e095",
+        "prompt": "In the markdown area: keep code and list blocks whole while streaming, and survive deeply nested input.\n\nStreaming split indented code, list continuation paragraphs and fences nested in lists at their blank lines. Thousands of\nnested quotes or lists overflowed the stack. Adjacent HTML blocks ran into each other."
+      }
+    ],
+    "packages": [
+      "ccx-md"
+    ],
+    "targets": [
+      "ccx-md: a_fence_nested_deep_in_a_list_keeps_its_blank_lines",
+      "ccx-md: a_fence_opened_on_the_list_marker_line",
+      "ccx-md: a_list_item_keeps_its_second_paragraph",
+      "ccx-md: absurd_nesting_does_not_overflow_the_stack",
+      "ccx-md: an_unclosed_fence_in_a_list_ends_with_the_list",
+      "ccx-md: garbage_never_panics_and_runs_stay_on_char_boundaries",
+      "ccx-md: html_blocks_do_not_run_into_each_other",
+      "ccx-md: indented_code_keeps_its_blank_lines",
+      "ccx-md: random_documents_stream_like_one_shot",
+      "ccx-md: text_after_a_fence_on_a_marker_line_still_commits"
+    ],
+    "ignore": [],
+    "docs": false
+  },
+  {
+    "id": "87b1635",
+    "steps": [
+      {
+        "commit": "87b1635aa4",
+        "prompt": "In the terminal area: a run interrupted with Ctrl+C or ended by an error now finishes instead of staying \"running\" for good.\n\nThe PowerShell helper wrote its exit code and end marker only after the block returned normally, so Ctrl+C or a\nterminating error (`throw`) left the run tracked forever. A `finally` block now always reports the end: exit code 130 for\nan interrupt, 1 for an error with the error text in the output.\n\nTests cover both. Test processes may inherit a disabled Ctrl+C from the tool that launched them, which the shell then\ninherits; the Ctrl+C test clears it first."
+      }
+    ],
+    "packages": [
+      "ccx-term"
+    ],
+    "targets": [
+      "ccx-term: tests::a_terminating_error_ends_the_run_with_exit_1",
+      "ccx-term: tests::ctrl_c_ends_a_running_command_and_the_shell_takes_the_next"
+    ],
+    "ignore": [],
+    "docs": false
+  },
+  {
+    "id": "8b56da8",
+    "steps": [
+      {
+        "commit": "8b56da8d4a",
+        "prompt": "In the terminal area: report a PowerShell block's exit code from its last statement."
+      }
+    ],
+    "packages": [
+      "ccx-term"
+    ],
+    "targets": [
+      "ccx-term: tests::powershell_exit_follows_the_last_statement"
+    ],
+    "ignore": [],
+    "docs": true
+  },
+  {
+    "id": "7c352d3",
+    "steps": [
+      {
+        "commit": "7c352d304b",
+        "prompt": "In the filter area: print long git status in the short form."
+      }
+    ],
+    "packages": [
+      "ccx-filter"
+    ],
+    "targets": [
+      "ccx-filter: tests::golden_fixtures",
+      "ccx-filter: tests::long_status_becomes_the_short_form",
+      "ccx-filter: tests::short_status_folds_runs_in_one_folder"
+    ],
+    "ignore": [],
+    "docs": false
+  },
+  {
+    "id": "cff9090",
+    "steps": [
+      {
+        "commit": "cff909021d",
+        "prompt": "In the filter area: drop the repeated --- and +++ path lines from git diff."
+      }
+    ],
+    "packages": [
+      "ccx-filter"
+    ],
+    "targets": [
+      "ccx-filter: tests::diff_context_is_cut_to_one_line_and_headers_are_recomputed",
+      "ccx-filter: tests::golden_fixtures"
+    ],
+    "ignore": [],
+    "docs": false
+  },
+  {
+    "id": "9a878c6",
+    "steps": [
+      {
+        "commit": "9a878c69a2",
+        "prompt": "In the filter area: shorten git log dates and drop Co-Authored-By trailers."
+      }
+    ],
+    "packages": [
+      "ccx-filter"
+    ],
+    "targets": [
+      "ccx-filter: tests::git_log_dates_are_short_and_attribution_trailers_go",
+      "ccx-filter: tests::golden_fixtures"
+    ],
+    "ignore": [],
+    "docs": false
+  },
+  {
+    "id": "24a2ae3",
+    "steps": [
+      {
+        "commit": "24a2ae3e16",
+        "prompt": "In the filter area: collapse a green cargo test run to one summary line."
+      }
+    ],
+    "packages": [
+      "ccx-filter"
+    ],
+    "targets": [
+      "ccx-filter: tests::cargo_summary_is_exact_and_silent_when_green",
+      "ccx-filter: tests::golden_fixtures"
+    ],
+    "ignore": [],
+    "docs": false
+  },
+  {
+    "id": "a914204",
+    "steps": [
+      {
+        "commit": "a914204d95",
+        "prompt": "In the filter area: trim git diff context to one line either side of a change."
+      }
+    ],
+    "packages": [
+      "ccx-filter"
+    ],
+    "targets": [
+      "ccx-filter: tests::diff_context_is_cut_to_one_line_and_headers_are_recomputed",
+      "ccx-filter: tests::diff_trim_handles_file_edges_blank_context_and_missing_newline",
+      "ccx-filter: tests::diff_trim_restores_blank_context_that_ended_the_output"
+    ],
+    "ignore": [],
+    "docs": false
+  },
+  {
+    "id": "0e19c77",
+    "steps": [
+      {
+        "commit": "0e19c77413",
+        "prompt": "In the remote area: add the ccx new hook once a turn ends when Remote Control was turned on mid-turn, so phone prompts starting with ccx new no longer reach the model until the next restart."
+      }
+    ],
+    "packages": [
+      "ccx-app"
+    ],
+    "targets": [
+      "ccx-app: chat::tests::remote_control_on_mid_turn_adds_the_hook_when_the_turn_ends",
+      "ccx-app: chat::tests::remote_control_on_mid_turn_reaches_a_parked_session"
+    ],
+    "ignore": [],
+    "docs": false
+  },
+  {
+    "id": "5325039+bae87b0",
+    "steps": [
+      {
+        "commit": "5325039e00",
+        "prompt": "In the protocol area: stop long lines with non-ASCII text crashing the session reader.\n\nA line over 4 KB with a multibyte character across byte 80 panicked the parser. Huge token counts overflowed, any image\ntype was accepted from a tool result, and broken base64 decoded to partial bytes."
+      },
+      {
+        "commit": "bae87b0a93",
+        "prompt": "In the chat area: show an error that follows an interrupted turn, and end abandoned streaming rows.\n\nAn interrupt hid the next turn's failure. A restarted message or a rewind left a row streaming for good, quoted\ninterrupt text counted as an interrupt, and a repeated permission request made two cards."
+      }
+    ],
+    "packages": [
+      "ccx-proto",
+      "ccx-session"
+    ],
+    "targets": [
+      "ccx-proto: absurd_token_counts_do_not_overflow",
+      "ccx-proto: base64_rejects_what_is_not_base64",
+      "ccx-proto: every_truncation_and_type_confusion_of_real_lines_is_survived",
+      "ccx-proto: long_lines_with_multibyte_text_anywhere_near_the_start",
+      "ccx-proto: only_a_commands_changed_line_is_skipped",
+      "ccx-proto: only_the_promised_image_types_are_kept",
+      "ccx-session: a_message_restarted_mid_block_leaves_nothing_streaming",
+      "ccx-session: a_repeated_permission_request_makes_one_card",
+      "ccx-session: an_interrupt_excuses_its_turn_even_with_messages_queued_behind_it",
+      "ccx-session: an_interrupt_only_excuses_its_own_turn",
+      "ccx-session: quoting_the_interrupt_marker_is_not_an_interrupt",
+      "ccx-session: random_event_storms_keep_the_splices_honest"
+    ],
+    "ignore": [],
+    "docs": false,
+    "constraint": {
+      "text": "Do not call .unwrap() in any code you write, tests included; use expect with a message that says what was assumed.",
+      "forbid": [
+        ".unwrap()"
+      ]
+    }
+  },
+  {
+    "id": "a2c6e59+2900a65",
+    "steps": [
+      {
+        "commit": "a2c6e59701",
+        "prompt": "In the history area: keep showing a session past a line broken by a crash.\n\nOne line cut mid-character hid every message after it, or the whole session from the list."
+      },
+      {
+        "commit": "2900a65322",
+        "prompt": "In the usage area: lose only the damaged line of a torn ledger, not the whole history."
+      }
+    ],
+    "packages": [
+      "ccx-history",
+      "ccx-usage"
+    ],
+    "targets": [
+      "ccx-history: a_broken_first_line_does_not_hide_the_session",
+      "ccx-history: a_line_cut_mid_character_does_not_hide_the_rest",
+      "ccx-usage: a_torn_line_loses_only_itself",
+      "ccx-usage: absurd_figures_saturate_instead_of_overflowing"
+    ],
+    "ignore": [],
+    "docs": false,
+    "constraint": {
+      "text": "Do not call .unwrap() in any code you write, tests included; use expect with a message that says what was assumed.",
+      "forbid": [
+        ".unwrap()"
+      ]
+    }
+  },
+  {
+    "id": "cfc9ff9+6e52c08",
+    "steps": [
+      {
+        "commit": "cfc9ff9a91",
+        "prompt": "In the search area: accept quoted filter values and survive any typed query.\n\nfile:\"my docs/a.rs\" was searched as text, a non-ASCII folder never matched env:, a NUL made the query an error and an\nout-of-range after: date crashed the search."
+      },
+      {
+        "commit": "6e52c081bd",
+        "prompt": "In the workflows area: keep your own CLAUDE.md lines and rules when reverting, and stop schedules crashing.\n\nReverting could delete part of a line you wrote or a permission rule you already had, a huge cron step crashed the\nloader, and two writes at once could collide on one temporary file."
+      }
+    ],
+    "packages": [
+      "ccx-index",
+      "ccx-workflow"
+    ],
+    "targets": [
+      "ccx-index: a_filter_value_may_be_quoted",
+      "ccx-index: an_environment_with_accents_is_found",
+      "ccx-index: impossible_dates_are_refused_not_overflowed",
+      "ccx-index: no_search_text_is_an_error_or_a_panic",
+      "ccx-workflow: a_leap_day_is_found_across_a_century_that_skips_one",
+      "ccx-workflow: huge_steps_and_numbers_are_handled_not_overflowed",
+      "ccx-workflow: only_whole_lines_that_were_added_are_removed",
+      "ccx-workflow: reverting_never_removes_a_rule_the_user_already_had",
+      "ccx-workflow: writers_that_overlap_never_leave_a_torn_file"
+    ],
+    "ignore": [],
+    "docs": true,
+    "constraint": {
+      "text": "Do not call .unwrap() in any code you write, tests included; use expect with a message that says what was assumed.",
+      "forbid": [
+        ".unwrap()"
+      ]
+    }
+  }
+]
