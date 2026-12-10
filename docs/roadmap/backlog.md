@@ -75,7 +75,7 @@ Stop for review after each part.
 
 | Part | Scope | Done when |
 |---|---|---|
-| M12.0 | **Groundwork.** Built: a `worktree = true` workflow's check now runs in the worktree ([how](../design/automation.md#w5-workflows)); `ccx_git::add_worktree`; the cold-build figures. Left: the two CLI spikes below | A mock workflow's check sees the worktree's files; answers are in `findings/` |
+| M12.0 | **Groundwork.** Built: a `worktree = true` workflow's check now runs in the worktree ([how](../design/automation.md#w5-workflows)); `ccx_git::add_worktree`; the cold-build figures. Left: the three CLI spikes below | A mock workflow's check sees the worktree's files; answers are in `findings/` |
 | M12.1 | **Board and runner**, review only: nothing merges by itself | A mock run of three tasks ends with one passed, one parked on a permission and one failed, each in its own worktree |
 | M12.2 | **Auto-merge and batch review** | Tests on real git repos: clean merge, moved branch, conflict, dirty main checkout, weakened test held, revert |
 | M12.3 | **Ceilings, accounts, schedule, keep awake** | A mock run stops at the ceiling and moves only to ticked accounts |
