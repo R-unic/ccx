@@ -666,5 +666,21 @@ folder with 378 sessions, 3 runs with a warm file cache. Scanning everything and
 
 `ccx-bench discover` found 60 `feat`, `fix` and `perf` commits that changed source and separate test files (at most 400
 added source lines). It tried the newest 28 to get 20 tasks. All 8 rejected had new tests that do not compile against
-the parent. 32 candidates are untried. Each test run was made once, so flaky tests have not been looked for. No real
-model has been run on these tasks.
+the parent. 32 candidates are untried. Each test run was made once, so flaky tests have not been looked for.
+
+## Benchmark trial: three tasks, one arm (M10.0, 2026-12-10)
+
+`ccx-bench run` with `arms/baseline.json`, Sonnet 5.5 on a non-active account through `cswap run`, one run per task.
+Not a baseline.
+
+| Task | Passed | Seconds | Turns | Cache read | Cache write | Output | Calls refused | USD at list price |
+|---|---|---|---|---|---|---|---|---|
+| 2900a65 | no (1 of 2 tests) | 523 | 23 | 621K | 33K | 4.7K | 4 | 0.24 |
+| 963ff66 | no (3 of 4, and 1 other test broke) | 646 | 46 | 1,488K | 63K | 12.5K | 10 | 0.53 |
+| cff9090 | yes | 631 | 25 | 855K | 43K | 8.3K | 3 | 0.34 |
+
+- No quality or rule mark was counted in any run.
+- The account's 5-hour window read 6 % before and 13 % after.
+- 2900a65 is not a fair task: its request says only "lose only the damaged line of a torn ledger", the diff does that,
+  and the failed run is the missing second test about figures that overflow, which the request never mentions.
+- What the 17 refused calls were was not recorded (records name them since).
