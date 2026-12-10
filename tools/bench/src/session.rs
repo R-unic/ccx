@@ -41,7 +41,8 @@ pub struct Log {
     pub tokens: Tokens,
     pub cost_usd: f64,
     pub turns: u64,
-    pub denials: u64,
+    /// Calls refused for want of permission: the command, or the tool's name.
+    pub refused: Vec<String>,
     /// Context carried by the latest response of the session itself (sub-agents have their own).
     pub context: u64,
     pub max_context: u64,
@@ -84,7 +85,10 @@ impl Log {
                 self.tokens = t;
                 self.cost_usd = e["total_cost_usd"].as_f64().unwrap_or(self.cost_usd);
                 self.turns += e["num_turns"].as_u64().unwrap_or(0);
-                self.denials += e["permission_denials"].as_array().map_or(0, |a| a.len() as u64);
+                for d in e["permission_denials"].as_array().into_iter().flatten() {
+                    let what = d["tool_input"]["command"].as_str().or(d["tool_name"].as_str()).unwrap_or("unknown");
+                    self.refused.push(what.to_owned());
+                }
                 let text = e["result"].as_str().unwrap_or_default().to_owned();
                 if e["is_error"] == true {
                     let why = if text.is_empty() { e["subtype"].as_str().unwrap_or("error").to_owned() } else { text };
@@ -217,12 +221,13 @@ mod tests {
         let say = |parent: Value, read: u64| json!({"type":"assistant","parent_tool_use_id":parent,"message":{"usage":{"input_tokens":2,"cache_read_input_tokens":read},"content":[{"type":"tool_use","name":"Bash","input":{"command":"cargo test"}}]}});
         assert!(log.read(&say(Value::Null, 100)).is_none());
         assert!(log.read(&say(json!("toolu_1"), 9000)).is_none());
-        let result = |n: u64| json!({"type":"result","is_error":false,"result":"ok","num_turns":2,"total_cost_usd":0.5,"permission_denials":[{}],
+        let result = |n: u64| json!({"type":"result","is_error":false,"result":"ok","num_turns":2,"total_cost_usd":0.5,"permission_denials":[{"tool_name":"Bash","tool_input":{"command":"git push"}}],
             "modelUsage":{"a":{"inputTokens":n,"outputTokens":1,"cacheReadInputTokens":3,"cacheCreationInputTokens":4},"b":{"inputTokens":1}}});
         assert_eq!(log.read(&result(10)), Some(Ok("ok".into())));
         log.read(&result(20));
         assert_eq!(log.tokens, Tokens { input: 21, output: 1, cache_read: 3, cache_write: 4 });
-        assert_eq!((log.context, log.max_context, log.turns, log.denials, log.tools.len()), (102, 102, 4, 2, 2));
+        assert_eq!((log.context, log.max_context, log.turns, log.refused.len(), log.tools.len()), (102, 102, 4, 2, 2));
+        assert_eq!(log.refused[0], "git push");
         assert_eq!(log.tools[0].command(), Some("cargo test"));
         assert_eq!(log.read(&json!({"type":"result","is_error":true,"result":"usage limit"})), Some(Err("usage limit".into())));
     }

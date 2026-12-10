@@ -57,6 +57,9 @@ pub struct Record {
     /// Targets that passed, of `targets`.
     pub targets_passed: usize,
     pub targets: usize,
+    /// The targets that did not pass.
+    #[serde(default)]
+    pub failed: Vec<String>,
     /// Other tests that failed after the change.
     pub regressions: Vec<String>,
     pub build_failed: bool,
@@ -66,6 +69,9 @@ pub struct Record {
     pub turns: u64,
     pub max_context: u64,
     pub denials: u64,
+    /// What was refused.
+    #[serde(default)]
+    pub refused: Vec<String>,
     /// How many times a step boundary compacted or handed off.
     pub resets: u64,
     pub model: String,
@@ -122,7 +128,8 @@ fn add(total: &mut Record, log: &Log) {
     total.tokens.cache_write += log.tokens.cache_write;
     total.cost_usd += log.cost_usd;
     total.turns += log.turns;
-    total.denials += log.denials;
+    total.denials += log.refused.len() as u64;
+    total.refused.extend(log.refused.iter().cloned());
     total.max_context = total.max_context.max(log.max_context);
     if !log.model.is_empty() {
         total.model = log.model.clone();
@@ -216,7 +223,8 @@ pub fn one(env: &Env, task: &Task, arm: &Arm, run: u32) -> Result<(Record, Strin
     sandbox::overlay_tests(env.repo, &task.commits(), &dir)?;
     let result = test_packages(&dir, &target, &task.packages)?;
     record.build_failed = result.build_failed;
-    record.targets_passed = task.targets.iter().filter(|t| result.passed(t)).count();
+    record.failed = task.targets.iter().filter(|t| !result.passed(t)).cloned().collect();
+    record.targets_passed = record.targets - record.failed.len();
     record.regressions = result.tests.iter().filter(|(n, ok)| !**ok && !task.targets.contains(n) && !task.ignore.contains(n)).map(|(n, _)| n.clone()).collect();
     record.passed = !result.build_failed && !result.timed_out && record.targets_passed == record.targets && record.regressions.is_empty();
     Ok((record, diff))
