@@ -316,7 +316,7 @@ impl ChatView {
                 self.evict_warned = None;
                 return Room::Ready;
             }
-            // One waiting for another session goes last: stopping it ends its subscription, and it never carries on.
+            // One waiting for another session goes last: stopping it ends the wait, and it never carries on.
             let Some(i) = self.parked.iter().enumerate().filter(|(_, p)| p.stoppable()).min_by_key(|(_, p)| (p.transcript.waiting_for().next().is_some(), p.transcript.remote.wanted, p.last_active)).map(|(i, _)| i) else {
                 return Room::Full;
             };
@@ -339,7 +339,7 @@ impl ChatView {
     }
 
     /// The person gave up the wait. The CLI cannot cancel a subscription, so a quiet process is stopped (its history
-    /// resumes on the next message); one with other work to do keeps running and may still get the notice.
+    /// resumes on the next message); one with other work to do keeps running and may still hear from the other session.
     pub(super) fn stop_waiting(&mut self, uid: u64, cx: &mut Context<Self>) {
         if uid == self.uid {
             self.drop_wait();
@@ -357,10 +357,10 @@ impl ChatView {
         self.transcript.stop_waiting();
         let quiet = !self.busy() && !self.turn_active && !has_running_work(&self.transcript) && !self.transcript.remote.wanted;
         if quiet && self.stop_session() {
-            self.toast(Notice::Info("Stopped waiting. The session's process was stopped so the notice cannot start a turn; your next message resumes it.".into()));
+            self.toast(Notice::Info("Stopped waiting. The session's process was stopped so the other session cannot start a turn in it; your next message resumes it.".into()));
         } else {
             self.last_active = Instant::now();
-            self.toast(Notice::Info("Stopped waiting. This session is still running, so the notice may yet arrive and start a turn.".into()));
+            self.toast(Notice::Info("Stopped waiting. This session is still running, so the other session may yet answer and start a turn.".into()));
         }
     }
 
@@ -417,7 +417,7 @@ impl ChatView {
 
     pub(super) fn idle_check(&mut self) -> bool {
         let (Some(limit), Some(s)) = (self.idle_exit, self.session.as_ref()) else { return false };
-        // A subscription outstanding is pending work too: the notice can only reach a running process.
+        // Waiting on another session is pending work too: its notice or answer can only reach a running process.
         let pending = has_running_work(&self.transcript) || self.transcript.waiting_for().next().is_some();
         if idle_exit_due(s.is_alive(), s.is_busy(), !self.transcript.permissions.is_empty() || !self.transcript.held.is_empty(), pending, self.transcript.remote.wanted, self.last_active.elapsed(), limit) {
             self.stop_session();

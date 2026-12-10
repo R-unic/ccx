@@ -32,6 +32,8 @@ pub struct Carried {
     held: Vec<ccx_proto::peer::PeerHold>,
     /// Idle subscriptions: the call, the session waited for and the seconds since.
     idle_waits: Vec<(String, String, u64)>,
+    /// Messages awaiting an answer, in the same form.
+    reply_waits: Vec<(String, String, u64)>,
 }
 
 impl Carried {
@@ -68,7 +70,8 @@ impl Transcript {
             remote: self.remote.clone(),
             mcp_status: self.mcp_status.clone(),
             held: self.held.clone(),
-            idle_waits: self.waiting.iter().map(|w| (w.call.clone(), w.name.clone(), w.since.elapsed().as_secs())).collect(),
+            idle_waits: self.carried_waits(false),
+            reply_waits: self.carried_waits(true),
         }
     }
 
@@ -94,6 +97,11 @@ impl Transcript {
         self.remote = c.remote;
         self.mcp_status = c.mcp_status;
         self.held = c.held;
-        self.waiting = c.idle_waits.into_iter().filter_map(|(call, name, age)| Some(Waiting { call, name, since: Instant::now().checked_sub(Duration::from_secs(age))? })).collect();
+        let waits = c.idle_waits.into_iter().map(|w| (w, false)).chain(c.reply_waits.into_iter().map(|w| (w, true)));
+        self.waiting = waits.filter_map(|((call, name, age), reply)| Some(Waiting { call, name, since: Instant::now().checked_sub(Duration::from_secs(age))?, reply })).collect();
+    }
+
+    fn carried_waits(&self, reply: bool) -> Vec<(String, String, u64)> {
+        self.waiting.iter().filter(|w| w.reply == reply).map(|w| (w.call.clone(), w.name.clone(), w.since.elapsed().as_secs())).collect()
     }
 }

@@ -4,28 +4,57 @@ use super::{Item, Notice, Transcript};
 use ccx_proto::peer::{HoldState, Inbound, PeerHold};
 use std::time::{Duration, Instant};
 
-/// How long a subscription counts as outstanding. The CLI's own lifetime for one is not known; its expiry notice ends
-/// the wait sooner, and this keeps a notice that never arrives from holding the process for good.
-const WAIT_LIMIT: Duration = Duration::from_secs(3600);
+/// How long a plain message counts as awaiting its answer. Nothing says one is coming, so this keeps a message that
+/// needed none from holding the process for good. A subscription has no limit: only its notice, the person or the end
+/// of the process ends it.
+const REPLY_LIMIT: Duration = Duration::from_secs(3600);
 
-/// A `notify_when_idle` subscription this session made and has not been answered.
+/// Something this session waits to hear from another: a `notify_when_idle` subscription, or an answer to a message.
 #[derive(Debug, Clone)]
 pub struct Waiting {
     /// The `SendMessage` call that made it.
     pub(super) call: String,
     pub(super) name: String,
     pub(super) since: Instant,
+    /// A message with no subscription: any answer from that session ends it, and so does [`REPLY_LIMIT`].
+    pub(super) reply: bool,
+}
+
+impl Waiting {
+    fn outstanding(&self) -> bool {
+        !self.reply || self.since.elapsed() < REPLY_LIMIT
+    }
+}
+
+/// The text of a `SendMessage` result: its `message` when it is JSON.
+fn said(result: &str) -> String {
+    let json: Option<serde_json::Value> = serde_json::from_str(result).ok();
+    json.as_ref().and_then(|v| v["message"].as_str()).unwrap_or(result).to_owned()
+}
+
+/// The address as called, without the ` [ref]` a listing adds.
+fn bare(to: &str) -> &str {
+    to.split(" [").next().unwrap_or(to)
+}
+
+/// The session a sent message may be answered by. `None` for an answer to a message of theirs (sent to its `uds:`
+/// address), for a subagent or teammate (background work, counted as such) and for a call that sent nothing.
+fn messaged(result: &str, input: &serde_json::Value) -> Option<String> {
+    input["message"].as_str().filter(|m| !m.is_empty())?;
+    let to = bare(input["to"].as_str()?);
+    let said = said(result);
+    let sent = said.contains("(another Claude session on this machine") || said.contains("The message was sent, but no idle subscription was made");
+    (sent && !to.is_empty() && !to.starts_with("uds:")).then(|| to.to_owned())
 }
 
 /// The session a `SendMessage` result says it subscribed to. `None` when it made no subscription (a refused call, or a
 /// recipient that is not a session on this machine).
 fn subscribed_to(result: &str, to: &str) -> Option<String> {
-    let json: Option<serde_json::Value> = serde_json::from_str(result).ok();
-    let message = json.as_ref().and_then(|v| v["message"].as_str()).unwrap_or(result);
+    let message = said(result);
     let rest = &message[message.find("Subscribed \u{2014} ")?..];
     let named = rest.split_once("notice here when ").and_then(|(_, r)| r.split_once(" is next idle")).map(|(n, _)| n.trim_matches('"'));
-    // Failing that, the address as called, without the ` [ref]` a listing adds.
-    let name = named.filter(|n| !n.is_empty()).unwrap_or_else(|| to.split(" [").next().unwrap_or(to));
+    // Failing that, the address as called.
+    let name = named.filter(|n| !n.is_empty()).unwrap_or_else(|| bare(to));
     (!name.is_empty()).then(|| name.to_owned())
 }
 
@@ -34,6 +63,7 @@ impl Transcript {
     pub fn push_peer(&mut self, m: &Inbound) {
         match m {
             Inbound::Message { name, body, .. } => {
+                self.waiting.retain(|w| !(w.reply && w.name == *name));
                 self.push(Item::Peer { name: name.clone(), text: body.clone() });
             }
             Inbound::Notice { idle, problem, text } => {
@@ -45,49 +75,56 @@ impl Transcript {
         }
     }
 
-    /// The sessions this one subscribed to with `notify_when_idle` and has not heard from, oldest first.
+    /// The sessions this one waits to hear from (a subscription or an unanswered message), oldest first.
     pub fn waiting_for(&self) -> impl Iterator<Item = &str> {
-        self.waiting.iter().filter(|w| w.since.elapsed() < WAIT_LIMIT).map(|w| w.name.as_str())
+        self.waiting.iter().filter(|w| w.outstanding()).map(|w| w.name.as_str())
     }
 
     /// The `SendMessage` calls whose subscriptions are outstanding.
     pub fn waiting_calls(&self) -> Vec<String> {
-        self.waiting.iter().filter(|w| w.since.elapsed() < WAIT_LIMIT).map(|w| w.call.clone()).collect()
+        self.waiting.iter().filter(|w| !w.reply).map(|w| w.call.clone()).collect()
     }
 
     /// A notice the CLI saved after `call`, in the line `uuid`: add it if it answers that subscription. Reading the
     /// file again finds the same lines, so each is taken once.
     pub fn saved_notice(&mut self, call: &str, uuid: &str, m: &Inbound) {
         let Inbound::Notice { idle: true, text, .. } = m else { return };
-        let Some(w) = self.waiting.iter().find(|w| w.call == call) else { return };
-        let answers = self.waiting.len() == 1 || text.contains(&format!("\"{}\"", w.name));
+        let Some(w) = self.waiting.iter().find(|w| !w.reply && w.call == call) else { return };
+        let answers = self.waiting.iter().filter(|w| !w.reply).count() == 1 || text.contains(&format!("\"{}\"", w.name));
         if answers && self.peer_seen.insert(uuid.to_owned()) {
             self.push_peer(m);
         }
     }
 
-    /// Forget every outstanding subscription. The CLI has no way to cancel one.
+    /// Forget every outstanding wait. The CLI has no way to cancel a subscription.
     pub fn stop_waiting(&mut self) {
         self.waiting.clear();
     }
 
-    /// A `SendMessage` result: remember the subscription it made, if it made one.
+    /// A `SendMessage` result: remember the subscription it made, or else the message that may be answered.
     pub(super) fn note_subscription(&mut self, tool_use_id: &str, result: &str) {
         let Some(Item::Tool(t)) = self.tools.get(tool_use_id).and_then(|&ix| self.items.get(ix)) else { return };
-        let Some(input) = t.input.as_ref().filter(|i| t.name == "SendMessage" && i["notify_when_idle"] == true) else { return };
-        let Some(name) = subscribed_to(result, input["to"].as_str().unwrap_or_default()) else { return };
-        ccx_log::info!("waiting for another session to go idle");
+        let Some(input) = t.input.as_ref().filter(|_| t.name == "SendMessage") else { return };
+        let subscribed = (input["notify_when_idle"] == true).then(|| subscribed_to(result, input["to"].as_str().unwrap_or_default())).flatten();
+        let reply = subscribed.is_none();
+        let Some(name) = subscribed.or_else(|| messaged(result, input)) else { return };
+        // A message to a session already subscribed to adds nothing: the subscription holds longer.
+        if reply && self.waiting.iter().any(|w| !w.reply && w.name == name) {
+            return;
+        }
+        ccx_log::info!("waiting to hear from another session (reply: {reply})");
         self.waiting.retain(|w| w.name != name);
-        self.waiting.push(Waiting { call: tool_use_id.to_owned(), name, since: Instant::now() });
+        self.waiting.push(Waiting { call: tool_use_id.to_owned(), name, since: Instant::now(), reply });
     }
 
-    /// An idle notice (idle, exited, expired or refused) ends the wait for the session it names. A session renamed
-    /// since is named differently there, so with only one wait outstanding it is that one.
+    /// An idle notice (idle, exited, expired or refused) ends the wait for the session it names, its answer included.
+    /// A session renamed since is named differently there, so with only one subscription outstanding it is that one.
     fn end_wait(&mut self, notice: &str) {
+        let subscriptions = self.waiting.iter().filter(|w| !w.reply).count();
         let before = self.waiting.len();
         self.waiting.retain(|w| !notice.contains(&format!("\"{}\"", w.name)));
-        if self.waiting.len() == before && before == 1 {
-            self.waiting.clear();
+        if self.waiting.len() == before && subscriptions == 1 {
+            self.waiting.retain(|w| w.reply);
         }
     }
 
@@ -235,10 +272,9 @@ mod tests {
     #[test]
     fn only_a_subscription_that_was_made_is_waited_for() {
         let mut t = Transcript::new(None);
-        // A plain message, a refused subscription, and a recipient subscriptions do not reach.
-        send(&mut t, "a", serde_json::json!({ "to": "B", "message": "hi" }), &subscribed("B"));
+        // A refused subscription, and results that say nothing reached another session.
         send(&mut t, "b", serde_json::json!({ "to": "B", "notify_when_idle": true }), "Error: permission denied");
-        send(&mut t, "c", serde_json::json!({ "to": "B", "message": "hi", "notify_when_idle": true }), r#"{"success":true,"message":"The message was sent, but no idle subscription was made."}"#);
+        send(&mut t, "c", serde_json::json!({ "to": "worker", "message": "hi" }), r#"{"success":true,"message":"Message sent to worker's inbox"}"#);
         assert!(waits(&t).is_empty());
         // It ends with the process that made it.
         send(&mut t, "d", serde_json::json!({ "to": "B", "notify_when_idle": true }), &subscribed("B"));
@@ -250,10 +286,38 @@ mod tests {
         let mut next = Transcript::new(None);
         next.restore(carried);
         assert_eq!(waits(&next), ["B"]);
-        // One the CLI never answered stops counting after a while.
-        if let Some(long_ago) = Instant::now().checked_sub(WAIT_LIMIT) {
+        // A subscription never stops counting by itself.
+        if let Some(long_ago) = Instant::now().checked_sub(REPLY_LIMIT * 2) {
             next.waiting[0].since = long_ago;
-            assert!(waits(&next).is_empty());
+            assert_eq!(waits(&next), ["B"]);
         }
+    }
+
+    #[test]
+    fn a_message_to_another_session_is_awaited_until_answered() {
+        let mut t = Transcript::new(None);
+        let sent = r#"{"success":true,"message":"\u201cAsk\u201d \u2192 B (another Claude session on this machine; in that session's inbox)"}"#;
+        let ask = |to: &str| serde_json::json!({ "to": to, "message": "which file?" });
+        send(&mut t, "a", ask(r"uds:\\.\pipe\x"), sent); // an answer to them, not a question
+        assert!(waits(&t).is_empty());
+        send(&mut t, "b", ask("B [c0c1c6]"), sent);
+        send(&mut t, "c", serde_json::json!({ "to": "C", "message": "hi", "notify_when_idle": true }), r#"{"success":true,"message":"The message was sent, but no idle subscription was made."}"#);
+        assert_eq!(waits(&t), ["B", "C"]);
+        assert!(t.waiting_calls().is_empty(), "no notice to look for in the file");
+        let mut next = Transcript::new(None);
+        next.restore(t.carry());
+        assert_eq!(waits(&next), ["B", "C"]);
+        t.push_peer(&Inbound::Message { from: "uds:x".into(), name: "B".into(), body: "that one".into() });
+        assert_eq!(waits(&t), ["C"]);
+        // With no answer it stops counting after a while.
+        if let Some(long_ago) = Instant::now().checked_sub(REPLY_LIMIT) {
+            t.waiting[0].since = long_ago;
+            assert!(waits(&t).is_empty());
+        }
+        // A subscription is not ended by a message, nor replaced by one sent after it.
+        send(&mut t, "d", serde_json::json!({ "to": "B", "notify_when_idle": true }), &subscribed("B"));
+        send(&mut t, "e", ask("B"), sent);
+        t.push_peer(&Inbound::Message { from: "uds:x".into(), name: "B".into(), body: "still busy".into() });
+        assert_eq!((waits(&t), t.waiting_calls()), (vec!["B"], vec!["d".to_owned()]));
     }
 }
