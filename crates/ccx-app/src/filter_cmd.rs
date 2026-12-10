@@ -120,32 +120,50 @@ pub(crate) fn sh_quote(p: &Path) -> Option<String> {
     (!s.contains('\'')).then(|| format!("'{s}'"))
 }
 
+/// The user's Claude Code folder: `CLAUDE_CONFIG_DIR` when set, else `~/.claude`.
+fn claude_dir() -> Option<PathBuf> {
+    std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".claude")))
+}
+
 /// Bash permission rules from the settings files Claude Code reads for `cwd`: (allow, deny + ask). Managed, user,
-/// project and local settings; read-only, and those files hold no secrets.
-fn permission_rules(cwd: Option<&Path>) -> (Vec<String>, Vec<String>) {
-    let mut files = vec![PathBuf::from(r"C:\ProgramData\ClaudeCode\managed-settings.json")];
-    if let Some(h) = std::env::var_os("USERPROFILE") {
-        files.push(PathBuf::from(h).join(".claude").join("settings.json"));
-    }
-    if let Some(c) = cwd {
-        files.push(c.join(".claude").join("settings.json"));
-        files.push(c.join(".claude").join("settings.local.json"));
+/// project and local settings; read-only, and those files hold no secrets. Deny and ask rules are also taken from every
+/// folder above `cwd`, which may be a subfolder of the project. `None` when a file is there but cannot be read: its
+/// deny rules are unknown.
+fn permission_rules(cwd: Option<&Path>, project: Option<&Path>, user: Option<&Path>) -> Option<(Vec<String>, Vec<String>)> {
+    let mut files = vec![(PathBuf::from(r"C:\ProgramData\ClaudeCode\managed-settings.json"), true)];
+    files.extend(user.map(|u| (u.join("settings.json"), true)));
+    for dir in project.into_iter().chain(cwd.into_iter().flat_map(Path::ancestors)) {
+        // Allow rules only count where the CLI is sure to read them.
+        let own = Some(dir) == cwd || Some(dir) == project;
+        files.extend(["settings.json", "settings.local.json"].map(|f| (dir.join(".claude").join(f), own)));
     }
     let (mut allow, mut deny) = (Vec::new(), Vec::new());
-    for f in files {
-        let Some(v) = std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else { continue };
+    for (file, own) in files {
+        let text = match std::fs::read_to_string(&file) {
+            Ok(t) => t,
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => continue,
+            Err(_) => return None,
+        };
+        let text = text.trim_start_matches('\u{feff}');
+        if text.trim().is_empty() {
+            continue;
+        }
+        let v: serde_json::Value = serde_json::from_str(text).ok()?;
         let list = |k: &str| v["permissions"][k].as_array().map(|a| a.iter().filter_map(|r| r.as_str().map(str::to_owned)).collect::<Vec<_>>()).unwrap_or_default();
-        allow.extend(list("allow"));
+        if own {
+            allow.extend(list("allow"));
+        }
         deny.extend(list("deny"));
         deny.extend(list("ask"));
     }
-    (allow, deny)
+    Some((allow, deny))
 }
 
 /// The hook's reply for one PreToolUse payload, or `None` to leave the call alone.
 pub fn hook_reply(payload: &serde_json::Value, exe: &str) -> Option<serde_json::Value> {
     let cwd = payload["cwd"].as_str().map(Path::new);
-    let (allow, deny) = permission_rules(cwd);
+    let project = std::env::var_os("CLAUDE_PROJECT_DIR").map(PathBuf::from);
+    let (allow, deny) = permission_rules(cwd, project.as_deref(), claude_dir().as_deref())?;
     hook_reply_with(payload, exe, &allow, &deny)
 }
 
@@ -282,6 +300,33 @@ pub(crate) fn tee(raw: &[u8]) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A deny rule must be found wherever the CLI could have read it from, and a file that cannot be read stops the
+    /// hook from vouching for anything.
+    #[test]
+    fn deny_rules_are_found_above_a_subfolder_and_a_broken_file_stops_the_hook() {
+        let d = tempfile::tempdir().unwrap();
+        let (project, sub, user) = (d.path().join("p"), d.path().join("p").join("a").join("b"), d.path().join("user"));
+        let write = |dir: &Path, text: &str| {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("settings.json"), text).unwrap();
+        };
+        std::fs::create_dir_all(&sub).unwrap();
+        write(&project.join(".claude"), r#"{"permissions":{"deny":["Bash(git log:*)"],"allow":["Bash(rm:*)"]}}"#);
+        write(&user, "\u{feff}{\"permissions\":{\"ask\":[\"Bash(git diff:*)\"]}}");
+        let (allow, deny) = permission_rules(Some(&sub), None, Some(&user)).unwrap();
+        assert!(deny.contains(&"Bash(git log:*)".to_owned()) && deny.contains(&"Bash(git diff:*)".to_owned()), "{deny:?}");
+        assert!(!allow.contains(&"Bash(rm:*)".to_owned()), "a folder above is not a source of allow rules: {allow:?}");
+        // Named as the project, its allow rules count.
+        let (allow, _) = permission_rules(Some(&sub), Some(&project), Some(&user)).unwrap();
+        assert!(allow.contains(&"Bash(rm:*)".to_owned()), "{allow:?}");
+        for broken in ["{ // comment\n}", "{\"permissions\":", "not json"] {
+            write(&sub.join(".claude"), broken);
+            assert_eq!(permission_rules(Some(&sub), None, Some(&user)), None, "{broken}");
+        }
+        write(&sub.join(".claude"), "  ");
+        assert!(permission_rules(Some(&sub), None, Some(&user)).is_some(), "an empty file holds no rules");
+    }
 
     #[test]
     fn hook_wraps_only_what_is_allowed_anyway() {

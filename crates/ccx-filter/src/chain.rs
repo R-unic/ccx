@@ -130,7 +130,17 @@ fn part(seg: &str, allow: &[String], deny_or_ask: &[String]) -> Option<bool> {
     }
     // Even `cd <subdir>` asks without a rule (real CLI 2.1.339, docs/findings/cli-protocol.md), so no command is
     // taken as allowed on ccx's own judgement here.
-    allow.iter().any(|r| bash_rule_matches(r, seg) || bash_rule_matches(r, body)).then_some(false)
+    (!asks_anyway(body) && allow.iter().any(|r| bash_rule_matches(r, seg) || bash_rule_matches(r, body))).then_some(false)
+}
+
+/// Commands the CLI is documented to ask about even when an allow rule's prefix matches: they run other programs.
+fn asks_anyway(body: &str) -> bool {
+    let Some(w) = split_words(body) else { return true };
+    match w.first().map(String::as_str) {
+        Some("watch" | "setsid" | "ionice" | "flock") => true,
+        Some("find") => w.iter().any(|a| ["-exec", "-ok", "-delete", "-rm", "-fprint", "-files0-from"].iter().any(|f| a.starts_with(f))),
+        _ => false,
+    }
 }
 
 /// The two sides of the one top-level `|` in a part (not inside quotes or after a backslash), or `None` for no pipe or

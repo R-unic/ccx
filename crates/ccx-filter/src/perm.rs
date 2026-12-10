@@ -8,9 +8,9 @@
 
 use crate::split_words;
 
-/// Does a `Bash(...)` permission rule match this command? `Bash` / `Bash(*)` match everything, `Bash(p:*)` matches
-/// `p` and `p <args>`, a pattern with `*` is a wildcard match, anything else must match exactly. Rules for other tools
-/// never match.
+/// Does a `Bash(...)` permission rule match this command? `Bash` / `Bash(*)` match everything, a pattern with `*` is a
+/// wildcard match, a trailing ` *` (or `:*`, the same thing) also matches the bare command, and anything else must match
+/// exactly. Rules for other tools never match.
 pub fn bash_rule_matches(rule: &str, cmd: &str) -> bool {
     let r = rule.trim();
     let cmd = cmd.trim();
@@ -18,25 +18,30 @@ pub fn bash_rule_matches(rule: &str, cmd: &str) -> bool {
         return true;
     }
     let Some(inner) = r.strip_prefix("Bash(").and_then(|x| x.strip_suffix(')')) else { return false };
-    let inner = inner.trim();
-    if let Some(p) = inner.strip_suffix(":*") {
+    let mut spec = std::borrow::Cow::Borrowed(inner.trim());
+    if let Some(p) = spec.strip_suffix(":*") {
         let p = p.trim_end();
-        return cmd == p || cmd.strip_prefix(p).is_some_and(|rest| rest.starts_with(' '));
+        spec = if p.is_empty() { "*".into() } else { format!("{p} *").into() };
     }
-    if inner.contains('*') {
-        return glob(inner, cmd);
+    if !spec.contains('*') {
+        return cmd == spec;
     }
-    cmd == inner
+    glob(&spec, cmd) || spec.strip_suffix(" *").is_some_and(|head| if head.contains('*') { glob(head, cmd) } else { head == cmd })
 }
 
-/// Could a deny / ask rule match? Wider than [`bash_rule_matches`] on purpose: `Bash(git push *)` also counts for a
-/// bare `git push`.
+/// Words that run the command that follows them, so a deny rule for that command applies.
+const WRAPPERS: [&str; 9] = ["timeout", "time", "nice", "nohup", "stdbuf", "command", "builtin", "noglob", "xargs"];
+
+/// Could a deny / ask rule match? Much wider than [`bash_rule_matches`] on purpose: the hook answers `allow` for a
+/// rewritten command the CLI no longer matches rules against, so a miss here lets a denied command run. Quoting and
+/// spacing are undone, and everything behind a wrapper or a variable assignment is tried.
 pub(crate) fn rule_might_match(rule: &str, cmd: &str) -> bool {
     if bash_rule_matches(rule, cmd) {
         return true;
     }
-    let r = rule.trim();
-    r.strip_prefix("Bash(").and_then(|x| x.strip_suffix(')')).and_then(|i| i.trim().strip_suffix(" *")).is_some_and(|p| cmd.trim() == p.trim())
+    let Some(words) = split_words(cmd.trim()) else { return false };
+    let wrapped = words.first().is_some_and(|w| w.contains('=') || WRAPPERS.contains(&w.as_str()));
+    (0..if wrapped { words.len() } else { words.len().min(1) }).any(|i| bash_rule_matches(rule, &words[i..].join(" ")))
 }
 
 /// `*` matches any run of characters (spaces included); everything else is literal.
@@ -56,10 +61,32 @@ fn glob(pat: &str, s: &str) -> bool {
     true
 }
 
+/// Would the shell turn a word into other words (brace expansion or a glob, outside quotes)? `{--output=x,HEAD}` would
+/// pass a check of the words as written.
+fn expands(cmd: &str) -> bool {
+    let (mut quote, mut chars) = (None, cmd.chars());
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some('\''), _) => {}
+            (_, '\\') => {
+                chars.next();
+            }
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '{' | '*' | '?' | '[') => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Plain read-only git: `status`, `log`, `diff`, `show`, and `branch` that only lists. No options before the
-/// subcommand (`-c` can run programs, `-C` moves elsewhere), and no option that writes files or runs external
-/// programs (`--output`, `--ext-diff`, `--textconv`).
+/// subcommand (`-c` can run programs, `-C` moves elsewhere), no option that writes files or runs external programs
+/// (`--output`, `--ext-diff`, `--textconv`), and nothing the shell would expand.
 pub fn read_only_git(cmd: &str) -> bool {
+    if expands(cmd) {
+        return false;
+    }
     let Some(w) = split_words(cmd.trim()) else { return false };
     if w.first().map(String::as_str) != Some("git") || w.len() < 2 {
         return false;
@@ -102,7 +129,9 @@ mod tests {
         assert!(bash_rule_matches("Bash(cargo test)", "cargo test"));
         assert!(!bash_rule_matches("Bash(cargo test)", "cargo test -p x"));
         assert!(bash_rule_matches("Bash(cargo *)", "cargo build --release"));
-        assert!(!bash_rule_matches("Bash(cargo *)", "cargo"));
+        // As documented, a trailing ` *` also covers the bare command.
+        assert!(bash_rule_matches("Bash(cargo *)", "cargo"));
+        assert!(!bash_rule_matches("Bash(cargo *)", "cargoo"));
         assert!(bash_rule_matches("Bash(cargo * -p ccx-*)", "cargo test -p ccx-filter"));
         assert!(bash_rule_matches("Bash", "anything"));
         assert!(bash_rule_matches("Bash(*)", "anything"));

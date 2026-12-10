@@ -87,8 +87,10 @@ its own `grep`, `find` or `ls` would change their arguments.
 
 **Permissions.** The CLI checks permissions against the *rewritten* command, so a plain rewrite would break the user's
 allow rules. The hook therefore wraps only what would be allowed anyway, and answers `allow` for exactly that:
-read-only git (`status`, `log`, `diff`, `show`, listing-only `branch`; no global options, `--output`, `--ext-diff` or
-`--textconv`), or a command matching one of the user's allow rules with no deny or ask rule that could match.
+read-only git (`status`, `log`, `diff`, `show`, listing-only `branch`; no global options, `--output`, `--ext-diff`,
+`--textconv` or unquoted braces and globs), or a command matching one of the user's allow rules with no deny or ask rule
+that could match. Deny and ask rules are matched widely (quoting and spacing undone, wrappers such as `timeout` looked
+past) and are also read from folders above the working one; a settings file that does not parse stops all rewriting.
 Everything else is untouched. So `cargo`, `dotnet` or a test runner without an allow rule, and calls allowed only by "allow for this session",
 are not filtered. A chain is rewritten only if **every** part would be allowed anyway: a filterable part as above, or
 any other part through an allow rule. That includes `cd`: the real CLI asks even for `cd <subfolder> && git status`

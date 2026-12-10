@@ -280,4 +280,6 @@ pub(crate) fn is_signal(line: &str) -> bool {
 }
 
 #[cfg(test)]
+mod hostile;
+#[cfg(test)]
 mod tests;
