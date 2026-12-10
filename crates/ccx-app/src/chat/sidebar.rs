@@ -206,7 +206,9 @@ impl ChatView {
                         this.new_session(cwd, cx)
                     })),
             )
-            .child(
+            .child({
+                // The folder picker (head and list) is one box, so only a click outside both closes it.
+                let picker = div().flex_none().flex().flex_col().gap_2().child(
                 div()
                     .id("env-toggle")
                     .w_full()
@@ -316,7 +318,9 @@ impl ChatView {
                         div().flex().flex_col().gap_2().px_2().py_1().children([0.7, 0.5, 0.6].into_iter().enumerate().map(|(i, w)| div().flex().items_center().gap_2().child(ui::skeleton(i).size(px(12.))).child(ui::skeleton(i).h(px(10.)).w(relative(w)))))
                     }))
                     .with_animation("env-open", Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()), |el, d| el.opacity(d))
-            }))
+            }));
+                if self.env_menu { self.click_away(picker, |t| t.env_menu, |t, _| t.env_menu = false, cx) } else { picker }
+            })
             .child(
                 div()
                     .flex_none()

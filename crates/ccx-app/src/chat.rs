@@ -459,6 +459,8 @@ pub struct ChatView {
     settings_open: bool,
     /// The id of the settings dropdown that is expanded, if any (see `dropdown.rs`).
     dropdown_open: Option<&'static str>,
+    /// The last mouse press began outside the open dropdown or popover (`click_away`).
+    pressed_outside: bool,
     /// Which page of the settings modal is showing.
     settings_page: SettingsPage,
     settings_search: Entity<Composer>,
@@ -1172,6 +1174,7 @@ impl ChatView {
             copied: None,
             settings_open: false,
             dropdown_open: None,
+            pressed_outside: false,
             settings_page: SettingsPage::Appearance,
             settings_search,
             discord_id_input,

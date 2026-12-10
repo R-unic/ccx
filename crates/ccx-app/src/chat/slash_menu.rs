@@ -167,9 +167,7 @@ impl ChatView {
             .w_full()
             .max_h(rems(ROW_REMS * VISIBLE_ROWS));
         let bar = ui::scrollbar("menu", self.scrolls.menu.0.borrow().base_handle.clone());
-        Some(
-            div().w_full().flex().justify_center().px_6().pb_1().child(
-                div()
+        let card = div()
                     .w_full()
                     .max_w(px(self.settings.width.px()))
                     .flex()
@@ -190,9 +188,16 @@ impl ChatView {
                             .pb_1()
                             .child(ui::label(title)),
                     )
-                    .child(div().relative().child(rows).child(bar))
-                    .with_animation(kind, Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()), |el, d| el.opacity(d).relative().top(px((1.0 - d) * 6.0))),
-            ),
-        )
+                    .child(div().relative().child(rows).child(bar));
+        let card = self.click_away(
+            card,
+            |t| t.menu.is_some(),
+            |t, cx| {
+                t.menu = None;
+                t.composer.update(cx, |c, _| c.menu_open = false);
+            },
+            cx,
+        );
+        Some(div().w_full().flex().justify_center().px_6().pb_1().child(card.with_animation(kind, Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()), |el, d| el.opacity(d).relative().top(px((1.0 - d) * 6.0)))))
     }
 }

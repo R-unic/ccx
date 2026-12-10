@@ -184,10 +184,7 @@ impl ChatView {
                 this.pop = None;
                 cx.notify();
             }));
-        Some(
-            div().w_full().h_0().relative().child(div().absolute().bottom_0().left_0().right_0().flex().justify_center().px_6().pb_1().child(
-                div().w_full().max_w(px(self.settings.width.px())).flex().child(
-                    div()
+        let card = div()
                         .id("acc-pop-card")
                         .occlude()
                         .w(px(460.))
@@ -206,9 +203,11 @@ impl ChatView {
                         .children(follow)
                         .children(status.map(|s| div().px_2().pt_1().text_xs().text_color(if a.restart_due(self.uid) { theme::warn() } else { theme::dim() }).child(s)))
                         .child(div().px_2().pt_1().child(login))
-                        .child(manage)
-                        .with_animation("pop-account", Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()), |el, d| el.opacity(d).relative().top(px((1.0 - d) * 6.0))),
-                ),
+                        .child(manage);
+        let card = self.click_away(card, |t| t.pop, |t, _| t.pop = None, cx).with_animation("pop-account", Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()), |el, d| el.opacity(d).relative().top(px((1.0 - d) * 6.0)));
+        Some(
+            div().w_full().h_0().relative().child(div().absolute().bottom_0().left_0().right_0().flex().justify_center().px_6().pb_1().child(
+                div().w_full().max_w(px(self.settings.width.px())).flex().child(card),
             )),
         )
     }

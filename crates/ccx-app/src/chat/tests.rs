@@ -122,6 +122,28 @@ fn settings_modal_and_chip_popovers(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |v, _| v.model), Some("haiku"));
 }
 
+/// A click outside a popover closes it; a drag that only ends outside does not happen to count as one.
+#[gpui::test]
+fn popover_closes_on_click_away(cx: &mut TestAppContext) {
+    let exe = crate::test_mock::exe("mock-claude");
+    cx.executor().allow_parking();
+    let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    view.update(cx, |v, cx| {
+        v.pop = Some(Pop::Mode);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    // The top right corner of the transcript, well clear of the popover above the composer.
+    let away = cx.update(|w, _| point(w.viewport_size().width / 2., gpui::px(100.)));
+    cx.simulate_mouse_up(away, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |v, _| v.pop == Some(Pop::Mode)), "a release alone is not a click");
+    cx.simulate_click(away, Modifiers::none());
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |v, _| v.pop.is_none()));
+}
+
 #[test]
 fn human_sizes() {
     assert_eq!((human(87), human(41_800), human(200_000), human(1_000_000)), ("87".into(), "41.8K".into(), "200K".into(), "1M".into()));

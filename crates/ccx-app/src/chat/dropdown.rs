@@ -16,7 +16,30 @@ impl DropOpt {
 }
 
 impl ChatView {
-    /// A dropdown: a head showing `shown`, and a list of `options` that opens in the flow of the row (not floating)
+    /// Close an open dropdown or popover (`el`) when a left click starts and ends outside it. `state` says what is open
+    /// and `close` shuts it. Closing waits for the click's own handlers: if they already changed `state` (the button that
+    /// toggles this dropdown, or one that opens another), it is left as they set it. It acts on release, so an in-flow
+    /// list does not shift the clicked control away before the click lands.
+    pub(super) fn click_away<E: InteractiveElement, K: PartialEq + 'static>(&self, el: E, state: fn(&ChatView) -> K, close: fn(&mut ChatView, &mut Context<ChatView>), cx: &mut Context<Self>) -> E {
+        let was = Rc::new(state(self));
+        el.capture_any_mouse_down(cx.listener(|this, _, _, _| this.pressed_outside = false))
+            .on_mouse_down_out(cx.listener(|this, _, _, _| this.pressed_outside = true))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                // A drag that began inside (a scrollbar) and ended outside is not a click away.
+                if !this.pressed_outside {
+                    return;
+                }
+                let was = was.clone();
+                cx.defer_in(window, move |this, _, cx| {
+                    if state(this) == *was {
+                        close(this, cx);
+                        cx.notify();
+                    }
+                });
+            }))
+    }
+
+    /// A dropdown:a head showing `shown`, and a list of `options` that opens in the flow of the row (not floating)
     /// so the settings page's scroll area never clips it. A click on an option passes its index to `pick` and closes
     /// the list. Only one dropdown is open at a time (`dropdown_open` holds its id).
     pub(super) fn dropdown(&self, id: &'static str, shown: String, options: Vec<DropOpt>, cx: &mut Context<Self>, pick: fn(&mut ChatView, usize, &mut Context<ChatView>)) -> AnyElement {
@@ -60,6 +83,8 @@ impl ChatView {
                     .children(o.note.map(|n| div().text_xs().text_color(theme::dim()).child(n)))
             }))
         });
-        div().w(px(320.)).flex().flex_col().child(head).children(list).into_any_element()
+        let root = div().w(px(320.)).flex().flex_col().child(head).children(list);
+        // Only the open one listens: a closed dropdown must not shut the open one.
+        if open { self.click_away(root, |t| t.dropdown_open, |t, _| t.dropdown_open = None, cx) } else { root }.into_any_element()
     }
 }

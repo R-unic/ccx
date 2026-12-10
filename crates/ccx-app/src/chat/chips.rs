@@ -248,12 +248,7 @@ impl ChatView {
                 .child(switch(self.ultracode))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_ultracode(cx)))
         });
-        // A zero-height anchor just above the composer: the popover floats over the transcript (absolute, growing
-        // upwards) instead of taking layout space, so opening it never pushes the chat up.
-        Some(
-            div().w_full().h_0().relative().child(div().absolute().bottom_0().left_0().right_0().flex().justify_center().px_6().pb_1().child(
-                div().w_full().max_w(px(self.settings.width.px())).flex().child(
-                    div()
+        let card = div()
                         .id("pop-card")
                         .occlude()
                         .w(px(290.))
@@ -274,17 +269,21 @@ impl ChatView {
                         .children((which == Pop::Effort && !self.busy()).then(|| self.effective_effort().0.and_then(|e| crate::effort_hint::suggest(&self.transcript.items, &e))).flatten().map(|h| div().flex_none().px_2().pb_1().text_xs().text_color(theme::dim()).child(h)))
                         .children((which == Pop::Effort).then(|| crate::tips::cache_change_cost(crate::tips::CacheChange::Effort, self.transcript.context_tokens, self.idle_for())).flatten().map(|c| div().flex_none().px_2().pb_1().text_xs().text_color(theme::warn()).child(c)))
                         .child(div().relative().flex().flex_col().min_h_0().child(div().id("pop-scroll").track_scroll(&self.scrolls.pop).flex().flex_col().gap(px(2.)).min_h_0().overflow_y_scroll().children(items)).child(ui::scrollbar("pop", self.scrolls.pop.clone())))
-                        .children(ultracode)
-                        .with_animation(
-                            match which {
-                                Pop::Model => "pop-model",
-                                Pop::Effort => "pop-effort",
-                                Pop::Mode | Pop::Account => "pop-mode",
-                            },
-                            Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
-                            |el, d| el.opacity(d).relative().top(px((1.0 - d) * 6.0)),
-                        ),
-                ),
+                        .children(ultracode);
+        let card = self.click_away(card, |t| t.pop, |t, _| t.pop = None, cx).with_animation(
+            match which {
+                Pop::Model => "pop-model",
+                Pop::Effort => "pop-effort",
+                Pop::Mode | Pop::Account => "pop-mode",
+            },
+            Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
+            |el, d| el.opacity(d).relative().top(px((1.0 - d) * 6.0)),
+        );
+        // A zero-height anchor just above the composer: the popover floats over the transcript (absolute, growing
+        // upwards) instead of taking layout space, so opening it never pushes the chat up.
+        Some(
+            div().w_full().h_0().relative().child(div().absolute().bottom_0().left_0().right_0().flex().justify_center().px_6().pb_1().child(
+                div().w_full().max_w(px(self.settings.width.px())).flex().child(card),
             )),
         )
     }
