@@ -134,6 +134,8 @@ pub struct Composer {
     selecting: Option<(usize, Range<usize>)>,
     scroll_y: Pixels,
     placeholder: SharedString,
+    /// A turn is running: the box shows [`QUEUE_PLACEHOLDER`] instead of its own placeholder.
+    queueing: bool,
     history: ed::History,
     pub enabled: bool,
     /// The text came from walking back through sent prompts (Up on an empty box): Up and Down keep walking.
@@ -154,6 +156,7 @@ pub struct Composer {
     follow_key: (usize, usize, Range<usize>),
 }
 
+const QUEUE_PLACEHOLDER: &str = "Queue a message";
 const BLINK_MS: u128 = 530;
 /// The caret blinks for this long after the last key or move, then stays solid (Windows' own 5 s caret timeout). Each blink
 /// phase redraws the whole window, so an idle focused composer would otherwise cost CPU forever.
@@ -180,6 +183,7 @@ impl Composer {
             selecting: None,
             scroll_y: px(0.),
             placeholder: placeholder.to_owned().into(),
+            queueing: false,
             history: ed::History::default(),
             enabled: true,
             recalling: false,
@@ -194,7 +198,20 @@ impl Composer {
         }
     }
 
+    /// While a turn runs, a sent message is queued: say so in the empty box.
+    pub fn set_queueing(&mut self, queueing: bool, cx: &mut Context<Self>) {
+        if self.queueing != queueing {
+            self.queueing = queueing;
+            cx.notify();
+        }
+    }
+
     /// The dimmed text shown while the box is empty.
+    fn shown_placeholder(&self) -> SharedString {
+        if self.queueing { QUEUE_PLACEHOLDER.into() } else { self.placeholder.clone() }
+    }
+
+    /// Sets the placeholder shown when no turn is running.
     pub fn set_placeholder(&mut self, placeholder: &'static str, cx: &mut Context<Self>) {
         self.placeholder = placeholder.into();
         cx.notify();

@@ -39,6 +39,7 @@ impl Render for ChatView {
             self.window_title = title;
         }
 
+        self.composer.update(cx, |c, cx| c.set_queueing(busy, cx));
         let focused = self.composer.focus_handle(cx).is_focused(window);
         let ready = !self.composer.read(cx).text().trim().is_empty();
         let action_button = if busy {

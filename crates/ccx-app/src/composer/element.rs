@@ -108,7 +108,7 @@ impl Element for ComposerElement {
     fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
         let (content, placeholder) = {
             let c = self.input.read(cx);
-            (SharedString::from(c.content.clone()), c.placeholder.clone())
+            (SharedString::from(c.content.clone()), c.shown_placeholder())
         };
         let lh = window.line_height();
         let mut style = Style::default();
@@ -129,7 +129,7 @@ impl Element for ComposerElement {
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Prepaint {
         let c = self.input.read(cx);
         let (text, color, placeholder) = if c.content.is_empty() {
-            (c.placeholder.clone(), theme::placeholder(), true)
+            (c.shown_placeholder(), theme::placeholder(), true)
         } else {
             (SharedString::from(c.content.clone()), theme::composer_text(), false)
         };
