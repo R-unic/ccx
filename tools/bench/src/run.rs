@@ -1,15 +1,14 @@
 //! One task under one arm: the sandbox, the session or sessions, the hidden tests and the scores.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use ccx_proc::SpawnSpec;
 use serde::{Deserialize, Serialize};
 
 use crate::proc::{self, git};
 use crate::sandbox;
 use crate::score::{self, Scores};
-use crate::session::{Log, Session, Spec, Tokens, TIME_LIMIT};
+use crate::session::{Launch, Log, Session, Spec, Tokens, TIME_LIMIT};
 use crate::tasks::Task;
 use crate::tests_run::test_packages;
 
@@ -79,7 +78,7 @@ pub struct Record {
 pub struct Env<'a> {
     pub repo: &'a Path,
     pub work: &'a Path,
-    pub claude: PathBuf,
+    pub launch: Launch,
     pub judge: Option<String>,
     pub step_limit: Duration,
 }
@@ -137,7 +136,7 @@ fn judge(env: &Env, model: &str, request: &str, diff: &str) -> Option<u64> {
         "You are checking whether a change does everything it was asked to. Judge only completeness: ignore style, length and whether you would have done it differently. A part is missing when the request clearly asks for it and the diff does not do it.\n\nREQUEST:\n{request}\n\nDIFF:\n{}\n\nReply with ONLY the number of missing parts.",
         &diff[..cut]
     );
-    let spec = SpawnSpec::new(env.claude.clone()).cwd(env.work).args(["-p", "--model", model, "--tools", "", "--no-session-persistence"]);
+    let spec = env.launch.spec().cwd(env.work).args(["-p", "--model", model, "--tools", "", "--no-session-persistence"]);
     let o = proc::run(&spec, &prompt, Duration::from_secs(600)).ok().filter(|o| o.ok)?;
     String::from_utf8_lossy(&o.stdout).trim().parse().ok()
 }
@@ -151,7 +150,7 @@ pub fn one(env: &Env, task: &Task, arm: &Arm, run: u32) -> Result<(Record, Strin
     let base = git(&dir, &["rev-parse", "HEAD"])?.trim().to_owned();
 
     let vars: Vec<(String, String)> = arm.env.clone().into_iter().collect();
-    let spec = Spec { claude: &env.claude, cwd: &dir, target: &target, model: arm.model.as_deref(), args: &arm.args, env: &vars };
+    let spec = Spec { launch: &env.launch,cwd: &dir, target: &target, model: arm.model.as_deref(), args: &arm.args, env: &vars };
     let mut record = Record { task: task.id.clone(), arm: arm.name.clone(), run, targets: task.targets.len(), ..Record::default() };
     let mut tools = Vec::new();
     let mut after_first = String::new();

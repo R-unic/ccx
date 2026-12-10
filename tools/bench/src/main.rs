@@ -4,7 +4,7 @@
 //! cargo run -p ccx-bench -- discover [--want 20]                find tasks and prove them (builds, no tokens)
 //! cargo run -p ccx-bench -- add <sha,sha,..> [--constraint "..." --forbid a,b]
 //! cargo run -p ccx-bench -- run --arms tools/bench/arms/handoff.json --out <dir> [--runs 1] [--tasks id,id]
-//!                               [--limit N] [--judge <model>] [--minutes 45] [--claude <path>] [--yes]
+//!                               [--limit N] [--judge <model>] [--minutes 45] [--claude <path>] [--account N] [--yes]
 //! cargo run -p ccx-bench -- report <dir>
 //! ```
 //!
@@ -39,7 +39,7 @@ impl Args {
                 Some("yes") => {
                     a.options.insert("yes".into(), String::new());
                 }
-                Some(name) if ["repo", "work", "tasks-file", "want", "constraint", "forbid", "arms", "out", "runs", "tasks", "limit", "judge", "minutes", "claude"].contains(&name) => {
+                Some(name) if ["repo", "work", "tasks-file", "want", "constraint", "forbid", "arms", "out", "runs", "tasks", "limit", "judge", "minutes", "claude", "account"].contains(&name) => {
                     let value = raw.next().ok_or_else(|| format!("--{name} needs a value"))?;
                     a.options.insert(name.into(), value);
                 }
@@ -140,7 +140,9 @@ fn real_main() -> Result<(), String> {
             }
             let messages: usize = plan.iter().map(|(_, t, a)| t.steps.len() + if a.between == run::Between::Continue { 0 } else { t.steps.len() - 1 }).sum();
             let judged = if args.get("judge").is_some() { plan.len() } else { 0 };
-            println!("{} runs to do ({} already done): {} tasks x {} arms x {runs}; {messages} messages to claude and {judged} judge calls, on the account `claude` is signed in to.", plan.len(), done.len(), all.len(), arms.len());
+            let account = args.get("account").map(|n| n.parse::<u32>().map_err(|_| "--account is a cswap account number")).transpose()?;
+            let whose = account.map_or("the account `claude` is signed in to".to_owned(), |n| format!("stored account {n} through `cswap run`"));
+            println!("{} runs to do ({} already done): {} tasks x {} arms x {runs}; {messages} messages to claude and {judged} judge calls, on {whose}.", plan.len(), done.len(), all.len(), arms.len());
             if args.get("yes").is_none() {
                 println!("Nothing was run. Add --yes to spend them.");
                 return Ok(());
@@ -148,9 +150,12 @@ fn real_main() -> Result<(), String> {
             let env = run::Env {
                 repo: &repo,
                 work: &work,
-                claude: match args.get("claude") {
-                    Some(p) => PathBuf::from(p),
-                    None => proc::program("claude")?,
+                launch: session::Launch {
+                    claude: match args.get("claude") {
+                        Some(p) => PathBuf::from(p),
+                        None => proc::program("claude")?,
+                    },
+                    pin: account.map(|n| proc::program("cswap").map(|c| (c, n))).transpose()?,
                 },
                 judge: args.get("judge").map(str::to_owned),
                 step_limit: Duration::from_secs(60 * args.number("minutes", 45)?),

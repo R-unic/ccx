@@ -98,8 +98,25 @@ impl Log {
     }
 }
 
+/// How `claude` is started: directly, or as a stored account through `cswap run`, which leaves the active one alone.
+pub struct Launch {
+    pub claude: PathBuf,
+    /// `cswap` and the account number.
+    pub pin: Option<(PathBuf, u32)>,
+}
+
+impl Launch {
+    /// The command up to where `claude`'s own arguments go; the same wrapper arguments as `ccx_session`'s pin.
+    pub fn spec(&self) -> SpawnSpec {
+        match &self.pin {
+            Some((cswap, n)) => SpawnSpec::new(cswap.clone()).args(["run", &n.to_string(), "--require-session", "--share-history", "--"]),
+            None => SpawnSpec::new(self.claude.clone()),
+        }
+    }
+}
+
 pub struct Spec<'a> {
-    pub claude: &'a Path,
+    pub launch: &'a Launch,
     pub cwd: &'a Path,
     pub target: &'a Path,
     pub model: Option<&'a str>,
@@ -123,7 +140,9 @@ fn inherited() -> impl Iterator<Item = std::ffi::OsString> {
 
 impl Session {
     pub fn start(s: &Spec) -> Result<Session, String> {
-        let mut spec = SpawnSpec::new(PathBuf::from(s.claude))
+        let mut spec = s
+            .launch
+            .spec()
             .cwd(s.cwd)
             .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"])
             .args(["--permission-mode", "acceptEdits", "--allowedTools", ALLOWED]);
@@ -181,6 +200,16 @@ pub const TIME_LIMIT: &str = "time limit";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pinned_account_goes_through_cswap_run_without_switching() {
+        let mut l = Launch { claude: "claude".into(), pin: None };
+        assert!(l.spec().args.is_empty());
+        l.pin = Some(("cswap".into(), 2));
+        let s = l.spec();
+        assert_eq!(s.program, PathBuf::from("cswap"));
+        assert_eq!(s.args, ["run", "2", "--require-session", "--share-history", "--"]);
+    }
 
     #[test]
     fn usage_is_the_process_total_and_context_ignores_sub_agents() {

@@ -20,6 +20,7 @@ cargo run -p ccx-bench -- add <sha>,<sha> --constraint "..." --forbid "text"    
 | `--judge <model>` | One extra call per run counts parts of the request left undone | off |
 | `--minutes N` | Time limit per message | 45 |
 | `--claude <path>` | Another `claude` | the one on `PATH` |
+| `--account N` | Run as stored account N through `cswap run`; the active account is not switched | the signed-in one |
 
 `--work` (default `D:/ccx-bench`) holds the sandbox (`slot`) and build folder (`target`), so run one benchmark at a time
 per folder. Finished runs in `--out` are skipped, so after a usage limit the same command carries on. `--out` gets
