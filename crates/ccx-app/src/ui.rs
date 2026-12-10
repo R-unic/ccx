@@ -150,7 +150,10 @@ pub fn icon_button(id: impl Into<ElementId>, glyph: &'static str, on: bool) -> S
 /// Eases a button's hover look in (`hot`) or out (`fading`) instead of snapping; `look(el, d)` draws it at strength `d` (0..1).
 /// `ids` are the element ids for the out and in runs (the animation restarts when `hot` flips).
 pub fn hover_fx<E: IntoElement + 'static>(el: E, ids: [&'static str; 2], hot: bool, fading: bool, look: impl Fn(E, f32) -> E + 'static) -> AnyElement {
-    if !(hot || fading) || !ANIMATIONS.load(std::sync::atomic::Ordering::Relaxed) {
+    if !ANIMATIONS.load(std::sync::atomic::Ordering::Relaxed) {
+        return if hot { look(el, 1.).into_any_element() } else { el.into_any_element() };
+    }
+    if !(hot || fading) {
         return el.into_any_element();
     }
     el.with_animation(ids[hot as usize], Animation::new(Duration::from_millis(150)).with_easing(ease_out_quint()), move |el, t| look(el, if hot { t } else { 1. - t }))
