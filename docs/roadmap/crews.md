@@ -114,13 +114,17 @@ Stop for review after each part that ships.
 
 ## To verify in M11.0
 
-Needs real turns: state the account, number of turns and run time, and wait for the owner's OK.
+**Delivery is settled** ([findings](../findings/cli-protocol.md#how-a-message-reaches-a-running-session-cli-21341-2026-12-10)):
 
-- That context added by a `UserPromptSubmit` hook reaches the model under `-p` stream-json, and how much it may hold.
-- What a user line written to stdin during a turn does. If it does not reach the model at the next step, whether
-  `PostToolUse` context can carry your message and still be taken as yours.
+- Other members' messages go in `UserPromptSubmit` context, under 10,000 characters per wake or the model gets only a
+  preview and a file path. ccx must split or summarise a longer backlog.
+- Your message to a busy member is written to stdin: it arrives at the next tool result as yours. Sent while the final
+  reply is generating, it starts a turn of its own. No hook is needed for it.
+- Both `tools` and `--disallowedTools` remove `SendMessage` and `ListAgents`.
+
+Still open, and needing real turns (state the account, number of turns and run time, and wait for the owner's OK):
+
 - That in auto mode a member's text in hook context does not count as your approval.
-- That `tools` or `--disallowedTools` removes `SendMessage` and `ListAgents`.
 - Whether members keep to their roles, mention each other and answer `pass`.
 
 ## Code

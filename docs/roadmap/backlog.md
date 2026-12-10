@@ -75,7 +75,7 @@ Stop for review after each part.
 
 | Part | Scope | Done when |
 |---|---|---|
-| M12.0 | **Groundwork.** Built: a `worktree = true` workflow's check now runs in the worktree ([how](../design/automation.md#w5-workflows)); `ccx_git::add_worktree`; the cold-build figures. Left: the three CLI spikes below | A mock workflow's check sees the worktree's files; answers are in `findings/` |
+| M12.0 | **Groundwork.** Built: a `worktree = true` workflow's check now runs in the worktree ([how](../design/automation.md#w5-workflows)); `ccx_git::add_worktree`; the cold-build figures. Left: the auto mode denial below | A mock workflow's check sees the worktree's files; answers are in `findings/` |
 | M12.1 | **Board and runner**, review only: nothing merges by itself | A mock run of three tasks ends with one passed, one parked on a permission and one failed, each in its own worktree |
 | M12.2 | **Auto-merge and batch review** | Tests on real git repos: clean merge, moved branch, conflict, dirty main checkout, weakened test held, revert |
 | M12.3 | **Ceilings, accounts, schedule, keep awake** | A mock run stops at the ceiling and moves only to ticked accounts |
@@ -84,10 +84,16 @@ Stop for review after each part.
 
 ## To verify in M12.0
 
-- How long the CLI waits on an unanswered `can_use_tool`, and what it does after.
-- What stream-json shows for an auto mode denial in an unattended turn.
-- Whether a session started in a ccx-made worktree gets the main checkout's `.claude/settings.local.json` rules, which
-  the worktree itself does not have.
+- What a real classifier's auto mode denial looks like (needs a real turn). The event shape of a refusal is
+  [recorded](../findings/cli-protocol.md#unattended-permissions-and-worktree-rules-cli-21341-2026-12-10) for an
+  unavailable check only.
+
+What the [spikes](../findings/cli-protocol.md#unattended-permissions-and-worktree-rules-cli-21341-2026-12-10) change:
+
+- A parked task stays a live process while its card waits. Closing it lets the turn carry on past the refused call, so
+  the runner interrupts first if it has to close one.
+- A task session gets `--settings <main checkout>/.claude/settings.local.json`, or your local allow and deny rules do
+  not apply in its worktree. Passing the file brings your local allow rules with it, beyond the task's allowed list.
 
 Answered ([figures](../findings/measurements.md#a-fresh-worktree-of-ccx-what-it-lacks-and-what-a-cold-build-costs-m120-2026-12-09)):
 a worktree holds committed files only, and a cold build of ccx is about 4.5 minutes and 4 GB. So M12.1 gives each

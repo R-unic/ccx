@@ -111,12 +111,13 @@ example to ask its user something. ccx would then wait for the ledger instead: s
 files are committed or clean, or say that the other session stopped with them still changed. Two sessions waiting on
 each other must be detected and both told.
 
-## Step 8: dev servers and ports (planned, count first)
+## Step 8: dev servers and ports (not to be built unless the count changes)
 
 **Gain:** a session reuses a server another one is running, instead of failing on the port or killing it.
 
-**Count first.** The scan lumps ports and servers with build locks (43 flagged since 2026-12-06, most of them possibly
-locks, which step 3 handles). Split that category. If port and server episodes are rare, do not build this.
+**Counted 2026-12-10:** no port or server episode since 2026-12-06
+([figures](../findings/measurements.md#what-other-sessions-work-costs-conflict-guard-baseline-2026-12-08)). The design
+below stays in case `interference.py` starts reporting them.
 
 **Registry.** Every `claude` process ccx starts is in its own job object, so a listening TCP port belongs to the session
 whose job holds the listening process. While a session has background tasks, ccx looks up its listeners (Windows TCP
@@ -162,5 +163,5 @@ session's remaining locks at the end of its turn. Still open:
 
 ## Order and measurement
 
-4 next. Step 8 only if its count justifies it, and 5 with X8. Each step has an off switch and logs its runs to
+4 next. Step 8 only if its count comes to justify it, and 5 with X8. Each step has an off switch and logs its runs to
 `guard\log.jsonl`. Steps 2 and 3 are measured as described above (6, 7a and 9 are already in).

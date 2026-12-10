@@ -348,6 +348,51 @@ session file).
   `get_context_usage`, `mcp_status`, `rename_session` and `set_peer_delivery` produced none (control requests only,
   no turn). A turn started by a finished background task also opens with it alone (`background_task.jsonl`).
 
+## Unattended permissions and worktree rules (CLI 2.1.341, 2026-12-10)
+
+`python tools/spike_backlog.py <wait|gone|auto|rules> <scratch>`: the real CLI against a scripted stand-in for the model
+API on 127.0.0.1 (`tools/fake_api.py`; empty config dir, made-up key), so no tokens and no account. This shows what the
+CLI does, not what a model does.
+
+**A pending `can_use_tool` when the process goes away** (`fixtures/claude/permission_stdin_closed.jsonl`):
+
+- Closing stdin fails the call with `Tool permission request failed: AbortError: Tool permission stream closed before
+  response received`, and **the turn goes on**: the model gets that error and answers before the process ends.
+- Killing the process leaves no result. On `--resume` the call is not in what is sent to the model, which sees
+  `No response requested.` in its place.
+- Neither way asks again on resume. So a parked task must keep its process alive to be answered; once it has exited,
+  resuming needs a message, and the model has to make the call again.
+
+**Auto mode** cannot run against a stand-in: its check is on the server. The CLI sends `system/informational`, then
+`system/permission_denied` (`decision_reason_type: "classifier"`, here `decision_reason_code:
+"auto_mode_no_check_in_session"`) and an error `tool_result`, with no `can_use_tool`
+(`fixtures/claude/auto_mode_unavailable.jsonl`). A real classifier's denial has not been recorded.
+
+**Settings rules in a worktree**, folders trusted, one `mkdir` call per rule:
+
+| Where the session runs | Allow in committed `settings.json` | Allow and deny in the main checkout's `settings.local.json` |
+|---|---|---|
+| Main checkout | applied | applied |
+| Worktree, beside the repo or under `.claude/worktrees` | applied | **neither applied** (both ask) |
+| Worktree, with `--settings <main>/.claude/settings.local.json` | applied | applied |
+
+In an untrusted folder the committed allow rule was ignored, while the local rules still applied in the main checkout.
+
+## How a message reaches a running session (CLI 2.1.341, 2026-12-10)
+
+`python tools/spike_crews.py <context|midturn|tools> <scratch>`, the same stand-in setup.
+
+- **`UserPromptSubmit` `additionalContext` reaches the model** under `-p` stream-json, as a system message beginning
+  `UserPromptSubmit hook additional context: `. 9,990 characters arrived whole. At 10,100 and above the model gets a
+  2 KB preview and the path of a file holding the rest.
+- **A user line written to stdin during a tool call** reaches the model with that call's result, in the same turn (one
+  `result`), as `The user sent a new message while you were working:` and the line, still in the user role.
+- **A user line written while the final reply is generating** becomes its own turn after it (a second `result`).
+- `PostToolUse` context arrives as a system message, `PostToolUse:Bash hook additional context: …`, apart from the
+  user's text.
+- `--disallowedTools SendMessage,ListAgents` removes both from the request and from `system/init`. So does a `--tools`
+  list that leaves them out.
+
 ## cswap (1.4.0)
 
 - `cswap list --json` and `cswap status --json` (`schemaVersion: 1`) give, per account: `number`, `email`, `active`,

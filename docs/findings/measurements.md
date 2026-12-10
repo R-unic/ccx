@@ -205,6 +205,11 @@ episode, and between a tenth and a quarter of the weighted tokens go to them. Ea
 weighted tokens, roughly two responses at that context. A guard that removes one episode pays for many hook runs, which
 cost process time but no tokens unless they fire. Re-run the same command after two weeks with the guard on and compare.
 
+**Ports and servers (2026-12-10).** The same scan since 2026-12-06 (414 transcripts) now splits "lock or port": of 75
+flagged responses, 2 matched a port or server word, and both were about porting code. No tool result showed a port
+already in use. So the group is build locks and other contention, and dev server sharing (multi-session step 8) has no
+episode to remove.
+
 ### Cost of the guard and build lock (2026-12-08)
 
 `python -I tools/guard_bench.py <release ccx.exe> 30`: 30 runs per path on this PC, a throwaway repo, `APPDATA`
