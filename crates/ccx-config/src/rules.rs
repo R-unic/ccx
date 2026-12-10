@@ -4,6 +4,7 @@
 //! The matcher is built from the CLI's documented rule forms and is **approximate** (the UI says so): the CLI is the
 //! authority. Precedence used: deny beats ask beats allow, whichever scope the rule is in.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
@@ -145,73 +146,145 @@ pub struct Ctx {
     pub home: Option<String>,
 }
 
-fn norm_path(p: &str) -> String {
-    let p = p.replace('\\', "/");
-    let p = p.strip_prefix("./").unwrap_or(&p);
-    if cfg!(windows) {
-        p.to_lowercase()
-    } else {
-        p.to_owned()
-    }
+/// One step of a wildcard pattern.
+enum Tok {
+    Lit(char),
+    /// `?`: one character but `/`.
+    One,
+    /// `*` in a path: anything but `/`.
+    Name,
+    /// Anything.
+    Any,
+    /// `**/`: nothing, or whole folders.
+    Dirs,
 }
 
-/// `*` = anything but `/`, `**` = anything, `?` = one character but `/`.
-pub fn glob(pat: &[char], text: &[char]) -> bool {
-    match pat.split_first() {
-        None => text.is_empty(),
-        Some(('*', rest)) if rest.first() == Some(&'*') => {
-            let rest = &rest[1..];
-            let rest = rest.strip_prefix(&['/']).unwrap_or(rest); // `**/` also matches nothing
-            (0..=text.len()).any(|i| glob(rest, &text[i..]))
+/// Does the whole of `text` match? Tracks every position the pattern can have reached, so a pattern with many stars
+/// costs its length times the text's, not an exponential search.
+fn matched(pat: &[Tok], text: &str) -> bool {
+    let text: Vec<char> = text.chars().collect();
+    let mut at = vec![false; text.len() + 1];
+    at[0] = true;
+    for tok in pat {
+        let mut next = vec![false; at.len()];
+        let mut open = false; // a run of the wildcard is under way
+        for i in 0..at.len() {
+            match tok {
+                Tok::Lit(c) => next[i] = i > 0 && at[i - 1] && text[i - 1] == *c,
+                Tok::One => next[i] = i > 0 && at[i - 1] && text[i - 1] != '/',
+                Tok::Name => {
+                    open = at[i] || (open && text[i - 1] != '/');
+                    next[i] = open;
+                }
+                Tok::Any => {
+                    open |= at[i];
+                    next[i] = open;
+                }
+                Tok::Dirs => {
+                    next[i] = at[i] || (open && text[i - 1] == '/');
+                    open |= at[i];
+                }
+            }
         }
-        Some(('*', rest)) => (0..=text.len()).take_while(|&i| i == 0 || text[i - 1] != '/').any(|i| glob(rest, &text[i..])),
-        Some(('?', rest)) => text.first().is_some_and(|c| *c != '/') && glob(rest, &text[1..]),
-        Some((c, rest)) => text.first() == Some(c) && glob(rest, &text[1..]),
+        if !next.contains(&true) {
+            return false;
+        }
+        at = next;
     }
+    at[text.len()]
 }
 
-fn glob_str(pat: &str, text: &str) -> bool {
-    glob(&pat.chars().collect::<Vec<_>>(), &text.chars().collect::<Vec<_>>())
+/// `*` = anything but `/`, `**` = anything (`**/` whole folders only), `?` = one character but `/`.
+pub fn glob(pat: &str, text: &str) -> bool {
+    let mut toks = Vec::new();
+    let mut chars = pat.chars().peekable();
+    while let Some(c) = chars.next() {
+        toks.push(match c {
+            '*' if chars.next_if_eq(&'*').is_some() => {
+                if chars.next_if_eq(&'/').is_some() {
+                    Tok::Dirs
+                } else {
+                    Tok::Any
+                }
+            }
+            '*' => Tok::Name,
+            '?' => Tok::One,
+            c => Tok::Lit(c),
+        });
+    }
+    matched(&toks, text)
+}
+
+/// In shell specifiers `*` matches anything (including `/` and spaces) and `?` is itself.
+fn wild(pat: &str, text: &str) -> bool {
+    matched(&pat.chars().map(|c| if c == '*' { Tok::Any } else { Tok::Lit(c) }).collect::<Vec<_>>(), text)
+}
+
+fn drive_of(p: &str) -> Option<char> {
+    let mut c = p.chars();
+    c.next().filter(|d| d.is_ascii_alphabetic() && c.next() == Some(':'))
 }
 
 fn is_abs(p: &str) -> bool {
-    p.starts_with('/') || p.chars().nth(1) == Some(':')
+    p.starts_with(['/', '\\']) || drive_of(p).is_some()
+}
+
+/// A path in the form rules are matched in, as the CLI does: forward slashes, `C:\x` as `/c/x`, `.` and `..` resolved.
+fn posix(p: &str) -> String {
+    let mut p = p.replace('\\', "/");
+    if let Some(d) = drive_of(&p) {
+        p = format!("/{}{}", d.to_ascii_lowercase(), &p[2..]);
+    }
+    let root = p.starts_with('/');
+    let mut out: Vec<&str> = Vec::new();
+    for seg in p.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." if out.last().is_some_and(|s| *s != "..") => {
+                out.pop();
+            }
+            ".." if root => {}
+            s => out.push(s),
+        }
+    }
+    format!("{}{}", if root { "/" } else { "" }, out.join("/"))
 }
 
 fn join_cwd(cwd: &str, rest: &str) -> String {
     format!("{}/{rest}", cwd.replace('\\', "/").trim_end_matches('/'))
 }
 
-fn path_matches(spec: &str, path: &str, ctx: &Ctx) -> bool {
-    let mut pat = spec.replace('\\', "/");
-    if let (Some(rest), Some(home)) = (pat.strip_prefix("~/"), &ctx.home) {
-        pat = join_cwd(home, rest);
-    } else if let Some(rest) = pat.strip_prefix("//") {
-        // `//path` = absolute from the file system root (`//C:/x` on Windows)
-        pat = if rest.chars().nth(1) == Some(':') { rest.to_owned() } else { format!("/{rest}") };
-    } else if let Some(rest) = pat.strip_prefix('/') {
-        // `/path` = relative to the project root
-        pat = match &ctx.cwd {
-            Some(c) => join_cwd(c, rest),
-            None => rest.to_owned(),
-        };
-    } else if !pat.contains('/') {
-        pat = format!("**/{pat}"); // a bare name matches anywhere, like gitignore
-    } else if !pat.starts_with("**/") && !is_abs(&pat) {
-        if let Some(c) = &ctx.cwd {
-            pat = join_cwd(c, pat.strip_prefix("./").unwrap_or(&pat));
-        }
-    }
-    let mut full = path.replace('\\', "/");
-    if !is_abs(&full) {
-        if let Some(c) = &ctx.cwd {
-            full = join_cwd(c, &full);
-        }
-    }
-    glob_str(&norm_path(&pat), &norm_path(&full))
+/// `any_depth`: a deny or ask rule for a relative folder also covers folders of that name further down.
+fn path_matches(spec: &str, path: &str, ctx: &Ctx, any_depth: bool) -> bool {
+    let spec = spec.replace('\\', "/");
+    let under = |base: &Option<String>, rest: &str| base.as_deref().map_or_else(|| rest.to_owned(), |b| join_cwd(b, rest));
+    let mut deeper = None;
+    let pat = if let Some(rest) = spec.strip_prefix("~/") {
+        under(&ctx.home, rest)
+    } else if let Some(rest) = spec.strip_prefix("//") {
+        // Absolute from the file system root: `//c/x` on Windows.
+        if drive_of(rest).is_some() { rest.to_owned() } else { format!("/{rest}") }
+    } else if let Some(rest) = spec.strip_prefix('/') {
+        // Relative to the folder of the settings file's project.
+        under(&ctx.cwd, rest)
+    } else if is_abs(&spec) || spec.starts_with("**/") {
+        spec.clone()
+    } else if let Some(rest) = spec.strip_prefix("./") {
+        under(&ctx.cwd, rest)
+    } else if !spec.contains('/') {
+        format!("**/{spec}") // a bare name matches anywhere, like gitignore
+    } else {
+        deeper = any_depth.then(|| format!("**/{spec}"));
+        under(&ctx.cwd, &spec)
+    };
+    let full = if is_abs(path) { path.to_owned() } else { under(&ctx.cwd, path) };
+    let norm = |p: &str| if cfg!(windows) { posix(p).to_lowercase() } else { posix(p) };
+    let full = norm(&full);
+    std::iter::once(pat).chain(deeper).any(|p| glob(&norm(&p), &full))
 }
 
-/// Split a shell command into its simple commands at `&&`, `||`, `;`, `|`, `&` and newlines outside quotes.
+/// Split a shell command into its simple commands at `&&`, `||`, `;`, `|`, `&` and newlines outside quotes and not
+/// escaped. The `&` of a redirection (`2>&1`, `&>`) is part of its command.
 pub fn split_command(cmd: &str) -> Vec<String> {
     let (mut out, mut cur, mut quote) = (Vec::new(), String::new(), None::<char>);
     let mut it = cmd.chars().peekable();
@@ -221,13 +294,18 @@ pub fn split_command(cmd: &str) -> Vec<String> {
                 quote = None;
                 cur.push(c);
             }
+            (None | Some('"'), '\\') => {
+                cur.push(c);
+                cur.extend(it.next());
+            }
             (Some(_), c) => cur.push(c),
             (None, '"' | '\'') => {
                 quote = Some(c);
                 cur.push(c);
             }
+            (None, '&') if cur.ends_with(['>', '<']) || it.peek() == Some(&'>') => cur.push(c),
             (None, '&' | '|') => {
-                if it.peek() == Some(&c) {
+                if it.peek() == Some(&c) || (c == '|' && it.peek() == Some(&'&')) {
                     it.next();
                 }
                 out.push(std::mem::take(&mut cur));
@@ -240,33 +318,65 @@ pub fn split_command(cmd: &str) -> Vec<String> {
     out.into_iter().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect()
 }
 
-fn shell_one(spec: &str, cmd: &str) -> bool {
-    let spec = spec.trim();
-    if let Some(prefix) = spec.strip_suffix(":*") {
-        let prefix = prefix.trim_end();
-        return cmd == prefix || cmd.strip_prefix(prefix).is_some_and(|r| r.starts_with(' '));
-    }
-    if spec.contains('*') {
-        let (p, t): (Vec<char>, Vec<char>) = (spec.chars().collect(), cmd.chars().collect());
-        return wild(&p, &t);
-    }
-    spec == cmd
+/// Words that run the command that follows them.
+const WRAPPERS: [&str; 9] = ["timeout", "time", "nice", "nohup", "stdbuf", "command", "builtin", "noglob", "xargs"];
+
+/// Every command a deny or ask rule is checked against: each simple command, also those inside substitutions and
+/// subshells, and what follows a wrapper or a variable assignment.
+fn denied_forms(cmd: &str) -> Vec<String> {
+    let mut forms = split_command(cmd);
+    forms.extend(cmd.split(['(', ')', '`']).filter(|_| cmd.contains(['(', '`'])).flat_map(split_command));
+    let behind: Vec<String> = forms
+        .iter()
+        .flat_map(|f| {
+            let words: Vec<&str> = f.split_whitespace().collect();
+            let wrapped = words.first().is_some_and(|w| w.contains('=') || WRAPPERS.contains(w));
+            (1..if wrapped { words.len() } else { 0 }).map(move |i| words[i..].join(" "))
+        })
+        .collect();
+    forms.extend(behind);
+    forms.push(cmd.trim().to_owned());
+    forms
 }
 
-/// `*` matches anything (including `/` and spaces) in shell specifiers.
-fn wild(pat: &[char], text: &[char]) -> bool {
-    match pat.split_first() {
-        None => text.is_empty(),
-        Some(('*', rest)) => (0..=text.len()).any(|i| wild(rest, &text[i..])),
-        Some((c, rest)) => text.first() == Some(c) && wild(rest, &text[1..]),
+/// A trailing `:*` is a trailing ` *`, which also covers the bare command.
+fn shell_one(spec: &str, cmd: &str) -> bool {
+    let spec = spec.trim();
+    let spec = match spec.strip_suffix(":*").map(str::trim_end) {
+        Some("") => "*".to_owned(),
+        Some(p) => format!("{p} *"),
+        None => spec.to_owned(),
+    };
+    if !spec.contains('*') {
+        return spec == cmd;
     }
+    wild(&spec, cmd) || spec.strip_suffix(" *").is_some_and(|head| wild(head, cmd))
 }
 
 fn host_of(url: &str) -> String {
     let s = url.split_once("://").map_or(url, |x| x.1);
-    let s = s.split(['/', '?', '#']).next().unwrap_or("");
+    // Web URLs read `\` as `/`.
+    let s = s.split(['/', '\\', '?', '#']).next().unwrap_or("");
     let s = s.rsplit_once('@').map_or(s, |x| x.1);
-    s.split(':').next().unwrap_or("").to_lowercase()
+    let host = match s.strip_prefix('[').and_then(|v6| v6.split_once(']')) {
+        Some((v6, _)) => v6,
+        None => s.split(':').next().unwrap_or(""),
+    };
+    host.trim_end_matches('.').to_lowercase()
+}
+
+/// `domain:` matches one host. `*.example.com` is every subdomain (not the domain itself); a `*` elsewhere stays within
+/// one label.
+fn domain_matches(pat: &str, host: &str) -> bool {
+    let pat = pat.trim().trim_end_matches('.').to_lowercase();
+    if pat == "*" {
+        return true;
+    }
+    if let Some(parent) = pat.strip_prefix("*.") {
+        return host.strip_suffix(parent).is_some_and(|sub| sub.len() > 1 && sub.ends_with('.'));
+    }
+    let (p, h): (Vec<&str>, Vec<&str>) = (pat.split('.').collect(), host.split('.').collect());
+    p.len() == h.len() && p.iter().zip(&h).all(|(p, h)| wild(p, h))
 }
 
 fn mcp_tool_matches(rule_tool: &str, call_tool: &str) -> bool {
@@ -300,15 +410,22 @@ pub fn matches(rule: &Rule, call: &Call, behavior: Behavior, ctx: &Ctx) -> bool 
             if behavior == Behavior::Allow {
                 !(call.arg.contains("$(") || call.arg.contains('`')) && simple.iter().all(|c| shell_one(spec, c))
             } else {
-                simple.iter().any(|c| shell_one(spec, c)) || shell_one(spec, call.arg.trim())
+                denied_forms(&call.arg).iter().any(|c| shell_one(spec, c))
             }
         }
-        t if is_file_tool(t) => path_matches(spec, &call.arg, ctx),
-        "WebFetch" => spec.strip_prefix("domain:").is_some_and(|d| {
-            let (h, d) = (host_of(&call.arg), d.trim().to_lowercase());
-            h == d || h.ends_with(&format!(".{d}"))
-        }),
-        _ => glob_str(spec, &call.arg),
+        t if is_file_tool(t) => path_matches(spec, &call.arg, ctx, behavior != Behavior::Allow),
+        "WebFetch" => spec.strip_prefix("domain:").is_some_and(|d| domain_matches(d, &host_of(&call.arg))),
+        _ => glob(spec, &call.arg),
+    }
+}
+
+/// `/path` in the user's own settings is relative to `~/.claude`, not to the project.
+fn as_read_from(rule: &Rule, scope: Scope) -> Cow<'_, Rule> {
+    match &rule.spec {
+        Some(s) if scope == Scope::User && is_file_tool(&rule.tool) && s.starts_with('/') && !s.starts_with("//") => {
+            Cow::Owned(Rule { tool: rule.tool.clone(), spec: Some(format!("~/.claude{s}")) })
+        }
+        _ => Cow::Borrowed(rule),
     }
 }
 
@@ -379,7 +496,7 @@ impl RuleSet {
     /// The decision for a call, and the indexes of the entries that produced it.
     pub fn decide(&self, call: &Call, ctx: &Ctx) -> Decision {
         for b in Behavior::ALL {
-            let by: Vec<usize> = self.entries.iter().enumerate().filter(|(_, e)| e.behavior == b && e.rule.as_ref().is_ok_and(|r| matches(r, call, b, ctx))).map(|(i, _)| i).collect();
+            let by: Vec<usize> = self.entries.iter().enumerate().filter(|(_, e)| e.behavior == b && e.rule.as_ref().is_ok_and(|r| matches(&as_read_from(r, e.scope), call, b, ctx))).map(|(i, _)| i).collect();
             if !by.is_empty() {
                 return Decision::Rule { behavior: b, by };
             }
@@ -412,7 +529,7 @@ impl RuleSet {
         self.entries
             .iter()
             .map(|e| {
-                let r = e.rule.as_ref().ok()?;
+                let r = &*as_read_from(e.rule.as_ref().ok()?, e.scope);
                 // The index lists calls oldest first: walking backwards, nothing older than a match is checked.
                 calls.iter().rev().fold(None, |best, (c, t)| if Some(*t) > best && matches(r, c, e.behavior, ctx) { Some(*t) } else { best })
             })
@@ -442,18 +559,40 @@ fn covers(a: &Rule, b: &Rule) -> bool {
     match (&a.spec, &b.spec) {
         (None, _) => true,
         (Some(_), None) => false,
-        (Some(x), Some(y)) if is_shell(&a.tool) => match x.trim().strip_suffix(":*") {
-            Some(p) => {
-                let p = p.trim_end();
-                y == p || y.strip_prefix(p).is_some_and(|r| r.starts_with(' ') || r.starts_with(":*"))
+        (Some(x), Some(y)) if is_shell(&a.tool) => {
+            let x = x.trim();
+            // `p:*` and `p *` are the same prefix rule.
+            match x.strip_suffix(":*").or_else(|| x.strip_suffix(" *").filter(|p| !p.contains('*'))).map(str::trim_end) {
+                Some(p) => p.is_empty() || y == p || y.strip_prefix(p).is_some_and(|r| r.starts_with(' ') || r.starts_with(":*")),
+                None => x == "*" || x == y,
             }
-            None => x.trim() == "*" || x == y,
-        },
-        (Some(x), Some(y)) => x == y || (x.contains('*') && !y.contains('*') && glob_str(x, y)),
+        }
+        (Some(x), Some(y)) if a.tool == "WebFetch" => {
+            x == y || x.strip_prefix("domain:").zip(y.strip_prefix("domain:")).is_some_and(|(x, y)| x == "*" || (!y.contains('*') && domain_matches(x, &y.to_lowercase())))
+        }
+        (Some(x), Some(y)) => x == y || (x.contains('*') && !y.contains('*') && glob(x, y)),
     }
 }
 
 const RISKY: [&str; 18] = ["rm", "sudo", "git push", "curl", "wget", "sh", "bash", "zsh", "pwsh", "powershell", "cmd", "eval", "iex", "del", "rmdir", "remove-item", "chmod", "ssh"];
+
+/// Programs that run whatever they are given.
+const INTERPRETERS: [&str; 11] = ["python", "python3", "py", "node", "deno", "bun", "perl", "ruby", "npx", "uvx", "env"];
+
+/// Programs whose first word chooses what they do, so a rule must keep it.
+const SUBCOMMANDS: [&str; 11] = ["git", "cargo", "npm", "pnpm", "yarn", "docker", "kubectl", "gh", "dotnet", "go", "uv"];
+
+/// Does this program run another command named in its arguments? Then no prefix of it limits what runs.
+fn runs_commands(program: &str) -> bool {
+    program == "env" || program.contains('=') || WRAPPERS.contains(&program)
+}
+
+/// A wildcard rule that leaves the code that runs open: `python:*`, `node -e *`, `timeout 5:*`.
+fn runs_any_code(spec: &str) -> bool {
+    let (program, rest) = spec.split_once([' ', ':']).unwrap_or((spec, ""));
+    let rest = rest.trim_start_matches([' ', ':']);
+    runs_commands(program) || (INTERPRETERS.contains(&program) && (rest.starts_with('*') || ["-c", "-e", "-m:", "-m *"].iter().any(|f| rest.starts_with(f))))
+}
 
 /// Warnings for an allow rule that is wider than most people mean.
 pub fn hygiene(r: &Rule) -> Vec<String> {
@@ -472,6 +611,9 @@ pub fn hygiene(r: &Rule) -> Vec<String> {
                 if lower.contains('*') {
                     if let Some(p) = RISKY.iter().find(|p| lower.strip_prefix(**p).is_some_and(|r| r.is_empty() || r.starts_with([' ', ':', '*']))) {
                         w.push(format!("A wildcard on `{p}` can do real damage; allow exact commands instead."));
+                    }
+                    if runs_any_code(&lower) {
+                        w.push("A wildcard here lets any code run; allow exact commands instead.".to_owned());
                     }
                     if ["sh", "bash"].iter().any(|x| lower.contains(&format!("| {x}"))) {
                         w.push("Looks like `curl | sh`: it runs whatever the download contains.".to_owned());
@@ -501,7 +643,8 @@ pub fn suggest(tool: &str, input: &Value) -> Option<Suggestion> {
     let (rule, covers) = if tool.starts_with("mcp__") {
         (tool.to_owned(), "this MCP tool, with any input".to_owned())
     } else if is_shell(tool) {
-        if arg.is_empty() || arg.contains(['*', '\n']) || split_command(arg).len() != 1 {
+        // A rule never matches a command with a substitution, so there is no rule to offer for one.
+        if arg.is_empty() || arg.contains(['*', '\n', '`']) || arg.contains("$(") || split_command(arg) != [arg] {
             return None;
         }
         (format!("{tool}({arg})"), "only this exact command".to_owned())
@@ -509,17 +652,26 @@ pub fn suggest(tool: &str, input: &Value) -> Option<Suggestion> {
         if arg.is_empty() || arg.contains(['*', '?', '\n']) {
             return None;
         }
-        (format!("{tool}({})", arg.replace('\\', "/")), "only this file".to_owned())
+        (format!("{tool}({})", rule_path(arg)), "only this file".to_owned())
     } else if tool == "WebFetch" {
         let h = host_of(arg);
-        if h.is_empty() {
+        if h.is_empty() || h.contains(['*', ':']) {
             return None;
         }
-        (format!("WebFetch(domain:{h})"), format!("every page on {h} and its subdomains"))
+        (format!("WebFetch(domain:{h})"), format!("every page on {h}"))
     } else {
         (tool.to_owned(), format!("every {tool} call"))
     };
     parse(&rule).ok().map(|_| Suggestion { rule, covers })
+}
+
+/// A file as a rule names it. An absolute one starts with `//` (a single `/` means the project folder).
+fn rule_path(path: &str) -> String {
+    if is_abs(path) {
+        format!("/{}", posix(path))
+    } else {
+        path.replace('\\', "/")
+    }
 }
 
 /// A wider rule for "allow similar calls": a shell command keeps its program and first argument (a subcommand or script)
@@ -535,11 +687,19 @@ pub fn suggest_broad(tool: &str, input: &Value) -> Option<Suggestion> {
         if words.len() <= keep || arg.contains(['"', '\'']) {
             return None;
         }
+        let program = words[0].to_lowercase();
+        if runs_commands(&program) || keep == 1 && (SUBCOMMANDS.contains(&program.as_str()) || INTERPRETERS.contains(&program.as_str())) {
+            return None;
+        }
         let prefix = words[..keep].join(" ");
         (format!("{tool}({prefix}:*)"), format!("`{prefix}` with any arguments"))
     } else if is_file_tool(tool) {
-        let path = arg.replace('\\', "/");
-        let dir = path.rsplit_once('/').map(|(d, _)| d).filter(|d| !d.is_empty() && !d.ends_with(':'))?;
+        let path = rule_path(arg);
+        // Never a whole drive, file system or home folder.
+        let dir = path.rsplit_once('/').map(|(d, _)| d).filter(|d| {
+            let below = d.trim_start_matches('/');
+            !below.is_empty() && below != "~" && !(d.starts_with("//") && below.len() == 1)
+        })?;
         (format!("{tool}({dir}/**)"), format!("every file under {dir}"))
     } else {
         return None;
@@ -650,7 +810,14 @@ mod tests {
 
     #[test]
     fn web_and_mcp() {
-        assert!(m("WebFetch(domain:example.com)", "WebFetch", "https://docs.example.com/a?b=1", Behavior::Allow));
+        // As documented: a domain is one host; subdomains need `*.`.
+        assert!(m("WebFetch(domain:example.com)", "WebFetch", "https://Example.com./a?b=1", Behavior::Allow));
+        assert!(!m("WebFetch(domain:example.com)", "WebFetch", "https://docs.example.com/a", Behavior::Allow));
+        assert!(m("WebFetch(domain:*.example.com)", "WebFetch", "https://a.b.example.com/", Behavior::Allow));
+        assert!(!m("WebFetch(domain:*.example.com)", "WebFetch", "https://example.com/", Behavior::Allow));
+        assert!(m("WebFetch(domain:example.*)", "WebFetch", "https://example.org/", Behavior::Allow));
+        assert!(!m("WebFetch(domain:example.*)", "WebFetch", "https://example.evil.com/", Behavior::Allow));
+        assert!(!m("WebFetch(domain:example.com)", "WebFetch", "https://evil.com\\@example.com/", Behavior::Allow));
         assert!(!m("WebFetch(domain:example.com)", "WebFetch", "https://notexample.com/", Behavior::Allow));
         assert!(!m("WebFetch(domain:example.com)", "WebFetch", "https://x.com/example.com", Behavior::Allow));
         assert!(m("mcp__srv", "mcp__srv__tool", "", Behavior::Allow));
@@ -719,7 +886,7 @@ mod tests {
         assert!(suggest("Bash", &json!({"command": "ls *"})).is_none());
         assert!(suggest("Bash", &json!({"command": "a && b"})).is_none());
         assert!(suggest("Bash", &json!({"command": "echo (x"})).is_none());
-        assert_eq!(suggest("Edit", &json!({"file_path": "C:\\p\\a.rs"})).unwrap().rule, "Edit(C:/p/a.rs)");
+        assert_eq!(suggest("Edit", &json!({"file_path": "C:\\p\\a.rs"})).unwrap().rule, "Edit(//c/p/a.rs)");
         assert_eq!(suggest("WebFetch", &json!({"url": "https://docs.rs/x/1"})).unwrap().rule, "WebFetch(domain:docs.rs)");
         assert_eq!(suggest("mcp__a__b", &json!({})).unwrap().rule, "mcp__a__b");
         // the call auto mode's classifier blocked in a real session: a single command, so an exact rule exists
@@ -744,7 +911,7 @@ mod tests {
         assert!(suggest_broad("Bash", &json!({"command": "make"})).is_none(), "nothing wider than the exact command");
         assert!(suggest_broad("Bash", &json!({"command": "rm -rf x"})).is_none(), "risky programs stay exact");
         assert!(suggest_broad("Bash", &json!({"command": "curl https://a.b/c"})).is_none());
-        assert_eq!(suggest_broad("Edit", &json!({"file_path": "C:\\p\\src\\a.rs"})).unwrap().rule, "Edit(C:/p/src/**)");
+        assert_eq!(suggest_broad("Edit", &json!({"file_path": "C:\\p\\src\\a.rs"})).unwrap().rule, "Edit(//c/p/src/**)");
         assert!(suggest_broad("Edit", &json!({"file_path": "a.rs"})).is_none());
         assert!(suggest_broad("WebFetch", &json!({"url": "https://docs.rs/x"})).is_none());
     }

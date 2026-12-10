@@ -4,7 +4,8 @@
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
 
@@ -82,22 +83,41 @@ pub fn backup(path: &Path, dir: &Path) -> io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
     let parent = path.parent().and_then(|p| p.parent()).and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let to = dir.join(format!("{parent}-{file}.{}.bak", now_ms()));
+    // An earlier copy from the same millisecond is never overwritten.
+    let ms = now_ms();
+    let to = (0..).map(|n| dir.join(if n == 0 { format!("{parent}-{file}.{ms}.bak") } else { format!("{parent}-{file}.{ms}-{n}.bak") })).find(|p| !p.exists());
+    let to = to.expect("an unused name");
     std::fs::copy(path, &to)?;
     Ok(to)
 }
 
+/// Replace `path` with `bytes` so a reader sees the old file or the new one, never a part.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
+    // One temporary file per write: writers at the same time (threads, hooks, a second window) must not share it.
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".ccx-tmp");
+    tmp.push(format!(".{}-{}.ccx-tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    std::fs::write(&tmp, bytes)
+        .and_then(|()| {
+            // Windows refuses to replace a file another handle has open; such handles are brief.
+            let mut tries = 0;
+            loop {
+                match std::fs::rename(&tmp, path) {
+                    Err(e) if e.kind() == io::ErrorKind::PermissionDenied && tries < 20 => {
+                        tries += 1;
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    done => return done,
+                }
+            }
+        })
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
 }
 
 #[cfg(test)]

@@ -145,6 +145,7 @@ Output filters for shell commands: ccx's built-in RTK (docs/design/token-saving.
 | `chain` | Chained commands: `a && b`, `a \|\| b`, `a; b`. |
 | `generic` | The generic filter, applied to every command: ANSI and progress redraws out, repeated lines folded, and a head and tail window over very long output that keeps every error-like line from the middle. |
 | `git` | Filters for `git status`, `git log`, `git diff` / `git show`. |
+| `hostile` | Hostile commands for the hook, which answers `allow` for what it rewrites: it must never do that for something the user's settings would have stopped or asked about. |
 | `perm` | When may the hook wrap a command *and* answer `allow`? |
 | `runners` | Filters for `dotnet build` / `test`, pytest, and JavaScript test runners (vitest, jest). |
 | `tests` | _undocumented_ |

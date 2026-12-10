@@ -54,12 +54,13 @@ turn from plan usage, and plan usage is never converted to dollars.
 `ccx-config` writes Claude's settings files safely (key order and unknown keys kept, backup, atomic rename, refuses a
 file that does not parse). Settings > Permissions lists rules across user, project and local scope with shadowed,
 redundant and unused-for-30-days marks and hygiene warnings; add, edit, delete, move, and "Test a call". The matcher is
-**approximate** and labelled so. User-scope writes need a second click. "Always allow in this project" on a permission
+**approximate** and labelled so; it follows the documented rule syntax (`WebFetch(domain:x)` is that host only, absolute
+paths are written `//c/...`, `/path` in user settings is under `~/.claude`). User-scope writes need a second click. "Always allow in this project" on a permission
 card writes the narrowest exact rule to `settings.local.json`. A tool row that auto mode's classifier denied ("denied by
 the Claude Code auto mode classifier", not the "no verdict" harness failure) shows an "Add allow rule" button with the
 same narrowest rule, and "Allow similar calls" with a wider one when it is safe: a shell command keeps its program and
 first argument (`Bash(cargo test:*)`), a file call covers its folder (`Edit(src/**)`); risky programs (`rm`, `curl`,
-shells) get no wider form. The offer hides once an allow rule covers the call. Claude retries when asked.
+shells), wrappers (`timeout`, `env`), interpreters given code by flag and drive or home roots get no wider form. The offer hides once an allow rule covers the call. Claude retries when asked.
 
 ## X6. Extensions
 
