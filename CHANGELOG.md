@@ -2,6 +2,19 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.34.1] - 2026-12-10
+
+### Fixes
+
+- guard: Notice another session's new files inside new folders (`8aa9d3a`)
+- git: Commit exactly the ticked files, from a subfolder too, including renames and staged deletions (`b819399`)
+- paste: Keep pasted lines intact and mask secrets the cleaner missed (`ab27615`)
+- guard: See rtk, grouped and redirected git commits so the shared-checkout guard cannot be stepped around (`a536e5c`)
+- permissions: Write and match rules as Claude Code reads them, and never offer an open-ended one (`f4ef09c`)
+- filter: Stop the output filter allowing commands your permission settings would have stopped (`e8efa4b`)
+- chat: Show an error that follows an interrupted turn, and end abandoned streaming rows (`bae87b0`)
+- protocol: Stop long lines with non-ASCII text crashing the session reader (`5325039`)
+
 ## [0.34.0] - 2026-12-10
 
 ### Features

@@ -832,7 +832,7 @@ dependencies = [
 
 [[package]]
 name = "ccx-accounts"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "ccx-log",
  "ccx-proc",
@@ -843,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "ccx-app"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "async-channel 2.5.0",
  "ccx-accounts",
@@ -877,7 +877,7 @@ dependencies = [
 
 [[package]]
 name = "ccx-checkpoint"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -887,7 +887,7 @@ dependencies = [
 
 [[package]]
 name = "ccx-config"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -895,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "ccx-dictate"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "async-channel 2.5.0",
  "windows 0.61.3",
@@ -903,7 +903,7 @@ dependencies = [
 
 [[package]]
 name = "ccx-diff"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "serde_json",
  "similar",
@@ -911,11 +911,11 @@ dependencies = [
 
 [[package]]
 name = "ccx-filter"
-version = "0.34.0"
+version = "0.34.1"
 
 [[package]]
 name = "ccx-git"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "ccx-proc",
  "tempfile",
@@ -923,7 +923,7 @@ dependencies = [
 
 [[package]]
 name = "ccx-history"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "ccx-proto",
  "serde",
@@ -933,7 +933,7 @@ dependencies = [
 
 [[package]]
 name = "ccx-index"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "ccx-history",
  "ccx-proto",
@@ -944,11 +944,11 @@ dependencies = [
 
 [[package]]
 name = "ccx-log"
-version = "0.34.0"
+version = "0.34.1"
 
 [[package]]
 name = "ccx-md"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "pulldown-cmark",
  "tree-sitter",
@@ -963,7 +963,7 @@ dependencies = [
 
 [[package]]
 name = "ccx-proc"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "serde",
  "windows-sys 0.61.2",
@@ -971,7 +971,7 @@ dependencies = [
 
 [[package]]
 name = "ccx-proto"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -979,7 +979,7 @@ dependencies = [
 
 [[package]]
 name = "ccx-session"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "ccx-checkpoint",
  "ccx-log",
@@ -994,7 +994,7 @@ dependencies = [
 
 [[package]]
 name = "ccx-term"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "alacritty_terminal",
  "ccx-proc",
@@ -1002,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "ccx-tray"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
@@ -1010,7 +1010,7 @@ dependencies = [
 
 [[package]]
 name = "ccx-usage"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1019,7 +1019,7 @@ dependencies = [
 
 [[package]]
 name = "ccx-workflow"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "ccx-git",
  "ccx-history",
@@ -3546,14 +3546,14 @@ dependencies = [
 
 [[package]]
 name = "mock-claude"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "mock-cswap"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "serde_json",
 ]
@@ -6723,7 +6723,7 @@ dependencies = [
 
 [[package]]
 name = "wiki"
-version = "0.34.0"
+version = "0.34.1"
 
 [[package]]
 name = "winapi"
