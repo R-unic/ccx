@@ -491,6 +491,9 @@ impl ChatView {
                                 .flex_col()
                                 .p_3()
                                 .bg(theme::sidebar())
+                                // `overflow_hidden` does not clip to the card's curve: follow it, inside its 1px border.
+                                .rounded_tl((ui::radius(16.) - gpui::px(1.)).max(gpui::px(0.)))
+                                .rounded_bl((ui::radius(16.) - gpui::px(1.)).max(gpui::px(0.)))
                                 .border_r_1()
                                 .border_color(theme::border())
                                 .child(div().flex().flex_none().items_center().gap_2().px_2().py_1p5().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::border()).child(ui::glyph("⌕", 16., theme::dim())).child(div().flex_1().min_w_0().child(self.settings_search.clone())))
