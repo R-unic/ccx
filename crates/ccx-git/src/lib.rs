@@ -34,18 +34,42 @@ pub fn run(dir: &Path, args: &[&str]) -> Result<Out, String> {
     Ok(Out { ok: o.status.success(), stdout: String::from_utf8_lossy(&o.stdout).into_owned(), stderr: String::from_utf8_lossy(&o.stderr).into_owned() })
 }
 
-/// `Ok(Some(status))` in a repo, `Ok(None)` outside one.
-pub fn status(dir: &Path) -> Result<Option<Status>, String> {
-    let o = run(dir, &["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=normal"])?;
+fn status_with(dir: &Path, untracked: &str) -> Result<Option<Status>, String> {
+    let o = run(dir, &["status", "--porcelain=v2", "-z", "--branch", untracked])?;
     if !o.ok {
         return Ok(None);
     }
     Ok(Some(parse_status(&o.stdout)))
 }
 
+/// `Ok(Some(status))` in a repo, `Ok(None)` outside one. A folder with only untracked files is one entry (`dir/`).
+pub fn status(dir: &Path) -> Result<Option<Status>, String> {
+    status_with(dir, "--untracked-files=normal")
+}
+
+/// [`status`] with every untracked file listed by itself, for callers that look files up by path.
+pub fn status_all(dir: &Path) -> Result<Option<Status>, String> {
+    status_with(dir, "--untracked-files=all")
+}
+
+/// The repository root of `dir`, which [`status`] paths are relative to; `dir` itself outside a repository.
+fn root_of(dir: &Path) -> PathBuf {
+    run(dir, &["rev-parse", "--show-toplevel"]).ok().filter(|o| o.ok).map(|o| PathBuf::from(o.stdout.trim())).unwrap_or_else(|| dir.to_path_buf())
+}
+
+/// Run `args` on `files` as [`status`] names them: from the repository root, and read literally, so that a file called
+/// `[id].tsx` is that file and not a pattern.
+fn run_on(root: &Path, args: &[&str], files: &[String]) -> Result<Out, String> {
+    let mut all = vec!["--literal-pathspecs"];
+    all.extend_from_slice(args);
+    all.push("--");
+    all.extend(files.iter().map(String::as_str));
+    run(root, &all)
+}
+
 /// `git diff --stat` style summary for one file (staged and unstaged together), for the dirty list.
 pub fn diff_for(dir: &Path, path: &str) -> Result<String, String> {
-    let o = run(dir, &["diff", "HEAD", "--", path])?;
+    let o = run_on(&root_of(dir), &["diff", "HEAD"], &[path.to_owned()])?;
     Ok(o.stdout)
 }
 
@@ -73,15 +97,21 @@ pub fn commit(dir: &Path, files: &[String], message: &str, trailer: Option<&str>
         msg.push_str("\n\n");
         msg.push_str(t.trim());
     }
-    let mut add: Vec<&str> = vec!["add", "--"];
-    add.extend(files.iter().map(String::as_str));
-    let a = run(dir, &add)?;
-    if !a.ok {
-        return Err(first_line(&a.stderr, "git add failed"));
+    let root = root_of(dir);
+    let entries = status(&root)?.ok_or("not a git repository")?.entries;
+    let chosen: Vec<&Entry> = entries.iter().filter(|e| files.contains(&e.path)).collect();
+    // Only what the work tree has beyond the index needs adding. `git add` of an already staged deletion fails.
+    let add: Vec<String> = chosen.iter().filter(|e| e.unstaged != Change::None).map(|e| e.path.clone()).collect();
+    if !add.is_empty() {
+        let a = run_on(&root, &["add"], &add)?;
+        if !a.ok {
+            return Err(first_line(&a.stderr, "git add failed"));
+        }
     }
-    let mut c: Vec<&str> = vec!["commit", "-m", &msg, "--"];
-    c.extend(files.iter().map(String::as_str));
-    let o = run(dir, &c)?;
+    // A rename is the new file and the old one's removal.
+    let mut paths = files.to_vec();
+    paths.extend(chosen.iter().filter(|e| e.staged == Change::Renamed).filter_map(|e| e.orig_path.clone()));
+    let o = run_on(&root, &["commit", "-m", &msg], &paths)?;
     if !o.ok {
         // Hook output arrives on either stream.
         let text = if o.stderr.trim().is_empty() { &o.stdout } else { &o.stderr };
@@ -113,9 +143,7 @@ pub fn push(dir: &Path, branch: &str, has_upstream: bool) -> Result<String, Stri
 /// What a drafted commit message is based on: `git diff HEAD` for `files` (new files are listed by name), cut to
 /// `max` bytes at a line boundary so a huge diff cannot become a huge prompt.
 pub fn diff_for_draft(dir: &Path, files: &[String], max: usize) -> String {
-    let mut args: Vec<&str> = vec!["diff", "HEAD", "--stat", "-p", "--"];
-    args.extend(files.iter().map(String::as_str));
-    let mut text = run(dir, &args).map(|o| o.stdout).unwrap_or_default();
+    let mut text = run_on(&root_of(dir), &["diff", "HEAD", "--stat", "-p"], files).map(|o| o.stdout).unwrap_or_default();
     // Untracked files have no diff against HEAD: name them.
     let untracked: Vec<&String> = files.iter().filter(|f| !text.contains(f.as_str())).collect();
     for f in untracked {

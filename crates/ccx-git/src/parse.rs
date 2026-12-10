@@ -141,7 +141,11 @@ pub fn parse_status(text: &str) -> Status {
                     st.entries.push(Entry { path: f[10].to_owned(), orig_path: None, staged: Change::Conflict, unstaged: Change::Conflict });
                 }
             }
-            Some(b'?') => st.entries.push(Entry { path: line[2..].to_owned(), orig_path: None, staged: Change::Untracked, unstaged: Change::Untracked }),
+            Some(b'?') => {
+                if let Some(path) = line.strip_prefix("? ") {
+                    st.entries.push(Entry { path: path.to_owned(), orig_path: None, staged: Change::Untracked, unstaged: Change::Untracked });
+                }
+            }
             _ => {}
         }
     }
