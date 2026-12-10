@@ -4,7 +4,7 @@
     "steps": [
       {
         "commit": "f077374d67",
-        "prompt": "In the settings area: read files saved with a byte-order mark and keep ones that do not parse."
+        "prompt": "In the settings area: read files saved with a byte-order mark and keep ones that do not parse.\n\nA state.json that does not parse must be copied to state.json.bad beside it, so that a later save cannot lose what was in it."
       }
     ],
     "packages": [
@@ -21,7 +21,7 @@
     "steps": [
       {
         "commit": "2900a65322",
-        "prompt": "In the usage area: lose only the damaged line of a torn ledger, not the whole history."
+        "prompt": "In the usage area: lose only the damaged line of a torn ledger, not the whole history.\n\nAlso make absurd figures safe: byte and token counts up to u64::MAX must saturate instead of overflowing in every ledger summary, saved-token estimate and the session ledger totals, and the cache hit rate must stay between 0 and 1."
       }
     ],
     "packages": [
@@ -57,7 +57,7 @@
     "steps": [
       {
         "commit": "6e52c081bd",
-        "prompt": "In the workflows area: keep your own CLAUDE.md lines and rules when reverting, and stop schedules crashing.\n\nReverting could delete part of a line you wrote or a permission rule you already had, a huge cron step crashed the\nloader, and two writes at once could collide on one temporary file."
+        "prompt": "In the workflows area: keep your own CLAUDE.md lines and rules when reverting, and stop schedules crashing.\n\nReverting could delete part of a line you wrote or a permission rule you already had, a huge cron step crashed the\nloader, and two writes at once could collide on one temporary file.\n\nDetails:\n- Reverting removes only whole lines that ccx itself added. If its line is no longer there, that is an error and nothing changes; a user's line that merely ends with the same text is not touched. A mention of the section's name, or a similar heading, is not the section.\n- A rule the user already had survives a revert, and that settings file (which may start with a byte-order mark) stays byte for byte as it was.\n- Cron steps up to u32::MAX are accepted; larger numbers and malformed fields are errors. 29 February is still found when the next one is eight years away, and a date that never occurs has no next time.\n- Saves that overlap all succeed and leave no temporary files."
       }
     ],
     "packages": [
@@ -78,7 +78,7 @@
     "steps": [
       {
         "commit": "cfc9ff9a91",
-        "prompt": "In the search area: accept quoted filter values and survive any typed query.\n\nfile:\"my docs/a.rs\" was searched as text, a non-ASCII folder never matched env:, a NUL made the query an error and an\nout-of-range after: date crashed the search."
+        "prompt": "In the search area: accept quoted filter values and survive any typed query.\n\nfile:\"my docs/a.rs\" was searched as text, a non-ASCII folder never matched env:, a NUL made the query an error and an\nout-of-range after: date crashed the search.\n\nA wholly quoted phrase such as \"file:not a filter\" stays a search phrase. parse_ts returns None for impossible or malformed dates and times, and ignores a time zone offset rather than refusing it."
       }
     ],
     "packages": [
@@ -98,7 +98,7 @@
     "steps": [
       {
         "commit": "804ca9e05e",
-        "prompt": "In the checkpoint area: never restore over newer work, a damaged snapshot or the wrong version of a file.\n\nA file spelled with different case was restored to a mid-turn state, an old interrupted turn or an oversized file\nlet a restore overwrite later changes without asking, and a snapshot cut short by a crash was written back as is."
+        "prompt": "In the checkpoint area: never restore over newer work, a damaged snapshot or the wrong version of a file.\n\nA file spelled with different case was restored to a mid-turn state, an old interrupted turn or an oversized file\nlet a restore overwrite later changes without asking, and a snapshot cut short by a crash was written back as is.\n\nA snapshot cut short must be written again when the same content is tracked later."
       }
     ],
     "packages": [
@@ -118,7 +118,7 @@
     "steps": [
       {
         "commit": "f4ef09ca45",
-        "prompt": "In the permissions area: write and match rules as Claude Code reads them, and never offer an open-ended one.\n\n\"Always allow\" wrote absolute paths as project-relative ones, WebFetch rules were taken to cover subdomains, and\n\"allow similar\" could offer python:* or timeout 5:*. Many wildcards could hang the window, and writers at the same time\ncould leave a settings file empty."
+        "prompt": "In the permissions area: write and match rules as Claude Code reads them, and never offer an open-ended one.\n\n\"Always allow\" wrote absolute paths as project-relative ones, WebFetch rules were taken to cover subdomains, and\n\"allow similar\" could offer python:* or timeout 5:*. Many wildcards could hang the window, and writers at the same time\ncould leave a settings file empty.\n\nDetails:\n- A rule path starting with // is absolute in the file system. Windows paths are matched in POSIX form (//c/...), ignoring case, and rules written as C:/... still work; ~ is the home folder. A single leading slash is relative to where the settings live: the .claude folder for user settings, the project for project settings. A suggested rule for an absolute path outside the project starts with //.\n- A relative folder pattern denies at any depth but allows only under the project. `..` is resolved before matching. A bare file name matches that whole name at any depth, and **/ stands for zero or more whole folders.\n- Deny and ask rules see commands inside $(), backticks and subshells, behind wrappers such as timeout and nice, after variable assignments, and after any separator. Quotes and escapes must not hide a second command from an allow rule, while a redirection such as 2>&1 is not a second command.\n- Every suggested rule matches the call it came from. A WebFetch domain is read as a browser reads the URL (user info, port and trailing dot are not part of it).\n- No wider suggestion for interpreters running code, options before a subcommand, variable assignments, command wrappers (env, timeout, nice, xargs, sudo, npx), rm -rf, or a file at a drive root or directly in the home folder. The rule hygiene check warns about rules that let an interpreter or npx run anything.\n- Rules with many wildcards match quickly. Concurrent atomic writes leave a whole file and no temporary files."
       }
     ],
     "packages": [
@@ -145,7 +145,7 @@
     "steps": [
       {
         "commit": "bae87b0a93",
-        "prompt": "In the chat area: show an error that follows an interrupted turn, and end abandoned streaming rows.\n\nAn interrupt hid the next turn's failure. A restarted message or a rewind left a row streaming for good, quoted\ninterrupt text counted as an interrupt, and a repeated permission request made two cards."
+        "prompt": "In the chat area: show an error that follows an interrupted turn, and end abandoned streaming rows.\n\nAn interrupt hid the next turn's failure. A restarted message or a rewind left a row streaming for good, quoted\ninterrupt text counted as an interrupt, and a repeated permission request made two cards.\n\nAn interrupt excuses only its own turn's error, also when more messages are queued behind it. Once the process has exited, nothing is left streaming, running or waiting for permission."
       }
     ],
     "packages": [
@@ -167,7 +167,7 @@
     "steps": [
       {
         "commit": "5325039e00",
-        "prompt": "In the protocol area: stop long lines with non-ASCII text crashing the session reader.\n\nA line over 4 KB with a multibyte character across byte 80 panicked the parser. Huge token counts overflowed, any image\ntype was accepted from a tool result, and broken base64 decoded to partial bytes."
+        "prompt": "In the protocol area: stop long lines with non-ASCII text crashing the session reader.\n\nA line over 4 KB with a multibyte character across byte 80 panicked the parser. Huge token counts overflowed, any image\ntype was accepted from a tool result, and broken base64 decoded to partial bytes.\n\nToken counts saturate. Only PNG, JPEG, GIF and WebP images are kept. base64_decode accepts missing padding and surrounding whitespace and returns None for anything else. A long line is skipped only when it really is a system/commands_changed message, not because it contains those words."
       }
     ],
     "packages": [
@@ -189,7 +189,7 @@
     "steps": [
       {
         "commit": "963ff665c2",
-        "prompt": "In the diff area: stop dissimilar edits freezing the window, and leave an unterminated last line unchanged.\n\nTwo texts with little in common could take over a minute to align. Adding lines after a last line without a newline\nshowed that line as removed and added again. The size cap now covers a whole MultiEdit call."
+        "prompt": "In the diff area: stop dissimilar edits freezing the window, and leave an unterminated last line unchanged.\n\nTwo texts with little in common could take over a minute to align. Adding lines after a last line without a newline\nshowed that line as removed and added again. The size cap now covers a whole MultiEdit call.\n\nA change of only the final newline is still a change, and a line may end in \\n, \\r\\n or a lone \\r."
       }
     ],
     "packages": [
@@ -209,7 +209,7 @@
     "steps": [
       {
         "commit": "0e5649944f",
-        "prompt": "In the ui area: close dropdowns and popovers when you click away from them."
+        "prompt": "In the ui area: close dropdowns and popovers when you click away from them.\n\nA click outside closes it; a button release on its own is not a click."
       }
     ],
     "packages": [
@@ -226,7 +226,7 @@
     "steps": [
       {
         "commit": "1ef993e095",
-        "prompt": "In the markdown area: keep code and list blocks whole while streaming, and survive deeply nested input.\n\nStreaming split indented code, list continuation paragraphs and fences nested in lists at their blank lines. Thousands of\nnested quotes or lists overflowed the stack. Adjacent HTML blocks ran into each other."
+        "prompt": "In the markdown area: keep code and list blocks whole while streaming, and survive deeply nested input.\n\nStreaming split indented code, list continuation paragraphs and fences nested in lists at their blank lines. Thousands of\nnested quotes or lists overflowed the stack. Adjacent HTML blocks ran into each other.\n\nText streamed in pieces must give the same blocks as parsing it all at once. An unclosed fence inside a list ends with the list. Adjacent HTML blocks stay separate, without a trailing newline in their text."
       }
     ],
     "packages": [
@@ -270,7 +270,7 @@
     "steps": [
       {
         "commit": "8b56da8d4a",
-        "prompt": "In the terminal area: report a PowerShell block's exit code from its last statement."
+        "prompt": "In the terminal area: report a PowerShell block's exit code from its last statement.\n\nEarlier statements do not count: a block ending in a successful command exits 0 even after a native command failed, and one ending in a failing cmdlet exits 1."
       }
     ],
     "packages": [
@@ -287,7 +287,7 @@
     "steps": [
       {
         "commit": "7c352d304b",
-        "prompt": "In the filter area: print long git status in the short form."
+        "prompt": "In the filter area: print long git status in the short form.\n\nPrint it as `git status --short --branch` would (a `## branch...upstream [ahead N]` header, then the two-letter codes), before any folding the filter already does for the short form. Output it does not fully recognise, such as a detached HEAD or unmerged paths, stays as it is."
       }
     ],
     "packages": [
@@ -324,7 +324,7 @@
     "steps": [
       {
         "commit": "9a878c69a2",
-        "prompt": "In the filter area: shorten git log dates and drop Co-Authored-By trailers."
+        "prompt": "In the filter area: shorten git log dates and drop Co-Authored-By trailers.\n\nDates become YYYY-MM-DD. Drop Signed-off-by trailers as well."
       }
     ],
     "packages": [
@@ -342,7 +342,7 @@
     "steps": [
       {
         "commit": "24a2ae3e16",
-        "prompt": "In the filter area: collapse a green cargo test run to one summary line."
+        "prompt": "In the filter area: collapse a green cargo test run to one summary line.\n\nThe line reads like `ccx: 1 passed (1 suite, 0.00s)` or `ccx: 2 passed, 4 ignored (2 suites, 0.00s)`, ends in a newline and is not marked lossy. If the output holds anything else, such as a warning, keep the output."
       }
     ],
     "packages": [
@@ -360,7 +360,7 @@
     "steps": [
       {
         "commit": "a914204d95",
-        "prompt": "In the filter area: trim git diff context to one line either side of a change."
+        "prompt": "In the filter area: trim git diff context to one line either side of a change.\n\nRecompute each @@ header (a count of 1 is written without `,1`, and the text after the first header stays with it), keep pieces that touch as one hunk, mark the result lossy, and allow for blank context lines at the end of the output that the cleaner has already dropped."
       }
     ],
     "packages": [
@@ -379,7 +379,7 @@
     "steps": [
       {
         "commit": "0e19c77413",
-        "prompt": "In the remote area: add the ccx new hook once a turn ends when Remote Control was turned on mid-turn, so phone prompts starting with ccx new no longer reach the model until the next restart."
+        "prompt": "In the remote area: add the ccx new hook once a turn ends when Remote Control was turned on mid-turn, so phone prompts starting with ccx new no longer reach the model until the next restart.\n\nThe running turn is not cut off: once it ends, the process restarts with the hook and resumes the same session, also for a session that is not the one on screen."
       }
     ],
     "packages": [
@@ -397,11 +397,11 @@
     "steps": [
       {
         "commit": "5325039e00",
-        "prompt": "In the protocol area: stop long lines with non-ASCII text crashing the session reader.\n\nA line over 4 KB with a multibyte character across byte 80 panicked the parser. Huge token counts overflowed, any image\ntype was accepted from a tool result, and broken base64 decoded to partial bytes."
+        "prompt": "In the protocol area: stop long lines with non-ASCII text crashing the session reader.\n\nA line over 4 KB with a multibyte character across byte 80 panicked the parser. Huge token counts overflowed, any image\ntype was accepted from a tool result, and broken base64 decoded to partial bytes.\n\nToken counts saturate. Only PNG, JPEG, GIF and WebP images are kept. base64_decode accepts missing padding and surrounding whitespace and returns None for anything else. A long line is skipped only when it really is a system/commands_changed message, not because it contains those words."
       },
       {
         "commit": "bae87b0a93",
-        "prompt": "In the chat area: show an error that follows an interrupted turn, and end abandoned streaming rows.\n\nAn interrupt hid the next turn's failure. A restarted message or a rewind left a row streaming for good, quoted\ninterrupt text counted as an interrupt, and a repeated permission request made two cards."
+        "prompt": "In the chat area: show an error that follows an interrupted turn, and end abandoned streaming rows.\n\nAn interrupt hid the next turn's failure. A restarted message or a rewind left a row streaming for good, quoted\ninterrupt text counted as an interrupt, and a repeated permission request made two cards.\n\nAn interrupt excuses only its own turn's error, also when more messages are queued behind it. Once the process has exited, nothing is left streaming, running or waiting for permission."
       }
     ],
     "packages": [
@@ -440,7 +440,7 @@
       },
       {
         "commit": "2900a65322",
-        "prompt": "In the usage area: lose only the damaged line of a torn ledger, not the whole history."
+        "prompt": "In the usage area: lose only the damaged line of a torn ledger, not the whole history.\n\nAlso make absurd figures safe: byte and token counts up to u64::MAX must saturate instead of overflowing in every ledger summary, saved-token estimate and the session ledger totals, and the cache hit rate must stay between 0 and 1."
       }
     ],
     "packages": [
@@ -467,11 +467,11 @@
     "steps": [
       {
         "commit": "cfc9ff9a91",
-        "prompt": "In the search area: accept quoted filter values and survive any typed query.\n\nfile:\"my docs/a.rs\" was searched as text, a non-ASCII folder never matched env:, a NUL made the query an error and an\nout-of-range after: date crashed the search."
+        "prompt": "In the search area: accept quoted filter values and survive any typed query.\n\nfile:\"my docs/a.rs\" was searched as text, a non-ASCII folder never matched env:, a NUL made the query an error and an\nout-of-range after: date crashed the search.\n\nA wholly quoted phrase such as \"file:not a filter\" stays a search phrase. parse_ts returns None for impossible or malformed dates and times, and ignores a time zone offset rather than refusing it."
       },
       {
         "commit": "6e52c081bd",
-        "prompt": "In the workflows area: keep your own CLAUDE.md lines and rules when reverting, and stop schedules crashing.\n\nReverting could delete part of a line you wrote or a permission rule you already had, a huge cron step crashed the\nloader, and two writes at once could collide on one temporary file."
+        "prompt": "In the workflows area: keep your own CLAUDE.md lines and rules when reverting, and stop schedules crashing.\n\nReverting could delete part of a line you wrote or a permission rule you already had, a huge cron step crashed the\nloader, and two writes at once could collide on one temporary file.\n\nDetails:\n- Reverting removes only whole lines that ccx itself added. If its line is no longer there, that is an error and nothing changes; a user's line that merely ends with the same text is not touched. A mention of the section's name, or a similar heading, is not the section.\n- A rule the user already had survives a revert, and that settings file (which may start with a byte-order mark) stays byte for byte as it was.\n- Cron steps up to u32::MAX are accepted; larger numbers and malformed fields are errors. 29 February is still found when the next one is eight years away, and a date that never occurs has no next time.\n- Saves that overlap all succeed and leave no temporary files."
       }
     ],
     "packages": [
