@@ -90,8 +90,8 @@ Stop for review after each part.
 
 What the [spikes](../findings/cli-protocol.md#unattended-permissions-and-worktree-rules-cli-21341-2026-12-10) change:
 
-- A parked task stays a live process while its card waits. Closing it lets the turn carry on past the refused call, so
-  the runner interrupts first if it has to close one.
+- A parked task stays a live process while its card waits (an answer after 60 minutes still worked). Closing it lets
+  the turn carry on past the refused call, so the runner interrupts first if it has to close one.
 - A task session gets `--settings <main checkout>/.claude/settings.local.json`, or your local allow and deny rules do
   not apply in its worktree. Passing the file brings your local allow rules with it, beyond the task's allowed list.
 

@@ -354,6 +354,9 @@ session file).
 API on 127.0.0.1 (`tools/fake_api.py`; empty config dir, made-up key), so no tokens and no account. This shows what the
 CLI does, not what a model does.
 
+**An unanswered `can_use_tool`** was left for 60 minutes: no event, no further model request, no exit. An allow sent
+then ran the call and the turn ended normally. Longer waits were not tried.
+
 **A pending `can_use_tool` when the process goes away** (`fixtures/claude/permission_stdin_closed.jsonl`):
 
 - Closing stdin fails the call with `Tool permission request failed: AbortError: Tool permission stream closed before
