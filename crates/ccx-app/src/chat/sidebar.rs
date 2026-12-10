@@ -32,14 +32,15 @@ fn age(modified: SystemTime, now: SystemTime) -> String {
     }
 }
 
-/// The date heading for a session last written on local day `day`, seen on local day `today`.
-fn day_group(day: i64, today: i64) -> &'static str {
+/// The date group of a session last written on local day `day`, seen on local day `today`: its place among the
+/// groups (newest first) and its heading.
+fn day_group(day: i64, today: i64) -> (u8, &'static str) {
     match today - day {
-        ..=0 => "Today",
-        1 => "Yesterday",
-        2..=7 => "Previous 7 days",
-        8..=30 => "Previous 30 days",
-        _ => "Older",
+        ..=0 => (0, "Today"),
+        1 => (1, "Yesterday"),
+        2..=7 => (2, "Previous 7 days"),
+        8..=30 => (3, "Previous 30 days"),
+        _ => (4, "Older"),
     }
 }
 
@@ -188,20 +189,21 @@ impl ChatView {
         let env = self.cwd.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.cwd.display().to_string());
         let searching = !self.search.read(cx).text().trim().is_empty();
         // Rows for the session list: (session, optional second line). Search hits show the snippet and their folder.
-        let shown: Vec<(ccx_history::SessionInfo, Option<String>)> = if searching {
+        let mut shown: Vec<(ccx_history::SessionInfo, Option<String>)> = if searching {
             self.search_hits.iter().map(|h| (h.session.clone(), Some(format!("{} · {}", h.session.env.name(), h.snippet)))).collect()
         } else {
             self.ordered_saved().into_iter().filter(|s| self.state.is_archived(&s.id) == self.show_archived && (!self.drafts_only || self.drafts.get(&s.id).is_some())).map(|s| (s, None)).collect()
         };
-        // Date headings over the recency-ordered rows; rows the user dragged into place keep their order under one
-        // heading of their own. Search hits are ordered by relevance and get none.
+        // Date groups, newest first; the sort is stable, so a dragged order holds within a group. Search hits are
+        // ordered by relevance and get none.
         let now = SystemTime::now();
         let today = ccx_log::local_day(now);
+        let group = |s: &ccx_history::SessionInfo| day_group(ccx_log::local_day(s.modified), today);
         let heads = if searching {
             vec![None; shown.len()]
         } else {
-            let dragged: HashSet<&str> = self.state.session_order.iter().map(String::as_str).collect();
-            headings(shown.iter().map(|(s, _)| if dragged.contains(s.id.as_str()) { "Your order" } else { day_group(ccx_log::local_day(s.modified), today) }))
+            shown.sort_by_key(|(s, _)| group(s).0);
+            headings(shown.iter().map(|(s, _)| group(s).1))
         };
         let drafts_here = self.saved.iter().filter(|s| !self.state.is_archived(&s.id) && self.drafts.get(&s.id).is_some()).count();
         let archived_here = self.saved.iter().filter(|s| self.state.is_archived(&s.id)).count();
@@ -627,7 +629,7 @@ mod tests {
         let now = std::time::UNIX_EPOCH + Duration::from_secs(100_000_000);
         let ago = |s: u64| age(now - Duration::from_secs(s), now);
         assert_eq!([ago(5), ago(300), ago(7_200), ago(3 * 86_400), ago(21 * 86_400), ago(800 * 86_400)], ["now", "5m", "2h", "3d", "3w", "2y"]);
-        assert_eq!([day_group(10, 10), day_group(9, 10), day_group(3, 10), day_group(2, 10), day_group(0, 40)], ["Today", "Yesterday", "Previous 7 days", "Previous 30 days", "Older"]);
-        assert_eq!(headings(["Today", "Today", "Older", "Your order"]), [Some("Today"), None, Some("Older"), Some("Your order")]);
+        assert_eq!([day_group(10, 10), day_group(9, 10), day_group(3, 10), day_group(2, 10), day_group(0, 40)], [(0, "Today"), (1, "Yesterday"), (2, "Previous 7 days"), (3, "Previous 30 days"), (4, "Older")]);
+        assert_eq!(headings(["Today", "Today", "Older"]), [Some("Today"), None, Some("Older")]);
     }
 }

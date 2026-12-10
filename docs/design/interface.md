@@ -8,8 +8,8 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
 
 - **Sidebar** (Ctrl+B): new session, search, live and saved sessions with status marks, folder picker with pins, and
   buttons for Accounts, Git, Workflows and Settings. Saved sessions show their age (hover gives the rename button
-  instead) under Today, Yesterday, Previous 7 days, Previous 30 days and Older; sessions dragged into place keep that
-  order under "Your order".
+  instead) under Today, Yesterday, Previous 7 days, Previous 30 days and Older; dragging reorders sessions
+  within a date group.
 - **Top bar:** session title, folder chip, branch chip.
 - **Transcript:** a centred column (narrow, medium or wide). Tool calls are collapsed rows, grouped runs get captions
   ("Read 4 files, ran 2 searches"), thinking is one collapsed "Thought" row, edits end in an Edited-files card with
