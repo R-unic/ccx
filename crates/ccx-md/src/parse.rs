@@ -22,7 +22,13 @@ struct Builder {
     code: Option<(Option<String>, String)>,
     heading: Option<u8>,
     table: Option<TableState>,
+    /// Containers open past [`MAX_DEPTH`]: their content joins the deepest kept one.
+    too_deep: u32,
 }
+
+/// Open quotes, lists and items kept as a tree. The tree is walked recursively (drop, clone, layout), so unbounded
+/// nesting would overflow the stack.
+const MAX_DEPTH: usize = 48;
 
 #[derive(Default)]
 struct TableState {
@@ -45,6 +51,7 @@ pub fn parse_blocks(src: &str) -> Vec<Block> {
         code: None,
         heading: None,
         table: None,
+        too_deep: 0,
     };
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     for ev in Parser::new_ext(src, opts) {
@@ -129,9 +136,28 @@ impl Builder {
         }
     }
 
+    fn open(&mut self, frame: Frame) {
+        self.flush_inline();
+        if self.too_deep > 0 || self.stack.len() >= MAX_DEPTH {
+            self.too_deep += 1;
+        } else {
+            self.stack.push(frame);
+        }
+    }
+
+    /// The frame a container's end closes; `None` for one that was never kept.
+    fn close(&mut self) -> Option<Frame> {
+        self.flush_inline();
+        if self.too_deep > 0 {
+            self.too_deep -= 1;
+            return None;
+        }
+        self.stack.pop()
+    }
+
     fn start(&mut self, tag: Tag<'_>) {
         match tag {
-            Tag::Paragraph => self.flush_inline(),
+            Tag::Paragraph | Tag::HtmlBlock => self.flush_inline(),
             Tag::Heading { level, .. } => {
                 self.flush_inline();
                 self.heading = Some(match level {
@@ -144,10 +170,7 @@ impl Builder {
                 });
                 self.cur = Some(Inline::default());
             }
-            Tag::BlockQuote(_) => {
-                self.flush_inline();
-                self.stack.push(Frame::Quote(Vec::new()));
-            }
+            Tag::BlockQuote(_) => self.open(Frame::Quote(Vec::new())),
             Tag::CodeBlock(kind) => {
                 self.flush_inline();
                 let lang = match kind {
@@ -156,14 +179,8 @@ impl Builder {
                 };
                 self.code = Some((lang, String::new()));
             }
-            Tag::List(start) => {
-                self.flush_inline();
-                self.stack.push(Frame::List { start, items: Vec::new() });
-            }
-            Tag::Item => {
-                self.flush_inline();
-                self.stack.push(Frame::Item(Vec::new()));
-            }
+            Tag::List(start) => self.open(Frame::List { start, items: Vec::new() }),
+            Tag::Item => self.open(Frame::Item(Vec::new())),
             Tag::Emphasis => {
                 self.italic += 1;
                 self.sync_style();
@@ -208,10 +225,16 @@ impl Builder {
                 self.push_block(Block::Heading { level, text });
             }
             TagEnd::BlockQuote(_) => {
-                self.flush_inline();
-                if let Some(Frame::Quote(v)) = self.stack.pop() {
+                if let Some(Frame::Quote(v)) = self.close() {
                     self.push_block(Block::Quote(v));
                 }
+            }
+            TagEnd::HtmlBlock => {
+                // Raw HTML shows as text: its closing newline is not part of it, and the next block starts afresh.
+                if let Some(i) = self.cur.as_mut() {
+                    i.text.truncate(i.text.trim_end_matches(['\r', '\n']).len());
+                }
+                self.flush_inline();
             }
             TagEnd::CodeBlock => {
                 if let Some((lang, mut text)) = self.code.take() {
@@ -222,13 +245,12 @@ impl Builder {
                 }
             }
             TagEnd::List(_) => {
-                if let Some(Frame::List { start, items }) = self.stack.pop() {
+                if let Some(Frame::List { start, items }) = self.close() {
                     self.push_block(Block::List { start, items });
                 }
             }
             TagEnd::Item => {
-                self.flush_inline();
-                if let Some(Frame::Item(v)) = self.stack.pop() {
+                if let Some(Frame::Item(v)) = self.close() {
                     if let Some(Frame::List { items, .. }) = self.stack.last_mut() {
                         items.push(v);
                     }
