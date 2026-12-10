@@ -26,6 +26,7 @@ into `target-shot\` the first time. `shots\` is gitignored.
 | [design/terminal.md](design/terminal.md) | Side terminal and the Run button on shell code blocks (M8.0 to M8.2) |
 | [design/sessions.md](design/sessions.md) | Several live sessions, idle exit, background efficiency, accounts, Remote Control, WSL |
 | [design/automation.md](design/automation.md) | Queue, drafts, tray, workflows, retro loop (W1 to W6) |
+| [design/benchmark.md](design/benchmark.md) | Outcome benchmark: past commits redone and scored, one setup against another (M10.0) |
 | [design/features.md](design/features.md) | Theme, prompts, git, search, usage, permissions, extensions, branches, routing (X0 to X10) |
 
 ## Findings (verified facts and measurements)

@@ -1,4 +1,4 @@
-# M10: smaller contexts, checked results (M10.1 built, not measured)
+# M10: smaller contexts, checked results (M10.0 and M10.1 built, not measured)
 
 **Gain:** the same work for noticeably fewer tokens, and more finished tasks that are right the first time.
 
@@ -21,7 +21,7 @@ In build order. M10.0 and M10.1 start together, because the benchmark also answe
 
 | Part | Change | Done when |
 |---|---|---|
-| M10.0 | **Outcome benchmark.** About 20 past commits that came with tests. Check out the parent in a throwaway worktree, give Claude the task without the tests, then run them. Record pass rate, tokens by kind and time, per arm | One command runs two arms and prints the comparison; a plain baseline is in [../findings/measurements.md](../findings/measurements.md) |
+| M10.0 | **Outcome benchmark** (built: [how it works](../design/benchmark.md)). Left: run the plain baseline (needs your OK for the account, turns and run time), then drop tasks it shows cannot be passed | A plain baseline is in [../findings/measurements.md](../findings/measurements.md) |
 | M10.1 | **Handoff at task boundaries** (built, not measured; [how it works](../design/features.md#x9-cache-and-context-savings)). Above about 200K of context, offer a fresh session when a task ends (commit made, task list done). The old session writes a short note: decisions, rejected approaches, the user's constraints, next step. It joins the facts in today's X9.4 seed | On multi-step tasks, total tokens fall, counting the note and re-read files, and the pass rate is no lower than with `/compact` or with carrying on |
 | M10.2 | **Smaller starting context.** Built: a short skill list and a connectors switch ([how it works](../design/token-saving.md#2-starting-context)). Left: per-session switches for MCP servers and tools (X6, X9.5), suggested from what a project never uses | The first-response context falls in a real project, and nothing the project uses is suggested |
 | M10.3 | **Fresh-eyes review.** After a substantial edit, offer a one-shot reviewer that sees only the request, the diff and the project rules, not the author's reasoning. The user picks which findings go back to Claude | The pass rate rises, or it finds real bugs with few false alarms on a labelled sample |
@@ -61,8 +61,8 @@ Every part of M10 that reads or carries less (M10.1, M10.2, M10.4, M10.5) must h
 
 - Do plan limits weigh cache reads the way API prices do? The cost shares assume so. If not, the savings differ.
 - Is 200K the right point to offer a handoff? Try more than one in M10.0.
-- Are there enough past commits whose tests fail on the parent and pass on the commit? Count them first.
-- Single-commit tasks may never reach 200K. M10.1 probably needs several related commits run as one session.
+- Single-commit tasks and the three two-commit chains never reach 200K. Measuring M10.1 needs longer chains
+  (`ccx-bench add`).
 
 ## Not part of it
 

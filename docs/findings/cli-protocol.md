@@ -513,6 +513,17 @@ with a `--settings` JSON holding quotes and spaces. Six turns: four through the 
   private memory beside `claude` (342 MB). With `CREATE_NO_WINDOW` on `cswap`, no process in the tree had a window.
 - The wrapper exits with code 1 when stdin closes after an interrupted turn (stderr shows nothing more).
 
+## Compaction and usage totals in headless runs (CLI 2.1.341, 2026-12-10)
+
+Real CLI against a scripted stand-in for the model API (`tools/fake_api.py`), no tokens.
+
+- `/compact` sent as a user message in stream-json input compacts the session: a `system` `compact_boundary` event, then
+  a `result` with `num_turns` 0.
+- In that `result`, `usage` is all zeros while `modelUsage` and `total_cost_usd` grew by the compaction request. So
+  `modelUsage` is the running total for the process and `usage` is one turn without compaction.
+- With `-p --permission-mode acceptEdits` and no permission prompt tool, a call outside `--allowedTools` gets the tool
+  result "This command requires approval" and is listed in `permission_denials`.
+
 ## Separate accounts through CLAUDE_CONFIG_DIR (spike, 2.1.337)
 
 Checked with `claude` 2.1.337 and an **empty temp dir**; no real credential file was opened.

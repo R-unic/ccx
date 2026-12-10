@@ -115,7 +115,7 @@ Details in [findings/measurements.md](findings/measurements.md).
 | M7 | Start a new session from a Remote Control prompt | done, verified from a phone |
 | M8 | [Side terminal](roadmap/terminal.md): Claude can read and write it; one click runs a command and sends the output | M8.0 to M8.3 built; M8.3 run with a real `claude` and a stand-in app, not yet through the window |
 | M9 | [Parallel sessions](roadmap/parallel-sessions.md): several sessions in flight do not slow each other or the window down | M9.1 and M9.2 built, rest planned |
-| M10 | [Smaller contexts, checked results](roadmap/context-and-quality.md): fewer tokens per task and more tasks right the first time | M10.1 built but not measured, rest planned |
+| M10 | [Smaller contexts, checked results](roadmap/context-and-quality.md): fewer tokens per task and more tasks right the first time | M10.0 (no baseline yet) and M10.1 built but not measured, rest planned |
 | M11 | [Agent crews](roadmap/crews.md): a group chat of agents with their own role, model and effort, where they and you mention each other | planned |
 | M12 | [Backlog runner](roadmap/backlog.md): tasks run in their own worktrees while you are away, merge on a passing check and are reviewed in a batch | M12.0 built except one real-turn check; rest planned |
 | M13 | [Staged plans](roadmap/staged-plans.md): each stage of an approved plan runs in a fresh session | planned |

@@ -661,3 +661,10 @@ Per-prompt passes were identical in both arms. The rule passed, so `terse_output
 Release build, a temporary probe on the real history (about 2,000 session files, 4 GB, 84 project directories), listing a
 folder with 378 sessions, 3 runs with a warm file cache. Scanning everything and filtering took 0.68 to 1.03 s;
 `recent_sessions` took 14 to 19 ms and returned the same newest 30. Time to repaint the sidebar was not measured.
+
+## Past commits usable as benchmark tasks (M10.0, 2026-12-10)
+
+`ccx-bench discover` found 60 `feat`, `fix` and `perf` commits that changed source and separate test files (at most 400
+added source lines). It tried the newest 28 to get 20 tasks. All 8 rejected had new tests that do not compile against
+the parent. 32 candidates are untried. Each test run was made once, so flaky tests have not been looked for. No real
+model has been run on these tasks.

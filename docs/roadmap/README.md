@@ -8,7 +8,7 @@
 | [features.md](features.md) | Gaps in existing features |
 | [terminal.md](terminal.md) | M8: what is left to verify (M8.0 to M8.3 built): M8.3 through the ccx window, the tool definitions' token cost, idle CPU with the panel open |
 | [parallel-sessions.md](parallel-sessions.md) | M9: sessions that do not slow each other down; M9.1 and M9.2 built, rest planned |
-| [context-and-quality.md](context-and-quality.md) | M10: smaller contexts, checked results; M10.1 built, rest planned |
+| [context-and-quality.md](context-and-quality.md) | M10: smaller contexts, checked results; M10.0 and M10.1 built, not measured; rest planned |
 | [crews.md](crews.md) | M11: a group chat of agents with their own roles and models, planned |
 | [backlog.md](backlog.md) | M12: tasks worked through while you are away, merged on a passing check and reviewed in a batch; M12.0 built, rest planned |
 | [staged-plans.md](staged-plans.md) | M13: an approved plan run as stages, each in a fresh session, planned |
@@ -21,8 +21,8 @@
 1. **Verify what is already built** and cheap to check: Remote Control from a phone, a self-update from a real release.
 2. **Speed**, the largest measured opportunity: model generation is 52 % of wall time and tools 27 %. The live turn
    breakdown (V0.3) is recording; read its permission wait before picking the next item.
-3. **Context size and outcome quality** (M10): 70 % of token cost is in responses with over 200K of context. The outcome
-   benchmark (M10.0) and handoff at task boundaries (M10.1) come first.
+3. **Context size and outcome quality** (M10): 70 % of token cost is in responses with over 200K of context. Run the outcome
+   benchmark's (M10.0) baseline, then measure handoff at task boundaries (M10.1).
 4. **Performance:** idle CPU, then the unmeasured switch and fps targets.
 5. **Feature gaps** as they are wanted.
 
