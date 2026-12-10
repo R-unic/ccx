@@ -178,6 +178,9 @@ pub struct Transcript {
     /// Background tasks the CLI reports as still running (latest `background_tasks_changed`). They outlive the turn,
     /// so this is the one piece of live state that stays after `result`; cleared when the process ends.
     pub background: Vec<BackgroundTask>,
+    /// When each task in `background` started (task id -> time): first listed by the CLI, or read from the history
+    /// file. A task with no known start has no entry.
+    pub background_since: HashMap<String, SystemTime>,
     /// When `background` last went from non-empty to empty. A task that finishes makes the CLI start a turn for its
     /// notification a moment later, so for that moment the session looks idle but is not.
     pub background_ended: Option<std::time::Instant>,
@@ -245,6 +248,7 @@ impl Transcript {
             context_usage: None,
             status: String::new(),
             background: Vec::new(),
+            background_since: HashMap::new(),
             background_ended: None,
             task_outputs: HashMap::new(),
             stderr_tail: Vec::new(),
@@ -403,6 +407,7 @@ impl Transcript {
         self.held.clear(); // a held message dies with the process that parked it
         self.waiting.clear(); // and so does an idle subscription
         self.background.clear(); // the process tree is gone, and its tasks with it
+        self.background_since.clear();
         self.remote.process_ended();
     }
 
@@ -427,6 +432,13 @@ impl Transcript {
                 ccx_log::info!("background tasks running={}", t.len());
                 if t.is_empty() && !self.background.is_empty() {
                     self.background_ended = Some(std::time::Instant::now());
+                }
+                self.background_since.retain(|id, _| t.iter().any(|task| task.task_id == *id));
+                for task in t {
+                    // A task already listed without a start (unknown in the history file) does not start now.
+                    if !self.background.iter().any(|old| old.task_id == task.task_id) {
+                        self.background_since.entry(task.task_id.clone()).or_insert_with(SystemTime::now);
+                    }
                 }
                 self.background = t.clone();
             }

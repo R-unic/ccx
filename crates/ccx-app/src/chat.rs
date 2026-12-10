@@ -799,6 +799,9 @@ fn load_history_into_max(t: &mut Transcript, path: &std::path::Path, max: usize)
     ccx_log::info!("history {}: {} unfinished background task(s)", path.display(), pending.len());
     for p in pending {
         t.task_outputs.insert(p.task_id.clone(), p.output_path);
+        if let Some(ms) = p.started {
+            t.background_since.insert(p.task_id.clone(), std::time::UNIX_EPOCH + Duration::from_millis(ms));
+        }
         t.background.push(ccx_proto::BackgroundTask { task_id: p.task_id, task_type: "local_bash".into(), description: p.description });
     }
 }
@@ -879,6 +882,21 @@ impl ChatView {
             let wait = if ui::window_active() { ui::frame_interval().max(Duration::from_millis(33)) } else { Duration::from_millis(500) };
             cx.background_executor().timer(wait).await;
             if ui::window_active() && ui::take_live() && this.update(cx, |_, cx| cx.notify()).is_err() {
+                break;
+            }
+        })
+        .detach();
+
+        // The running time on background tasks. Between turns nothing else redraws, so tick once a second while the
+        // session on screen has a task and the window can be seen.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let tick = this.update(cx, |this, cx| {
+                if ui::window_active() && !this.transcript.background_since.is_empty() {
+                    cx.notify();
+                }
+            });
+            if tick.is_err() {
                 break;
             }
         })

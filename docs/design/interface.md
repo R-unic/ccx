@@ -21,6 +21,8 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
   scrolling list of eight rows (wheel, scrollbar or arrow keys). The status row stays on one line: when it is tight the
   chips drop their arrows and the detail ("Default ·", "Auto ·", Fast speeds; the model and effort tooltips keep it),
   and past that their text is cut with "…".
+- **Background tasks:** a card above the composer lists the shells and agents still running, each with how long it has
+  run; a row opens its output.
 - **Click away:** popovers, the `/` and `@` menu, the folder picker and settings dropdowns close on a click outside them.
 - **Context panel** (Ctrl+Shift+B): usage tips (when there are any, see [token-saving.md](token-saving.md#5-tips)), environment, plan usage, context, outputs, changes, git, branches, processes,
   workflows and improvements. The context section also lists every category of the CLI's `/context` report (system

@@ -23,6 +23,7 @@ pub struct Carried {
     context_window: u64,
     context_usage: Option<ContextUsage>,
     background: Vec<BackgroundTask>,
+    background_since: HashMap<String, std::time::SystemTime>,
     task_outputs: HashMap<String, String>,
     commands: Vec<String>,
     ai_title: Option<String>,
@@ -63,6 +64,7 @@ impl Transcript {
             context_window: self.context_window,
             context_usage: self.context_usage.clone(),
             background: self.background.clone(),
+            background_since: self.background_since.clone(),
             task_outputs: self.task_outputs.clone(),
             commands: self.commands.clone(),
             ai_title: self.ai_title.clone(),
@@ -90,6 +92,8 @@ impl Transcript {
         self.context_window = c.context_window;
         self.context_usage = c.context_usage;
         self.background = c.background;
+        self.background_since.extend(c.background_since);
+        self.background_since.retain(|id, _| self.background.iter().any(|t| t.task_id == *id));
         self.task_outputs.extend(c.task_outputs);
         self.commands = c.commands;
         self.ai_title = c.ai_title;

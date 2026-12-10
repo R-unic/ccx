@@ -604,6 +604,8 @@ pub struct PendingTask {
     pub task_id: String,
     pub description: String,
     pub output_path: String,
+    /// Milliseconds since the Unix epoch of the tool result that announced it.
+    pub started: Option<u64>,
 }
 
 /// Background tasks a session started and never saw finish, read from its file: a Bash result "Command running in
@@ -652,7 +654,8 @@ pub fn pending_tasks(path: &Path) -> Vec<PendingTask> {
                 }
                 let tool_use = b.get("tool_use_id").and_then(Value::as_str).unwrap_or_default();
                 let description = described.get(tool_use).cloned().unwrap_or_else(|| "Background task".to_owned());
-                open.push(PendingTask { task_id, description, output_path });
+                let started = v.get("timestamp").and_then(Value::as_str).and_then(crate::speed::parse_ts);
+                open.push(PendingTask { task_id, description, output_path, started });
             }
         }
     }
@@ -686,7 +689,7 @@ mod load_tests {
         let use_line = |id: &str, d: &str| format!(r#"{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"tool_use","id":"{id}","name":"Bash","input":{{"command":"x","description":"{d}","run_in_background":true}}}}]}}}}"#);
         let res_line = |id: &str, t: &str, o: &std::path::Path| {
             let out = o.to_string_lossy().replace('\\', "\\\\");
-            format!(r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"{id}","content":"Command running in background with ID: {t}. Output is being written to: {out}"}}]}}}}"#)
+            format!(r#"{{"type":"user","timestamp":"1970-01-01T00:01:00.000Z","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"{id}","content":"Command running in background with ID: {t}. Output is being written to: {out}"}}]}}}}"#)
         };
         let done = r#"{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>t1</task-id>\n</task-notification>"}}"#;
         let text = [use_line("u1", "first"), res_line("u1", "t1", &o1), use_line("u2", "second"), res_line("u2", "t2", &o2), done.to_owned()].join("\n");
@@ -695,6 +698,7 @@ mod load_tests {
         let got = pending_tasks(&p);
         assert_eq!(got.len(), 1);
         assert_eq!((got[0].task_id.as_str(), got[0].description.as_str()), ("t2", "second"));
+        assert_eq!(got[0].started, Some(60_000));
     }
 
     #[test]

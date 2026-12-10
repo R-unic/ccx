@@ -55,6 +55,23 @@ fn a_task_that_just_ended_still_counts_as_background_busy_until_its_notification
 }
 
 #[test]
+fn a_background_task_keeps_its_start_time_while_it_is_listed() {
+    let mut t = Transcript::new(None);
+    let one = r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash","description":"a"}]}"#;
+    feed(&mut t, one);
+    let started = std::time::SystemTime::UNIX_EPOCH;
+    assert!(t.background_since["b1"] > started);
+    t.background_since.insert("b1".into(), started);
+    feed(&mut t, one);
+    assert_eq!(t.background_since["b1"], started, "a repeated list does not restart the clock");
+    let mut next = Transcript::new(None);
+    next.restore(t.carry());
+    assert_eq!(next.background_since["b1"], started, "the start travels with the process");
+    feed(&mut t, r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#);
+    assert!(t.background_since.is_empty());
+}
+
+#[test]
 fn background_tasks_listed_under_a_sub_agent_still_count() {
     let mut t = Transcript::new(None);
     feed(&mut t, r#"{"type":"system","subtype":"background_tasks_changed","parent_tool_use_id":"toolu_1","tasks":[{"task_id":"b1","task_type":"local_bash","description":"Dev server"}]}"#);

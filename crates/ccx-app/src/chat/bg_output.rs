@@ -225,6 +225,9 @@ impl ChatView {
         });
         let status = if running { "running" } else { "finished" };
         let mut meta = format!("{} · {}", v.task_id, status);
+        if let Some(e) = self.task_elapsed(&v.task_id) {
+            meta.push_str(&format!(" {e}"));
+        }
         if v.out.size > 0 {
             meta.push_str(&format!(" · {}", human_size(v.out.size)));
         }

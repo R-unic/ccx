@@ -2,13 +2,25 @@
 
 use super::*;
 
+/// "42s", "3m 05s", "2h 07m".
+pub(super) fn format_elapsed(d: Duration) -> String {
+    let s = d.as_secs();
+    match s {
+        3600.. => format!("{}h {:02}m", s / 3600, s % 3600 / 60),
+        60.. => format!("{}m {:02}s", s / 60, s % 60),
+        _ => format!("{s}s"),
+    }
+}
+
 impl ChatView {
     /// Elapsed time of the running turn ("42s", "3m 05s"), for the header.
     pub(super) fn turn_elapsed(&self) -> Option<String> {
-        self.turn_started.filter(|_| self.busy()).map(|t| {
-            let s = t.elapsed().as_secs();
-            if s >= 60 { format!("{}m {:02}s", s / 60, s % 60) } else { format!("{s}s") }
-        })
+        self.turn_started.filter(|_| self.busy()).map(|t| format_elapsed(t.elapsed()))
+    }
+
+    /// How long background task `task_id` has been running, if its start is known.
+    pub(super) fn task_elapsed(&self, task_id: &str) -> Option<String> {
+        self.transcript.background_since.get(task_id).map(|t| format_elapsed(t.elapsed().unwrap_or_default()))
     }
 
     /// Above the composer, like Claude Code's footer: the background tasks still running (Bash `run_in_background`,
@@ -50,6 +62,7 @@ impl ChatView {
                     let first = t.description.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
                     if first.is_empty() { t.task_id.clone() } else { first.to_string() }
                 })))
+                .children(self.task_elapsed(&t.task_id).map(|e| div().flex_none().text_xs().text_color(theme::dim()).child(e)))
                 .child(div().flex_none().text_xs().text_color(theme::dim()).child("view ›"))
         });
         let more = (n > SHOWN).then(|| div().pl(px(20.)).text_xs().text_color(theme::dim()).child(format!("and {} more", n - SHOWN)));
