@@ -4,10 +4,9 @@
 //! is not verified (hard rule 4: never run a real switch to find out), so [`AutoKind::Other`] keeps the raw JSON and
 //! the app detects a switch by the active account number changing between `poll` events and by re-listing.
 
-use crate::run::Cswap;
+use crate::run::{pipe_lines, Cswap};
 use ccx_proc::{spawn_hidden, ChildProcess};
 use serde_json::Value;
-use std::io::{BufRead, BufReader};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 
@@ -168,13 +167,13 @@ impl AutoRun {
         let child = Arc::new(Mutex::new(child));
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new().name("ccx-cswap-err".into()).spawn(move || {
-            for l in BufReader::new(stderr).lines().map_while(Result::ok) {
+            for l in pipe_lines(stderr) {
                 ccx_log::debug!("cswap auto stderr: {}", ccx_log::clip(&l, 300));
             }
         })?;
         let c = child.clone();
         std::thread::Builder::new().name("ccx-cswap-auto".into()).spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            for line in pipe_lines(stdout) {
                 if line.trim().is_empty() {
                     continue;
                 }

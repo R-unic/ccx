@@ -123,7 +123,7 @@ impl Cswap {
         for pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>), child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>)].into_iter().flatten() {
             let (opened, tail) = (opened.clone(), tail.clone());
             readers.push(std::thread::spawn(move || {
-                for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+                for line in pipe_lines(pipe) {
                     ccx_log::debug!("cswap login: {}", ccx_log::clip(&line, 200));
                     if let Some(url) = find_url(&line) {
                         if !opened.swap(true, Ordering::SeqCst) {
@@ -205,6 +205,12 @@ impl Cswap {
     }
 }
 
+/// Every line of a child's pipe. One that is not UTF-8 (a path in a traceback, in the console's code page) must not
+/// end the reading: the child would block on a pipe nobody empties.
+pub(crate) fn pipe_lines(pipe: impl Read) -> impl Iterator<Item = String> {
+    BufReader::new(pipe).split(b'\n').map_while(Result::ok).map(|b| String::from_utf8_lossy(&b).trim_end_matches('\r').to_owned())
+}
+
 /// The first `http(s)://` URL in a line, trimmed of trailing punctuation.
 fn find_url(line: &str) -> Option<String> {
     let i = line.find("https://").or_else(|| line.find("http://"))?;
@@ -228,7 +234,13 @@ fn open_in_browser(url: &str) {
 
 #[cfg(test)]
 mod login_tests {
-    use super::find_url;
+    use super::{find_url, pipe_lines};
+
+    #[test]
+    fn a_line_that_is_not_utf8_does_not_end_the_reading() {
+        let lines: Vec<String> = pipe_lines(&b"one\r\nC:\\Users\\J\xfcrgen\nhttps://claude.ai/x\n"[..]).collect();
+        assert_eq!(lines, ["one", "C:\\Users\\J\u{fffd}rgen", "https://claude.ai/x"]);
+    }
 
     #[test]
     fn finds_url() {
