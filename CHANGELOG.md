@@ -2,6 +2,19 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.32.0] - 2026-12-10
+
+### Features
+
+- usage: Show one total of what ccx saved in token history (`b47f974`)
+
+### Fixes
+
+- diff: Stop dissimilar edits freezing the window, and leave an unterminated last line unchanged (`963ff66`)
+- ui: Close dropdowns and popovers when you click away from them (`0e56499`)
+- markdown: Keep code and list blocks whole while streaming, and survive deeply nested input (`1ef993e`)
+- settings: Stop the sidebar colour poking past the settings card's rounded left corners (`46f9ee1`)
+
 ## [0.31.0] - 2026-12-10
 
 ### Features
