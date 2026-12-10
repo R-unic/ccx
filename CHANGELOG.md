@@ -2,6 +2,18 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.33.0] - 2026-12-10
+
+### Features
+
+- home: Vary the greeting, composer placeholder and task suggestions per session (`ef8fc0c`)
+- sidebar: Group saved sessions by date and show how old each is (`93231d3`)
+
+### Fixes
+
+- sidebar: Group dragged sessions by date too, keeping drag order within a group (`bcada75`)
+- composer: Keep the status chips on one line in a narrow window (`614a9c5`)
+
 ## [0.32.0] - 2026-12-10
 
 ### Features
