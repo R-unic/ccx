@@ -75,7 +75,7 @@ Stop for review after each part.
 
 | Part | Scope | Done when |
 |---|---|---|
-| M12.0 | **Groundwork.** Fix: a workflow with `worktree = true` runs its `check` in the main folder, not the worktree (found by reading `chat/workflows.rs`; reproduce first). ccx-created worktrees. Spike the questions below | A mock workflow's check sees the worktree's files; answers are in `findings/` |
+| M12.0 | **Groundwork.** Built: a `worktree = true` workflow's check now runs in the worktree ([how](../design/automation.md#w5-workflows)); `ccx_git::add_worktree`; the cold-build figures. Left: the two CLI spikes below | A mock workflow's check sees the worktree's files; answers are in `findings/` |
 | M12.1 | **Board and runner**, review only: nothing merges by itself | A mock run of three tasks ends with one passed, one parked on a permission and one failed, each in its own worktree |
 | M12.2 | **Auto-merge and batch review** | Tests on real git repos: clean merge, moved branch, conflict, dirty main checkout, weakened test held, revert |
 | M12.3 | **Ceilings, accounts, schedule, keep awake** | A mock run stops at the ceiling and moves only to ticked accounts |
@@ -86,8 +86,13 @@ Stop for review after each part.
 
 - How long the CLI waits on an unanswered `can_use_tool`, and what it does after.
 - What stream-json shows for an auto mode denial in an unattended turn.
-- What a new worktree lacks that checks need (untracked config such as `.env`, dependencies, build output), and what a
-  cold build per worktree costs in time and disk.
+- Whether a session started in a ccx-made worktree gets the main checkout's `.claude/settings.local.json` rules, which
+  the worktree itself does not have.
+
+Answered ([figures](../findings/measurements.md#a-fresh-worktree-of-ccx-what-it-lacks-and-what-a-cold-build-costs-m120-2026-12-09)):
+a worktree holds committed files only, and a cold build of ccx is about 4.5 minutes and 4 GB. So M12.1 gives each
+**concurrent slot** one build folder that is reused from task to task (for Cargo, `CARGO_TARGET_DIR`), not one per task,
+and a task can name untracked files to copy in (such as `.env`). Neither is measured with a warm folder yet.
 
 ## Code
 

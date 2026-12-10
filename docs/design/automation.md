@@ -66,6 +66,9 @@ prompt = "Summarise what you changed in five bullets."
 ```
 
 - **A run is a normal, parked live session.** `allowed_tools` is the only pre-approval; permissions stay interactive.
+- With `worktree = true`, `check` runs in the worktree the session reports (`init.cwd`), in the matching subfolder when
+  `env` is one, and never falls back to the main folder. A `check_first` check on the first step comes before any
+  session, so it looks at the folder the worktree will be made from.
 - Pause rules match the queue. The budget guard runs before every send. Accounts are never switched.
 - `check` runs hidden in a Job Object with a timeout; the last 200 lines are kept.
 - Schedules fire only while ccx runs (`catch_up = true` runs one missed slot on launch).

@@ -621,6 +621,25 @@ each tool call counted once by `tool_use_id` (resumed sessions repeat earlier li
   and `additionalContext`; a `PostToolUse` hook can return `updatedToolOutput` for built-in tools too. The Read output
   shape is not documented there and must be recorded from a real run.
 
+## A fresh worktree of ccx: what it lacks and what a cold build costs (M12.0, 2026-12-09)
+
+`git worktree add` of this repository, then `cargo build --workspace` and `cargo test --workspace --no-run` in it with an
+empty `CARGO_TARGET_DIR` on D:. One run, on a PC that may have had other sessions working; test execution not included.
+
+| What | Figure |
+|---|---|
+| `cargo build --workspace`, cold | 187 s |
+| `cargo test --workspace --no-run` after it | 83 s |
+| Build folder afterwards | 4.0 GB (`cargo clean` reported 4.4 GiB, 12,802 files) |
+| The worktree's own files | 5.9 MB |
+
+A worktree holds committed files only. Ignored in this checkout, so absent there: `.claude/` (with any
+`settings.local.json` permission rules), build folders, `shots/`, `__pycache__`.
+
+`.cargo/config.toml` points every checkout of ccx at `D:/ccx-target`, so a check in a worktree reuses that folder unless
+`CARGO_TARGET_DIR` says otherwise: warm, but tasks running at once would share locks and overwrite each other's
+binaries.
+
 ## Terse replies: blinded quality check (2026-12-09)
 
 `python tools/spike_terse_quality.py 3` (current account; generation on haiku at medium effort, no tools; judge on sonnet at medium effort). 8 prompts (4 code fixes, 4 analysis answers) x 3 runs x with and without `efficiency::TERSE`. Each reply was graded by a separate judge call against 3 yes/no rubric questions, blinded (the judge never saw the arm; replies shuffled). Rule fixed before the run: terse may default on only if its pass rate is no lower than off overall and no prompt loses more than one run.
