@@ -315,7 +315,7 @@ impl Settings {
 
     pub fn from_bytes(b: &[u8]) -> Settings {
         let d = Settings::default();
-        let Ok(v) = serde_json::from_slice::<Value>(b) else { return d };
+        let Ok(v) = serde_json::from_slice::<Value>(without_bom(b)) else { return d };
         Settings {
             theme: v.get("theme").and_then(Value::as_str).and_then(Mode::parse).unwrap_or(d.theme),
             sidebar_open: v.get("sidebar_open").and_then(Value::as_bool).unwrap_or(d.sidebar_open),
@@ -429,7 +429,7 @@ impl Settings {
         }
         let mut bytes = self.to_bytes();
         if let Ok(old) = std::fs::read(&p) {
-            match serde_json::from_slice::<Value>(&old) {
+            match serde_json::from_slice::<Value>(without_bom(&old)) {
                 // Keys this build does not know (newer version, hand notes) survive a save.
                 Ok(Value::Object(old)) => bytes = self.to_bytes_keeping(&old),
                 Ok(_) => {}
@@ -445,6 +445,11 @@ impl Settings {
             let _ = std::fs::rename(&tmp, &p);
         }
     }
+}
+
+/// The bytes after a UTF-8 byte-order mark, which Windows PowerShell and some editors put in front of the JSON.
+pub fn without_bom(b: &[u8]) -> &[u8] {
+    b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(b)
 }
 
 /// X0.3 allowlist, inverted: keys that decide what `claude` is spawned with or what ccx may write for you. A change to

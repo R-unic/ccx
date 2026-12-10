@@ -1,6 +1,6 @@
 //! Hostile tests: session files with a line cut mid-character by a crash, and lines of the wrong shape.
 
-use ccx_history::{assistant_text, load_history, load_messages, pending_tasks, read_lines, scan_dir};
+use ccx_history::{assistant_text, load_history, load_messages, pending_tasks, read_lines, scan_dir, State};
 use std::path::PathBuf;
 
 fn session(bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
@@ -36,6 +36,20 @@ fn a_broken_first_line_does_not_hide_the_session() {
     let (d, _p) = session(&bytes);
     let found = scan_dir(d.path());
     assert_eq!(found.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["hello"]);
+}
+
+#[test]
+fn a_state_file_ccx_cannot_read_is_kept_aside() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("state.json");
+    std::fs::write(&p, "\u{feff}{\"names\":{\"s1\":\"mine\"}}").unwrap();
+    assert_eq!(State::load(&p).ok().and_then(|s| s.names.get("s1").cloned()).as_deref(), Some("mine"));
+    // The app starts empty after an error and saves over the file: a copy must survive that.
+    let broken = "{\"names\":{\"s1\":\"mine\"},}";
+    std::fs::write(&p, broken).unwrap();
+    assert!(State::load(&p).is_err());
+    State::default().save(&p).unwrap();
+    assert_eq!(std::fs::read_to_string(d.path().join("state.json.bad")).unwrap(), broken);
 }
 
 #[test]

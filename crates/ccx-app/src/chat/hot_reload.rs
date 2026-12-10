@@ -106,7 +106,7 @@ impl ChatView {
     /// `settings.json` changed on disk. Our own saves come back here too and are recognised (the parsed file equals
     /// the settings in memory, so nothing happens). A file that does not parse is refused and the current settings stay.
     pub(super) fn apply_settings_bytes(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
-        if let Err(e) = serde_json::from_slice::<serde_json::Value>(bytes) {
+        if let Err(e) = serde_json::from_slice::<serde_json::Value>(crate::settings::without_bom(bytes)) {
             self.toast(Notice::Error(format!("settings.json does not parse ({e}). Keeping the current settings.")));
             return cx.notify();
         }

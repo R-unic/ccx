@@ -74,10 +74,14 @@ impl State {
         Some(PathBuf::from(std::env::var_os("APPDATA")?).join("ccx").join("state.json"))
     }
 
-    /// A missing file is an empty state; a corrupt one is an error (the caller keeps the file and starts empty).
+    /// A missing file is an empty state; a corrupt one is an error, and is first copied to `state.json.bad`: the app
+    /// then starts empty and its next save replaces the file.
     pub fn load(path: &Path) -> Result<State, StateError> {
         match std::fs::read(path) {
-            Ok(b) => Ok(serde_json::from_slice(&b).map_err(StateError::Parse)?),
+            Ok(b) => serde_json::from_slice(b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&b)).map_err(|e| {
+                let _ = std::fs::copy(path, path.with_extension("json.bad"));
+                StateError::Parse(e)
+            }),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(State::default()),
             Err(e) => Err(e.into()),
         }

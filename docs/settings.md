@@ -13,7 +13,7 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `settings.json` | UI settings (table below), versioned | the app; you; Claude |
 | `theme.json` | Colour overrides, see [Theme file](#theme-file) | the app; you; Claude |
 | `themes\` | Saved theme copies | Settings > Appearance > Saved themes |
-| `state.json` | Folder names, pins, archived sessions, the dragged order of the recent list (drag live rows too; their order lasts until exit), per-folder environment variables, each session's account tags and account pin (numbers only), and the names of the MCP servers each session disconnected | the app |
+| `state.json` | Folder names, pins, archived sessions, the dragged order of the recent list (drag live rows too; their order lasts until exit), per-folder environment variables, each session's account tags and account pin (numbers only), and the names of the MCP servers each session disconnected. One that does not parse is copied to `state.json.bad` before ccx starts empty | the app |
 | `drafts.json` | Unsent drafts and the message queue | the app |
 | `checkpoints\` | File snapshots behind Rewind (content-addressed, size-capped) | the app |
 | `ledger.jsonl` | Token ledger: turn usage and what ccx kept out of the context ([token saving](design/token-saving.md)) | the app |
@@ -135,7 +135,9 @@ The box at the top searches across pages.
 
 ## Theme file
 
-`theme.json` applies live and is also what Appearance edits.
+`theme.json` applies live and is also what Appearance edits. Appearance leaves a file that does not parse as it is and
+reports the error. A UTF-8 byte-order mark (Windows PowerShell writes one) is accepted here, in `settings.json` and in
+`state.json`.
 
 ```json
 { "accent": "#ec6fa8", "dark": { "bg": "#1a1418" }, "light": { "bg": "pink" } }

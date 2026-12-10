@@ -332,7 +332,7 @@ pub fn resolve(base: Theme, light: bool, set: &[(String, u32)]) -> (Theme, Vec<S
 
 /// Parse the file into per-mode colour lists (dark, light) plus warnings about what was ignored.
 pub fn parse(text: &str) -> Result<([Vec<(String, u32)>; 2], Vec<String>), String> {
-    let v: Value = serde_json::from_str(text).map_err(|e| format!("theme.json is not valid JSON: {e}"))?;
+    let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("theme.json is not valid JSON: {e}"))?;
     let obj = v.as_object().ok_or("theme.json must be a JSON object")?;
     let mut sets: [Vec<(String, u32)>; 2] = [Vec::new(), Vec::new()];
     let mut warn = Vec::new();
@@ -414,7 +414,7 @@ pub fn reload() -> Result<Vec<String>, String> {
     let (custom, accent, notes) = resolve_text(&text)?;
     theme::set_custom(custom);
     set_accent(accent);
-    LOW.store(serde_json::from_str::<Value>(&text).ok().and_then(|v| v.get(LOW_CONTRAST).and_then(Value::as_bool)).unwrap_or(false), std::sync::atomic::Ordering::Relaxed);
+    LOW.store(serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).ok().and_then(|v| v.get(LOW_CONTRAST).and_then(Value::as_bool)).unwrap_or(false), std::sync::atomic::Ordering::Relaxed);
     Ok(notes)
 }
 
@@ -424,10 +424,25 @@ fn set_accent(a: Option<u32>) {
     }
 }
 
+/// The file as an object to change: empty when there is none. One that does not parse is never rewritten, or the
+/// user's colours would be lost to a stray comma.
+fn read_object(p: &std::path::Path) -> Result<Map<String, Value>, String> {
+    let text = match std::fs::read_to_string(p) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
+        Err(e) => return Err(format!("could not read theme.json: {e}")),
+    };
+    let text = text.trim_start_matches('\u{feff}').trim();
+    if text.is_empty() {
+        return Ok(Map::new());
+    }
+    serde_json::from_str(text).map_err(|e| format!("theme.json is not valid JSON ({e}); not changed."))
+}
+
 /// Settings > Appearance: set (or with `None` clear) the top-level accent in the file, keeping everything else.
 pub fn write_accent(accent: Option<u32>) -> Result<(), String> {
     let p = path().ok_or("no data folder")?;
-    let mut obj: Map<String, Value> = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let mut obj = read_object(&p)?;
     obj.remove("accent");
     obj.remove("accent_2");
     if let Some(a) = accent {
@@ -442,7 +457,7 @@ pub fn write_accent(accent: Option<u32>) -> Result<(), String> {
 /// Settings > Appearance: turn `allow_low_contrast` on or off at the top level, keeping everything else.
 pub fn write_low_contrast(on: bool) -> Result<(), String> {
     let p = path().ok_or("no data folder")?;
-    let mut obj: Map<String, Value> = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let mut obj = read_object(&p)?;
     obj.remove(LOW_CONTRAST);
     if on {
         obj.insert(LOW_CONTRAST.into(), Value::Bool(true));
@@ -474,6 +489,21 @@ fn write_atomic(p: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_marked_file_is_read_and_a_broken_one_is_never_rewritten() {
+        let marked = "\u{feff}{\"accent\":\"#ff0080\",\"allow_low_contrast\":true}";
+        assert!(resolve_text(marked).unwrap().1.is_some());
+        assert_eq!(crate::settings::Settings::from_bytes("\u{feff}{\"width\":1111}".as_bytes()).width, crate::settings::Settings::from_bytes(b"{\"width\":1111}").width);
+        assert_ne!(crate::settings::Settings::from_bytes("\u{feff}{\"width\":1111}".as_bytes()), crate::settings::Settings::default());
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("theme.json");
+        assert!(read_object(&p).unwrap().is_empty());
+        std::fs::write(&p, marked).unwrap();
+        assert_eq!(read_object(&p).unwrap().len(), 2);
+        std::fs::write(&p, "{\"accent\":\"#ff0080\",}").unwrap();
+        assert!(read_object(&p).unwrap_err().contains("not changed"));
+    }
 
     fn check(t: &Theme, name: &str) {
         for (sn, s) in [("bg", t.bg), ("panel", t.panel), ("sidebar", t.sidebar), ("surface", t.surface), ("user_bg", t.user_bg)] {
