@@ -2,6 +2,19 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.35.0] - 2026-12-10
+
+### Features
+
+- background: Show how long each background task has been running (`ca7240e`)
+- bench: Add an outcome benchmark that redoes past commits and compares two setups (`250acd9`)
+- sidebar: Make Stop waiting look like a button and animate it on hover (`3befda1`)
+
+### Fixes
+
+- sessions: Never idle-exit a session waiting on another one (`70e704a`)
+- ui: Keep button hover looks when animations are off (`27378e5`)
+
 ## [0.34.2] - 2026-12-10
 
 ### Fixes
