@@ -2,6 +2,21 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.31.0] - 2026-12-10
+
+### Features
+
+- usage: Estimate the output saved by terse replies (`3e4030c`)
+
+### Fixes
+
+- transcript: Keep the scroll position when a tool call is expanded or rows are re-measured (`c5dde6b`)
+- workflows: Run a worktree workflow's check in the worktree, not in the main folder (`494da28`)
+
+### Other changes
+
+- sidebar: Switch the recent sessions list with the folder, without re-reading all history (`7fe84da`)
+
 ## [0.30.0] - 2026-12-09
 
 ### Features
