@@ -130,10 +130,10 @@ fn skip_escape(b: &[u8], i: usize) -> usize {
             }
             j
         }
-        // OSC: ESC ] ... BEL or ESC \
+        // OSC: ESC ] ... BEL or ESC \. One cut short ends with its line, not with the paste.
         Some(b']') => {
             j += 1;
-            while j < b.len() {
+            while j < b.len() && !matches!(b[j], b'\r' | b'\n') {
                 if b[j] == 0x07 {
                     return j + 1;
                 }
@@ -144,9 +144,14 @@ fn skip_escape(b: &[u8], i: usize) -> usize {
             }
             j
         }
-        // Two-byte escape (ESC c, ESC 7, ...). Never swallow a multi-byte character's lead byte.
-        Some(c) if *c < 0x80 => j + 1,
-        _ => j,
+        // Short escapes (ESC c, ESC 7, ESC ( B): intermediates, then one final byte. A line break or a multi-byte
+        // character's lead byte is not part of one.
+        _ => {
+            while j < b.len() && (0x20..=0x2f).contains(&b[j]) {
+                j += 1;
+            }
+            j + usize::from(b.get(j).is_some_and(|c| (0x30..=0x7e).contains(c)))
+        }
     }
 }
 
@@ -206,29 +211,53 @@ fn mask_pem(t: &str) -> (String, usize) {
     let mut n = 0;
     while let Some(s) = rest.find(PEM_BEGIN) {
         let after = &rest[s + PEM_BEGIN.len()..];
-        let Some(hdr_end) = after.find("-----") else { break };
-        if !after[..hdr_end].contains("PRIVATE KEY") {
+        // A header names its kind on its own line.
+        let line = &after[..after.find('\n').unwrap_or(after.len())];
+        let hdr_end = line.find("-----").filter(|&e| line[..e].contains("PRIVATE KEY"));
+        // Mask through the matching END line; a key cut short, as far as the lines still look like one.
+        let found = hdr_end.and_then(|h| {
+            let body = &after[h + 5..];
+            let end = match body.find(PEM_END) {
+                Some(e) => {
+                    let tail = &body[e + PEM_END.len()..];
+                    Some(e + PEM_END.len() + tail.find("-----").map_or(tail.len(), |c| c + 5))
+                }
+                None => cut_key_end(body),
+            };
+            end.map(|e| &body[e..])
+        });
+        let Some(left) = found else {
             out.push_str(&rest[..s + PEM_BEGIN.len()]);
             rest = after;
             continue;
-        }
-        // Mask through the matching END line, or to the end of the paste when it was cut short.
-        let body = &after[hdr_end + 5..];
-        let end = match body.find(PEM_END) {
-            Some(e) => {
-                let tail = &body[e + PEM_END.len()..];
-                let close = tail.find("-----").map(|c| c + 5).unwrap_or(tail.len());
-                e + PEM_END.len() + close
-            }
-            None => body.len(),
         };
         out.push_str(&rest[..s]);
         out.push_str(&mask("private key"));
         n += 1;
-        rest = &body[end..];
+        rest = left;
     }
     out.push_str(rest);
     (out, n)
+}
+
+/// Where a private key without its END line stops: after the last following line that is base64 (also with literal
+/// `\n` escapes, quotes or a diff mark around it) or an encryption header. `None` when no key material follows.
+fn cut_key_end(body: &str) -> Option<usize> {
+    let (mut at, mut end, mut material) = (0, 0, 0);
+    for line in body.split_inclusive('\n') {
+        let text = line.trim_matches(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '+'));
+        let data = text.replace("\\n", "").replace("\\r", "");
+        let base64 = data.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'='));
+        if !base64 && !text.starts_with("Proc-Type:") && !text.starts_with("DEK-Info:") {
+            break;
+        }
+        at += line.len();
+        if base64 && !data.is_empty() {
+            material += data.len();
+            end = at - (line.len() - line.trim_end_matches(['\n', '\r']).len());
+        }
+    }
+    (material >= 4).then_some(end)
 }
 
 fn mask_tokens(t: &str) -> (String, usize) {
@@ -237,8 +266,9 @@ fn mask_tokens(t: &str) -> (String, usize) {
     let mut n = 0;
     let (mut i, mut copied) = (0, 0);
     'scan: while i < b.len() {
-        // A token starts at a boundary: not in the middle of a word.
-        if i > 0 && is_tok(b[i - 1]) {
+        // A token starts at a boundary: not in the middle of a word. `\n` written out is a boundary.
+        let escaped = i >= 2 && b[i - 2] == b'\\' && matches!(b[i - 1], b'n' | b'r' | b't');
+        if i > 0 && is_tok(b[i - 1]) && !escaped {
             i += 1;
             continue;
         }
@@ -298,7 +328,7 @@ fn jwt_end(b: &[u8], i: usize) -> Option<usize> {
 
 const NAME_MARKERS: &[&str] = &["SECRET", "TOKEN", "PASSWORD", "PASSWD", "API_KEY", "APIKEY", "PRIVATE_KEY", "ACCESS_KEY"];
 
-/// `export NAME=value` / `NAME=value` lines whose upper-case name says it is a secret.
+/// `NAME=value` lines, however the shell spells them, whose upper-case name says it is a secret.
 fn mask_assignments(t: &str) -> (String, usize) {
     let mut out = String::with_capacity(t.len());
     let mut n = 0;
@@ -314,26 +344,72 @@ fn mask_assignments(t: &str) -> (String, usize) {
     (out, n)
 }
 
+/// Words that may stand before the name.
+const ASSIGNERS: &[&str] = &["export ", "set ", "setx ", "ENV ", "ARG ", "declare -x ", "const "];
+
+/// A value that says where the secret comes from instead of being it.
+fn is_reference(value: &str, quote: Option<u8>) -> bool {
+    let env_name = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_');
+    if let Some(v) = value.strip_prefix('$') {
+        return quote != Some(b'\'') && (v.starts_with(['{', '(']) || v.to_ascii_lowercase().starts_with("env:") || env_name(v));
+    }
+    if value.len() > 2 && value.starts_with('%') && value.ends_with('%') {
+        return true;
+    }
+    // Code, such as `os.getenv("X")` or `process.env.X`.
+    let callee = &value[..value.find(['(', '[']).unwrap_or(0)];
+    let named = callee.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':'));
+    quote.is_none() && (value.starts_with("process.env.") || (named && (callee.contains('.') || callee.contains("::") || callee.to_ascii_lowercase().ends_with("env"))))
+}
+
 fn mask_assignment(line: &str) -> Option<String> {
     let body = line.trim_end_matches(['\n', '\r']);
-    let eol = &line[body.len()..];
     let eq = body.find('=')?;
-    let name = body[..eq].trim();
-    let name = name.strip_prefix("export ").unwrap_or(name).trim();
+    let mut name = body[..eq].trim();
+    while let Some(rest) = ASSIGNERS.iter().find_map(|a| name.strip_prefix(a)) {
+        name = rest.trim_start();
+    }
+    // cmd's `set "NAME=value"`.
+    let wrapped = name.starts_with('"');
+    name = name.trim_start_matches('"');
+    if name.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("$env:")) {
+        name = &name[5..];
+    }
     if name.is_empty() || !name.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_') {
         return None;
     }
     if !NAME_MARKERS.iter().any(|m| name.contains(m)) {
         return None;
     }
-    let raw = body[eq + 1..].trim();
-    let quoted = raw.len() >= 2 && matches!(raw.as_bytes()[0], b'"' | b'\'') && raw.as_bytes()[0] == raw.as_bytes()[raw.len() - 1];
-    let value = if quoted { &raw[1..raw.len() - 1] } else { raw };
-    let plain = value == "true" || value == "false" || value.bytes().all(|c| c.is_ascii_digit());
-    if value.len() < 8 || value.starts_with("[masked") || plain || (!quoted && value.contains(char::is_whitespace)) {
+    let after = &body[eq + 1..];
+    let start = body.len() - after.trim_start().len();
+    let raw = &body[start..];
+    let quote = raw.bytes().next().filter(|c| matches!(c, b'"' | b'\''));
+    let closing = quote.and_then(|q| {
+        let b = raw.as_bytes();
+        (1..b.len()).find(|&i| b[i] == q && b[i - 1] != b'\\')
+    });
+    let (value, len) = match closing {
+        Some(end) => (&raw[1..end], end + 1),
+        None => {
+            let word = &raw[..raw.find(char::is_whitespace).unwrap_or(raw.len())];
+            let word = word.trim_end_matches([';', ',']);
+            let word = if wrapped { word.trim_end_matches('"') } else { word };
+            (word, word.len())
+        }
+    };
+    // `NAME = some words` is prose; `NAME=value cmd` is a shell setting a variable.
+    let tail = raw[len..].trim_start();
+    let spaced = start > eq + 1 || body[..eq].ends_with(' ');
+    if spaced && !(tail.is_empty() || tail.starts_with(['#', ';', ',', ')']) || tail.starts_with("//")) {
         return None;
     }
-    Some(format!("{}={}{}", &body[..eq], mask("secret"), eol))
+    let plain = value == "true" || value == "false" || value.bytes().all(|c| c.is_ascii_digit());
+    let path = ["_FILE", "_PATH", "_DIR"].iter().any(|s| name.ends_with(s)) && value.contains(['/', '\\']);
+    if value.len() < 8 || value.starts_with("[masked") || plain || path || is_reference(value, quote) {
+        return None;
+    }
+    Some(format!("{}{}{}{}", &body[..start], mask("secret"), &raw[len..], &line[body.len()..]))
 }
 
 #[cfg(test)]
@@ -407,6 +483,92 @@ mod tests {
             "export API_TOKEN=[masked: secret]\nDB_PASSWORD=[masked: secret]\nTOKEN_LIMIT=100000\nNAME=plainvalue123\nDEBUG_TOKEN=short\napi_token=lowercase_is_code\n"
         );
         assert_eq!(c.masked, 2);
+    }
+
+    #[test]
+    fn a_broken_escape_never_eats_the_lines_after_it() {
+        assert_eq!(clean("a \x1b]0;cut off\nreal line\nmore", ON).text, "a \nreal line\nmore");
+        assert_eq!(clean("a\x1b\nb\x1b", ON).text, "a\nb");
+        assert_eq!(clean("x\x1b(By\x1b)0z", ON).text, "xyz");
+        assert_eq!(clean("a\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\b", ON).text, "alinkb");
+    }
+
+    #[test]
+    fn mentioning_a_key_header_in_code_masks_nothing() {
+        for t in [
+            "if s.starts_with(\"-----BEGIN PRIVATE KEY-----\") {\n    load(s);\n}\n",
+            "The file starts with -----BEGIN RSA PRIVATE KEY----- and then base64.\nSee the docs.\n",
+            "grep -- '-----BEGIN OPENSSH PRIVATE KEY-----' *\nnothing found: 0 matches\n",
+            "-----BEGIN \nsomething\nPRIVATE KEY stuff -----\n",
+        ] {
+            assert_eq!(clean(t, ON).text, t);
+        }
+        // Cut-short keys are still masked, and what follows them is kept.
+        for key in ["-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,AB12\n\nMIIEowIBAAKCAQEA\nq83vEjRW+/==", "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkq\\nhkiG9w0B"] {
+            let c = clean(&format!("{key}\nthen: it failed\n"), ON);
+            assert_eq!((c.text.as_str(), c.masked), ("[masked: private key]\nthen: it failed\n", 1), "{key}");
+        }
+    }
+
+    #[test]
+    fn reading_a_secret_from_somewhere_is_not_a_secret() {
+        for line in [
+            "SECRET_KEY = os.environ[\"SECRET_KEY\"]",
+            "API_TOKEN=os.getenv(\"API_TOKEN\")",
+            "API_TOKEN = process.env.API_TOKEN",
+            "const API_KEY = env::var(\"API_KEY\")?;",
+            "API_TOKEN=$GITHUB_TOKEN_VALUE",
+            "API_TOKEN=\"${GITHUB_TOKEN}\"",
+            "API_TOKEN=$(cat token.txt)",
+            "set API_TOKEN=%OTHER_TOKEN%",
+            "$env:API_TOKEN = $env:OTHER_TOKEN",
+            "DB_PASSWORD_FILE=/run/secrets/db_password",
+            "API_TOKEN = the one from your dashboard",
+        ] {
+            assert_eq!(clean(line, ON).text, line);
+        }
+    }
+
+    #[test]
+    fn secrets_survive_no_spelling_of_the_assignment() {
+        for (line, want) in [
+            ("API_TOKEN=abcdef123456 # prod", "API_TOKEN=[masked: secret] # prod"),
+            ("DB_PASSWORD=\"hunter2 hunter2\" // old", "DB_PASSWORD=[masked: secret] // old"),
+            ("API_TOKEN=abcdef123456 ./deploy.sh --now", "API_TOKEN=[masked: secret] ./deploy.sh --now"),
+            ("export API_TOKEN=abcdef123456;", "export API_TOKEN=[masked: secret];"),
+            ("$env:API_TOKEN = \"abcdef123456\"", "$env:API_TOKEN = [masked: secret]"),
+            ("$Env:API_TOKEN='abcdef123456'", "$Env:API_TOKEN=[masked: secret]"),
+            ("set API_KEY=abcdef123456", "set API_KEY=[masked: secret]"),
+            ("set \"API_KEY=abcdef123456\"", "set \"API_KEY=[masked: secret]\""),
+            ("ENV API_KEY=abcdef123456", "ENV API_KEY=[masked: secret]"),
+            ("DB_PASSWORD='$ecretPa55word'", "DB_PASSWORD=[masked: secret]"),
+            ("DB_PASSWORD=Pa55(word)xyz", "DB_PASSWORD=[masked: secret]"),
+        ] {
+            assert_eq!(clean(line, ON).text, want, "{line}");
+        }
+        // A token right after an escaped newline, as in a JSON log.
+        assert_eq!(clean(&format!("{{\"m\":\"a\\nghp_{}\"}}", "a".repeat(36)), ON).text, "{\"m\":\"a\\n[masked: GitHub token]\"}");
+    }
+
+    #[test]
+    fn hostile_text_never_panics_and_masking_is_stable() {
+        let parts = ["\x1b", "[", "]", "(", "0", ";", "m", "\r", "\n", " ", "\"", "'", "=", "#", "$", "{", "}", "%", "é", "😀", "\\", "-----BEGIN ", "-----END ", "-----", "PRIVATE KEY", "API_TOKEN", "export ", "set ", "$env:", "sk-ant-", "eyJ", ".", "abcdefgh12345678"];
+        let mut s = 0x2545_f491_4f6c_dd1du64;
+        for _ in 0..20_000 {
+            let mut t = String::new();
+            let mut next = || {
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                s
+            };
+            for _ in 0..next() % 30 {
+                t.push_str(parts[(next() % parts.len() as u64) as usize]);
+            }
+            let once = clean(&t, ON);
+            let twice = clean(&once.text, Options { clean: false, secrets: true });
+            assert_eq!(once.text, twice.text, "{t:?}");
+        }
     }
 
     #[test]
