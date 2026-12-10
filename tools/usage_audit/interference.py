@@ -33,10 +33,13 @@ CATS = [
     ("same files", re.compile(r"edit|chang|modif|uncommitted|touch|wip|work", re.I)),
 ]
 SENT = re.compile(r"(?<=[.!?\n])\s+")
+# Splits "lock/port contention" for step 8: a sentence about a port or a running server, not about a build lock.
+PORTS = re.compile(r"\bports?\b|\bservers?\b|EADDRINUSE|address (is )?(already )?in use|localhost|listening", re.I)
 SIGNALS = {
     "edit refused (file changed)": re.compile(r"File has been modified since read|modified since (it was )?read", re.I),
     "cargo waiting on lock": re.compile(r"Blocking waiting for file lock", re.I),
     "file in use (os error 32/5)": re.compile(r"being used by another process|os error 32|Access is denied\. \(os error 5\)", re.I),
+    "port in use": re.compile(r"EADDRINUSE|address already in use|Only one usage of each socket address|os error 10048", re.I),
 }
 
 
@@ -128,6 +131,10 @@ def scan(path, out):
             if not BASE.search(sent):
                 continue
             hit = next((name for name, rx in CATS if rx.search(sent)), "other mention")
+            if hit == "lock/port contention" and PORTS.search(sent):
+                out["ports"] += 1
+                if len(out["examples"]["port/server"]) < EXAMPLES:
+                    out["examples"]["port/server"].append(sent[:300].replace("\n", " "))
             if len(out["examples"][hit]) < EXAMPLES:
                 out["examples"][hit].append(sent[:300].replace("\n", " "))
             break
@@ -159,7 +166,7 @@ def first_ts(path):
 
 def main():
     out = {"calls": 0, "weight": 0.0, "by_cat": collections.Counter(), "signals": collections.Counter(), "episodes": [],
-           "transcripts": 0, "transcripts_hit": 0, "examples": collections.defaultdict(list)}
+           "transcripts": 0, "transcripts_hit": 0, "ports": 0, "examples": collections.defaultdict(list)}
     for proj in os.listdir(ROOT):
         pdir = os.path.join(ROOT, proj)
         if not os.path.isdir(pdir) or (os.environ.get("PROJ") and proj != os.environ["PROJ"]):
@@ -175,7 +182,8 @@ def main():
     ep = out["episodes"]
     print(f"{out['transcripts']} transcripts, {out['calls']} main calls, {out['weight']/1e6:.1f}M weighted tokens; since {SINCE or 'start'}")
     print(f"flagged calls by category: " + ", ".join(f"{n} {out['by_cat'][n]}" for n in [c for c, _ in CATS] + ["other mention"]))
-    print(f"collision signals in tool results: " + ", ".join(f"{k} {v}" for k, v in out["signals"].items()))
+    print(f"of lock/port contention, about a port or server: {out['ports']}")
+    print(f"collision signals in tool results: "+ ", ".join(f"{k} {v}" for k, v in out["signals"].items()))
     if not ep:
         print("no episodes")
         return
