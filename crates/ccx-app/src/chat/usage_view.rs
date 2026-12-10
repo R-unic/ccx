@@ -58,6 +58,11 @@ impl Savings {
         self.filter.est_tokens_saved() + self.dedup_tokens + self.skill_tokens
     }
 
+    /// Everything saved, in tokens: kept out of the context plus output not written.
+    pub fn all_tokens(&self) -> u64 {
+        self.total_tokens() + self.terse_tokens
+    }
+
     /// Saved tokens as a share of what would have entered the context without ccx (saved + new input + cache writes).
     pub fn share_of(&self, t: &Totals) -> Option<f64> {
         let saved = self.total_tokens();
@@ -250,14 +255,15 @@ impl ChatView {
     /// output filter's state: left to rtk, its tile would otherwise read as a filter that saves nothing.
     fn usage_savings(d: &UsageData, filter: &str) -> Div {
         let s = &d.saved;
-        let none = s.total_tokens() == 0 && s.terse_tokens == 0;
+        let none = s.all_tokens() == 0;
         let mut top: Vec<_> = s.filter.per_filter.iter().map(|(k, (runs, raw, filt))| { let saved = raw.saturating_sub(*filt); (k.clone(), *runs, saved, ccx_usage::est_tokens_for(k, saved)) }).collect();
         top.sort_by_key(|t| std::cmp::Reverse(t.2));
         let bytes = super::settings_pages::fmt_bytes;
         Self::usage_panel("Saved by ccx")
             .child(
                 div().flex().flex_wrap().gap_3().children([
-                    Self::usage_tile("Kept out of context", bytes(s.total_bytes()), Some(format!("≈{} tokens (estimated){}", fmt_n(s.total_tokens()), s.share_of(&d.total).map(|r| format!(" · ≈{:.0}% of what would have been sent", r * 100.0)).unwrap_or_default())), Some(theme::accent())),
+                    Self::usage_tile("Total saved", format!("≈{} tokens", fmt_n(s.all_tokens())), Some(format!("estimated · ≈{} context + ≈{} output", fmt_n(s.total_tokens()), fmt_n(s.terse_tokens))), Some(theme::accent())),
+                    Self::usage_tile("Kept out of context", bytes(s.total_bytes()), Some(format!("≈{} tokens (estimated){}", fmt_n(s.total_tokens()), s.share_of(&d.total).map(|r| format!(" · ≈{:.0}% of what would have been sent", r * 100.0)).unwrap_or_default())), None),
                     Self::usage_tile("Short skill list", bytes(s.skill_bytes), Some(format!("{} sessions · ≈{} tokens, off every request in them", fmt_n(s.skill_sessions), fmt_n(s.skill_tokens))), None),
                     Self::usage_tile("Output filter", bytes(s.filter.saved_bytes()), Some(if filter == "left to rtk" && s.filter.runs == 0 { "left to rtk, which keeps its own count (rtk gain)".to_owned() } else { format!("{} commands trimmed · ≈{} tokens", fmt_n(s.filter.runs), fmt_n(s.filter.est_tokens_saved())) }), None),
                     Self::usage_tile("Read dedup", bytes(s.dedup_bytes), Some(format!("{} repeat reads skipped · ≈{} tokens", fmt_n(s.dedup_reads), fmt_n(s.dedup_tokens))), None),
