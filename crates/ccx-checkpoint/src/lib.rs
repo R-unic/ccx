@@ -37,6 +37,16 @@ pub fn edit_paths(tool: &str, input: &serde_json::Value, cwd: &Path) -> Vec<Path
 /// Content hash (hex SHA-256) naming a blob.
 pub type Hash = String;
 
+fn hash_of(bytes: &[u8]) -> Hash {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Do two spellings name one file? Windows ignores case, and the model's tool calls do not keep it consistently.
+fn same_path(a: &Path, b: &Path) -> bool {
+    let key = |p: &Path| p.components().collect::<PathBuf>().to_string_lossy().to_lowercase();
+    a == b || (cfg!(windows) && key(a) == key(b))
+}
+
 /// What a file looked like at one moment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FileState {
@@ -144,7 +154,7 @@ impl Checkpoints {
     /// the turn). No-op when no checkpoint has begun.
     pub fn track(&mut self, path: &Path) -> io::Result<()> {
         let Some(last) = self.index.checkpoints.last() else { return Ok(()) };
-        if last.files.iter().any(|f| f.path == path) {
+        if last.files.iter().any(|f| same_path(&f.path, path)) {
             return Ok(());
         }
         let before = self.capture(path)?;
@@ -155,7 +165,7 @@ impl Checkpoints {
     /// Record what `path` looks like after the tool ran.
     pub fn finish(&mut self, path: &Path) -> io::Result<()> {
         let after = self.capture(path)?;
-        if let Some(rec) = self.index.checkpoints.last_mut().and_then(|c| c.files.iter_mut().find(|f| f.path == path)) {
+        if let Some(rec) = self.index.checkpoints.last_mut().and_then(|c| c.files.iter_mut().find(|f| same_path(&f.path, path))) {
             rec.after = Some(after);
             self.save()?;
         }
@@ -181,7 +191,7 @@ impl Checkpoints {
             .checkpoints
             .iter()
             .filter(|c| c.anchor == anchor)
-            .map(|c| Checkpoint { anchor: c.anchor.clone(), files: c.files.iter().filter(|f| only.is_none_or(|p| p == f.path)).cloned().collect() })
+            .map(|c| Checkpoint { anchor: c.anchor.clone(), files: c.files.iter().filter(|f| only.is_none_or(|p| same_path(p, &f.path))).cloned().collect() })
             .collect();
         self.plan(&cps)
     }
@@ -191,7 +201,7 @@ impl Checkpoints {
     pub fn final_states(&self) -> Vec<(PathBuf, FileState)> {
         let mut out: Vec<(PathBuf, FileState)> = Vec::new();
         for f in self.index.checkpoints.iter().flat_map(|c| &c.files) {
-            let slot = out.iter().position(|(p, _)| *p == f.path);
+            let slot = out.iter().position(|(p, _)| same_path(p, &f.path));
             match (&f.after, slot) {
                 (Some(a), Some(i)) => out[i].1 = a.clone(),
                 (Some(a), None) => out.push((f.path.clone(), a.clone())),
@@ -209,12 +219,12 @@ impl Checkpoints {
     pub fn plan_final(&self) -> Plan {
         let mut plan = Plan::default();
         for (p, target) in self.final_states() {
-            let known: Vec<FileState> = self.index.checkpoints.iter().flat_map(|c| &c.files).filter(|f| f.path == p).flat_map(|f| [Some(f.before.clone()), f.after.clone()]).flatten().collect();
+            let known: Vec<FileState> = self.index.checkpoints.iter().flat_map(|c| &c.files).filter(|f| same_path(&f.path, &p)).flat_map(|f| [Some(f.before.clone()), f.after.clone()]).flatten().collect();
             let current = self.capture(&p).unwrap_or(FileState::Untracked);
             let noop = current == target && target != FileState::Untracked;
             let status = if target == FileState::Untracked {
                 Status::CannotRestore
-            } else if noop || known.contains(&current) {
+            } else if noop || (current != FileState::Untracked && known.contains(&current)) {
                 Status::Clean
             } else {
                 Status::ModifiedSince
@@ -227,24 +237,25 @@ impl Checkpoints {
     fn plan(&self, cps: &[Checkpoint]) -> Plan {
         let mut paths: Vec<&Path> = Vec::new();
         for f in cps.iter().flat_map(|c| &c.files) {
-            if !paths.contains(&f.path.as_path()) {
+            if !paths.iter().any(|p| same_path(p, &f.path)) {
                 paths.push(&f.path);
             }
         }
         let mut plan = Plan::default();
         for p in paths {
-            let recs = cps.iter().flat_map(|c| c.files.iter().filter(move |f| f.path == p));
+            let recs = cps.iter().flat_map(|c| c.files.iter().filter(move |f| same_path(&f.path, p)));
             let first = recs.clone().next().unwrap();
             // Clean = the file is in a state we recorded for it (a snapshot or a write of ours), e.g. after an earlier
-            // partial rewind. An unrecorded `after` (interrupted turn) is accepted too.
+            // partial rewind. If the latest record has no `after` (interrupted turn), what the tool wrote is unknown
+            // and accepted; an older gap is not, since a later turn has recorded the file since.
             let known: Vec<FileState> = recs.clone().flat_map(|f| [Some(f.before.clone()), f.after.clone()]).flatten().collect();
-            let unknown_after = recs.clone().any(|f| f.after.is_none());
+            let unknown_after = recs.clone().last().is_some_and(|f| f.after.is_none());
             let current = self.capture(p).unwrap_or(FileState::Untracked);
             let target = first.before.clone();
             let noop = current == target && target != FileState::Untracked;
             let status = if target == FileState::Untracked {
                 Status::CannotRestore
-            } else if noop || unknown_after || known.contains(&current) {
+            } else if noop || unknown_after || (current != FileState::Untracked && known.contains(&current)) {
                 Status::Clean
             } else {
                 Status::ModifiedSince
@@ -272,6 +283,9 @@ impl Checkpoints {
                     _ => Ok(()),
                 },
                 FileState::Blob(h) => fs::read(self.dir.join("blobs").join(h)).and_then(|b| {
+                    if hash_of(&b) != *h {
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, "the snapshot is damaged"));
+                    }
                     if let Some(parent) = a.path.parent() {
                         fs::create_dir_all(parent)?;
                     }
@@ -338,10 +352,13 @@ impl Checkpoints {
             Ok(b) => b,
             Err(_) => return Ok(FileState::Untracked),
         };
-        let hash: Hash = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+        let hash = hash_of(&bytes);
         let blob = self.dir.join("blobs").join(&hash);
-        if !blob.exists() {
-            fs::write(&blob, &bytes)?;
+        // A blob of the wrong length was cut short. Writing aside and renaming leaves none half written.
+        if !fs::metadata(&blob).is_ok_and(|m| m.len() == bytes.len() as u64) {
+            let part = blob.with_extension("part");
+            fs::write(&part, &bytes)?;
+            fs::rename(&part, &blob)?;
         }
         Ok(FileState::Blob(hash))
     }
