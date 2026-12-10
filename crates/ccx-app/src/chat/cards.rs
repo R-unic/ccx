@@ -308,6 +308,66 @@ impl ChatView {
         })
     }
 
+    /// The "always allow" rule for the first waiting permission, if one applies.
+    fn always_suggestion(&self) -> Option<ccx_config::rules::Suggestion> {
+        let p = self.transcript.permissions.first()?;
+        (!matches!(p.tool_name.as_str(), "AskUserQuestion" | "ExitPlanMode") && !crate::term_mcp::is_write_tool(&p.tool_name)).then(|| ccx_config::rules::suggest(&p.tool_name, &p.input)).flatten()
+    }
+
+    /// True while the permission card is on screen, so its shortcuts act only then.
+    fn perm_card_showing(&self) -> bool {
+        !self.transcript.permissions.is_empty() && !self.ask_showing() && !self.plan_showing()
+    }
+
+    pub(super) fn perm_allow(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.perm_card_showing() {
+            return;
+        }
+        self.answer_permission(Decision::Allow, cx);
+        w.focus(&self.composer.focus_handle(cx));
+    }
+
+    pub(super) fn perm_allow_session(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.perm_card_showing() || self.transcript.permissions.first().is_none_or(|p| p.suggestions.is_empty()) {
+            return;
+        }
+        self.answer_permission(Decision::AllowForSession, cx);
+        w.focus(&self.composer.focus_handle(cx));
+    }
+
+    pub(super) fn perm_always(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.perm_card_showing() {
+            return;
+        }
+        let Some(s) = self.always_suggestion() else { return };
+        match self.always_allow(&s.rule, cx) {
+            Ok(()) => {
+                self.transcript.push_notice(Notice::Info(format!("Always allowed in this project: {} ({}). Undo it in Settings > Permissions.", s.rule, s.covers)));
+                self.answer_permission(Decision::Allow, cx);
+            }
+            Err(e) => self.toast(Notice::Error(format!("Could not save the rule: {e}"))),
+        }
+        w.focus(&self.composer.focus_handle(cx));
+    }
+
+    pub(super) fn perm_deny(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.perm_card_showing() {
+            return;
+        }
+        self.answer_permission(Decision::Deny(String::new()), cx);
+        w.focus(&self.composer.focus_handle(cx));
+    }
+
+    pub(super) fn perm_deny_message(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.perm_card_showing() {
+            return;
+        }
+        self.deny_open = !self.deny_open;
+        let h = if self.deny_open { self.deny_composer.focus_handle(cx) } else { self.composer.focus_handle(cx) };
+        w.focus(&h);
+        cx.notify();
+    }
+
     pub(super) fn permission_bar(&mut self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if self.ask_showing() || self.plan_showing() {
             return None;
@@ -319,40 +379,17 @@ impl ChatView {
         let summary = ccx_session::transcript::summarize(&p.tool_name, Some(&p.input));
         let session_label = (!p.suggestions.is_empty()).then(|| suggestions_label(&p.suggestions));
         let (glyph, gcolor) = tool_glyph(&p.tool_name);
-        let mut buttons = div().flex().flex_wrap().items_center().gap_2().child(ui::button("perm-allow", "Allow once", Kind::Primary).on_click(cx.listener(|this, _, w, cx| {
-            this.answer_permission(Decision::Allow, cx);
-            w.focus(&this.composer.focus_handle(cx));
-        })));
+        let mut buttons = div().flex().flex_wrap().items_center().gap_2().child(ui::button("perm-allow", "Allow once (Alt+Y)", Kind::Primary).on_click(cx.listener(|this, _, w, cx| this.perm_allow(w, cx))));
         if let Some(l) = session_label {
-            buttons = buttons.child(ui::button("perm-session", l, Kind::Secondary).on_click(cx.listener(|this, _, w, cx| {
-                this.answer_permission(Decision::AllowForSession, cx);
-                w.focus(&this.composer.focus_handle(cx));
-            })));
+            buttons = buttons.child(ui::button("perm-session", format!("{l} (Alt+S)"), Kind::Secondary).on_click(cx.listener(|this, _, w, cx| this.perm_allow_session(w, cx))));
         }
-        let always = (!matches!(p.tool_name.as_str(), "AskUserQuestion" | "ExitPlanMode") && !crate::term_mcp::is_write_tool(&p.tool_name)).then(|| ccx_config::rules::suggest(&p.tool_name, &p.input)).flatten();
+        let always = self.always_suggestion();
         if let Some(s) = always.clone() {
-            buttons = buttons.child(ui::button("perm-always", "Always allow in this project", Kind::Secondary).tooltip(ui::tip_owned(format!("Writes {} to .claude/settings.local.json ({})", s.rule, s.covers))).on_click(cx.listener(move |this, _, w, cx| {
-                match this.always_allow(&s.rule, cx) {
-                    Ok(()) => {
-                        this.transcript.push_notice(Notice::Info(format!("Always allowed in this project: {} ({}). Undo it in Settings > Permissions.", s.rule, s.covers)));
-                        this.answer_permission(Decision::Allow, cx);
-                    }
-                    Err(e) => this.toast(Notice::Error(format!("Could not save the rule: {e}"))),
-                }
-                w.focus(&this.composer.focus_handle(cx));
-            })));
+            buttons = buttons.child(ui::button("perm-always", "Always allow in this project (Alt+A)", Kind::Secondary).tooltip(ui::tip_owned(format!("Writes {} to .claude/settings.local.json ({})", s.rule, s.covers))).on_click(cx.listener(|this, _, w, cx| this.perm_always(w, cx))));
         }
         buttons = buttons
-            .child(ui::button("perm-deny", "Deny", Kind::Danger).on_click(cx.listener(|this, _, w, cx| {
-                this.answer_permission(Decision::Deny(String::new()), cx);
-                w.focus(&this.composer.focus_handle(cx));
-            })))
-            .child(ui::button("perm-deny-msg", if self.deny_open { "Cancel message" } else { "Deny with message" }, Kind::Ghost).on_click(cx.listener(|this, _, w, cx| {
-                this.deny_open = !this.deny_open;
-                let h = if this.deny_open { this.deny_composer.focus_handle(cx) } else { this.composer.focus_handle(cx) };
-                w.focus(&h);
-                cx.notify();
-            })));
+            .child(ui::button("perm-deny", "Deny (Alt+N)", Kind::Danger).on_click(cx.listener(|this, _, w, cx| this.perm_deny(w, cx))))
+            .child(ui::button("perm-deny-msg", if self.deny_open { "Cancel message (Alt+M)" } else { "Deny with message (Alt+M)" }, Kind::Ghost).on_click(cx.listener(|this, _, w, cx| this.perm_deny_message(w, cx))));
         Some(bottom_card(
             self.settings.width.px(),
             ElementId::Name(format!("perm-in-{}", p.request_id).into()),

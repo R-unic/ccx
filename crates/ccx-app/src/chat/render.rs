@@ -236,6 +236,11 @@ impl Render for ChatView {
             .on_action(cx.listener(|this, _: &ToggleTerminal, w, cx| this.toggle_terminal(w, cx)))
             .on_action(cx.listener(|this, _: &OpenPrompts, w, cx| this.open_prompts(w, cx)))
             .on_action(cx.listener(|this, _: &ToggleDictation, _, cx| this.toggle_dictation(cx)))
+            .on_action(cx.listener(|this, _: &PermAllow, w, cx| this.perm_allow(w, cx)))
+            .on_action(cx.listener(|this, _: &PermAllowSession, w, cx| this.perm_allow_session(w, cx)))
+            .on_action(cx.listener(|this, _: &PermAlways, w, cx| this.perm_always(w, cx)))
+            .on_action(cx.listener(|this, _: &PermDeny, w, cx| this.perm_deny(w, cx)))
+            .on_action(cx.listener(|this, _: &PermDenyMessage, w, cx| this.perm_deny_message(w, cx)))
             .on_action(cx.listener(|this, _: &ToggleSettings, w, cx| {
                 this.toggle_settings(cx);
                 let h = if this.settings_open { this.settings_search.focus_handle(cx) } else { this.composer.focus_handle(cx) };
