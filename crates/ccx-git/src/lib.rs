@@ -14,7 +14,7 @@ mod worktree;
 
 pub use head::head_sha;
 pub use parse::{parse_status, Change, Entry, Status};
-pub use worktree::{list_worktrees, remove_worktree, Worktree};
+pub use worktree::{add_worktree, list_worktrees, remove_worktree, Worktree};
 
 /// Output of one git invocation.
 #[derive(Debug, Clone)]

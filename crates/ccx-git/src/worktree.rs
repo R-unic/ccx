@@ -1,4 +1,4 @@
-//! Worktree lifecycle: list (`git worktree list --porcelain`), remove (never silent about losing work).
+//! Worktree lifecycle: add, list (`git worktree list --porcelain`), remove (never silent about losing work).
 
 use super::{run, status};
 use std::path::{Path, PathBuf};
@@ -41,6 +41,28 @@ pub fn list_worktrees(dir: &Path) -> Result<Vec<Worktree>, String> {
         return Err(o.stderr.trim().to_owned());
     }
     Ok(parse_worktrees(&o.stdout))
+}
+
+/// Make a worktree of the repository holding `dir`, on a new branch `name` from the commit checked out there, under
+/// `<repo>\.claude\worktrees\<name>` (where `claude --worktree` puts its own, so history and the sidebar treat both
+/// alike). Unlike that flag, the caller knows the path before any process starts, and several sessions can share it.
+/// Uncommitted work in the main checkout is not carried over. Refuses a name or branch that is already taken.
+pub fn add_worktree(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    let plain = !name.is_empty() && !name.starts_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !plain {
+        return Err(format!("\"{name}\" is not a worktree name (letters, digits, '-' and '_')"));
+    }
+    let top = run(dir, &["rev-parse", "--show-toplevel"])?;
+    if !top.ok {
+        return Err(top.stderr.trim().to_owned());
+    }
+    let repo = PathBuf::from(top.stdout.trim());
+    let path = repo.join(".claude").join("worktrees").join(name);
+    if path.exists() {
+        return Err(format!("{} already exists", path.display()));
+    }
+    let o = run(&repo, &["worktree", "add", "-q", "-b", name, &path.to_string_lossy(), "HEAD"])?;
+    if o.ok { Ok(path) } else { Err(o.stderr.trim().to_owned()) }
 }
 
 /// What deleting a worktree would lose.

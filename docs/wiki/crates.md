@@ -161,7 +161,7 @@ Git awareness for ccx (X2): parse `git status --porcelain=v2 -z --branch`, run a
 | `head` | The commit a folder's checkout is at, read straight from `.git` (no process is spawned), so the app can notice a new commit cheaply after each turn. Handles plain repos, linked worktrees (`.git` is a file) and packed refs. |
 | `parse` | `git status --porcelain=v2 -z --branch` parser. With `-z`, entries are NUL separated; a rename entry (`2`) is followed by one extra NUL-separated field holding the original path. Header lines (`# branch.*`) are NUL separated too. |
 | `tests` | _undocumented_ |
-| `worktree` | Worktree lifecycle: list (`git worktree list --porcelain`), remove (never silent about losing work). |
+| `worktree` | Worktree lifecycle: add, list (`git worktree list --porcelain`), remove (never silent about losing work). |
 
 ## ccx-history
 

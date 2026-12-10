@@ -94,6 +94,29 @@ fn worktree_delete_refuses_dirty_and_unmerged() {
 }
 
 #[test]
+fn add_worktree_branches_from_head_and_leaves_uncommitted_work_behind() {
+    let d = repo();
+    std::fs::create_dir(d.path().join("sub")).unwrap();
+    std::fs::write(d.path().join("a.txt"), "edited, not committed\n").unwrap();
+    // Asked from a subfolder: the worktree still belongs to the repository root.
+    let wt = add_worktree(&d.path().join("sub"), "task-1").unwrap();
+    assert!(wt.ends_with(std::path::Path::new(".claude/worktrees/task-1")), "{}", wt.display());
+    assert_eq!(std::fs::read_to_string(wt.join("a.txt")).unwrap().trim_end(), "one", "the committed content, not the edit");
+    let listed = list_worktrees(d.path()).unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[1].branch.as_deref(), Some("task-1"));
+    assert!(add_worktree(d.path(), "task-1").is_err(), "taken");
+    for bad in ["", "../x", "a b", "-q", "a/b"] {
+        assert!(add_worktree(d.path(), bad).is_err(), "{bad:?}");
+    }
+    // A branch of that name without a folder is refused too, and nothing is left behind.
+    git(d.path(), &["branch", "held"]);
+    assert!(add_worktree(d.path(), "held").is_err());
+    assert!(!d.path().join(".claude").join("worktrees").join("held").exists());
+    assert!(add_worktree(tempfile::tempdir().unwrap().path(), "x").is_err(), "not a repository");
+}
+
+#[test]
 fn push_publishes_a_new_branch_then_plain_pushes() {
     let d = repo();
     let remote = tempfile::tempdir().unwrap();
