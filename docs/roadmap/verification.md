@@ -29,6 +29,8 @@
   commit shows its reason and the repeat goes through, and that a long-blocked build is refused with its advice
   and the model then follows it (a waiting build's report has been seen reaching the model). Needs two sessions in one
   checkout; spends a few turns.
+- **Commit guard `if` rules:** the wider `Bash(*git*add*)`, `Bash(*git*commit*)` and `Bash(*git*stage*)` are not
+  checked against the real CLI. Check the hook runs for `rtk git commit` and `cd x && git add .`.
 - **Handing back a blocked build, gain:** compare `advised` runs in `guard\log.jsonl` with the lock waits they replace.
   A full build in `ccx-side` can take longer than the wait, and where there is no way round the refusal is a wasted
   turn if the session had nothing else to do.
