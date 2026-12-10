@@ -22,7 +22,8 @@ pub struct Query {
     pub before: Option<i64>,
 }
 
-/// Split on whitespace, keeping quoted runs together.
+/// Split on whitespace, keeping quoted runs together. The flag marks a token that began with a quote: a phrase, not a
+/// filter, whereas `file:"a b.rs"` quotes a filter's value. A NUL would end the FTS expression early, so it splits too.
 fn tokens(q: &str) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -31,9 +32,9 @@ fn tokens(q: &str) -> Vec<(String, bool)> {
         match c {
             '"' => {
                 quoted = !quoted;
-                was_quoted = true;
+                was_quoted |= cur.is_empty();
             }
-            c if c.is_whitespace() && !quoted => {
+            c if c == '\0' || (c.is_whitespace() && !quoted) => {
                 if !cur.is_empty() {
                     out.push((std::mem::take(&mut cur), was_quoted));
                 }
@@ -55,10 +56,11 @@ pub fn parse_query(q: &str) -> Query {
         match kv {
             Some(("tool", v)) => out.tool = Some(v.to_owned()),
             Some(("file", v)) => out.file = Some(v.to_owned()),
-            Some(("env", v)) => out.env = Some(v.to_lowercase()),
-            Some(("role", v)) => out.role = Some(v.to_lowercase()),
-            Some(("kind", v)) => out.kind = Some(v.to_lowercase()),
-            Some(("session", v)) => out.session = Some(v.to_lowercase()),
+            // ASCII only, to match what SQLite's `lower()` does to the column.
+            Some(("env", v)) => out.env = Some(v.to_ascii_lowercase()),
+            Some(("role", v)) => out.role = Some(v.to_ascii_lowercase()),
+            Some(("kind", v)) => out.kind = Some(v.to_ascii_lowercase()),
+            Some(("session", v)) => out.session = Some(v.to_ascii_lowercase()),
             Some(("after", v)) => out.after = super::parse_ts(v),
             // `before:2026-12-01` includes that whole day.
             Some(("before", v)) => out.before = super::parse_ts(v).map(|t| if v.contains('T') { t } else { t + 86_400 }),
@@ -69,7 +71,7 @@ pub fn parse_query(q: &str) -> Query {
 }
 
 fn quote(s: &str) -> String {
-    format!("\"{}\"", s.replace('"', "\"\""))
+    format!("\"{}\"", s.replace('"', "\"\"").replace('\0', " "))
 }
 
 fn has_word(s: &str) -> bool {

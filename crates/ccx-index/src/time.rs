@@ -22,23 +22,25 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-/// `2026-12-05` or `2026-12-05T06:48:13.586Z` (a `+hh:mm` offset is ignored) to epoch seconds.
+/// `2026-12-05` or `2026-12-05T06:48:13.586Z` (a `+hh:mm` or `-hh:mm` offset is ignored) to epoch seconds. `None` for
+/// anything out of range: the text may be typed into the search box.
 pub fn parse_ts(s: &str) -> Option<i64> {
     let s = s.trim();
     let (date, time) = s.split_once('T').unwrap_or((s, ""));
     let mut d = date.split('-');
     let (y, m, day): (i64, i64, i64) = (d.next()?.parse().ok()?, d.next()?.parse().ok()?, d.next()?.parse().ok()?);
-    if !(1..=12).contains(&m) || !(1..=31).contains(&day) {
+    if !(0..=9999).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&day) {
         return None;
     }
     let mut secs = 0;
     if !time.is_empty() {
-        let t = time.split(['Z', '+']).next().unwrap_or("");
+        let t = time.split(['Z', '+', '-']).next().unwrap_or("");
         let mut p = t.split(':');
-        let h: i64 = p.next()?.parse().ok()?;
-        let mi: i64 = p.next().unwrap_or("0").parse().ok()?;
-        let sec: f64 = p.next().unwrap_or("0").parse().ok()?;
-        secs = h * 3600 + mi * 60 + sec as i64;
+        let h: u8 = p.next()?.parse().ok().filter(|h| *h < 24)?;
+        let mi: u8 = p.next().unwrap_or("0").parse().ok().filter(|m| *m < 60)?;
+        // 60 is a leap second.
+        let sec: f64 = p.next().unwrap_or("0").parse().ok().filter(|s| (0.0..61.0).contains(s))?;
+        secs = i64::from(h) * 3600 + i64::from(mi) * 60 + sec as i64;
     }
     Some(days_from_civil(y, m, day) * 86_400 + secs)
 }
