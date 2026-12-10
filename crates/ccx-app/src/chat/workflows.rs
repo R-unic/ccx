@@ -114,6 +114,20 @@ pub(super) fn past_runs_summary(env: &Path, workflow: &str) -> String {
     ccx_workflow::record::summarize(&here)
 }
 
+/// Where the check of a `worktree = true` run belongs: the folder matching `env` in the worktree the session reported
+/// (`init.cwd`). A workflow of a subfolder is checked in that subfolder. Never falls back to the main folder, whose
+/// files say nothing about the work.
+fn worktree_check_dir(env: &Path, reported: &str) -> Result<PathBuf, String> {
+    let tree = Path::new(reported);
+    let repo = env.ancestors().find(|p| p.join(".git").exists()).unwrap_or(env);
+    if !tree.is_dir() || ccx_history::canonical(tree) == ccx_history::canonical(repo) {
+        return Err(format!("The check was not run: the session did not report a worktree to run it in (got \"{reported}\")."));
+    }
+    let sub = env.strip_prefix(repo).unwrap_or(Path::new(""));
+    let inside = tree.join(sub);
+    Ok(if sub.as_os_str().is_empty() || tree.ends_with(sub) || !inside.is_dir() { tree.to_path_buf() } else { inside })
+}
+
 /// The `builtin:rebuild-ccx` check: build ccx from its source like `--hot` does. Blocking; runs on a worker thread.
 fn rebuild_check() -> CheckResult {
     let started = Instant::now();
@@ -452,6 +466,16 @@ impl ChatView {
         cx.notify();
     }
 
+    /// The folder the swapped-in job's check runs in: its worktree when the run has one, else its own folder. A
+    /// `check_first` check comes before any session exists, so it looks at the folder the worktree will be made from.
+    fn job_check_dir(&self) -> Result<PathBuf, String> {
+        let wants_tree = self.workflows.cfgs.get(&self.uid).is_some_and(|c| c.worktree) && in_git_repo(&self.cwd);
+        match self.transcript.init.as_ref() {
+            Some(init) if wants_tree => worktree_check_dir(&self.cwd, &init.cwd),
+            _ => Ok(self.cwd.clone()),
+        }
+    }
+
     /// Do what the runner asked. The job's session must be the one swapped in.
     fn job_apply(&mut self, ix: usize, action: Action, cx: &mut Context<Self>) {
         let name = self.workflows.jobs[ix].runner.workflow().name.clone();
@@ -470,12 +494,16 @@ impl ChatView {
             }
             Action::RunCheck { command, timeout } => {
                 let uid = self.uid;
-                let cwd = self.cwd.clone();
+                let cwd = self.job_check_dir();
                 let sink = self.workflows.checks.clone();
                 let waker = self.waker.clone();
                 self.workflows.jobs[ix].checking = true;
                 std::thread::spawn(move || {
-                    let r = if command == builtin::CHECK_REBUILD_CCX { rebuild_check() } else { ccx_workflow::run_check(&command, &cwd, timeout) };
+                    let r = match cwd {
+                        _ if command == builtin::CHECK_REBUILD_CCX => rebuild_check(),
+                        Ok(cwd) => ccx_workflow::run_check(&command, &cwd, timeout),
+                        Err(why) => CheckResult { exit_code: None, timed_out: false, duration: Duration::ZERO, output_tail: why },
+                    };
                     sink.lock().unwrap_or_else(|e| e.into_inner()).push((uid, r));
                     waker.wake();
                 });
@@ -811,6 +839,52 @@ max_iterations = 3
             assert!(v.workflows.cfgs.contains_key(&j.uid));
             assert!(v.parked.iter().any(|p| p.uid == j.uid), "the run is a normal session, parked");
         });
+    }
+
+    /// A `worktree = true` run's check runs where Claude worked (the worktree `init` reports), not in the main folder:
+    /// the check passes only if it can see the file written in the worktree. A workflow whose folder is a subfolder of
+    /// the repository is checked in that subfolder of the worktree.
+    #[gpui::test]
+    fn a_worktree_runs_check_sees_the_worktree(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts("simple")));
+        view.update(cx, |v, cx| {
+            add(v, dir.path(), "name = \"wt\"
+env = \".\"
+worktree = true
+[[step]]
+prompt = \"go\"
+check = \"if exist mock-worktree.txt (exit /b 0) else (cd & exit /b 1)\"
+max_iterations = 1
+");
+            v.start_workflow("wt", cx);
+        });
+        wait(&view, cx, "run finished", |v| v.workflows.jobs.first().is_some_and(|j| j.done.is_some()));
+        view.read_with(cx, |v, _| {
+            let j = &v.workflows.jobs[0];
+            assert_eq!(j.done, Some(Outcome::Completed), "{:?}", j.runner.record().steps);
+        });
+        assert!(!dir.path().join("mock-worktree.txt").exists(), "the work is in the worktree, not the main folder");
+    }
+
+    #[test]
+    fn check_folder_follows_the_worktree_and_keeps_the_subfolder() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = d.path().join("repo");
+        let tree = repo.join(".claude").join("worktrees").join("w1");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        std::fs::create_dir_all(tree.join("sub")).unwrap();
+        let t = tree.to_string_lossy();
+        assert_eq!(worktree_check_dir(&repo, &t), Ok(tree.clone()));
+        assert_eq!(worktree_check_dir(&repo.join("sub"), &t), Ok(tree.join("sub")), "init reported the worktree root");
+        assert_eq!(worktree_check_dir(&repo.join("sub"), &tree.join("sub").to_string_lossy()), Ok(tree.join("sub")), "init reported the subfolder");
+        // Never fall back to the main folder: a check there says nothing about the work.
+        assert!(worktree_check_dir(&repo, "").is_err());
+        assert!(worktree_check_dir(&repo, &d.path().join("gone").to_string_lossy()).is_err());
+        assert!(worktree_check_dir(&repo, &repo.to_string_lossy()).is_err());
     }
 
     /// A turn that ends in an error pauses the run; nothing is sent until Resume.

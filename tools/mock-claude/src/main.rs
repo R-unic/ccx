@@ -100,7 +100,7 @@ fn main() {
         session_id: flag("--resume").or_else(|| flag("--session-id")).unwrap_or_else(new_id),
         model: flag("--model").unwrap_or_else(|| "claude-mock".into()),
         mode: flag("--permission-mode").unwrap_or_else(|| "default".into()),
-        cwd: std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default(),
+        cwd: start_dir(flag("--resume").is_some()),
         fixtures: std::env::var("MOCK_CLAUDE_FIXTURES")
             .map(Into::into)
             .unwrap_or_else(|_| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude")),
@@ -126,6 +126,22 @@ fn main() {
             _ => {}
         }
     }
+}
+
+/// The folder `init` reports. Like the real CLI (findings, "Worktree sessions"), a fresh `--worktree` session works in
+/// `<repo>\.claude\worktrees\<name>`, not in the folder it was started in. The mock makes that folder (not a real git
+/// worktree) and leaves `mock-worktree.txt` in it as the "work" done there.
+fn start_dir(resumed: bool) -> String {
+    let here = std::env::current_dir().unwrap_or_default();
+    if resumed || !std::env::args().any(|a| a == "--worktree") {
+        return here.display().to_string();
+    }
+    let repo = here.ancestors().find(|p| p.join(".git").exists()).unwrap_or(&here);
+    let tree = repo.join(".claude").join("worktrees").join(format!("mock-{}", std::process::id()));
+    if std::fs::create_dir_all(&tree).is_err() || std::fs::write(tree.join("mock-worktree.txt"), "work\n").is_err() {
+        return here.display().to_string();
+    }
+    tree.display().to_string()
 }
 
 fn new_id() -> String {
