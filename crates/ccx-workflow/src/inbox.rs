@@ -11,6 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use ccx_config::writer::atomic_write;
 use ccx_history::project_of;
 use serde::{Deserialize, Serialize};
 
@@ -82,17 +83,6 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".ccx-tmp");
-    let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)
-}
-
 impl Inbox {
     /// `%APPDATA%\ccx\improvements.json`.
     pub fn default_path() -> Option<PathBuf> {
@@ -146,7 +136,8 @@ impl Inbox {
             self.reviewed.insert(signals.session_id.clone(), signals.counts.clone());
         }
         let folder = project_of(folder);
-        let base = now_ms() * 100;
+        // Time-based, and past every id in use: two retros can land in the same millisecond.
+        let base = (now_ms() * 100).max(self.items.iter().map(|p| p.id + 1).max().unwrap_or(0));
         let mut added = 0;
         for (n, d) in drafts.into_iter().enumerate() {
             let dup = self.items.iter().any(|p| p.folder == folder && p.kind == d.kind && same_idea(d.kind, &p.text, &d.text));
@@ -292,8 +283,9 @@ impl Inbox {
                 }
                 let target = p.folder.join(".claude").join("settings.local.json");
                 let backup = backup_of(&target, backups, p.id)?;
-                edit_allow(&target, &p.text, true)?;
-                (Some(target), backup)
+                // A rule that was there already is the user's: there is nothing to revert.
+                let added = edit_allow(&target, &p.text, true)?;
+                (added.then_some(target), backup)
             }
         };
         p.status = Status::Accepted { at_unix_ms: now_ms(), target: target.clone(), backup, baseline };
@@ -308,7 +300,9 @@ impl Inbox {
         let hint = || backup.as_ref().map(|b| format!(" The file before the change is at {}.", b.display())).unwrap_or_default();
         match (p.kind, target) {
             (ProposalKind::ClaudeMd, Some(t)) => remove_claude_md(t, &p.text).map_err(|e| format!("{e}{}", hint()))?,
-            (ProposalKind::PermissionRule, Some(t)) => edit_allow(t, &p.text, false).map_err(|e| format!("{e}{}", hint()))?,
+            (ProposalKind::PermissionRule, Some(t)) => {
+                edit_allow(t, &p.text, false).map_err(|e| format!("{e}{}", hint()))?;
+            }
             (ProposalKind::Workflow, Some(t)) => match std::fs::read_to_string(t) {
                 Ok(now) if now.trim() == p.text.trim() => std::fs::remove_file(t).map_err(|e| format!("could not remove {}: {e}", t.display()))?,
                 Ok(_) => return Err(format!("{} was edited since it was added, so it was left alone. Delete it by hand if you want it gone.", t.display())),
@@ -350,6 +344,14 @@ fn newline_of(s: &str) -> &'static str {
     }
 }
 
+/// Where `text` first stands as whole lines in `s`.
+fn lines_at(s: &str, text: &str) -> Option<usize> {
+    s.match_indices(text).map(|(at, _)| at).find(|&at| {
+        let (before, after) = (&s[..at], &s[at + text.len()..]);
+        (before.is_empty() || before == "\u{feff}" || before.ends_with('\n')) && (after.is_empty() || after.starts_with(['\r', '\n']))
+    })
+}
+
 /// Append `text` under [`SECTION`] (created at the end when missing), keeping the file's line endings.
 pub fn append_claude_md(path: &Path, text: &str) -> Result<(), String> {
     let old = match std::fs::read_to_string(path) {
@@ -360,7 +362,7 @@ pub fn append_claude_md(path: &Path, text: &str) -> Result<(), String> {
     let nl = newline_of(&old);
     let body = text.trim().replace("\r\n", "\n").replace('\n', nl);
     let mut out = old.clone();
-    match old.find(SECTION) {
+    match lines_at(&old, SECTION) {
         Some(at) => {
             // Insert after the section's last non-blank line (before the next `## ` heading or the end of the file).
             let after = at + SECTION.len();
@@ -393,13 +395,15 @@ pub fn remove_claude_md(path: &Path, text: &str) -> Result<(), String> {
     let old = std::fs::read_to_string(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
     let nl = newline_of(&old);
     let body = text.trim().replace("\r\n", "\n").replace('\n', nl);
-    let line = format!("{body}{nl}");
-    let at = old.find(&line).or_else(|| old.ends_with(&body).then(|| old.len() - body.len()));
+    // The copy under the heading is ccx's; the same lines elsewhere are looked at only if it was moved.
+    let from = lines_at(&old, SECTION).unwrap_or(0);
+    let at = lines_at(&old[from..], &body).map(|i| from + i).or_else(|| lines_at(&old, &body));
     let Some(at) = at else { return Err("the added lines are no longer in CLAUDE.md as they were added.".into()) };
     let mut out = old.clone();
-    out.replace_range(at..(at + line.len()).min(old.len()), "");
+    let end = at + body.len();
+    out.replace_range(at..end + if old[end..].starts_with(nl) { nl.len() } else { 0 }, "");
     // An empty section (heading followed only by blank lines up to the next heading or the end) goes too.
-    if let Some(h) = out.find(SECTION) {
+    if let Some(h) = lines_at(&out, SECTION) {
         let rest = &out[h + SECTION.len()..];
         let next = rest.find(&format!("{nl}## ")).map(|i| i + nl.len()).unwrap_or(rest.len());
         if rest[..next].trim().is_empty() {
@@ -412,11 +416,12 @@ pub fn remove_claude_md(path: &Path, text: &str) -> Result<(), String> {
     atomic_write(path, out.as_bytes()).map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
-/// Add (or remove) one `permissions.allow` entry. A file that does not parse is left alone.
-pub fn edit_allow(path: &Path, rule: &str, add: bool) -> Result<(), String> {
+/// Add (or remove) one `permissions.allow` entry; `false` when it was there already and the file was not touched. A
+/// file that does not parse is left alone.
+pub fn edit_allow(path: &Path, rule: &str, add: bool) -> Result<bool, String> {
     let mut v: serde_json::Value = match std::fs::read_to_string(path) {
-        Ok(s) if s.trim().is_empty() => serde_json::json!({}),
-        Ok(s) => serde_json::from_str(&s).map_err(|e| format!("{} does not parse ({e}); not changed.", path.display()))?,
+        Ok(s) if s.trim_start_matches('\u{feff}').trim().is_empty() => serde_json::json!({}),
+        Ok(s) => serde_json::from_str(s.trim_start_matches('\u{feff}')).map_err(|e| format!("{} does not parse ({e}); not changed.", path.display()))?,
         Err(e) if e.kind() == io::ErrorKind::NotFound && add => serde_json::json!({}),
         Err(e) => return Err(format!("could not read {}: {e}", path.display())),
     };
@@ -426,9 +431,12 @@ pub fn edit_allow(path: &Path, rule: &str, add: bool) -> Result<(), String> {
     let allow = perms.entry("allow").or_insert_with(|| serde_json::json!([]));
     let allow = allow.as_array_mut().ok_or("`permissions.allow` is not a list; not changed.")?;
     let has = allow.iter().any(|r| r.as_str() == Some(rule));
-    if add && !has {
+    if add {
+        if has {
+            return Ok(false);
+        }
         allow.push(serde_json::Value::String(rule.to_owned()));
-    } else if !add {
+    } else {
         if !has {
             return Err(format!("`{rule}` is no longer in permissions.allow."));
         }
@@ -436,7 +444,8 @@ pub fn edit_allow(path: &Path, rule: &str, add: bool) -> Result<(), String> {
     }
     let mut bytes = serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?;
     bytes.push(b'\n');
-    atomic_write(path, &bytes).map_err(|e| format!("could not write {}: {e}", path.display()))
+    atomic_write(path, &bytes).map_err(|e| format!("could not write {}: {e}", path.display()))?;
+    Ok(true)
 }
 
 /// Mean friction per session ([`SessionSignals::friction`]) over at most [`METRIC_SESSIONS`] sessions. `None` for none.

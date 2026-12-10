@@ -43,14 +43,7 @@ impl SpendLog {
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        if let Some(d) = path.parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        let mut tmp = path.as_os_str().to_owned();
-        tmp.push(".ccx-tmp");
-        let tmp = PathBuf::from(tmp);
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self).map_err(io::Error::other)?)?;
-        std::fs::rename(&tmp, path)
+        ccx_config::writer::atomic_write(path, &serde_json::to_vec_pretty(self).map_err(io::Error::other)?)
     }
 
     /// Add what a run cost (nothing for a free or failed run).

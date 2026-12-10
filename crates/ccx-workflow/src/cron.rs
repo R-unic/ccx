@@ -51,10 +51,10 @@ fn field(text: &str, lo: u32, hi: u32, what: &str) -> Result<(u64, bool), String
         if a > b {
             return Err(format!("empty range in {what}: `{part}`"));
         }
-        let mut v = a;
-        while v <= b {
+        let mut next = Some(a);
+        while let Some(v) = next.filter(|v| *v <= b) {
             bits |= 1 << v;
-            v += step;
+            next = v.checked_add(step);
         }
     }
     Ok((bits, any))
@@ -99,11 +99,11 @@ impl Cron {
         }
     }
 
-    /// The first matching minute strictly after `local_secs`, as local seconds (a multiple of 60). Looks four years
-    /// ahead (enough for `0 0 29 2 *`), so `None` means the expression can never fire.
+    /// The first matching minute strictly after `local_secs`, as local seconds (a multiple of 60). Looks nine years
+    /// ahead (`0 0 29 2 *` can wait eight, across a year such as 2100), so `None` means it can never fire.
     pub fn next_after(&self, local_secs: i64) -> Option<i64> {
         let mut t = (local_secs.div_euclid(60) + 1) * 60;
-        let end = t + 4 * 366 * 86_400;
+        let end = t + 9 * 366 * 86_400;
         while t < end {
             let tm = tm_of(t);
             if self.month & (1 << tm.month) == 0 {

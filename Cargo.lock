@@ -1021,6 +1021,7 @@ dependencies = [
 name = "ccx-workflow"
 version = "0.34.0"
 dependencies = [
+ "ccx-config",
  "ccx-git",
  "ccx-history",
  "ccx-proc",

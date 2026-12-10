@@ -25,7 +25,7 @@ comment at the top of each source file, so to change a line here, change the doc
 | [`ccx-term`](#ccx-term) | `crates/ccx-term` | `ccx-proc` |
 | [`ccx-tray`](#ccx-tray) | `crates/ccx-tray` | - |
 | [`ccx-usage`](#ccx-usage) | `crates/ccx-usage` | - |
-| [`ccx-workflow`](#ccx-workflow) | `crates/ccx-workflow` | `ccx-git`, `ccx-history`, `ccx-proc` |
+| [`ccx-workflow`](#ccx-workflow) | `crates/ccx-workflow` | `ccx-config`, `ccx-git`, `ccx-history`, `ccx-proc` |
 | [`mock-claude`](#mock-claude) | `tools/mock-claude` | - |
 | [`mock-cswap`](#mock-cswap) | `tools/mock-cswap` | - |
 | [`wiki`](#wiki) | `tools/wiki` | - |

@@ -11,6 +11,7 @@ toml = "0.8"
 ccx-proc.workspace = true
 ccx-git.workspace = true
 ccx-history.workspace = true
+ccx-config.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
