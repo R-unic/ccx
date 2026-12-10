@@ -19,6 +19,41 @@ impl Render for RowGhost {
     }
 }
 
+/// How long ago a saved session was last written, as short as the row's side slot: `now`, `5m`, `3h`, `2d`, `6w`, `2y`.
+fn age(modified: SystemTime, now: SystemTime) -> String {
+    let s = now.duration_since(modified).unwrap_or_default().as_secs();
+    match s {
+        0..=59 => "now".into(),
+        60..=3_599 => format!("{}m", s / 60),
+        3_600..=86_399 => format!("{}h", s / 3_600),
+        86_400..=1_209_599 => format!("{}d", s / 86_400),
+        1_209_600..=31_535_999 => format!("{}w", s / 604_800),
+        _ => format!("{}y", s / 31_536_000),
+    }
+}
+
+/// The date heading for a session last written on local day `day`, seen on local day `today`.
+fn day_group(day: i64, today: i64) -> &'static str {
+    match today - day {
+        ..=0 => "Today",
+        1 => "Yesterday",
+        2..=7 => "Previous 7 days",
+        8..=30 => "Previous 30 days",
+        _ => "Older",
+    }
+}
+
+/// The heading to draw above each row, from each row's group: only where the group changes.
+fn headings(groups: impl IntoIterator<Item = &'static str>) -> Vec<Option<&'static str>> {
+    let mut last = "";
+    groups.into_iter().map(|g| (std::mem::replace(&mut last, g) != g).then_some(g)).collect()
+}
+
+/// A recent-session row with its group heading, if it starts a group.
+fn headed(heading: Option<&'static str>, row: Stateful<Div>) -> Div {
+    div().w_full().flex_none().flex().flex_col().children(heading.map(|h| div().px_2().pt_2().pb_0p5().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme::sidebar_dim()).child(h))).child(row)
+}
+
 impl ChatView {
     pub(super) fn set_theme(&mut self, m: theme::Mode, cx: &mut Context<Self>) {
         self.settings.theme = m;
@@ -157,6 +192,16 @@ impl ChatView {
             self.search_hits.iter().map(|h| (h.session.clone(), Some(format!("{} · {}", h.session.env.name(), h.snippet)))).collect()
         } else {
             self.ordered_saved().into_iter().filter(|s| self.state.is_archived(&s.id) == self.show_archived && (!self.drafts_only || self.drafts.get(&s.id).is_some())).map(|s| (s, None)).collect()
+        };
+        // Date headings over the recency-ordered rows; rows the user dragged into place keep their order under one
+        // heading of their own. Search hits are ordered by relevance and get none.
+        let now = SystemTime::now();
+        let today = ccx_log::local_day(now);
+        let heads = if searching {
+            vec![None; shown.len()]
+        } else {
+            let dragged: HashSet<&str> = self.state.session_order.iter().map(String::as_str).collect();
+            headings(shown.iter().map(|(s, _)| if dragged.contains(s.id.as_str()) { "Your order" } else { day_group(ccx_log::local_day(s.modified), today) }))
         };
         let drafts_here = self.saved.iter().filter(|s| !self.state.is_archived(&s.id) && self.drafts.get(&s.id).is_some()).count();
         let archived_here = self.saved.iter().filter(|s| self.state.is_archived(&s.id)).count();
@@ -479,11 +524,12 @@ impl ChatView {
                                     cx.notify();
                                 }))
                         }))))
-                    .children(shown.into_iter().enumerate().map(|(i, (s, extra))| {
+                    .children(shown.into_iter().zip(heads).enumerate().map(|(i, ((s, extra), head))| {
                         let info = s.clone();
+                        let age = age(s.modified, now);
                         let title = self.state.display_title(&s.id, &s.title).to_owned();
                         if !self.rename_live && self.renaming.as_deref() == Some(s.id.as_str()) {
-                            return div()
+                            return headed(head, div()
                                 .id(("saved", i))
                                 .w_full()
                                 .p_1p5()
@@ -492,7 +538,7 @@ impl ChatView {
                                 .border_1()
                                 .border_color(theme::accent())
                                 .child(self.rename_composer.clone())
-                                .child(div().text_xs().text_color(theme::sidebar_dim()).child("Enter saves, empty resets, Esc cancels"));
+                                .child(div().text_xs().text_color(theme::sidebar_dim()).child("Enter saves, empty resets, Esc cancels")));
                         }
                         let (rid, rtitle) = (s.id.clone(), title.clone());
                         let (mid, mtitle) = (s.id.clone(), title.clone());
@@ -504,7 +550,7 @@ impl ChatView {
                         let acct_label = acct.as_ref().map(|l| l.iter().map(|n| format!("#{n}")).collect::<Vec<_>>().join("→"));
                         // X8: pinned to an account, whatever account is active.
                         let pin = self.state.account_pin(&s.id).filter(|_| self.accounts.account_count() > 1);
-                        div()
+                        let row = div()
                             .id(("saved", i))
                             .group(format!("saved-row-{i}"))
                             .w_full()
@@ -535,25 +581,53 @@ impl ChatView {
                                         this.open_saved(info.clone(), cx)
                                     })),
                             )
+                            // The age, which gives way to the rename button while the row is hovered.
                             .child(
                                 div()
-                                    .id(("saved-rename", i))
+                                    .relative()
                                     .flex_none()
-                                    .px_2()
-                                    .cursor_pointer()
-                                    .text_color(theme::sidebar_dim())
-                                    .invisible()
-                                    .group_hover(format!("saved-row-{i}"), |d| d.visible())
-                                    .hover(|d| d.text_color(theme::accent()))
-                                    .child(ui::glyph("✎", 13., theme::sidebar_dim()))
-                                    .on_click(cx.listener(move |this, _, w, cx| this.start_rename(rid.clone(), rtitle.clone(), w, cx))),
+                                    .min_w(px(24.))
+                                    .mr_1p5()
+                                    .flex()
+                                    .justify_end()
+                                    .child(div().text_xs().text_color(theme::sidebar_dim()).group_hover(format!("saved-row-{i}"), |d| d.invisible()).child(age))
+                                    .child(
+                                        div()
+                                            .id(("saved-rename", i))
+                                            .absolute()
+                                            .inset_0()
+                                            .flex()
+                                            .items_center()
+                                            .justify_end()
+                                            .cursor_pointer()
+                                            .invisible()
+                                            .group_hover(format!("saved-row-{i}"), |d| d.visible())
+                                            .child(ui::glyph("✎", 13., theme::sidebar_dim()))
+                                            .on_click(cx.listener(move |this, _, w, cx| this.start_rename(rid.clone(), rtitle.clone(), w, cx))),
+                                    ),
                             )
                             .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
                                 this.open_session_menu(e.position, Some(mid.clone()), None, mtitle.clone(), cx)
-                            }))
+                            }));
+                        headed(head, row)
                     })),
             ).child(ui::scrollbar("saved", self.scrolls.saved.clone())))
             .child(self.page_buttons(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn ages_are_short_and_headings_appear_where_the_group_changes() {
+        let now = std::time::UNIX_EPOCH + Duration::from_secs(100_000_000);
+        let ago = |s: u64| age(now - Duration::from_secs(s), now);
+        assert_eq!([ago(5), ago(300), ago(7_200), ago(3 * 86_400), ago(21 * 86_400), ago(800 * 86_400)], ["now", "5m", "2h", "3d", "3w", "2y"]);
+        assert_eq!([day_group(10, 10), day_group(9, 10), day_group(3, 10), day_group(2, 10), day_group(0, 40)], ["Today", "Yesterday", "Previous 7 days", "Previous 30 days", "Older"]);
+        assert_eq!(headings(["Today", "Today", "Older", "Your order"]), [Some("Today"), None, Some("Older"), Some("Your order")]);
     }
 }

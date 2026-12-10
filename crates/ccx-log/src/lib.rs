@@ -181,6 +181,13 @@ pub fn format_hm(hour: i64, min: i64, twelve: bool) -> String {
     format!("{h}:{min:02} {}", if hour < 12 { "AM" } else { "PM" })
 }
 
+/// The local calendar day of `t`, counted from 1970-01-01.
+pub fn local_day(t: SystemTime) -> i64 {
+    static OFFSET: OnceLock<i64> = OnceLock::new();
+    let off = *OFFSET.get_or_init(local_offset_secs);
+    (t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64 + off).div_euclid(86_400)
+}
+
 /// `09:41` (or `9:41 AM`, see [`set_twelve_hour`]) in the machine's local time (offset sampled once at first use;
 /// DST changes mid-run are ignored).
 pub fn local_hm(t: SystemTime) -> String {
