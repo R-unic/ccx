@@ -2,7 +2,7 @@
 
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line, Point};
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use alacritty_terminal::Term;
 
@@ -131,15 +131,18 @@ pub(crate) fn snapshot<T>(term: &Term<T>, pal: &Palette) -> Screen {
             let underline = cell.flags.intersects(Flags::ALL_UNDERLINES);
             let strike = cell.flags.contains(Flags::STRIKEOUT);
             let bg = (bg != pal.bg).then_some(bg);
-            let ch = if cell.c == '\0' { ' ' } else { cell.c };
             match spans.last_mut() {
                 Some(s)
                     if s.fg == fg && s.bg == bg && s.bold == bold && s.italic == italic && s.underline == underline && s.strike == strike =>
                 {
-                    s.text.push(ch);
+                    push_cell(&mut s.text, cell);
                     s.cells += width;
                 }
-                _ => spans.push(Span { text: ch.to_string(), fg, bg, bold, italic, underline, strike, col: c, cells: width }),
+                _ => {
+                    let mut text = String::new();
+                    push_cell(&mut text, cell);
+                    spans.push(Span { text, fg, bg, bold, italic, underline, strike, col: c, cells: width });
+                }
             }
             c += width;
         }
@@ -167,6 +170,13 @@ pub(crate) fn snapshot<T>(term: &Term<T>, pal: &Palette) -> Screen {
     Screen { cols, rows, cursor, scrolled: offset, history: grid.history_size(), alt_screen: term.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN) }
 }
 
+/// A cell's character and the zero-width ones stacked on it. A tab is kept by the grid in the first cell it skipped,
+/// followed by the blanks it drew, so it reads as one of them.
+fn push_cell(out: &mut String, cell: &Cell) {
+    out.push(if matches!(cell.c, '\0' | '\t') { ' ' } else { cell.c });
+    out.extend(cell.zerowidth().into_iter().flatten());
+}
+
 /// Text of lines `from..to` (absolute: 0 is the oldest scrollback line), wrapped lines joined, trailing blanks cut.
 pub(crate) fn text_lines<T>(term: &Term<T>, from: i32, to: i32) -> Vec<String> {
     let grid = term.grid();
@@ -182,7 +192,7 @@ pub(crate) fn text_lines<T>(term: &Term<T>, from: i32, to: i32) -> Vec<String> {
             if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
                 continue;
             }
-            s.push(if cell.c == '\0' { ' ' } else { cell.c });
+            push_cell(&mut s, cell);
         }
         let wrapped = grid[Point::new(line, Column(cols - 1))].flags.contains(Flags::WRAPLINE);
         if wrapped {

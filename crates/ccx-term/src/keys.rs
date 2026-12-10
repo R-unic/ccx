@@ -21,6 +21,15 @@ pub fn key_bytes(key: &str, key_char: Option<&str>, m: Mods, app_cursor: bool) -
             format!("\x1b[{c}").into_bytes()
         }
     };
+    // F1 to F4 are `SS3` keys on their own and take the `CSI` form with modifiers.
+    let ss3 = |c: char| -> Vec<u8> {
+        let modifier = 1 + m.shift as u8 + 2 * m.alt as u8 + 4 * m.ctrl as u8;
+        if modifier > 1 {
+            format!("\x1b[1;{modifier}{c}").into_bytes()
+        } else {
+            format!("\x1bO{c}").into_bytes()
+        }
+    };
     let tilde = |n: u8| -> Vec<u8> {
         let modifier = 1 + m.shift as u8 + 2 * m.alt as u8 + 4 * m.ctrl as u8;
         if modifier > 1 {
@@ -47,10 +56,10 @@ pub fn key_bytes(key: &str, key_char: Option<&str>, m: Mods, app_cursor: bool) -
         "delete" => Some(tilde(3)),
         "pageup" => Some(tilde(5)),
         "pagedown" => Some(tilde(6)),
-        "f1" => Some(b"\x1bOP".to_vec()),
-        "f2" => Some(b"\x1bOQ".to_vec()),
-        "f3" => Some(b"\x1bOR".to_vec()),
-        "f4" => Some(b"\x1bOS".to_vec()),
+        "f1" => Some(ss3('P')),
+        "f2" => Some(ss3('Q')),
+        "f3" => Some(ss3('R')),
+        "f4" => Some(ss3('S')),
         "f5" => Some(tilde(15)),
         "f6" => Some(tilde(17)),
         "f7" => Some(tilde(18)),
@@ -152,7 +161,7 @@ pub fn mouse_bytes(btn: MouseBtn, kind: MouseKind, col: usize, row: usize, m: Mo
     if kind == MouseKind::Release {
         b = (b & !3) | 3;
     }
-    if x > 222 || y > 222 {
+    if x > 223 || y > 223 {
         return None;
     }
     Some(vec![0x1b, b'[', b'M', (32 + b) as u8, (32 + x) as u8, (32 + y) as u8])
@@ -202,6 +211,27 @@ mod tests {
         assert_eq!(mouse_bytes(MouseBtn::Left, MouseKind::Press, 0, 0, NONE, false).unwrap(), b"\x1b[M !!");
         assert_eq!(mouse_bytes(MouseBtn::Left, MouseKind::Release, 0, 0, NONE, false).unwrap(), b"\x1b[M#!!");
         assert_eq!(mouse_bytes(MouseBtn::Left, MouseKind::Press, 300, 0, NONE, false), None);
+        // 223 is the last column one byte can hold.
+        assert_eq!(mouse_bytes(MouseBtn::Left, MouseKind::Press, 222, 0, NONE, false).unwrap(), [0x1b, b'[', b'M', 32, 255, 33]);
+        assert_eq!(mouse_bytes(MouseBtn::Left, MouseKind::Press, 223, 0, NONE, false), None);
+        assert_eq!(mouse_bytes(MouseBtn::Left, MouseKind::Press, 0, 223, NONE, false), None);
+    }
+
+    #[test]
+    fn every_key_takes_any_modifiers_without_panicking() {
+        let named = ["enter", "tab", "escape", "backspace", "space", "up", "down", "left", "right", "home", "end", "insert", "delete", "pageup", "pagedown", "f1", "f4", "f5", "f12", "shift", "", "é", "ab"];
+        for key in named {
+            for bits in 0..8 {
+                let m = Mods { ctrl: bits & 1 != 0, alt: bits & 2 != 0, shift: bits & 4 != 0 };
+                for ch in [None, Some(""), Some("é")] {
+                    for app in [false, true] {
+                        assert!(key_bytes(key, ch, m, app).is_none_or(|b| !b.is_empty()), "{key} {m:?}");
+                    }
+                }
+            }
+        }
+        assert_eq!(key_bytes("f1", None, Mods { ctrl: true, ..NONE }, false).unwrap(), b"\x1b[1;5P");
+        assert_eq!(key_bytes("f4", None, NONE, false).unwrap(), b"\x1bOS");
     }
 
     #[test]

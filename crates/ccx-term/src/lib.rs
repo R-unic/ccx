@@ -86,7 +86,6 @@ pub struct RunReport {
 struct ActiveRun {
     id: u64,
     command: String,
-    start: i32,
     done: PathBuf,
     /// The line typed into the shell; output begins on the line after it.
     typed: String,
@@ -229,6 +228,11 @@ pub fn find_git_bash() -> Option<PathBuf> {
     roots.into_iter().map(|r| r.join("Git").join("bin").join("bash.exe")).find(|p| p.is_file())
 }
 
+/// The smallest grid that works.
+fn clamp_size(cols: u16, rows: u16) -> (u16, u16) {
+    (cols.max(2), rows.max(1))
+}
+
 fn slashes(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
 }
@@ -262,7 +266,9 @@ impl Terminal {
             }
         };
         let options = Options { shell: Some(shell), working_directory: cwd, drain_on_exit: true, env, escape_args: true };
-        let size = WindowSize { num_lines: opts.rows, num_cols: opts.cols, cell_width: 1, cell_height: 1 };
+        // ConPTY refuses an empty console.
+        let (cols, rows) = clamp_size(opts.cols, opts.rows);
+        let size = WindowSize { num_lines: rows, num_cols: cols, cell_width: 1, cell_height: 1 };
         let pty = tty::new(&options, size, 0)?;
         let pid = pty.child_watcher().pid().map(|p| p.get()).unwrap_or(0);
         let job = JobObject::new_kill_on_close()?;
@@ -280,7 +286,7 @@ impl Terminal {
         });
         let listener = Listener(shared.clone());
         let config = Config { scrolling_history: SCROLLBACK, ..Config::default() };
-        let term = Arc::new(FairMutex::new(Term::new(config, &Size(opts.cols as usize, opts.rows as usize), listener.clone())));
+        let term = Arc::new(FairMutex::new(Term::new(config, &Size(cols as usize, rows as usize), listener.clone())));
         let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)?;
         let sender = event_loop.channel();
         let _ = shared.sender.set(sender.clone());
@@ -292,7 +298,7 @@ impl Terminal {
             job,
             shell: opts.shell,
             dir,
-            size: Mutex::new((opts.cols, opts.rows)),
+            size: Mutex::new((cols, rows)),
             run: Mutex::new(None),
             next_id: AtomicU64::new(1),
             pid,
@@ -333,7 +339,7 @@ impl Terminal {
     }
 
     pub fn resize(&self, cols: u16, rows: u16) {
-        let (cols, rows) = (cols.max(2), rows.max(1));
+        let (cols, rows) = clamp_size(cols, rows);
         let mut size = self.size.lock().unwrap();
         if *size == (cols, rows) {
             return;
@@ -448,11 +454,6 @@ impl Terminal {
         lines[from..].join("\n")
     }
 
-    fn cursor_abs(&self) -> i32 {
-        let term = self.term.lock();
-        term.grid().cursor.point.line.0 + term.grid().history_size() as i32
-    }
-
     /// Run a code block in the shell. Fails if the shell has ended or another run is still going.
     pub fn run(&self, lang: Lang, code: &str) -> io::Result<u64> {
         if self.exited().is_some() {
@@ -467,7 +468,8 @@ impl Terminal {
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (ext, body) = match lang {
-            Lang::PowerShell => ("ps1", code.to_string()),
+            // The byte order mark makes Windows PowerShell's `-File` read the script as UTF-8.
+            Lang::PowerShell => ("ps1", format!("\u{feff}{code}")),
             Lang::Bash => ("sh", code.replace("\r\n", "\n")),
             Lang::Cmd => ("cmd", format!("@echo off\r\n{}", code.replace("\r\n", "\n").replace('\n', "\r\n"))),
         };
@@ -475,7 +477,7 @@ impl Terminal {
         let done = self.dir.join(format!("done-{id}"));
         let _ = std::fs::remove_file(&done);
         let line = self.typed_line(lang, id);
-        *slot = Some(ActiveRun { id, command: code.to_string(), start: self.cursor_abs(), done, typed: line.clone() });
+        *slot = Some(ActiveRun { id, command: code.to_string(), done, typed: line.clone() });
         drop(slot);
         self.write(format!("{line}\r").into_bytes());
         Ok(id)
@@ -537,12 +539,19 @@ impl Terminal {
         let term = self.term.lock();
         let hist = term.grid().history_size() as i32;
         let cur = term.grid().cursor.point.line.0 + hist;
-        // Output begins after the typed helper call. Searched for rather than assumed: the prompt may still have
-        // been redrawing when the run started, which moves the cursor line by one.
-        let mut lines = screen::text_lines(&*term, (a.start - 3).max(0), cur + 1);
-        let echo = lines.iter().position(|l| l.trim_end().ends_with(&a.typed))?;
-        lines.drain(..=echo);
+        // Output begins after the typed helper call. It is searched for in the whole buffer, because lines move as a
+        // full scrollback drops its oldest ones.
+        let mut lines = screen::text_lines(&*term, 0, cur + 1);
         let mark = marker(a.id);
+        match lines.iter().position(|l| l.trim_end().ends_with(&a.typed)) {
+            Some(echo) => {
+                lines.drain(..=echo);
+            }
+            // The call itself is gone: the command cleared the screen, or printed more than the scrollback holds.
+            // Everything left is its own.
+            None if lines.iter().any(|l| l.contains(&mark)) || (include_cursor_line && hist as usize >= SCROLLBACK) => {}
+            None => return None,
+        }
         match lines.iter().position(|l| l.contains(&mark)) {
             Some(i) => {
                 let cut = lines[i].find(&mark).unwrap_or(0);
@@ -567,5 +576,7 @@ impl Drop for Terminal {
     }
 }
 
+#[cfg(test)]
+mod hostile;
 #[cfg(test)]
 mod tests;

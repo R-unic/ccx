@@ -253,6 +253,7 @@ A shell in a pseudoconsole (ConPTY) with a terminal grid (`alacritty_terminal`) 
 
 | Module | Purpose |
 |---|---|
+| `hostile` | Hostile-input tests: bytes fed straight into the grid, and runs that outgrow the scrollback. |
 | `keys` | Key presses to the bytes a terminal program expects. |
 | `screen` | What the panel draws: a snapshot of the visible grid as coloured spans, with colours already resolved. |
 | `tests` | _undocumented_ |
