@@ -163,6 +163,8 @@ pub struct Transcript {
     pub grace: Option<Grace>,
     /// A window the CLI reported as `rejected` during the current turn.
     rejected: Option<RateLimit>,
+    /// The current turn was interrupted: its failed `result` is not an error.
+    interrupted: bool,
     /// Prompt tokens of the latest API call (how full the context window is); 0 until the first reply starts.
     pub context_tokens: u64,
     /// The smallest non-zero prompt size seen: what the session carries before any conversation (system prompt, tools,
@@ -236,6 +238,7 @@ impl Transcript {
             limit_hit: None,
             grace: None,
             rejected: None,
+            interrupted: false,
             context_tokens: 0,
             baseline_context: 0,
             context_window: 0,
@@ -311,10 +314,12 @@ impl Transcript {
         if len >= self.items.len() {
             return;
         }
+        // A row that stays must not be left streaming.
+        self.close_open_blocks();
         self.items.truncate(len);
         self.times.truncate(len);
         self.tools.retain(|_, ix| *ix < len);
-        self.blocks.clear();
+        self.interrupted = false;
         self.permissions.clear();
         self.streamed.clear();
         self.status.clear();
@@ -393,6 +398,7 @@ impl Transcript {
     pub fn process_stopped(&mut self) {
         self.close_open_blocks();
         self.abort_running_tools();
+        self.interrupted = false;
         self.permissions.clear();
         self.held.clear(); // a held message dies with the process that parked it
         self.waiting.clear(); // and so does an idle subscription
@@ -444,7 +450,8 @@ impl Transcript {
                     self.context_tokens = *context_tokens;
                     self.baseline_context = if self.baseline_context == 0 { *context_tokens } else { self.baseline_context.min(*context_tokens) };
                 }
-                self.blocks.clear();
+                // A message abandoned mid-block (a retried request) must not stay live.
+                self.close_open_blocks();
                 self.streamed.insert(message_id.clone());
             }
             Event::BlockStart { index, block } => {
@@ -457,7 +464,9 @@ impl Transcript {
                     BlockStart::ToolUse { id, name } => BlockRef::Tool(self.push_tool(id, name, None, false)),
                     BlockStart::Other(_) => BlockRef::Ignore,
                 };
-                self.blocks.insert(*index, r);
+                if let Some(old) = self.blocks.insert(*index, r) {
+                    self.close_block(old);
+                }
             }
             Event::TextDelta { index, text } => {
                 if let Some(BlockRef::Text(ix)) = self.blocks.get(index).copied() {
@@ -543,7 +552,9 @@ impl Transcript {
                         self.note_subscription(&tr.tool_use_id, &tr.text);
                     }
                 }
-                if u.text.iter().any(|t| t.contains("[Request interrupted by user")) {
+                // The marker starts the line the CLI writes; text that merely quotes it is not one.
+                if u.text.iter().any(|t| t.starts_with("[Request interrupted by user")) {
+                    self.interrupted = true;
                     self.push(Item::Notice(Notice::Info("Interrupted".into())));
                 }
             }
@@ -556,6 +567,8 @@ impl Transcript {
                         }
                         self.touch(ix);
                     }
+                    // A repeated request is the same question: one card.
+                    self.permissions.retain(|p| p.request_id != r.request_id);
                     self.permissions.push(PendingPermission {
                         request_id: r.request_id.clone(),
                         tool_use_id: t.tool_use_id.clone(),
@@ -601,7 +614,7 @@ impl Transcript {
                 self.close_open_blocks();
                 self.abort_running_tools();
                 self.permissions.clear();
-                let interrupted = self.items.iter().rev().take(4).any(|i| matches!(i, Item::Notice(Notice::Info(s)) if s == "Interrupted"));
+                let interrupted = std::mem::take(&mut self.interrupted);
                 if r.is_error && !interrupted && repeats_reply {
                     let why = r.error_detail.as_ref().map(|d| format!(" ({d})")).unwrap_or_default();
                     self.push(Item::Notice(Notice::Info(format!("Claude Code marked this turn as failed{why}, after the reply above."))));
@@ -686,11 +699,16 @@ impl Transcript {
     fn close_open_blocks(&mut self) {
         let refs: Vec<BlockRef> = self.blocks.drain().map(|(_, r)| r).collect();
         for r in refs {
-            if let BlockRef::Text(ix) = r {
-                if let Item::Text { md, streaming, .. } = &mut self.items[ix] {
-                    md.finish();
-                    *streaming = false;
-                }
+            self.close_block(r);
+        }
+    }
+
+    /// End a block the stream never stopped.
+    fn close_block(&mut self, r: BlockRef) {
+        if let BlockRef::Text(ix) = r {
+            if let Some(Item::Text { md, streaming, .. }) = self.items.get_mut(ix) {
+                md.finish();
+                *streaming = false;
                 self.touch(ix);
             }
         }
