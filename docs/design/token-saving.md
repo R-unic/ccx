@@ -110,7 +110,8 @@ and then the call fails as before. Terminal `claude` sessions do not get it. Not
 
 `ccx-usage` writes `%APPDATA%\ccx\ledger.jsonl` (rotated past 4 MB): `turn` lines from each `result` (input, cache
 write, cache read, output, cost, duration; real sessions only), `filter` lines from each `ccx filter` run,
-`read_dedup` lines and `skill_list` lines. The
+`read_dedup` lines, `skill_list` lines and `terse` lines (bytes of reply text a turn wrote under the terse rules;
+subagent text, tool calls and thinking are not counted). The
 Context card shows session tokens, cache hits, session cost and the filter's savings over 24 h. Savings are
 `bytes / 4`, always labelled an estimate. The historical view is X4 in [features.md](features.md).
 
@@ -139,7 +140,7 @@ and settings picked on purpose are not mistakes.
   cut output, line ranges, batching independent calls, not polling with `sleep`, keeping output small and not retrying
   identical failures. It also limits those savings: read the docs that apply to a task in full and follow them, read
   code before changing it, and finish the whole task. It is under about 500 cached tokens.
-- **Terse replies** (`terse_output`, on): 18 % fewer output tokens across code-fix and analysis prompts, with no drop in a blinded rubric check (21/24 correct with and without). Small sample (3 runs per prompt, one model); see [measurements](../findings/measurements.md).
+- **Terse replies** (`terse_output`, on): 18 % fewer output tokens across code-fix and analysis prompts, with no drop in a blinded rubric check (21/24 correct with and without). Small sample (3 runs per prompt, one model); see [measurements](../findings/measurements.md). Token history's "Saved by ccx" shows an estimate of the output not written: that 18 % projected onto the `terse` ledger bytes (4 bytes per token). It is a projection, not a measurement of those turns, and is not added to "Kept out of context". Recorded from this version on.
 - **Attachment hygiene** (`attach.rs`): images are downscaled only past what the API would shrink itself (2576 px or
   3.75 MP), transparency stays PNG, and an over-size image is re-encoded as JPEG before being refused. Files and `@`
   mentions are sent as paths.
