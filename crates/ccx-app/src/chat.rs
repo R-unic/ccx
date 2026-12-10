@@ -456,6 +456,8 @@ pub struct ChatView {
     pop: Option<Pop>,
     /// What the CLI picks for model and effort when ccx leaves them unset: (read at, for cwd, result). Re-read every few seconds.
     cli_defaults: std::cell::RefCell<Option<(Instant, PathBuf, crate::cli_defaults::CliDefaults)>>,
+    /// The composer chips are too wide for their row in this frame: shorter labels, no chevrons (`status_chips`).
+    chips_compact: std::cell::Cell<bool>,
     settings_open: bool,
     /// The id of the settings dropdown that is expanded, if any (see `dropdown.rs`).
     dropdown_open: Option<&'static str>,
@@ -1166,6 +1168,7 @@ impl ChatView {
             edit_composer,
             pop: None,
             cli_defaults: Default::default(),
+            chips_compact: Default::default(),
             thinking_open: HashSet::new(),
             runs_open: HashSet::new(),
             task_lists: Vec::new(),

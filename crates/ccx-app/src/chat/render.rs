@@ -103,6 +103,12 @@ impl Render for ChatView {
             let color = if warn { theme::warn() } else { theme::accent() };
             div().flex().items_center().gap_1().px_1p5().rounded_full().bg(color.opacity(0.15)).text_color(color).child(ui::glyph(if warn { "⚠" } else { "💡" }, 12., color)).child(if tip_count == 1 { "1 tip".to_owned() } else { format!("{tip_count} tips") })
         });
+        // About how wide the meter is, with the gap before it: padding, the context bar, the plan limits, the tips badge.
+        let meter_w = if ctx_frac.is_some() || plan.is_some() || tip_count > 0 {
+            24.0 + if ctx_frac.is_some() { 80.0 } else { 0.0 } + plan.as_ref().map_or(0.0, |(s, _)| s.chars().count() as f32 * 6.0) + if tip_count > 0 { 62.0 } else { 0.0 }
+        } else {
+            0.0
+        };
         let ctx_meter = (ctx_frac.is_some() || plan.is_some() || tip_count > 0).then(|| {
             let tint = |high: bool, warn: bool| if high { theme::danger() } else if warn { theme::warn() } else { theme::dim() };
             div()
@@ -148,6 +154,13 @@ impl Render for ChatView {
             self.settings.terminal_w,
         );
         let terminal = self.terminal_panel(term_w, cx);
+        // The chips' row: the composer column (24 px each side of the window column), less the box's padding and the
+        // meter beside them.
+        let column = f32::from(window.bounds().size.width) / ui::zoom()
+            - if self.settings.sidebar_open { sidebar_w } else { 0.0 }
+            - if self.settings.context_open { context_w } else { 0.0 }
+            - if terminal.is_some() { term_w } else { 0.0 };
+        let chips_room = (column - 48.0).min(self.settings.width.px()) - 26.0 - meter_w;
         div()
             .size_full()
             .relative()
@@ -329,7 +342,7 @@ impl Render for ChatView {
                                 .border_1()
                                 .border_color(theme::composer_border())
                                 .shadow(theme::elevation(1))
-                                .child(div().flex_1().min_w_0().flex().child(self.status_chips(cx)))
+                                .child(div().flex_1().min_w_0().flex().child(self.status_chips(chips_room, cx)))
                                 .children(ctx_meter),
                         ),
                 ),

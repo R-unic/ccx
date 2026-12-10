@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// Estimated width in unzoomed px of one chip's text, per character, and of the rest of a chip (padding, glyph, gap).
+/// Only used to pick the compact form early: a chip that still does not fit is cut with "…".
+const CHIP_CHAR_W: f32 = 5.8;
+const CHIP_FRAME_W: f32 = 38.0;
+const CHEVRON_W: f32 = 14.0;
+
+/// Whether chips with these labels are wider than `room` in their full form (chevrons, `gap_1` between them).
+fn too_wide(labels: &[&str], room: f32) -> bool {
+    labels.iter().map(|l| CHIP_FRAME_W + CHEVRON_W + 4.0 + l.chars().count() as f32 * CHIP_CHAR_W).sum::<f32>() > room
+}
+
 impl ChatView {
     /// A toolbar pill that opens a popover; `on` highlights it while its popover is open.
     pub(super) fn chip(&self, id: &'static str, glyph: &'static str, glyph_color: Hsla, label: String, on: bool, enabled: bool) -> Stateful<Div> {
@@ -18,8 +29,8 @@ impl ChatView {
             .when(on, |d| d.bg(theme::accent_bg()).text_color(theme::accent()))
             .when(!on, |d| d.text_color(theme::dim()))
             .child(ui::glyph(glyph, 13., glyph_color))
-            .child(label)
-            .child(ui::glyph(if on { "▴" } else { "▾" }, 12., theme::dim()));
+            .child(div().min_w_0().truncate().child(ui::ellipsis(label)))
+            .children((!self.chips_compact.get()).then(|| ui::glyph(if on { "▴" } else { "▾" }, 12., theme::dim())));
         if enabled { d.cursor_pointer().hover(|s| s.bg(theme::surface()).text_color(theme::text())).active(|s| s.opacity(0.7)) } else { d.opacity(0.5) }
     }
 
@@ -53,11 +64,20 @@ impl ChatView {
         })
     }
 
-    pub(super) fn status_chips(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// `room` is the width of the chips' row in unzoomed px; they stay on one line in it.
+    pub(super) fn status_chips(&self, room: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.busy();
-        let model_label = match MODELS.iter().find(|(_, m)| *m == self.model) {
-            Some((l, Some(_))) => l.to_string(),
-            _ => self.effective_model().map_or("Default".into(), |m| format!("Default · {}", crate::cli_defaults::model_name(&m))),
+        let (model_label, model_short) = match MODELS.iter().find(|(_, m)| *m == self.model) {
+            Some((l, Some(_))) => (l.to_string(), l.to_string()),
+            _ => self.effective_model().map_or_else(|| ("Default".to_owned(), "Default".to_owned()), |m| {
+                let name = crate::cli_defaults::model_name(&m);
+                (format!("Default · {name}"), name)
+            }),
+        };
+        let effort_short = match (self.effective_effort().0, self.effort) {
+            (Some(e), _) => effort_name(&e),
+            (None, Some(e)) => effort_name(e),
+            (None, None) => "Auto".into(),
         };
         let effort_label = match (self.effective_effort(), self.effort) {
             ((Some(e), true), _) => format!("{} · env", effort_name(&e)),
@@ -77,41 +97,68 @@ impl ChatView {
                 cx.notify();
             }
         };
-        // Wraps onto a second line in a narrow column instead of being clipped.
+        // Would the full labels fit? Fast, Worktree, account and retro chips count only when they will be drawn.
+        self.chips_compact.set(false);
+        let fast = self.fast_label();
+        let retro = self.friction_chip(cx);
+        let mut labels = vec![model_label.as_str(), effort_label.as_str(), self.mode.label()];
+        labels.extend(fast.as_deref());
+        labels.extend((in_git_repo(&self.cwd) && (self.worktree || self.worktree_choosable())).then_some("Worktree"));
+        labels.extend(self.account_chip(cx).is_some().then_some("#1"));
+        labels.extend(retro.is_some().then_some("Retro suggested"));
+        let compact = too_wide(&labels, room);
+        self.chips_compact.set(compact);
+        let retro = if compact { retro.and_then(|_| self.friction_chip(cx)) } else { retro };
+        let model_tip = ui::tip_owned(format!("Model and version: {model_label}"));
+        let effort_tip = ui::tip_owned(format!("Effort and Ultracode: {effort_label}"));
+        let (model_label, effort_label) = if compact { (model_short, effort_short) } else { (model_label, effort_label) };
+        // One line: chips that still do not fit shrink and are cut with "…".
+        let shrink = |c: Stateful<Div>| c.flex_shrink().min_w(px(40.));
         div()
             .flex_1()
             .min_w_0()
+            .overflow_hidden()
             .flex()
-            .flex_wrap()
             .items_center()
             .gap_1()
-            .child(self.chip("chip-model", "◈", theme::dim(), model_label, self.pop == Some(Pop::Model), !busy).tooltip(ui::tip("Model and version")).on_click(cx.listener(toggle(Pop::Model))))
-            .child(self.chip("chip-effort", "◔", if self.ultracode { theme::accent() } else { theme::dim() }, effort_label, self.pop == Some(Pop::Effort), !busy).tooltip(ui::tip("Effort and Ultracode")).on_click(cx.listener(toggle(Pop::Effort))))
-            .child(self.chip("chip-mode", mg, mc, self.mode.label().to_owned(), self.pop == Some(Pop::Mode), true).tooltip(ui::tip("Permission mode  ·  Shift+Tab")).on_click(cx.listener(toggle(Pop::Mode))))
-            .children(self.fast_chip(cx))
-            .children(self.worktree_chip(cx))
+            .child(shrink(self.chip("chip-model", "◈", theme::dim(), model_label, self.pop == Some(Pop::Model), !busy)).tooltip(model_tip).on_click(cx.listener(toggle(Pop::Model))))
+            .child(shrink(self.chip("chip-effort", "◔", if self.ultracode { theme::accent() } else { theme::dim() }, effort_label, self.pop == Some(Pop::Effort), !busy)).tooltip(effort_tip).on_click(cx.listener(toggle(Pop::Effort))))
+            .child(shrink(self.chip("chip-mode", mg, mc, self.mode.label().to_owned(), self.pop == Some(Pop::Mode), true)).tooltip(ui::tip("Permission mode  ·  Shift+Tab")).on_click(cx.listener(toggle(Pop::Mode))))
+            .children(self.fast_chip(cx).map(shrink))
+            .children(self.worktree_chip(cx).map(shrink))
             .children(self.account_chip(cx))
-            .children(self.friction_chip(cx))
+            .children(retro)
     }
 
-    /// The Fast chip: a one-click toggle for fast mode with the measured output speed of each mode.
-    pub(super) fn fast_chip(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    /// The Fast chip's text, or `None` when it is switched off in Settings. Compact: without speeds or the reason.
+    fn fast_label(&self) -> Option<String> {
         if !self.settings.fast_chip {
             return None;
         }
+        let compact = self.chips_compact.get();
         if let Some(why) = self.fast_blocked() {
-            let label = format!("Fast unavailable · {}", why.replace('_', " "));
-            return Some(self.chip("chip-fast", "⚡", theme::dim(), label, false, false).tooltip(ui::tip("Claude Code reports that fast mode cannot serve on this account right now")));
+            return Some(if compact { "Fast unavailable".to_owned() } else { format!("Fast unavailable · {}", why.replace('_', " ")) });
         }
-        let on = self.fast_on();
         let sp = self.transcript.speed;
-        let label = match (on, sp.fast, sp.standard) {
+        Some(match (self.fast_on(), sp.fast, sp.standard) {
+            (true, _, _) if compact => "Fast".to_owned(),
+            (false, _, _) if compact => "Fast off".to_owned(),
             (true, Some(f), Some(s)) if s > 0.0 => format!("Fast · {f:.0} tok/s ({:.1}x)", f / s),
             (true, Some(f), _) => format!("Fast · {f:.0} tok/s"),
             (true, None, _) => "Fast".to_owned(),
             (false, _, Some(s)) => format!("Fast off · {s:.0} tok/s"),
             (false, _, None) => "Fast off".to_owned(),
-        };
+        })
+    }
+
+    /// The Fast chip: a one-click toggle for fast mode with the measured output speed of each mode.
+    pub(super) fn fast_chip(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let label = self.fast_label()?;
+        if let Some(why) = self.fast_blocked() {
+            let tip = format!("Claude Code reports that fast mode cannot serve on this account right now ({})", why.replace('_', " "));
+            return Some(self.chip("chip-fast", "⚡", theme::dim(), label, false, false).tooltip(ui::tip_owned(tip)));
+        }
+        let on = self.fast_on();
         let cooling = self.transcript.last_result.as_ref().and_then(|r| r.fast_mode_state.as_deref()) == Some("cooldown");
         let tip = if cooling { "Fast mode is paused after a rate limit; requests run at standard speed for now" } else { "Fast mode: faster output on the same model, at a higher price per token. Speeds are measured on this session's replies of 100+ tokens. Applies from the next request." };
         Some(self.chip("chip-fast", "⚡", if on { theme::accent() } else { theme::dim() }, label, on, true).tooltip(ui::tip(tip)).on_click(cx.listener(|this, _, _, cx| this.toggle_fast(cx))))
@@ -119,7 +166,7 @@ impl ChatView {
 
     /// The Worktree toggle. Offered for a session that has not started yet, in a git repository; afterwards it only
     /// shows whether this session was started in a worktree.
-    pub(super) fn worktree_chip(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    pub(super) fn worktree_chip(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let fresh = self.worktree_choosable();
         if !in_git_repo(&self.cwd) || (!fresh && !self.worktree) {
             return None;
@@ -294,6 +341,14 @@ mod tests {
     use super::super::*;
     use core::prelude::v1::test;
     use gpui::TestAppContext;
+
+    #[test]
+    fn chips_turn_compact_only_when_the_full_labels_do_not_fit() {
+        // The labels of a running session; 520 px is the row beside the usage meter in a 1040 px window.
+        let labels = ["Default · claude-mock", "Auto · High", "Ask before edits", "Fast off", "#1"];
+        assert!(super::too_wide(&labels, 520.0));
+        assert!(!super::too_wide(&labels, 700.0));
+    }
 
     /// The Worktree chip stays on a new chat whose idle process is already running, and can be switched both ways.
     #[gpui::test]

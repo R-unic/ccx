@@ -307,8 +307,9 @@ impl ChatView {
             let action = |label: &'static str, key: &'static str| {
                 div().id(key).px_1p5().rounded(ui::radius(6.)).cursor_pointer().hover(|s| s.bg(theme::surface())).active(|s| s.opacity(0.7)).child(label)
             };
+            let ask = if self.chips_compact.get() { "Retro?" } else { "Run a retro?" };
             return Some(
-                chip.child(format!("Run a retro? (≤${RETRO_BUDGET_USD:.2})"))
+                chip.child(format!("{ask} (≤${RETRO_BUDGET_USD:.2})"))
                     .child(action("Run", "chip-retro-yes").font_weight(FontWeight::SEMIBOLD).on_click(cx.listener(move |this, _, _, cx| {
                         this.improve.retro_confirm = None;
                         this.run_retro(run_id.clone(), cx);
@@ -319,7 +320,13 @@ impl ChatView {
                     }))),
             );
         }
-        let chip = chip.child(if running { "Retro running…" } else { "Retro suggested" }).tooltip(ui::tip_owned(tip));
+        let text = match (running, self.chips_compact.get()) {
+            (true, false) => "Retro running…",
+            (true, true) => "Retro…",
+            (false, false) => "Retro suggested",
+            (false, true) => "Retro",
+        };
+        let chip = chip.child(text).tooltip(ui::tip_owned(tip));
         Some(if running || busy {
             chip.opacity(0.5)
         } else {
