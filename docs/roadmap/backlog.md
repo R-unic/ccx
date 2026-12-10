@@ -75,18 +75,17 @@ Stop for review after each part.
 
 | Part | Scope | Done when |
 |---|---|---|
-| M12.0 | **Groundwork.** Built: a `worktree = true` workflow's check now runs in the worktree ([how](../design/automation.md#w5-workflows)); `ccx_git::add_worktree`; the cold-build figures. Left: the auto mode denial below | A mock workflow's check sees the worktree's files; answers are in `findings/` |
+| M12.0 | **Groundwork.** Built: a `worktree = true` workflow's check now runs in the worktree ([how](../design/automation.md#w5-workflows)); `ccx_git::add_worktree`; the cold-build figures; the [auto mode denial](../findings/cli-protocol.md#a-real-model-in-auto-mode-denials-borrowed-approval-and-crew-roles-2026-12-10) | A mock workflow's check sees the worktree's files; answers are in `findings/` |
 | M12.1 | **Board and runner**, review only: nothing merges by itself | A mock run of three tasks ends with one passed, one parked on a permission and one failed, each in its own worktree |
 | M12.2 | **Auto-merge and batch review** | Tests on real git repos: clean merge, moved branch, conflict, dirty main checkout, weakened test held, revert |
 | M12.3 | **Ceilings, accounts, schedule, keep awake** | A mock run stops at the ceiling and moves only to ticked accounts |
 | M12.4 | **Several tasks at once**, within `max_live`; merges stay one at a time | Two mock tasks overlap and merge in turn |
 | M12.5 | **Measure** on real work (needs your OK for the account, turns and run time) | Figures in [../findings/measurements.md](../findings/measurements.md) |
 
-## To verify in M12.0
+## From M12.0
 
-- What a real classifier's auto mode denial looks like (needs a real turn). The event shape of a refusal is
-  [recorded](../findings/cli-protocol.md#unattended-permissions-and-worktree-rules-cli-21341-2026-12-10) for an
-  unavailable check only.
+A real classifier denial asks nothing and the turn ends as a success, so the runner must read
+`result.permission_denials` and not trust the result alone ([recorded](../findings/cli-protocol.md#a-real-model-in-auto-mode-denials-borrowed-approval-and-crew-roles-2026-12-10)).
 
 What the [spikes](../findings/cli-protocol.md#unattended-permissions-and-worktree-rules-cli-21341-2026-12-10) change:
 

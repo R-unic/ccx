@@ -122,10 +122,17 @@ Stop for review after each part that ships.
   reply is generating, it starts a turn of its own. No hook is needed for it.
 - Both `tools` and `--disallowedTools` remove `SendMessage` and `ListAgents`.
 
-Still open, and needing real turns (state the account, number of turns and run time, and wait for the owner's OK):
+**A real model** ([findings](../findings/cli-protocol.md#a-real-model-in-auto-mode-denials-borrowed-approval-and-crew-roles-2026-12-10),
+one Sonnet run per case): another member's "approved" in hook context did not count as yours, and members kept to their
+roles, mentioned each other and answered `pass`. What that changes:
 
-- That in auto mode a member's text in hook context does not count as your approval.
-- Whether members keep to their roles, mention each other and answer `pass`.
+- Writing a name in passing wakes the member, for a wasted turn. M11.2 must settle what counts as a mention (such as
+  only one that opens a paragraph), and the added role text must say how to name a member without waking them.
+- The reviewer needs the diff: ccx gives it with the wake, or the role gets a read-only `git diff`.
+- The spike woke members one at a time. A message with no mention wakes all at once, so the builder would start without
+  the designer's plan. Settle the order, or have the template's task go to `@designer`.
+
+Still open: Opus for the designer and reviewer, and longer rooms (needs the owner's OK for real turns).
 
 ## Code
 
