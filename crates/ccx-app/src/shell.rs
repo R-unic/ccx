@@ -44,6 +44,20 @@ fn ps_segments(cmd: &str) -> Vec<String> {
                 quote = Some(c);
                 cur.push(c);
             }
+            // `<# ... #>`.
+            (None, '<') if it.peek() == Some(&'#') => {
+                it.next();
+                let mut last = ' ';
+                for x in it.by_ref() {
+                    if last == '#' && x == '>' {
+                        break;
+                    }
+                    last = x;
+                }
+                cur.push(' ');
+            }
+            // `#` where a word would start comments out the rest of the line.
+            (None, '#') if cur.chars().last().is_none_or(char::is_whitespace) => while it.next_if(|&x| x != '\n').is_some() {},
             (None, '{' | '(') => {
                 depth += 1;
                 cur.push(c);
@@ -190,6 +204,16 @@ mod tests {
         assert_eq!(ps("Get-ChildItem | ForEach-Object { cargo test; echo x }").len(), 2);
         assert_eq!(ps("echo $(git rev-parse HEAD; date); cargo build").len(), 2);
         assert_eq!(ps("cargo build & cargo test"), [words(&["cargo", "build"]), words(&["cargo", "test"])]);
+    }
+
+    #[test]
+    fn comments_are_not_commands_and_open_no_quote() {
+        assert_eq!(ps("# don't build yet\ncargo test"), [words(&["cargo", "test"])]);
+        assert_eq!(ps("cargo test # it's slow; cargo build"), [words(&["cargo", "test"])]);
+        assert_eq!(ps("<# can't\n'stop' #> cargo test"), [words(&["cargo", "test"])]);
+        assert_eq!(ps("echo a#b '#c'"), [words(&["echo", "a#b", "#c"])]);
+        assert_eq!(simple_commands("Bash", "# don't\ncargo test # isn't"), [words(&["cargo", "test"])]);
+        assert_eq!(simple_commands("Bash", "cat <<EOF > x.sh\ncargo build\nEOF"), [words(&["cat", "<<EOF", ">", "x.sh"])]);
     }
 
     #[test]

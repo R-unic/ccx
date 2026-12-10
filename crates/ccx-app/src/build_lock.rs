@@ -63,7 +63,7 @@ pub fn rules(tool: &str) -> impl Iterator<Item = String> + '_ {
 }
 
 /// Drop the wrappers a rewriting hook puts in front of a command: `rtk`, `rtk proxy`, `'<ccx.exe>' filter --`.
-fn unwrap(w: &mut Vec<String>) {
+pub(crate) fn unwrap(w: &mut Vec<String>) {
     loop {
         let base = w.first().map(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).to_ascii_lowercase());
         match base.as_deref() {

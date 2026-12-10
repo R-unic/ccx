@@ -475,21 +475,89 @@ pub struct GitOp {
     pub op: Op,
 }
 
-/// Split a shell command into simple commands at `&&`, `||`, `;`, `|`, `&` and newlines, outside quotes.
+/// A heredoc opener whose `<<` ends just before `i`: its delimiter, whether it is the tab-stripping `<<-` form, and
+/// where the opener ends.
+fn heredoc_start(c: &[char], mut i: usize) -> Option<(String, bool, usize)> {
+    let tabs = c.get(i) == Some(&'-');
+    i += usize::from(tabs);
+    while matches!(c.get(i), Some(' ' | '\t')) {
+        i += 1;
+    }
+    let first = *c.get(i)?;
+    let quote = matches!(first, '\'' | '"').then_some(first);
+    i += usize::from(quote.is_some() || first == '\\');
+    let word = |x: char| x.is_alphanumeric() || matches!(x, '_' | '-' | '.');
+    let delim: String = c.get(i..)?.iter().take_while(|&&x| quote.map_or_else(|| word(x), |q| x != q && x != '\n')).collect();
+    // Unquoted, it starts like a name: `1 << 2` is a shift.
+    if delim.is_empty() || (quote.is_none() && !delim.starts_with(|x: char| x.is_alphabetic() || x == '_')) {
+        return None;
+    }
+    i += delim.chars().count();
+    i += usize::from(quote.is_some() && c.get(i).copied() == quote);
+    Some((delim, tabs, i))
+}
+
+/// Where the body starting at `from` ends: just before the newline after its delimiter line. `None` when no line is the
+/// delimiter, so that a `<<` that was no heredoc hides nothing.
+fn heredoc_end(c: &[char], from: usize, delim: &str, tabs: bool) -> Option<usize> {
+    let mut start = from;
+    while start <= c.len() {
+        let end = c[start..].iter().position(|&x| x == '\n').map_or(c.len(), |n| start + n);
+        let line: String = c[start..end].iter().collect();
+        let line = line.trim_end_matches('\r');
+        if (if tabs { line.trim_start_matches('\t') } else { line }) == delim {
+            return Some(end);
+        }
+        start = end + 1;
+    }
+    None
+}
+
+/// Split a shell command into simple commands at `&&`, `||`, `;`, `|`, `&` and newlines, outside quotes. Comments and
+/// heredoc bodies are not commands and are left out, also from a quoted `"$(cat <<EOF ...)"`: the quotes in a body are
+/// its own and must not unbalance the command's.
 pub(crate) fn segments(cmd: &str) -> Vec<String> {
     let (mut out, mut cur) = (Vec::new(), String::new());
     let mut quote: Option<char> = None;
-    let mut it = cmd.chars().peekable();
-    while let Some(c) = it.next() {
+    let mut heredocs: Vec<(String, bool)> = Vec::new();
+    let chars: Vec<char> = cmd.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        i += 1;
+        let next = chars.get(i).copied();
+        if c == '<' && next == Some('<') && chars.get(i + 1) != Some(&'<') && (i < 2 || chars[i - 2] != '<') && (quote.is_none() || (quote == Some('"') && cur.contains("$("))) {
+            if let Some((delim, tabs, end)) = heredoc_start(&chars, i + 1) {
+                // The delimiter's own quotes are not the command's: the whole opener is taken at once.
+                cur.extend(&chars[i - 1..end]);
+                heredocs.push((delim, tabs));
+                i = end;
+                continue;
+            }
+        }
+        if c == '\n' && !heredocs.is_empty() {
+            let mut at = i;
+            for (delim, tabs) in std::mem::take(&mut heredocs) {
+                if let Some(end) = heredoc_end(&chars, at.min(chars.len()), &delim, tabs) {
+                    at = end + 1;
+                }
+            }
+            if at > i {
+                // The body is dropped; the newline after the last delimiter is left to end the command.
+                i = (at - 1).min(chars.len());
+                continue;
+            }
+        }
         match (quote, c) {
             (Some(q), _) if c == q => {
                 quote = None;
                 cur.push(c);
             }
-            (Some('"'), '\\') => {
+            (Some('"') | None, '\\') => {
                 cur.push(c);
-                if let Some(n) = it.next() {
+                if let Some(n) = next {
                     cur.push(n);
+                    i += 1;
                 }
             }
             (Some(_), _) => cur.push(c),
@@ -497,17 +565,17 @@ pub(crate) fn segments(cmd: &str) -> Vec<String> {
                 quote = Some(c);
                 cur.push(c);
             }
-            (None, '\\') => {
-                cur.push(c);
-                if let Some(n) = it.next() {
-                    cur.push(n);
+            // A comment: `#` where a word would start.
+            (None, '#') if cur.chars().last().is_none_or(char::is_whitespace) => {
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
                 }
             }
             // `2>&1`, `&>file`: a redirection, not a separator.
-            (None, '&') if cur.ends_with(['>', '<']) || it.peek() == Some(&'>') => cur.push(c),
+            (None, '&') if cur.ends_with(['>', '<']) || next == Some('>') => cur.push(c),
             (None, ';' | '|' | '&' | '\n') => {
-                if matches!(it.peek(), Some('&' | '|')) && c != ';' && c != '\n' {
-                    it.next();
+                if matches!(next, Some('&' | '|')) && c != ';' && c != '\n' {
+                    i += 1;
                 }
                 out.push(std::mem::take(&mut cur));
             }
@@ -518,6 +586,16 @@ pub(crate) fn segments(cmd: &str) -> Vec<String> {
     out.into_iter().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect()
 }
 
+/// A command's words without its redirections. The words of an option's value are told apart by the caller, so this
+/// only looks at the word itself: `>`/`<` cannot be part of a Windows file name.
+fn without_redirection(word: &str) -> (&str, bool) {
+    let Some(at) = word.find(['>', '<']) else { return (word, false) };
+    let before = &word[..at];
+    let arg = if before.chars().all(|c| c.is_ascii_digit() || c == '&') { "" } else { before };
+    // A bare operator (`>`, `2>>`, `<`) names its file in the next word.
+    (arg, word[at..].trim_start_matches(['>', '<', '&', '|']).is_empty())
+}
+
 /// Short options of `git commit` that take a value (the rest of the cluster or the next word).
 const COMMIT_SHORT_VALUE: &str = "mFCct";
 const COMMIT_LONG_VALUE: [&str; 11] = ["--message", "--file", "--author", "--date", "--template", "--cleanup", "--fixup", "--squash", "--reuse-message", "--reedit-message", "--trailer"];
@@ -525,15 +603,35 @@ const COMMIT_LONG_VALUE: [&str; 11] = ["--message", "--file", "--author", "--dat
 /// The `git add` and `git commit` calls in `cmd`, with the folder each runs in (`cd` and `-C` followed).
 pub fn git_ops(cmd: &str, cwd: &Path) -> Vec<GitOp> {
     let mut dir = cwd.to_path_buf();
+    // The folders to go back to when each open subshell ends.
+    let mut subshells: Vec<PathBuf> = Vec::new();
     let mut ops = Vec::new();
+    // Subshells the previous command closed.
+    let mut closed = 0;
     for seg in segments(cmd) {
-        let Some(mut w) = ccx_filter::split_words(&seg) else { continue };
-        while w.first().is_some_and(|x| x.contains('=') && !x.starts_with('-')) {
+        for _ in 0..std::mem::take(&mut closed) {
+            if let Some(d) = subshells.pop() {
+                dir = d;
+            }
+        }
+        let mut text = seg.as_str();
+        while let Some(rest) = text.strip_prefix('(') {
+            subshells.push(dir.clone());
+            text = rest.trim_start();
+        }
+        // A `)` that closes more than this command opened ends a subshell, after the command has run.
+        while closed < subshells.len() && text.ends_with(')') && text.matches(')').count() > text.matches('(').count() {
+            text = text[..text.len() - 1].trim_end();
+            closed += 1;
+        }
+        let Some(mut w) = ccx_filter::split_words(text) else { continue };
+        while w.first().is_some_and(|x| matches!(x.as_str(), "{" | "!" | "if" | "then" | "else" | "elif" | "while" | "do" | "time" | "command") || (x.contains('=') && !x.starts_with('-'))) {
             w.remove(0);
         }
+        crate::build_lock::unwrap(&mut w);
         let Some(first) = w.first() else { continue };
-        if first == "cd" {
-            if let Some(d) = w.get(1) {
+        if first == "cd" || first == "pushd" {
+            if let Some(d) = w[1..].iter().find(|a| !a.starts_with('-')) {
                 dir = absolute(&dir, d);
             }
             continue;
@@ -559,29 +657,48 @@ pub fn git_ops(cmd: &str, cwd: &Path) -> Vec<GitOp> {
         let Some(sub) = w.get(i) else { continue };
         let args = &w[i + 1..];
         let op = match sub.as_str() {
-            "add" => {
+            "add" | "stage" => {
                 let (mut all, mut specs, mut lit) = (false, Vec::new(), false);
+                let (mut skip, mut dry) = (false, false);
                 for a in args {
+                    if std::mem::take(&mut skip) {
+                        continue;
+                    }
                     if lit || !a.starts_with('-') {
-                        specs.push(a.clone());
+                        let (spec, takes_next) = without_redirection(a);
+                        skip = takes_next;
+                        if !spec.is_empty() {
+                            specs.push(spec.to_owned());
+                        }
                     } else if a == "--" {
                         lit = true;
+                    } else if a == "-n" || a == "--dry-run" {
+                        dry = true;
                     } else if matches!(a.as_str(), "-A" | "--all" | "-u" | "--update" | "--no-ignore-removal") {
                         all = true;
                     }
+                }
+                if dry {
+                    continue;
                 }
                 Op::Add { all: all && specs.is_empty(), specs }
             }
             "commit" => {
                 let (mut all, mut specs, mut lit) = (false, Vec::new(), false);
-                let mut j = 0;
+                let (mut j, mut dry) = (0, false);
                 while j < args.len() {
                     let a = &args[j];
                     j += 1;
                     if lit || !a.starts_with('-') || a == "-" {
-                        specs.push(a.clone());
+                        let (spec, takes_next) = without_redirection(a);
+                        j += usize::from(takes_next);
+                        if !spec.is_empty() {
+                            specs.push(spec.to_owned());
+                        }
                     } else if a == "--" {
                         lit = true;
+                    } else if a == "--dry-run" {
+                        dry = true;
                     } else if a == "--all" {
                         all = true;
                     } else if a.starts_with("--") {
@@ -591,6 +708,10 @@ pub fn git_ops(cmd: &str, cwd: &Path) -> Vec<GitOp> {
                     } else {
                         // A cluster such as `-am`: flags up to the first one that takes a value.
                         for (n, ch) in a[1..].char_indices() {
+                            // `-S<key>` and `-u<mode>` take only what is stuck to them.
+                            if matches!(ch, 'S' | 'u') {
+                                break;
+                            }
                             if ch == 'a' {
                                 all = true;
                             }
@@ -603,6 +724,9 @@ pub fn git_ops(cmd: &str, cwd: &Path) -> Vec<GitOp> {
                         }
                     }
                 }
+                if dry {
+                    continue;
+                }
                 Op::Commit { all, specs }
             }
             _ => continue,
@@ -613,10 +737,10 @@ pub fn git_ops(cmd: &str, cwd: &Path) -> Vec<GitOp> {
 }
 
 /// Does a pathspec (relative to the repository root, forward slashes) take `path`?
-/// A glob is taken as the plain prefix before its first `*`, which can only widen the match.
+/// A glob is taken as the plain prefix before its first `*`, `?` or `[`, which can only widen the match.
 fn spec_takes(spec: &str, path: &str) -> bool {
     let (s, p) = (spec.trim_end_matches('/').to_lowercase(), path.to_lowercase());
-    if let Some(i) = s.find('*') {
+    if let Some(i) = s.find(['*', '?', '[']) {
         return p.starts_with(&s[..i]);
     }
     s.is_empty() || p == s || p.starts_with(&format!("{s}/"))
@@ -625,6 +749,10 @@ fn spec_takes(spec: &str, path: &str) -> bool {
 /// The files a chain of git calls would stage or commit, relative to `root`, from `git status` entries.
 fn candidates(ops: &[GitOp], root: &Path, entries: &[ccx_git::Entry]) -> (BTreeSet<String>, bool) {
     let rel_spec = |dir: &Path, s: &str| -> Option<String> {
+        // `:/path` counts from the repository root wherever the command runs.
+        if let Some(from_root) = s.strip_prefix(":/") {
+            return Some(from_root.to_owned());
+        }
         let p = absolute(dir, s);
         rel(root, &p)
     };
@@ -866,6 +994,10 @@ fn outcome(v: &Option<Value>) -> (&'static str, usize) {
     }
 }
 
+/// The commit guard's `if` rules. Wide on purpose: `rtk git commit`, `git -C x commit` and `git.exe add` must start it
+/// too, and [`git_ops`] drops whatever else matches.
+const COMMIT_RULES: [&str; 3] = ["Bash(*git*add*)", "Bash(*git*commit*)", "Bash(*git*stage*)"];
+
 /// Appended to the hook command when `session_messaging` is on.
 const WAIT_ARG: &str = "--wait-advice";
 
@@ -912,7 +1044,8 @@ pub fn hook_groups(guard: Option<&str>, lock: Option<&str>) -> Vec<(String, Valu
         let mut record = h(g, None, None);
         record["async"] = true.into();
         out.push(("PostToolUse".into(), json!({ "matcher": EDIT_TOOLS, "hooks": [record] })));
-        out.push(("PreToolUse".into(), json!({ "matcher": "Bash", "hooks": [h(g, Some("Bash(git add *)"), None), h(g, Some("Bash(git commit *)"), None)] })));
+        let commits: Vec<Value> = COMMIT_RULES.iter().map(|r| h(g, Some(r), None)).collect();
+        out.push(("PreToolUse".into(), json!({ "matcher": "Bash", "hooks": commits })));
         for tool in crate::build_lock::TOOLS {
             let builds: Vec<Value> = crate::build_lock::rules(tool).map(|r| h(g, Some(&r), None)).collect();
             out.push(("PostToolUseFailure".into(), json!({ "matcher": tool, "hooks": builds })));
@@ -1009,6 +1142,95 @@ mod tests {
         assert_eq!(git_ops("git add -A", cwd)[0].op, Op::Add { all: true, specs: vec![] });
         assert_eq!(git_ops("GIT_X=1 git add .", cwd)[0].op, Op::Add { all: false, specs: vec![".".into()] });
         assert!(git_ops("git status && cargo test", cwd).is_empty());
+    }
+
+    fn ops(cmd: &str) -> Vec<Op> {
+        git_ops(cmd, Path::new(r"C:\r")).into_iter().map(|o| o.op).collect()
+    }
+
+    fn add(specs: &[&str]) -> Op {
+        Op::Add { all: false, specs: specs.iter().map(|s| (*s).to_owned()).collect() }
+    }
+
+    fn commit(all: bool, specs: &[&str]) -> Op {
+        Op::Commit { all, specs: specs.iter().map(|s| (*s).to_owned()).collect() }
+    }
+
+    #[test]
+    fn redirections_and_comments_are_not_pathspecs() {
+        for tail in ["2>&1", "> log.txt", ">log.txt", ">> log.txt", "2> /dev/null", "&> out", "< /dev/null", "2>&1 >x", "# done", "# don't stop"] {
+            assert_eq!(ops(&format!("git commit -am x {tail}")), vec![commit(true, &[])], "{tail}");
+            assert_eq!(ops(&format!("git add a.rs {tail}")), vec![add(&["a.rs"])], "{tail}");
+        }
+        assert_eq!(ops("git add a.rs>log"), vec![add(&["a.rs"])]);
+        // A message is not a redirection or a comment, whatever it holds.
+        assert_eq!(ops("git commit -m '> quoted' a.rs"), vec![commit(false, &["a.rs"])]);
+        assert_eq!(ops("git commit -m '#12' a.rs"), vec![commit(false, &["a.rs"])]);
+        assert_eq!(ops("git add file#1.txt"), vec![add(&["file#1.txt"])]);
+        // An apostrophe in a comment does not swallow the next line.
+        assert_eq!(ops("# don't forget\ngit add -A"), vec![Op::Add { all: true, specs: vec![] }]);
+    }
+
+    #[test]
+    fn wrapped_grouped_and_aliased_calls_are_still_seen() {
+        for cmd in ["rtk git commit -am x", "rtk proxy git commit -am x", "(cd sub && git commit -am x)", "{ git commit -am x; }", "if true; then git commit -am x; fi", "! git commit -am x", "/mingw64/bin/git.exe commit -am x"] {
+            assert_eq!(ops(cmd), vec![commit(true, &[])], "{cmd}");
+        }
+        assert_eq!(ops("git stage a.rs"), vec![add(&["a.rs"])]);
+        assert_eq!(ops("(git add 'file (1).rs')"), vec![add(&["file (1).rs"])]);
+        assert_eq!(ops("(git add a.rs)"), vec![add(&["a.rs"])]);
+        // A subshell's `cd` ends with it.
+        let found = git_ops("(cd sub && cargo test) && git add .", Path::new(r"C:\r"));
+        assert_eq!(key(&found[0].dir.to_string_lossy()), "c:/r");
+        let found = git_ops("cd -- sub && git add .", Path::new(r"C:\r"));
+        assert_eq!(key(&found[0].dir.to_string_lossy()), "c:/r/sub");
+    }
+
+    #[test]
+    fn dry_runs_and_attached_values_change_nothing() {
+        assert!(ops("git add -n . && git add --dry-run . && git commit --dry-run -a").is_empty());
+        assert_eq!(ops("git commit -uall -m x"), vec![commit(false, &[])]);
+        assert_eq!(ops("git commit -Sabcd -m x"), vec![commit(false, &[])]);
+        // `-n` on a commit is `--no-verify`.
+        assert_eq!(ops("git commit -n -m x"), vec![commit(false, &[])]);
+    }
+
+    #[test]
+    fn heredoc_bodies_are_text_not_commands() {
+        assert!(ops("cat > run.sh <<'EOF'\ngit add -A\ngit commit -m x\nEOF").is_empty());
+        assert_eq!(ops("git commit -F - <<EOF\ndon't run git add -A\nEOF\ngit add a.rs"), vec![commit(false, &[]), add(&["a.rs"])]);
+        assert_eq!(ops("cat <<-END\n\tit's\n\tEND\ngit add a.rs"), vec![add(&["a.rs"])]);
+        // The usual message form, with an unmatched quote inside.
+        assert_eq!(ops("git commit -am \"$(cat <<'EOF'\nfit a 5\" screen\nEOF\n)\""), vec![commit(true, &[])]);
+        // A shift is not a heredoc: nothing after it may be lost.
+        assert_eq!(ops("echo $((1 << n))\ngit add a.rs"), vec![add(&["a.rs"])]);
+    }
+
+    #[test]
+    fn hostile_text_never_panics() {
+        let parts = ["git", " ", "add", "commit", "-am", "\"", "'", "\\", "<<", "<<<", "EOF", "\n", "#", "(", ")", ";", "&", "|", ">", "<", "$(", "é", "😀", "-", "--", "-C", "cd", ":/", "*"];
+        let mut s = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..20_000 {
+            let mut cmd = String::new();
+            for _ in 0..(s % 24) {
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                cmd.push_str(parts[(s % parts.len() as u64) as usize]);
+            }
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let _ = git_ops(&cmd, Path::new(r"C:\r"));
+        }
+    }
+
+    #[test]
+    fn pathspec_magic_and_character_globs_still_take_files() {
+        assert!(spec_takes("src/[ab].rs", "src/a.rs"));
+        assert!(spec_takes("src/?.rs", "src/a.rs"));
+        let entries = [ccx_git::Entry { path: "a.rs".into(), orig_path: None,staged: ccx_git::Change::None, unstaged: ccx_git::Change::Modified }];
+        let root = Path::new(r"C:\r");
+        let (files, _) = candidates(&git_ops("cd sub && git add :/", root), root, &entries);
+        assert_eq!(files.into_iter().collect::<Vec<_>>(), vec!["a.rs".to_owned()]);
     }
 
     #[test]
@@ -1174,8 +1396,12 @@ mod tests {
         let pre = &g.iter().find(|(e, v)| e == "PreToolUse" && v["matcher"] == EDIT_TOOLS).unwrap().1;
         assert!(pre["hooks"][0].get("async").is_none());
         let bash = &g.iter().find(|(e, v)| e == "PreToolUse" && v["matcher"] == "Bash").unwrap().1;
-        assert_eq!(bash["hooks"][0]["if"], "Bash(git add *)");
-        assert_eq!(bash["hooks"][1]["if"], "Bash(git commit *)");
+        assert_eq!(bash["hooks"][0]["if"], "Bash(*git*add*)");
+        assert_eq!(bash["hooks"][1]["if"], "Bash(*git*commit*)");
+        // Every spelling `git_ops` reads must also start the hook.
+        for cmd in ["git add x", "git commit", "rtk git commit -am x", "rtk proxy git add .", "git -C sub commit", "git.exe -c a=b stage x"] {
+            assert!(bash["hooks"].as_array().unwrap().iter().any(|h| ccx_config::rules::glob(h["if"].as_str().unwrap().trim_start_matches("Bash(").trim_end_matches(')'), cmd)), "{cmd}");
+        }
         // The commit guard reads Bash only; a failed build is looked at in both shells, each under its own rules.
         assert!(!g.iter().any(|(e, v)| e == "PreToolUse" && v["matcher"] == "PowerShell"));
         let fails: Vec<&Value> = g.iter().filter(|(e, _)| e == "PostToolUseFailure").map(|(_, v)| v).collect();

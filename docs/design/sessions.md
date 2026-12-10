@@ -107,10 +107,11 @@ setting `conflict_guard`, on by default, new sessions). It is four hooks, all `c
   file's last commit, Claude gets one line of context: who, how long ago, and the name to message
   (`SendMessage`). Once per file per session. The edit itself goes ahead. Outside a git repository only edits from the
   last hour count.
-- **Before `git add` and `git commit`.** The Bash hook carries `if` rules (`Bash(git add *)`, `Bash(git commit *)`), so
-  the CLI starts it for nothing else. It follows `cd` and `-C` through a chain and works out which files the
-  command would stage or commit: named paths and folders, `-A`, `-a`, or what is staged (including what an earlier
-  `git add` in the chain stages). Files that only another session changed are **refused once** with their names. The
+- **Before `git add` and `git commit`.** The Bash hook carries `if` rules (`Bash(*git*add*)`, `Bash(*git*commit*)`,
+  `Bash(*git*stage*)`), wide enough for `rtk git commit` and `git -C x commit`; the hook ignores what else they match.
+  It follows `cd` and `-C` through a chain (and subshells) and works out which files the command would stage or commit:
+  named paths and folders, `-A`, `-a`, or what is staged (including what an earlier `git add` in the chain stages).
+  Redirections, comments and heredoc bodies are not taken for paths or commands, and dry runs are ignored. Files that only another session changed are **refused once** with their names. The
   same command again goes through, because the user may want them. Files both sessions changed get a warning that
   a path commit takes all their hunks, naming [`ccx commit-mine`](#commit-only-my-changes) as the way to take only
   one session's.
