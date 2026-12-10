@@ -1,15 +1,21 @@
 //! Line diffs with word-level highlights for the Edit/Write/MultiEdit tool cards. Pure: strings in, rows out.
 //!
 //! Inputs are capped (see [`MAX_DIFF_BYTES`]) so a huge Write cannot stall a frame; past the cap the diff is replaced by
-//! a one-line "too large" marker and the caller shows only the counts.
+//! a one-line "too large" marker and the caller shows only the counts. Within the cap, two texts with little in common
+//! can still take very long to align, so the search has a deadline and then reports the rest as replaced.
 
 use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
+use std::borrow::Cow;
+use std::time::Duration;
 
 /// Combined old+new size above which we do not diff.
 pub const MAX_DIFF_BYTES: usize = 512 * 1024;
 /// Word-level highlighting is only computed for changed lines at most this long.
 const MAX_WORD_LINE: usize = 400;
+/// Changed line pairs that get word highlights; no card shows more.
+const MAX_WORD_PAIRS: usize = 2000;
+const DEADLINE: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -63,7 +69,15 @@ pub fn diff_text(old: &str, new: &str, context: usize) -> FileDiff {
             hunks: Vec::new(),
         };
     }
-    let diff = TextDiff::from_lines(old, new);
+    // A last line without its newline would not match the same line followed by more text, so give both sides one,
+    // unless the final newline is the only difference.
+    let eol = if old.contains("\r\n") || new.contains("\r\n") { "\r\n" } else { "\n" };
+    let (mut a, mut b) = (terminated(old, eol), terminated(new, eol));
+    if a == b && old != new {
+        (a, b) = (old.into(), new.into());
+    }
+    let diff = TextDiff::configure().timeout(DEADLINE).diff_lines(&*a, &*b);
+    let mut words = 0;
     let mut out = FileDiff::default();
     for group in diff.grouped_ops(context) {
         let mut hunk = Hunk::default();
@@ -99,7 +113,8 @@ pub fn diff_text(old: &str, new: &str, context: usize) -> FileDiff {
                         let pairs = dels.len().min(ins.len());
                         let mut del_lines: Vec<Line> = dels.iter().map(|c| plain(Kind::Removed, c)).collect();
                         let mut ins_lines: Vec<Line> = ins.iter().map(|c| plain(Kind::Added, c)).collect();
-                        for k in 0..pairs {
+                        for k in 0..pairs.min(MAX_WORD_PAIRS - words) {
+                            words += 1;
                             let (a, b) = (trim_eol(dels[k].value()), trim_eol(ins[k].value()));
                             if a.len() <= MAX_WORD_LINE && b.len() <= MAX_WORD_LINE {
                                 let (sa, sb) = word_spans(&a, &b);
@@ -118,8 +133,18 @@ pub fn diff_text(old: &str, new: &str, context: usize) -> FileDiff {
     out
 }
 
+fn terminated<'a>(s: &'a str, eol: &str) -> Cow<'a, str> {
+    if s.is_empty() || s.ends_with(['\n', '\r']) {
+        s.into()
+    } else {
+        format!("{s}{eol}").into()
+    }
+}
+
+/// Drop the line ending; a lone `\r` ends a line too.
 fn trim_eol(s: &str) -> String {
-    s.strip_suffix('\n').map(|s| s.strip_suffix('\r').unwrap_or(s)).unwrap_or(s).to_owned()
+    let s = s.strip_suffix('\n').unwrap_or(s);
+    s.strip_suffix('\r').unwrap_or(s).to_owned()
 }
 
 fn plain(kind: Kind, c: &similar::Change<&str>) -> Line {
@@ -204,13 +229,20 @@ pub fn preview_for_tool(name: &str, input: &Value) -> Option<EditPreview> {
         }
         "MultiEdit" => {
             let edits = input.get("edits")?.as_array()?;
-            let mut all = FileDiff::default();
-            for e in edits {
-                let (Some(o), Some(n)) = (str_of(e, "old_string"), str_of(e, "new_string")) else { continue };
-                let d = diff_text(&o, &n, 2);
+            let text = |e, k| Value::get(e, k).and_then(Value::as_str);
+            let pairs: Vec<(&str, &str)> = edits.iter().filter_map(|e| Some((text(e, "old_string")?, text(e, "new_string")?))).collect();
+            // The size cap covers the call, not each edit.
+            let too_large = pairs.iter().map(|(o, n)| o.len() + n.len()).sum::<usize>() > MAX_DIFF_BYTES;
+            let mut all = FileDiff { too_large, ..FileDiff::default() };
+            for (o, n) in pairs {
+                if too_large {
+                    all.added += n.lines().count();
+                    all.removed += o.lines().count();
+                    continue;
+                }
+                let d = diff_text(o, n, 2);
                 all.added += d.added;
                 all.removed += d.removed;
-                all.too_large |= d.too_large;
                 all.hunks.extend(d.hunks);
             }
             Some(EditPreview { path, diff: all, is_write: false })
