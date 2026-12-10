@@ -47,6 +47,23 @@ fn lists_titles_envs_and_hides_empty_shells() {
 }
 
 #[test]
+fn recent_sessions_lists_only_the_asked_folders_up_to_the_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (c1, c2) = (one.path().to_string_lossy().into_owned(), two.path().to_string_lossy().into_owned());
+    // Directory names unlike the CLI's, so the folders are found by the recorded `cwd`; "a" is the oldest.
+    for id in ["a", "b", "c", "old"] {
+        write_session(root.path(), "p1", id, &c1, 2, None);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    write_session(root.path(), "p2", "other", &c2, 2, None);
+    let envs = [Environment::from_path(one.path()), Environment::from_path(two.path()), Environment::from_path(root.path())];
+    let got = recent_sessions(root.path(), &envs, 2, |id| id == "old" || id == "a");
+    let ids: Vec<Vec<&str>> = got.iter().map(|l| l.iter().map(|s| s.id.as_str()).collect()).collect();
+    assert_eq!(ids, vec![vec!["c", "b", "old", "a"], vec!["other"], vec![]]);
+}
+
+#[test]
 fn search_finds_text_and_honours_cancel() {
     let root = tempfile::tempdir().unwrap();
     write_session(root.path(), "p", "s1", "C:\\x", 6, None);

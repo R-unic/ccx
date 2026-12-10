@@ -59,13 +59,8 @@ pub fn scan_dir(root: &Path) -> Vec<SessionInfo> {
 pub fn recent_dirs(root: &Path, limit: usize) -> Vec<PathBuf> {
     let Ok(projects) = std::fs::read_dir(root) else { return Vec::new() };
     let projects: Vec<PathBuf> = projects.flatten().map(|p| p.path()).collect();
-    // (mtime, newest files) per project directory. Each directory listing is independent disk I/O, so scan in parallel.
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
-    let chunk = projects.len().div_ceil(threads).max(1);
-    let mut newest: Vec<(SystemTime, Vec<PathBuf>)> = std::thread::scope(|sc| {
-        let handles: Vec<_> = projects.chunks(chunk).map(|part| sc.spawn(move || part.iter().filter_map(|p| newest_in(p)).collect::<Vec<_>>())).collect();
-        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
-    });
+    // (mtime, newest files) per project directory.
+    let mut newest = per_project(&projects, newest_in);
     newest.sort_by(|a, b| b.0.cmp(&a.0));
     let mut out: Vec<PathBuf> = Vec::new();
     for (_, files) in newest {
@@ -81,19 +76,76 @@ pub fn recent_dirs(root: &Path, limit: usize) -> Vec<PathBuf> {
     out
 }
 
-/// A project directory's newest session file time, with its three newest files.
-fn newest_in(dir: &Path) -> Option<(SystemTime, Vec<PathBuf>)> {
-    let mut js: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(dir)
-        .ok()?
+/// Run `f` over every project directory. Each one is independent disk I/O, so they are split across threads.
+fn per_project<T: Send>(projects: &[PathBuf], f: impl Fn(&Path) -> Option<T> + Sync) -> Vec<T> {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
+    let chunk = projects.len().div_ceil(threads).max(1);
+    let f = &f;
+    std::thread::scope(|sc| {
+        let handles: Vec<_> = projects.chunks(chunk).map(|part| sc.spawn(move || part.iter().filter_map(|p| f(p)).collect::<Vec<_>>())).collect();
+        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    })
+}
+
+/// The session files of one project directory with their times, newest first.
+fn session_files(dir: &Path) -> Vec<(SystemTime, PathBuf)> {
+    let Ok(read) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut js: Vec<(SystemTime, PathBuf)> = read
         .flatten()
         .filter(|f| f.path().extension().and_then(|e| e.to_str()) == Some("jsonl"))
         .filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path())))
         .collect();
-    if js.is_empty() {
-        return None;
-    }
     js.sort_by(|a, b| b.0.cmp(&a.0));
-    Some((js[0].0, js.into_iter().take(3).map(|(_, p)| p).collect()))
+    js
+}
+
+/// A project directory's newest session file time, with its three newest files.
+fn newest_in(dir: &Path) -> Option<(SystemTime, Vec<PathBuf>)> {
+    let js = session_files(dir);
+    let newest = js.first()?.0;
+    Some((newest, js.into_iter().take(3).map(|(_, p)| p).collect()))
+}
+
+/// The CLI's directory name for a folder: everything but ASCII letters and digits becomes `-`.
+fn slug(p: &Path) -> String {
+    p.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect()
+}
+
+/// For each of `envs`, its newest `limit` sessions that are not `archived`, followed by its newest `limit` archived
+/// ones. Unlike `scan_dir`, only the directories of these folders are listed in full and only the files returned are
+/// opened, so the cost does not grow with the rest of the history.
+pub fn recent_sessions(root: &Path, envs: &[Environment], limit: usize, archived: impl Fn(&str) -> bool) -> Vec<Vec<SessionInfo>> {
+    let projects: Vec<PathBuf> = std::fs::read_dir(root).map(|r| r.flatten().map(|p| p.path()).collect()).unwrap_or_default();
+    let slugs: Vec<String> = envs.iter().map(|e| slug(&e.id)).collect();
+    // A directory belongs to a folder by its name, or else (8.3 or cut-off names) by the `cwd` its newest files record.
+    let dirs = per_project(&projects, |dir| {
+        let files = session_files(dir);
+        if files.is_empty() {
+            return None;
+        }
+        let name = dir.file_name()?.to_string_lossy().to_ascii_lowercase();
+        let cwd = files.iter().take(3).find_map(|(_, f)| head_cwd(f)).map(Environment::from_path);
+        let owners: Vec<usize> = (0..envs.len()).filter(|&i| slugs[i] == name || cwd.as_ref() == Some(&envs[i])).collect();
+        (!owners.is_empty()).then_some((owners, files))
+    });
+    let mut cache = std::collections::HashMap::new();
+    envs.iter()
+        .enumerate()
+        .map(|(i, env)| {
+            let mut files: Vec<&(SystemTime, PathBuf)> = dirs.iter().filter(|(owners, _)| owners.contains(&i)).flat_map(|(_, f)| f).collect();
+            files.sort_by(|a, b| b.0.cmp(&a.0));
+            let (mut recent, mut old) = (Vec::new(), Vec::new());
+            for (_, path) in files {
+                let Some(id) = path.file_stem().map(|s| s.to_string_lossy()) else { continue };
+                let list = if archived(&id) { &mut old } else { &mut recent };
+                if list.len() < limit {
+                    list.extend(index_file(path, &mut cache).filter(|s| &s.env == env));
+                }
+            }
+            recent.append(&mut old);
+            recent
+        })
+        .collect()
 }
 
 /// The `cwd` recorded near the top of a session file.

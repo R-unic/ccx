@@ -202,10 +202,8 @@ impl ChatView {
 
     /// Show `path`'s saved text and arrange for the next spawn to resume `session` forked at the assistant message `reply`.
     pub(super) fn open_branch_at(&mut self, session: &str, reply: &str, label: &str, path: &std::path::Path, cx: &mut Context<Self>) {
-        let keep = self.saved.clone();
         let cwd = self.cwd.clone();
         self.new_session(cwd, cx);
-        self.saved = keep;
         load_history_into(&mut self.transcript, path);
         self.live_from = self.transcript.items.len();
         self.history_seen.insert(session.to_owned(), std::fs::metadata(path).map(|m| m.len()).unwrap_or(0));

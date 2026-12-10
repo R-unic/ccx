@@ -302,6 +302,11 @@ pub struct ChatView {
     envs: Vec<PathBuf>,
     /// Saved CLI sessions of the current environment, newest first (read-only history, filled off-thread).
     saved: Vec<ccx_history::SessionInfo>,
+    /// The folder `saved` lists, and whether that list has been read yet (else the sidebar says it is loading).
+    saved_for: PathBuf,
+    saved_loaded: bool,
+    /// Lists of other folders, so switching to one shows it at once while it is re-read.
+    saved_cache: HashMap<PathBuf, Vec<ccx_history::SessionInfo>>,
     /// A turn ended (here or in a parked session) since `saved` was read: the sidebar list is re-read on the next frame.
     saved_stale: bool,
     /// A session (here or parked) just got its id from the CLI, so its history file now exists: the sidebar list is
@@ -1179,6 +1184,9 @@ impl ChatView {
             envs_loading: false,
             envs: Vec::new(),
             saved: Vec::new(),
+            saved_for: PathBuf::new(),
+            saved_loaded: false,
+            saved_cache: HashMap::new(),
             saved_stale: false,
             saved_new: false,
             mcp_off: Default::default(),

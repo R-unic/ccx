@@ -435,6 +435,8 @@ impl ChatView {
                     .child(div().flex().items_center().gap_2().px_2().py_1p5().rounded(ui::radius(8.)).bg(theme::panel()).child(ui::glyph("⌕", 16., theme::sidebar_dim())).child(div().flex_1().min_w_0().child(self.search.clone())))
                     .child(div().flex().items_center().justify_between().px_2().pt_2().text_xs().text_color(theme::sidebar_dim()).child(if searching && self.searching {
                         ui::loading("Searching").text_color(theme::sidebar_dim())
+                    } else if !searching && !self.saved_loaded && shown.is_empty() {
+                        ui::loading("Loading sessions").text_color(theme::sidebar_dim())
                     } else {
                         div().child(if searching {
                             if self.search_hits.is_empty() { "No matches".to_owned() } else { format!("{} matches, all folders", self.search_hits.len()) }

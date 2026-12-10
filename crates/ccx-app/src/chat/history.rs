@@ -199,32 +199,47 @@ impl ChatView {
         .detach();
     }
 
-    /// List this environment's saved sessions on a background thread (reads only file heads and tails).
+    /// Re-read this environment's saved sessions on a background thread.
     pub(super) fn refresh_saved(&mut self, cx: &mut Context<Self>) {
-        let cwd = self.cwd.clone();
+        self.load_saved(vec![self.cwd.clone()], cx);
+    }
+
+    /// Show the current folder's list from memory at once; call when the folder may have changed.
+    pub(super) fn swap_saved(&mut self) {
+        if self.saved_for != self.cwd {
+            let next = self.saved_cache.remove(&self.cwd);
+            self.saved_loaded = next.is_some();
+            let old = std::mem::replace(&mut self.saved, next.unwrap_or_default());
+            let old_for = std::mem::replace(&mut self.saved_for, self.cwd.clone());
+            if !old_for.as_os_str().is_empty() {
+                self.saved_cache.insert(old_for, old);
+            }
+        }
+    }
+
+    /// Read the saved sessions of `folders` off-thread into the sidebar list (current folder) or the cache (others).
+    fn load_saved(&mut self, folders: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.swap_saved();
         let archived = self.state.archived.clone();
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_executor()
-                .spawn({
-                    let cwd = cwd.clone();
-                    async move {
-                        use ccx_history::Backend;
-                        let Some(dir) = ccx_history::LocalBackend::default_dir() else { return Vec::new() };
-                        let all = ccx_history::LocalBackend::new(dir).sessions(Some(&ccx_history::Environment::from_path(&cwd)));
-                        // 30 recent and up to 30 archived, so archiving never empties the recent list.
-                        let (mut old, mut v): (Vec<_>, Vec<_>) = all.into_iter().partition(|s| archived.contains(&s.id));
-                        v.truncate(30);
-                        old.truncate(30);
-                        v.extend(old);
-                        v
-                    }
+                .spawn(async move {
+                    let envs: Vec<_> = folders.iter().map(ccx_history::Environment::from_path).collect();
+                    // 30 recent and up to 30 archived, so archiving never empties the recent list.
+                    let lists = ccx_history::LocalBackend::default_dir().map(|d| ccx_history::recent_sessions(&d, &envs, 30, |id| archived.contains(id))).unwrap_or_default();
+                    folders.into_iter().zip(lists).collect::<Vec<_>>()
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.cwd == cwd {
-                    this.saved = found;
-                    cx.notify();
+                for (folder, list) in found {
+                    if folder == this.saved_for {
+                        this.saved = list;
+                        this.saved_loaded = true;
+                        cx.notify();
+                    } else {
+                        this.saved_cache.insert(folder, list);
+                    }
                 }
             });
         })
@@ -239,9 +254,7 @@ impl ChatView {
         if let Some(uid) = self.parked.iter().find(|p| p.session_id().as_deref() == Some(info.id.as_str())).map(|p| p.uid) {
             return self.switch_to(uid, cx);
         }
-        let keep = self.saved.clone();
         self.new_session(info.env.id.clone(), cx);
-        self.saved = keep;
         load_history_into(&mut self.transcript, &info.path);
         self.live_from = self.transcript.items.len();
         self.history_seen.insert(info.id.clone(), std::fs::metadata(&info.path).map(|m| m.len()).unwrap_or(0));
@@ -297,6 +310,11 @@ impl ChatView {
                 let _ = this.update(cx, |this, cx| {
                     if this.env_menu {
                         this.envs = envs;
+                        // Read the lists of the folders on offer now, so picking one shows its list at once.
+                        let offered = this.envs.iter().filter(|p| **p != this.saved_for && !this.saved_cache.contains_key(*p)).cloned().collect::<Vec<_>>();
+                        if !offered.is_empty() && !cfg!(test) {
+                            this.load_saved(offered, cx);
+                        }
                     }
                     this.envs_loading = false;
                     cx.notify();
