@@ -15,7 +15,7 @@ The crate list is in [handoff.md](handoff.md#repository-layout).
   its handles and quit. Without an acknowledgement within 30 s it ends the new exe and reads the processes again.
 - **Environment** = a project folder, identified by its canonical absolute path (this avoids the 8.3 against long-path
   duplicate). The `Backend` trait lives in `ccx-history`; only the local backend exists.
-- **Idle exit.** A session with no turn in flight, no pending permission, no background task, no idle subscription to
+- **Idle exit.** A session with no turn in flight, no pending permission, no background task, nothing awaited from
   another session and Remote Control off is stopped after the idle time. The next
   message respawns it with `--resume`. The transcript comes from our own model or the history file, never from the
   process.

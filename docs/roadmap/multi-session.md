@@ -99,7 +99,9 @@ shows the waiting session surviving idle exit and resuming on the notice. Still 
 - **Run it in ccx with a real `claude`:** two sessions, one blocked by the other's edit. The CLI's side is
   [checked](../findings/cli-protocol.md#idle-subscriptions-cli-21330-to-21339-2026-12-08); ccx's reading of the notice
   is tested against the mock only.
-- **How long a subscription lasts** is not known. ccx stops counting one after an hour.
+- **How long a subscription lasts** is not known. ccx counts one until its notice, so if the CLI drops one silently the
+  process stays until **Stop waiting**.
+- **Reply waits** are recognised by the wording of the `SendMessage` result, tested against the recorded text only.
 - **A closed session sends no notice**, because ccx kills the process. If waiters are often left this way, ccx could
   tell them itself.
 - **Whether Claude takes the advice** to subscribe and end its turn is not checked.

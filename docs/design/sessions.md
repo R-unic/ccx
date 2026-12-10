@@ -57,7 +57,7 @@ new sessions):
   message counts as needing permission: the sidebar, the tray notification and idle exit treat it so.
 - **Off:** sessions start with `crossSessionInbound: "refuse"`, so they refuse messages.
 - Only a running session can receive a message. Idle exit and the `max_live` cap still stop processes; ccx keeps none
-  alive to be sent a message, only one that is waiting for an answer it asked for (below).
+  alive to be sent a message, only one that is waiting to hear from another session (below).
 
 ## Waiting for another session
 
@@ -68,20 +68,23 @@ that session able to receive it (`transcript/peers.rs`):
 - **Told when.** With `session_messaging` on, the guard's [edit warning and failed-build line](#conflict-guard) end by
   saying to subscribe and end the turn, not to poll or fix the other session's files. Only where one of the sessions
   named has a name to subscribe to. With it off, the lines are unchanged.
-- **Counted as pending work.** A subscription is read from the `SendMessage` result (a refused call, or a recipient
-  subscriptions do not reach, makes none). While one is outstanding the session is not stopped by idle exit, and the
-  `max_live` cap picks it last; the cap's confirmation then says it will not carry on by itself.
+- **Counted as pending work.** A subscription is read from the `SendMessage` result (a refused call makes none). While
+  one is outstanding the session is not stopped by idle exit, and the `max_live` cap picks it last; the cap's
+  confirmation then says it will not carry on by itself.
+- **So is an unanswered message.** A message sent to another session, with no subscription made, counts the same until
+  that session writes back or an hour passes, since nothing says an answer is coming. An answer to a message received
+  (sent to the sender's address) and a message to a subagent or teammate do not count.
 - **Read from the file.** The CLI saves the notice and sends nothing of it to stdout, so while a wait is outstanding
   ccx looks at the end of the session file as each reply starts and as the turn ends. The row stands above the reply.
 - **Shown.** Its sidebar row says **Waiting for <name>**, with **Stop waiting** under it.
 - **Stop waiting.** The CLI has no way to cancel a subscription, so a quiet process is stopped (the next message resumes
   it). A session that is mid-turn, has background tasks or has Remote Control on keeps running, and the notice may
   still arrive.
-- **Ends** with the notice (idle, exited, expired or refused), with the process, or after an hour, so that a notice
-  that never comes does not hold the process for good. A rebuild hands the wait over with the process.
+- **A subscription ends** with the notice (idle, exited, expired or refused), with **Stop waiting** or with the
+  process; there is no time limit. A rebuild hands waits over with the process.
 
 Idle does not mean fixed: the other session may end its turn with the files still broken. A session that is killed
-(closed in ccx, or by a crash) sends no notice, so its waiter holds until the hour is up. The CLI's side is checked
+(closed in ccx, or by a crash) sends no notice, so its waiter holds until **Stop waiting**. The CLI's side is checked
 with a real `claude` ([finding](../findings/cli-protocol.md#idle-subscriptions-cli-21330-to-21339-2026-12-08)); the whole
 round trip in the ccx window is not ([roadmap](../roadmap/multi-session.md#step-7-wait-for-the-other-session-7a-built)).
 
