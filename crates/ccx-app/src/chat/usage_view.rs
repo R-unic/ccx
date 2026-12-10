@@ -33,6 +33,10 @@ pub(super) struct Savings {
     pub skill_sessions: u64,
     pub skill_bytes: u64,
     pub skill_tokens: u64,
+    /// Turns answered under the terse-reply rules and the estimated output tokens they did not write. Output, not
+    /// context: kept out of the totals below.
+    pub terse_turns: u64,
+    pub terse_tokens: u64,
 }
 
 impl Savings {
@@ -42,7 +46,8 @@ impl Savings {
         let since = since.max(0) as u64;
         let (dedup_reads, bytes, _) = ccx_usage::read_dedup_summary(&entries, since, 0);
         let (skill_sessions, skill_bytes) = ccx_usage::skill_list_summary(&entries, since);
-        Savings { filter: ccx_usage::filter_summary(&entries, since), dedup_reads, dedup_bytes: bytes, dedup_tokens: ccx_usage::est_tokens_for("read", bytes), skill_sessions, skill_bytes, skill_tokens: ccx_usage::est_tokens_for("skill-list", skill_bytes) }
+        let (terse_turns, terse_bytes) = ccx_usage::terse_summary(&entries, since);
+        Savings { terse_turns, terse_tokens: ccx_usage::terse_saved_tokens(terse_bytes), filter: ccx_usage::filter_summary(&entries, since), dedup_reads, dedup_bytes: bytes, dedup_tokens: ccx_usage::est_tokens_for("read", bytes), skill_sessions, skill_bytes, skill_tokens: ccx_usage::est_tokens_for("skill-list", skill_bytes) }
     }
 
     pub fn total_bytes(&self) -> u64 {
@@ -240,11 +245,12 @@ impl ChatView {
             .child(div().flex().gap_6().children(tables))
     }
 
-    /// What ccx saved in the range: short skill list, output filter and read dedup, all estimates. `filter` is the
+    /// What ccx saved in the range: short skill list, output filter, read dedup and terse replies, all
+    /// estimates. `filter` is the
     /// output filter's state: left to rtk, its tile would otherwise read as a filter that saves nothing.
     fn usage_savings(d: &UsageData, filter: &str) -> Div {
         let s = &d.saved;
-        let none = s.total_tokens() == 0;
+        let none = s.total_tokens() == 0 && s.terse_tokens == 0;
         let mut top: Vec<_> = s.filter.per_filter.iter().map(|(k, (runs, raw, filt))| { let saved = raw.saturating_sub(*filt); (k.clone(), *runs, saved, ccx_usage::est_tokens_for(k, saved)) }).collect();
         top.sort_by_key(|t| std::cmp::Reverse(t.2));
         let bytes = super::settings_pages::fmt_bytes;
@@ -255,6 +261,7 @@ impl ChatView {
                     Self::usage_tile("Short skill list", bytes(s.skill_bytes), Some(format!("{} sessions · ≈{} tokens, off every request in them", fmt_n(s.skill_sessions), fmt_n(s.skill_tokens))), None),
                     Self::usage_tile("Output filter", bytes(s.filter.saved_bytes()), Some(if filter == "left to rtk" && s.filter.runs == 0 { "left to rtk, which keeps its own count (rtk gain)".to_owned() } else { format!("{} commands trimmed · ≈{} tokens", fmt_n(s.filter.runs), fmt_n(s.filter.est_tokens_saved())) }), None),
                     Self::usage_tile("Read dedup", bytes(s.dedup_bytes), Some(format!("{} repeat reads skipped · ≈{} tokens", fmt_n(s.dedup_reads), fmt_n(s.dedup_tokens))), None),
+                    Self::usage_tile("Terse replies", format!("≈{} tokens", fmt_n(s.terse_tokens)), Some(format!("less output (estimated) · {} turns", fmt_n(s.terse_turns))), None),
                 ]),
             )
             .children((!top.is_empty()).then(|| {
@@ -262,7 +269,7 @@ impl ChatView {
                     div().flex().justify_between().gap_2().child(div().min_w_0().truncate().child(ui::ellipsis(format!("{name}  ·  {runs} run{}", if runs == 1 { "" } else { "s" })))).child(div().flex_none().font_family(ui::MONO).text_color(theme::dim()).child(format!("{} · ≈{} tok", bytes(saved), fmt_n(tok))))
                 }))
             }))
-            .child(div().text_xs().text_color(theme::dim()).child(if none { "Nothing saved in this range yet. Savings are recorded as sessions start and as the output filter and read dedup run." } else { "Bytes and counts are from ccx's own ledger. Tokens are estimated from bytes (about 3 to 3.5 bytes per token) and are not part of the exact token counts above. The skill list is counted once per session, though every request in it is that much smaller." }))
+            .child(div().text_xs().text_color(theme::dim()).child(if none { "Nothing saved in this range yet. Savings are recorded as sessions start, as Claude replies tersely and as the output filter and read dedup run." } else { "Bytes and counts are from ccx's own ledger. Tokens are estimated from bytes (about 3 to 3.5 bytes per token) and are not part of the exact token counts above. The skill list is counted once per session, though every request in it is that much smaller. Terse replies is not measured on your turns: it applies the 18% cut from one small test to the reply text written, and is not part of \"Kept out of context\"." }))
     }
 
     pub(super) fn usage_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {

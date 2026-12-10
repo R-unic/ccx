@@ -106,6 +106,8 @@ fn bytes_per_token_x10(kind: &str) -> u64 {
         "git-log" | "read" | "generic" => 35,
         // Measured: 7,758 bytes of descriptions left out was 2,607 tokens.
         "skill-list" => 30,
+        // Prose.
+        "reply" => 40,
         _ => 35,
     }
 }
@@ -125,6 +127,9 @@ pub enum Entry {
     /// A new session that listed some skills by name only. `bytes` is the descriptions left out, which every request in
     /// the session does without.
     SkillList { ts: u64, session: String, bytes: u64 },
+    /// A turn answered under the terse-reply rules. `bytes` is the reply text it did write, from which the saving is
+    /// estimated ([`terse_saved_tokens`]).
+    Terse { ts: u64, session: String, bytes: u64 },
 }
 
 impl Entry {
@@ -133,6 +138,7 @@ impl Entry {
             Entry::Filter(f) => json!({ "kind": "filter", "ts": f.ts, "filter": f.filter, "raw": f.raw_bytes, "filtered": f.filtered_bytes, "exit": f.exit }),
             Entry::ReadDedup { ts, session, path, bytes } => json!({ "kind": "read_dedup", "ts": ts, "session": session, "path": path, "bytes": bytes }),
             Entry::SkillList { ts, session, bytes } => json!({ "kind": "skill_list", "ts": ts, "session": session, "bytes": bytes }),
+            Entry::Terse { ts, session, bytes } => json!({ "kind": "terse", "ts": ts, "session": session, "bytes": bytes }),
             Entry::Turn { ts, session, model, usage } => {
                 let mut v = usage.to_json();
                 v["kind"] = "turn".into();
@@ -160,6 +166,7 @@ impl Entry {
             "turn" => Some(Entry::Turn { ts, session: v["session"].as_str().unwrap_or("").to_owned(), model: v["model"].as_str().unwrap_or("").to_owned(), usage: TurnUsage::from_json(&v) }),
             "read_dedup" => Some(Entry::ReadDedup { ts, session: v["session"].as_str().unwrap_or("").to_owned(), path: v["path"].as_str()?.to_owned(), bytes: v["bytes"].as_u64().unwrap_or(0) }),
             "skill_list" => Some(Entry::SkillList { ts, session: v["session"].as_str().unwrap_or("").to_owned(), bytes: v["bytes"].as_u64().unwrap_or(0) }),
+            "terse" => Some(Entry::Terse { ts, session: v["session"].as_str().unwrap_or("").to_owned(), bytes: v["bytes"].as_u64().unwrap_or(0) }),
             _ => None,
         }
     }
@@ -219,6 +226,24 @@ pub fn skill_list_summary(entries: &[Entry], since: u64) -> (u64, u64) {
         Entry::SkillList { ts, bytes, .. } if *ts >= since => (n + 1, b + bytes),
         _ => (n, b),
     })
+}
+
+/// Terse turns at or after `since`: (turns, reply text bytes written).
+pub fn terse_summary(entries: &[Entry], since: u64) -> (u64, u64) {
+    entries.iter().fold((0, 0), |(n, b), e| match e {
+        Entry::Terse { ts, bytes, .. } if *ts >= since => (n + 1, b + bytes),
+        _ => (n, b),
+    })
+}
+
+/// How much shorter terse replies were than plain ones, in percent of output tokens (docs/findings/measurements.md,
+/// "Terse replies").
+pub const TERSE_CUT_PCT: u64 = 18;
+
+/// Estimated output tokens not written, given the reply bytes that were. A projection of the measured cut onto reply
+/// text only (tool calls and thinking are left out), not a measurement of these turns.
+pub fn terse_saved_tokens(bytes: u64) -> u64 {
+    est_tokens_for("reply", bytes) * TERSE_CUT_PCT / (100 - TERSE_CUT_PCT)
 }
 
 /// `%APPDATA%\ccx\ledger.jsonl`.
@@ -283,6 +308,17 @@ mod tests {
         assert_eq!(skill_list_summary(&all, 0), (2, 7858));
         assert_eq!(skill_list_summary(&all, 6), (1, 100));
         assert_eq!(est_tokens_for("skill-list", 7758), 2586);
+    }
+
+    #[test]
+    fn terse_lines_round_trip_and_estimate_the_cut_from_what_was_written() {
+        let e = Entry::Terse { ts: 5, session: "s".into(), bytes: 3280 };
+        assert_eq!(Entry::parse(&e.to_line()), Some(e.clone()));
+        let all = [e, Entry::Terse { ts: 9, session: "t".into(), bytes: 100 }];
+        assert_eq!(terse_summary(&all, 0), (2, 3380));
+        assert_eq!(terse_summary(&all, 6), (1, 100));
+        // 820 tokens written is 82 % of 1,000: 180 not written.
+        assert_eq!(terse_saved_tokens(3280), 180);
     }
 
     #[test]

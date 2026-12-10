@@ -101,6 +101,9 @@ pub struct SessionConfig {
     /// Skills to list by name only (`skillOverrides`; `ccx-app` `lean.rs`), each with the description bytes that
     /// leaves out, for the ledger. The CLI still offers them; the list every request carries is shorter.
     pub short_skills: Vec<(String, u64)>,
+    /// `append_system_prompt` asks for terse replies: each turn's reply text size goes to the ledger, for the savings
+    /// estimate.
+    pub terse: bool,
     /// Start without the claude.ai connectors (`disableClaudeAiConnectors`): their tools and instructions are not sent.
     pub no_connectors: bool,
     /// Append each turn's usage to this token ledger (`ccx-usage`, `%APPDATA%\ccx\ledger.jsonl`). `None` = no file.
@@ -139,7 +142,7 @@ impl Default for SessionConfig {
 
 impl SessionConfig {
     pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
-        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false, pin: None, mcp_config: None }
+        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false, pin: None, mcp_config: None, terse: false }
     }
 
     /// The exact argument list. There is no code path that adds `--dangerously-skip-permissions`.
@@ -485,11 +488,27 @@ impl ShortList {
     }
 }
 
-fn on_stdout_line(sh: &Shared, pid: u32, ledger: Option<&PathBuf>, short: &mut ShortList, buf: &[u8]) {
+/// Bytes of reply text one stdout line adds to a terse session's turn. A subagent's text does not count: it never
+/// gets the appended prompt.
+fn reply_bytes(p: &ccx_proto::Parsed) -> u64 {
+    match &p.event {
+        Event::Assistant(m) if p.parent_tool_use_id.is_none() => m.content.iter().map(|b| if let ccx_proto::ContentBlock::Text(t) = b { t.len() as u64 } else { 0 }).sum(),
+        _ => 0,
+    }
+}
+
+fn on_stdout_line(sh: &Shared, pid: u32, ledger: Option<&PathBuf>, short: &mut ShortList, reply: Option<&mut u64>, buf: &[u8]) {
     let line = String::from_utf8_lossy(buf);
     match parse_line(&line) {
         Ok(None) => {}
         Ok(Some(p)) => {
+            let mut terse = None;
+            if let Some(reply) = reply {
+                *reply += reply_bytes(&p);
+                if matches!(p.event, Event::Result(_)) {
+                    terse = Some(std::mem::take(reply)).filter(|b| *b > 0);
+                }
+            }
             match &p.event {
                 Event::Init(i) => {
                     *sh.identity.lock().unwrap() = (i.session_id.clone(), i.model.clone());
@@ -504,8 +523,9 @@ fn on_stdout_line(sh: &Shared, pid: u32, ledger: Option<&PathBuf>, short: &mut S
                     if let Some(path) = ledger {
                         let (session, model) = sh.identity.lock().unwrap().clone();
                         let list = short.take().map(|bytes| ccx_usage::Entry::SkillList { ts: ccx_usage::now(), session: session.clone(), bytes });
+                        let terse = terse.map(|bytes| ccx_usage::Entry::Terse { ts: ccx_usage::now(), session: session.clone(), bytes });
                         let turn = ccx_usage::Entry::Turn { ts: ccx_usage::now(), session, model, usage: crate::turn_usage(r) };
-                        for e in list.into_iter().chain([turn]) {
+                        for e in list.into_iter().chain(terse).chain([turn]) {
                             if let Err(err) = ccx_usage::append(path, &e) {
                                 ccx_log::warn!("ledger append failed path={} err={err}", path.display());
                             }
@@ -601,8 +621,9 @@ impl Session {
         let ledger = config.ledger.clone();
         // An adopted process with a session id has had its first turn already.
         let mut short = ShortList::of(&config, !shared.identity.lock().unwrap().0.is_empty());
+        let (terse, mut reply) = (config.terse, 0u64);
         let stdout = std::thread::Builder::new().name("ccx-stdout".into()).spawn(move || {
-            let pending = read_lines(&mut stdout, stdout_pending, &sh.stop, |l| on_stdout_line(&sh, pid, ledger.as_ref(), &mut short, l));
+            let pending = read_lines(&mut stdout, stdout_pending, &sh.stop, |l| on_stdout_line(&sh, pid, ledger.as_ref(), &mut short, terse.then_some(&mut reply), l));
             if sh.stop.load(Ordering::SeqCst) {
                 return (stdout, pending);
             }
@@ -864,6 +885,13 @@ mod tests {
             s.seen(&["schedule".to_owned()]);
             assert_eq!(s.take(), None);
         }
+    }
+
+    #[test]
+    fn reply_text_counts_and_subagent_text_and_tool_calls_do_not() {
+        let line = |parent: &str| parse_line(&format!(r#"{{"type":"assistant","message":{{"id":"m","model":"x","content":[{{"type":"text","text":"done"}},{{"type":"tool_use","id":"t","name":"Read","input":{{}}}}]}},"parent_tool_use_id":{parent}}}"#)).unwrap().unwrap();
+        assert_eq!(reply_bytes(&line("null")), 4);
+        assert_eq!(reply_bytes(&line("\"tu\"")), 0);
     }
 
     #[test]
