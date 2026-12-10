@@ -733,11 +733,11 @@ impl Transcript {
         ids.iter().filter_map(|id| self.resolve_permission(id)).collect()
     }
 
-    /// Open or close a tool card body. Returns false for a row that is not a tool.
+    /// Open or close a tool card body. Returns false for a row that is not a tool. View state only: the frame is not
+    /// marked dirty (that would replace every later row), so the caller re-measures the one row.
     pub fn toggle_tool(&mut self, item_ix: usize) -> bool {
         if let Some(Item::Tool(t)) = self.items.get_mut(item_ix) {
             t.expanded = !t.expanded;
-            self.touch(item_ix);
             true
         } else {
             false

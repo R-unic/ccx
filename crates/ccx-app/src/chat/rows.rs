@@ -2,6 +2,36 @@
 
 use super::*;
 
+/// `ListState::splice` moves the view to the start of the replaced range when the top row is inside it. The rows spliced
+/// here are only re-measured, so the view stays where it was.
+pub(super) fn splice_keeping_top(list: &ListState, old: std::ops::Range<usize>, count: usize) {
+    let top = list.logical_scroll_top();
+    let end = old.start + count;
+    let inside = old.contains(&top.item_ix);
+    list.splice(old, count);
+    if inside && top.item_ix < end {
+        list.scroll_to(top);
+    }
+}
+
+#[cfg(test)]
+mod splice_tests {
+    use super::*;
+
+    // `super::*` brings in `gpui::test`, which recurses on a plain `#[test]`.
+    #[::core::prelude::v1::test]
+    fn re_measuring_keeps_the_scroll_position() {
+        let list = ListState::new(10, ListAlignment::Top, px(0.));
+        list.scroll_to(ListOffset { item_ix: 6, offset_in_item: px(12.) });
+        splice_keeping_top(&list, 2..10, 9);
+        let top = list.logical_scroll_top();
+        assert_eq!((top.item_ix, top.offset_in_item), (6, px(12.)));
+        // The top row is gone: fall back to where the replaced range starts.
+        splice_keeping_top(&list, 2..11, 1);
+        assert_eq!(list.logical_scroll_top().item_ix, 2);
+    }
+}
+
 impl ChatView {
     /// Diff for an Edit/Write/MultiEdit input, cached per tool call.
     pub(super) fn preview(&mut self, id: &str, name: &str, input: &Value) -> Option<Rc<EditPreview>> {
@@ -190,7 +220,7 @@ impl ChatView {
                                 }
                                 // Re-measure this row.
                                 let r = this.starts[item_ix];
-                                this.list.splice(r..r + 1, 1);
+                                splice_keeping_top(&this.list, r..r + 1, 1);
                                 cx.notify();
                             })),
                     )
@@ -436,7 +466,7 @@ impl ChatView {
                     }
                     // Re-measure every row of the run: the cards after the header appear or vanish.
                     let (from, to) = (this.starts[ix], this.starts[(end + 1).min(this.starts.len() - 1)]);
-                    this.list.splice(from..to, to - from);
+                    splice_keeping_top(&this.list, from..to, to - from);
                     cx.notify();
                 }))
                 .into_any_element(),
@@ -581,6 +611,9 @@ impl ChatView {
             .child(div().flex_none().w(px(10.)).child(ui::glyph(if t.expanded { "▾" } else { "▸" }, 10., theme::dim())))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.transcript.toggle_tool(item_ix);
+                // Only this row changes height; the others keep their measurements.
+                let r = this.starts[item_ix];
+                splice_keeping_top(&this.list, r..r + 1, 1);
                 cx.notify();
             }));
         let body = t.expanded.then(|| {

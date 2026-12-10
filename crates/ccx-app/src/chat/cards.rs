@@ -159,7 +159,7 @@ impl ChatView {
                 } else {
                     // Re-measure this row.
                     let r = this.starts[item_ix];
-                    this.list.splice(r..r + 1, 1);
+                    rows::splice_keeping_top(&this.list, r..r + 1, 1);
                 }
                 cx.notify();
             }));
