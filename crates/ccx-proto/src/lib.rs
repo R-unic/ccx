@@ -254,7 +254,9 @@ pub fn parse_line(line: &str) -> Result<Option<Parsed>, ParseError> {
         return Ok(None);
     }
     // `commands_changed` is ~32 KB and useless to the UI: skip the full parse.
-    if line.len() > 4096 && line[..line.len().min(80)].contains("\"commands_changed\"") {
+    // Compared as bytes: offset 80 may fall inside a character.
+    const SKIP: &[u8] = b"\"subtype\":\"commands_changed\"";
+    if line.len() > 4096 && line.as_bytes()[..80].windows(SKIP.len()).any(|w| w == SKIP) {
         return Ok(Some(Parsed { parent_tool_use_id: None, uuid: None, event: Event::Other { kind: "system/commands_changed".into() } }));
     }
     let v: Value = serde_json::from_str(line).map_err(ParseError::Json)?;
@@ -323,7 +325,7 @@ pub fn parse_line(line: &str) -> Result<Option<Parsed>, ParseError> {
 
 /// Prompt size of one API call: fresh input plus cache reads and writes (what fills the context window).
 fn context_tokens(u: &Value) -> u64 {
-    ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().map(|k| u[*k].as_u64().unwrap_or(0)).sum()
+    ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().map(|k| u[*k].as_u64().unwrap_or(0)).fold(0, u64::saturating_add)
 }
 
 fn s(v: &Value) -> String {
@@ -471,6 +473,7 @@ fn result_images(c: &Value) -> Vec<ResultImage> {
     items
         .iter()
         .filter(|b| b["type"] == "image" && b["source"]["type"] == "base64")
+        .filter(|b| matches!(b["source"]["media_type"].as_str(), Some("image/png" | "image/jpeg" | "image/gif" | "image/webp")))
         .filter_map(|b| {
             let data = b["source"]["data"].as_str()?;
             // Base64 is 4/3 of the raw size: skip oversized images before decoding them.
@@ -550,11 +553,13 @@ pub fn base64_encode(data: &[u8]) -> String {
     out
 }
 
-/// Standard base64 decode. Whitespace is skipped, padding is optional; `None` on any other invalid character.
+/// Standard base64 decode. Whitespace is skipped, padding is optional; `None` on any other invalid character, data after
+/// the padding, or a cut-off last group.
 pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
     let (mut acc, mut bits) = (0u32, 0u32);
-    for c in text.bytes() {
+    let mut chars = text.bytes();
+    for c in chars.by_ref() {
         let v = match c {
             b'A'..=b'Z' => c - b'A',
             b'a'..=b'z' => c - b'a' + 26,
@@ -573,7 +578,8 @@ pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
             acc &= (1 << bits) - 1;
         }
     }
-    Some(out)
+    // A lone sixth of a byte cannot encode anything.
+    (bits < 6 && chars.all(|c| c == b'=' || c.is_ascii_whitespace())).then_some(out)
 }
 
 #[cfg(test)]
