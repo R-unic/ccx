@@ -148,13 +148,22 @@ pub fn recent_sessions(root: &Path, envs: &[Environment], limit: usize, archived
         .collect()
 }
 
+/// Every line of a session file, also past one that is not UTF-8: a line cut mid-character by a crash must not hide
+/// the ones written after it.
+pub fn lines_lossy(r: impl BufRead) -> impl Iterator<Item = String> {
+    r.split(b'\n').map_while(Result::ok).map(|mut b| {
+        if b.last() == Some(&b'\r') {
+            b.pop();
+        }
+        String::from_utf8(b).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+    })
+}
+
 /// The `cwd` recorded near the top of a session file.
 fn head_cwd(path: &Path) -> Option<String> {
     let f = File::open(path).ok()?;
-    BufReader::new(f)
-        .lines()
+    lines_lossy(BufReader::new(f))
         .take(HEAD_LINES)
-        .map_while(Result::ok)
         .filter(|l| l.contains("\"cwd\""))
         .find_map(|l| serde_json::from_str::<Value>(&l).ok()?.get("cwd")?.as_str().map(str::to_owned))
 }
@@ -165,7 +174,7 @@ fn index_file(path: &Path, envs: &mut std::collections::HashMap<String, Environm
     let mut cwd: Option<String> = None;
     let mut first_prompt: Option<String> = None;
     let mut f = File::open(path).ok()?;
-    for line in BufReader::new(&f).lines().take(HEAD_LINES).map_while(Result::ok) {
+    for line in lines_lossy(BufReader::new(&f)).take(HEAD_LINES) {
         let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
         if cwd.is_none() {
             cwd = v.get("cwd").and_then(Value::as_str).map(str::to_owned);
@@ -443,7 +452,7 @@ pub enum Role {
 pub fn load_messages(path: &Path, max: usize) -> Vec<(Role, String)> {
     let mut out: std::collections::VecDeque<(Role, String)> = std::collections::VecDeque::new();
     let Ok(f) = File::open(path) else { return Vec::new() };
-    for line in BufReader::new(f).lines().map_while(Result::ok) {
+    for line in lines_lossy(BufReader::new(f)) {
         let role = if line.contains("\"type\":\"user\"") {
             Role::User
         } else if line.contains("\"type\":\"assistant\"") {
@@ -531,7 +540,7 @@ pub fn load_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
         }
         out.push_back(e);
     };
-    for line in BufReader::new(f).lines().map_while(Result::ok) {
+    for line in lines_lossy(BufReader::new(f)) {
         let is_user = line.contains("\"type\":\"user\"");
         let queued = line.contains("\"queued_command\"");
         if !is_user && !queued && !line.contains("\"type\":\"assistant\"") {
@@ -605,7 +614,7 @@ pub fn pending_tasks(path: &Path) -> Vec<PendingTask> {
     let Ok(f) = File::open(path) else { return Vec::new() };
     let mut described: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut open: Vec<PendingTask> = Vec::new();
-    for line in BufReader::new(f).lines().map_while(Result::ok) {
+    for line in lines_lossy(BufReader::new(f)) {
         if line.contains("<task-id>") {
             // A notification turn; the id sits between the tags (the text is JSON-escaped but the tags are plain).
             let mut rest = line.as_str();

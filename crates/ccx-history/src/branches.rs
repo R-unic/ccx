@@ -7,12 +7,12 @@
 //! repeats the parent's earlier lines under the same uuids; those copies are recognised and merged into one node.
 //! History files are only read.
 
-use crate::index::{is_injected, is_meta, message_text, one_line, user_text};
+use crate::index::{is_injected, is_meta, lines_lossy, message_text, one_line, user_text};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::path::Path;
 
 /// One line of a history file that takes part in the parent chain.
@@ -39,7 +39,7 @@ struct Lean {
 pub fn read_lines(path: &Path) -> Vec<Line> {
     let Ok(f) = File::open(path) else { return Vec::new() };
     let mut out = Vec::new();
-    for line in BufReader::new(f).lines().map_while(Result::ok) {
+    for line in lines_lossy(BufReader::new(f)) {
         if !line.contains("\"uuid\"") {
             continue;
         }
@@ -264,7 +264,7 @@ impl Tree {
 pub fn assistant_text(path: &Path, uuid: &str) -> Option<String> {
     let f = File::open(path).ok()?;
     let mut by: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
-    for line in BufReader::new(f).lines().map_while(Result::ok) {
+    for line in lines_lossy(BufReader::new(f)) {
         if !line.contains("\"uuid\"") || !line.contains("\"type\":\"assistant\"") {
             continue;
         }

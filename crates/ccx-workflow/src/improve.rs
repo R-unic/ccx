@@ -120,9 +120,8 @@ pub fn retro_session(session_file: &Path, folder: &Path, inbox_path: &Path, run:
 
 /// The folder a session ran in: the `cwd` of its first line that has one.
 pub fn session_cwd(session_file: &Path) -> Option<PathBuf> {
-    use std::io::BufRead;
     let f = std::fs::File::open(session_file).ok()?;
-    for line in std::io::BufReader::new(f).lines().map_while(Result::ok).take(200) {
+    for line in ccx_history::lines_lossy(std::io::BufReader::new(f)).take(200) {
         if !line.contains("\"cwd\"") {
             continue;
         }
