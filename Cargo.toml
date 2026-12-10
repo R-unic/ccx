@@ -20,6 +20,7 @@ members = [
     "crates/ccx-term",
     "crates/ccx-workflow",
     "crates/ccx-app",
+    "tools/bench",
     "tools/mock-claude",
     "tools/mock-cswap",
     "tools/wiki",

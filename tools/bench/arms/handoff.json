@@ -1,0 +1,4 @@
+[
+  { "name": "compact", "between": "compact" },
+  { "name": "handoff", "between": "handoff" }
+]

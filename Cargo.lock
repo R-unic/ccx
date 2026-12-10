@@ -876,6 +876,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ccx-bench"
+version = "0.34.2"
+dependencies = [
+ "ccx-proc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ccx-checkpoint"
 version = "0.34.2"
 dependencies = [

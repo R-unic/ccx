@@ -26,6 +26,7 @@ comment at the top of each source file, so to change a line here, change the doc
 | [`ccx-tray`](#ccx-tray) | `crates/ccx-tray` | - |
 | [`ccx-usage`](#ccx-usage) | `crates/ccx-usage` | - |
 | [`ccx-workflow`](#ccx-workflow) | `crates/ccx-workflow` | `ccx-config`, `ccx-git`, `ccx-history`, `ccx-proc` |
+| [`ccx-bench`](#ccx-bench) | `tools/bench` | `ccx-proc` |
 | [`mock-claude`](#mock-claude) | `tools/mock-claude` | - |
 | [`mock-cswap`](#mock-cswap) | `tools/mock-cswap` | - |
 | [`wiki`](#wiki) | `tools/wiki` | - |
@@ -300,6 +301,23 @@ Workflows (W5 in `docs/design/automation.md`): repeatable `claude` jobs that sen
 | `skills` | Project skills a retro may propose edits to (`<project>\.claude\skills\<name>\SKILL.md`). Only an existing skill of the project can be edited: no new skills, no user-level skills (outside the project), no other files in the skill folder. |
 | `spec` | Workflow files: one TOML file per workflow, in `%APPDATA%\ccx\workflows\` (global) or `<repo>\.ccx\workflows\` (per project). Format in `docs/design/automation.md` (W5). |
 | `spend` | What retros and skill evals have cost: a small ledger (`%APPDATA%\ccx\retro_spend.json`) so a weekly cap can stop the self-improvement loop from running up a bill. Costs are the `total_cost_usd` the CLI reports for each run; before a run, the most it may cost (its `--max-budget-usd`) is counted as if spent. |
+
+## ccx-bench
+
+`tools/bench`
+
+M10.0 outcome benchmark: past commits redone by `claude` and scored by their own tests, one setup against another.
+
+| Module | Purpose |
+|---|---|
+| `proc` | Hidden child processes with a time limit, and the `git` calls the benchmark makes. |
+| `report` | The comparison printed from the records of a run folder. |
+| `run` | One task under one arm: the sandbox, the session or sessions, the hidden tests and the scores. |
+| `sandbox` | The throwaway repository one run works in: the base commit and nothing after it, so the answer cannot be read. |
+| `score` | The quality scores beside the pass rate, read from the diff and the tool calls with a fixed rubric. |
+| `session` | One headless `claude` in stream-json both ways, and what its events say it used and did. |
+| `tasks` | Tasks made from past commits: finding candidates and proving each one's tests fail before it and pass after it. |
+| `tests_run` | Running `cargo test` in a sandbox and reading which tests passed. |
 
 ## mock-claude
 

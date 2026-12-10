@@ -1,0 +1,10 @@
+[package]
+name = "ccx-bench"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+ccx-proc = { workspace = true }
