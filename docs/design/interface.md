@@ -7,14 +7,18 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
 ## Layout
 
 - **Sidebar** (Ctrl+B): new session, search, live and saved sessions with status marks, folder picker with pins, and
-  buttons for Accounts, Git, Workflows and Settings.
+  buttons for Accounts, Git, Workflows and Settings. Saved sessions show their age (hover gives the rename button
+  instead) under Today, Yesterday, Previous 7 days, Previous 30 days and Older; sessions dragged into place keep that
+  order under "Your order".
 - **Top bar:** session title, folder chip, branch chip.
 - **Transcript:** a centred column (narrow, medium or wide). Tool calls are collapsed rows, grouped runs get captions
   ("Read 4 files, ran 2 searches"), thinking is one collapsed "Thought" row, edits end in an Edited-files card with
   Undo, and a Jump to latest pill appears when scrolled up.
 - **Composer:** one card with attach and send, a status row below with model, effort, permission-mode and context
   chips that open popovers, `/` command menu and `@` file mentions. Both menus list every match, best first, in a
-  scrolling list of eight rows (wheel, scrollbar or arrow keys).
+  scrolling list of eight rows (wheel, scrollbar or arrow keys). The status row stays on one line: when it is tight the
+  chips drop their arrows and the detail ("Default ·", "Auto ·", Fast speeds; the model and effort tooltips keep it),
+  and past that their text is cut with "…".
 - **Click away:** popovers, the `/` and `@` menu, the folder picker and settings dropdowns close on a click outside them.
 - **Context panel** (Ctrl+Shift+B): usage tips (when there are any, see [token-saving.md](token-saving.md#5-tips)), environment, plan usage, context, outputs, changes, git, branches, processes,
   workflows and improvements. The context section also lists every category of the CLI's `/context` report (system
