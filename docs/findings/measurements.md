@@ -697,3 +697,7 @@ window read 45 % afterwards.
 53 calls were refused, mostly `cargo test` piped through a filter as the project's `CLAUDE.md` asks, so turns, time,
 tokens and the "committed untested" marks are not those of a normal session. The allow list was changed afterwards and
 these figures are not a baseline.
+
+## Terse replies: what the ledger shows (2026-12-11)
+
+Read from `%APPDATA%\ccx\ledger.jsonl` (72 terse turns with reply text from 2026-12-10, 768 earlier turns). The final reply text of a terse turn had a median of 487 bytes (about 120 tokens) and a 90th percentile of about 1,800 bytes, against a median of 2,886 output tokens for the whole turn (mean 6,411; 8,722 for earlier turns). Reply text was about 4 % of a turn's output at the median, so further trimming of the reply prose can save only a few percent of output. The turn averages are not comparable across the two periods (different work), so they say nothing about the 18 % measured above.
