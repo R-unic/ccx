@@ -114,16 +114,14 @@ pub(super) fn is_cut(text: &str) -> bool {
 
 /// A proposal's text in a list row: capped to a couple of lines until the row is opened.
 pub(super) fn proposal_title(p: &Proposal, open: bool) -> Div {
-    if open {
-        div().child(p.text.clone())
-    } else {
-        div().line_clamp(CLOSED_LINES).child(p.text.clone())
-    }
+    // `w_full` + `min_w_0`: a long unbroken line wraps at the row's width instead of running past the panel.
+    let d = div().w_full().min_w_0();
+    if open { d.child(p.text.clone()) } else { d.line_clamp(CLOSED_LINES).child(p.text.clone()) }
 }
 
 /// The dim status line under a row's text, capped like the text while the row is closed.
 pub(super) fn proposal_meta(line: String, open: bool) -> Div {
-    let d = div().text_xs().text_color(theme::dim());
+    let d = div().w_full().min_w_0().text_xs().text_color(theme::dim());
     if open { d.child(line) } else { d.line_clamp(CLOSED_LINES).child(line) }
 }
 
@@ -445,6 +443,7 @@ impl ChatView {
             let head = div()
                 .id(("imp-drop", id as usize))
                 .cursor_pointer()
+                .min_w_0()
                 .flex()
                 .items_start()
                 .gap_1()
