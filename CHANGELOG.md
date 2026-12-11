@@ -2,6 +2,14 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.40.0] - 2026-12-11
+
+### Features
+
+- ui: Review plans in a sidebar beside the chat, with markdown sized to fit it (`dc2b8e9`)
+- ui: The plan card reads in plain words, with Approve, Change and Cancel (`7f50ba6`)
+- ui: The start screen asks which folder to work in, with recent folders, Options and example tasks (`08f561f`)
+
 ## [0.39.0] - 2026-12-11
 
 ### Features
