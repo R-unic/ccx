@@ -101,6 +101,7 @@ impl ChatView {
                 })))
         });
         div()
+            .flex_none()
             .w_full()
             .max_w(px(600.))
             .flex()
@@ -155,7 +156,7 @@ impl ChatView {
                 .child(switch(self.worktree))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_worktree(cx)))
         });
-        Some(div().w_full().flex().flex_col().items_center().gap_2().child(header).children(separate_copy))
+        Some(div().flex_none().w_full().flex().flex_col().items_center().gap_2().child(header).children(separate_copy))
     }
 
     /// Home state before the first message: the mark, the folder question, Options and example tasks.
