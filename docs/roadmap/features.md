@@ -45,6 +45,11 @@ evaluation against mock-claude, the weekly cap). Not yet checked by eye or again
   $0.90; needs the owner's OK and a project with a skill). The judge's schema and the read-only `--tools` list are
   from `--help` and the mock, not a recorded run.
 - Run `rebuild-and-fix` once end to end in ccx's own checkout (a real build and restart).
+- Self-improvement measure ([finding](../findings/improvement-measure-2026-12-11.md)): the before/after figure counts
+  corrections, interrupts, denials and repeated failures, not tool errors, which 16 of 22 accepted proposals targeted,
+  and its baseline is taken at a friction spike. Add tool errors and waste per session as a second figure, and compare
+  against the folder's long-run mean (or the sessions before the spike) instead of the newest 10 at accept time.
+  A session still running at accept time counts as "after" because only its last write time is checked.
 - `git_commit` looks at `HEAD` after a turn ends or a commit from ccx, so a commit made in a terminal while no turn runs
   is noticed only at the next one. A file watch on `.git` would catch it at once.
 

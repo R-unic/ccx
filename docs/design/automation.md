@@ -102,7 +102,9 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    schema (`fixtures/claude/retro_json_schema.json`). Its prompt carries rules learned from the owner's 7 rejections
    (2026-12-11; 4 were guard clashes with other sessions, 1 a one-off port workflow, 1 a duplicate): no CLAUDE.md line for
    a refusal by ccx's own guard (a `note` naming the message instead), nothing standing for a bounded effort, and no
-   rewording of a rule CLAUDE.md already has. It may propose fixes to the user's own setup, but never a
+   rewording of a rule CLAUDE.md already has (also checked in code: such a CLAUDE.md line is dropped before filing). A
+   CLAUDE.md over 8,000 characters is shown as its start plus its last 3,000 (retro lines are appended at the end), and
+   earlier decisions are listed as one line each, the newest 40. It may propose fixes to the user's own setup, but never a
    hook change or one-call-per-response batching to dodge auto mode's no-verdict failures. A session with enough friction suggests one, until a retro has run on it (recorded in `improvements.json`): after that it is never suggested again and gets no automatic one, though the session menu can still run one. Clicking the "Retro suggested" chip asks "Run a retro?" first (Run or Cancel). A session that ends a turn in the background with that much friction is also marked in the sidebar (a "Done, retro suggested" line, or a ↻ glyph on its saved row) until it is opened or its retro runs. Run it from the session menu, or automatically per folder
    (`auto_retro`, off by default, only when the signals justify it, at most hourly).
    A retro reviews one session but also sees the folder's newest 20 (worktrees included): sentences typed in 3 or more
