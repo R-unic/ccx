@@ -68,7 +68,10 @@ impl ChatView {
                 self.env_editing = None;
                 self.env_error = None;
                 if changed && folder == self.cwd && self.session.as_ref().is_some_and(|s| s.is_alive()) {
-                    self.toast(Notice::Info("Folder variables saved. Sessions already running keep their old ones until they restart.".into()));
+                    // The running (or pre-warmed) process was spawned with the old variables: restart it so the next
+                    // message starts with the new ones (deferred while work is running, with a notice).
+                    self.restart_for_settings(cx);
+                    self.toast(Notice::Info("Folder variables saved. This session restarts to use them.".into()));
                 }
             }
             Err(e) => self.env_error = Some(e),
