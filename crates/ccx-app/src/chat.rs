@@ -1,6 +1,6 @@
 //! The single-session chat view: header pickers, virtualized transcript, permission bar, composer, status line.
 
-use crate::attach::Attachment;
+use crate::attach::{Attachment, Thumb};
 use crate::composer::{Composer, ComposerEvent};
 use crate::md_view::{self, render_one};
 use crate::select;
@@ -929,7 +929,8 @@ impl ChatView {
             ComposerEvent::PasteImage(mime, bytes) => {
                 this.pasted += 1;
                 let n = this.pasted;
-                this.attachments.push(Attachment::Pasted { mime, bytes: bytes.clone(), n });
+                let thumb = images::attached(mime, bytes.clone()).map(|s| (s.image, s.w, s.h));
+                this.attachments.push(Attachment::pasted(mime, bytes.clone(), n, thumb));
                 cx.notify();
             }
             ComposerEvent::PasteFiltered(n) => this.toast(Notice::Info(n.clone())),

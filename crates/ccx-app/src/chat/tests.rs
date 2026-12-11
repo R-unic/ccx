@@ -784,7 +784,10 @@ fn pasting_an_image_queues_an_attachment(cx: &mut TestAppContext) {
     let png = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/red.png")).unwrap();
     cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png.clone()))));
     cx.simulate_keystrokes("ctrl-v");
-    view.read_with(cx, |v, _| assert_eq!(v.attachments, vec![Attachment::Pasted { mime: "image/png", bytes: png, n: 1 }]));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.attachments, vec![Attachment::pasted("image/png", png, 1, None)]);
+        assert!(matches!(&v.attachments[0], Attachment::Pasted { thumb, .. } if thumb.0.is_some()), "the pasted image has a preview");
+    });
     assert_eq!(composer.read_with(cx, |c, _| c.text().to_owned()), "");
     cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("plain".into())));
     cx.simulate_keystrokes("ctrl-v");
@@ -799,7 +802,7 @@ fn sent_attachments_show_in_the_user_message(cx: &mut TestAppContext) {
     let png = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/red.png")).unwrap();
     view.update(cx, |v, cx| {
         v.attachments.push(Attachment::Path(PathBuf::from("notes.md")));
-        v.attachments.push(Attachment::Pasted { mime: "image/png", bytes: png, n: 1 });
+        v.attachments.push(Attachment::pasted("image/png", png, 1, None));
         v.submit("look".into(), cx);
         assert!(v.attachments.is_empty());
     });

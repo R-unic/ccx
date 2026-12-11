@@ -30,6 +30,22 @@ impl ChatView {
         }
         let chips = self.attachments.iter().enumerate().map(|(i, p)| {
             let (glyph, color) = if p.is_image() { ("◩", theme::link()) } else { ("▤", theme::accent()) };
+            // A pasted image shows its picture (aspect kept, fits 64x48); everything else keeps the glyph tile.
+            let lead = match p {
+                Attachment::Pasted { thumb: Thumb(Some((image, w, h))), .. } => {
+                    let s = (48. / *h as f32).min(64. / *w as f32).min(1.0);
+                    div()
+                        .flex_none()
+                        .w(px((*w as f32 * s).max(1.)))
+                        .h(px((*h as f32 * s).max(1.)))
+                        .rounded(ui::radius(4.))
+                        .overflow_hidden()
+                        .bg(theme::code_bg())
+                        .child(img(image.clone()).size_full().object_fit(ObjectFit::Contain))
+                        .into_any_element()
+                }
+                _ => ui::glyph_tile(glyph, color, 18.).into_any_element(),
+            };
             ui::enter(
                 div()
                     .flex()
@@ -43,7 +59,7 @@ impl ChatView {
                     .border_1()
                     .border_color(theme::border())
                     .text_xs()
-                    .child(ui::glyph_tile(glyph, color, 18.))
+                    .child(lead)
                     .child(div().max_w(px(220.)).truncate().child(ui::ellipsis(p.name())))
                     .child(
                         div()

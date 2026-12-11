@@ -87,10 +87,32 @@ pub fn display_name(path: &Path) -> String {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Attachment {
     Path(PathBuf),
-    Pasted { mime: &'static str, bytes: Vec<u8>, n: usize },
+    Pasted { mime: &'static str, bytes: Vec<u8>, n: usize, thumb: Thumb },
+}
+
+/// A pasted image decoded once for drawing in the composer chip (building a `gpui::Image` hashes the bytes, so it must
+/// not happen every frame). Ignored by equality: the bytes already decide it.
+#[derive(Clone, Default)]
+pub struct Thumb(pub Option<(std::sync::Arc<gpui::Image>, u32, u32)>);
+
+impl std::fmt::Debug for Thumb {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Thumb")
+    }
+}
+
+impl PartialEq for Thumb {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 impl Attachment {
+    /// A pasted image with its preview decoded (`None` preview when the format cannot be drawn).
+    pub fn pasted(mime: &'static str, bytes: Vec<u8>, n: usize, thumb: Option<(std::sync::Arc<gpui::Image>, u32, u32)>) -> Self {
+        Attachment::Pasted { mime, bytes, n, thumb: Thumb(thumb) }
+    }
+
     pub fn name(&self) -> String {
         match self {
             Attachment::Path(p) => display_name(p),
@@ -210,9 +232,9 @@ mod tests {
         let (img, doc) = (dir.join("a.png"), dir.join("b.txt"));
         std::fs::write(&img, b"foo").unwrap();
         std::fs::write(&doc, b"hi").unwrap();
-        let p = prepare("look", &[Attachment::Path(img), Attachment::Path(doc.clone()), Attachment::Path(dir.join("missing.png")), Attachment::Pasted { mime: "image/png", bytes: b"bar".to_vec(), n: 1 }]);
+        let p = prepare("look", &[Attachment::Path(img), Attachment::Path(doc.clone()), Attachment::Path(dir.join("missing.png")), Attachment::pasted("image/png", b"bar".to_vec(), 1, None)]);
         assert_eq!(p.images, vec![("image/png".to_owned(), "Zm9v".to_owned()), ("image/png".to_owned(), "YmFy".to_owned())]);
-        assert_eq!(Attachment::Pasted { mime: "image/jpeg", bytes: vec![], n: 2 }.name(), "pasted-image-2.jpeg");
+        assert_eq!(Attachment::pasted("image/jpeg", vec![], 2, None).name(), "pasted-image-2.jpeg");
         assert!(p.text.starts_with("look\n\nAttached files"));
         assert!(p.text.contains(&format!("- {}", doc.display())));
         assert_eq!(p.skipped.len(), 1);
