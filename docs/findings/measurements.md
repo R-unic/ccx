@@ -687,3 +687,13 @@ Not a baseline.
 - Afterwards all 20 single-commit prompts were read against their target tests. 17 left out behaviour the tests require
   and were completed (the three chains share those prompts). So these three results used older prompts than a baseline
   will.
+
+## Benchmark baseline, first batch: spoiled by refusals (M10.0, 2026-12-10)
+
+The first 8 tasks with the completed prompts, same setup as the trial. 6 passed (not `f4ef09c`, 10 of 11 tests, nor
+`bae87b0`, 4 of 6). Median 354 s, 54 turns, 1.64M cache read; 6.43 USD at list price in all. The account's 5-hour
+window read 45 % afterwards.
+
+53 calls were refused, mostly `cargo test` piped through a filter as the project's `CLAUDE.md` asks, so turns, time,
+tokens and the "committed untested" marks are not those of a normal session. The allow list was changed afterwards and
+these figures are not a baseline.

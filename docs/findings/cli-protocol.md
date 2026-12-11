@@ -523,6 +523,11 @@ Real CLI against a scripted stand-in for the model API (`tools/fake_api.py`), no
   `modelUsage` is the running total for the process and `usage` is one turn without compaction.
 - With `-p --permission-mode acceptEdits` and no permission prompt tool, a call outside `--allowedTools` gets the tool
   result "This command requires approval" and is listed in `permission_denials`.
+- A pipeline is refused if any part of it is not allowed. In the Bash tool, `Bash(cargo:*)` with `Bash(rtk grep:*)` or
+  `Bash(tail:*)` runs `cargo test 2>&1 | ...`. In the PowerShell tool, `cargo test | Select-String x` and
+  `git log | Select-String x` asked even with `PowerShell(Select-String *)` or `PowerShell(Select-String:*)` allowed,
+  while `| Select-Object -Last 3` ran. `cargo test; "exit $LASTEXITCODE"` asked too.
+- `--disallowedTools PowerShell` takes the tool out of the request.
 
 ## Separate accounts through CLAUDE_CONFIG_DIR (spike, 2.1.337)
 
