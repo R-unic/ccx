@@ -100,17 +100,16 @@ impl ChatView {
                     w.focus(&this.composer.focus_handle(cx));
                 })))
         });
-        div()
-            .flex_none()
-            .w_full()
-            .max_w(px(600.))
-            .flex()
-            .flex_wrap()
-            .justify_center()
-            .items_center()
-            .gap_2()
-            .children(buttons)
-            .child(ui::button("start-choose", "Choose a folder", ui::Kind::Ghost).on_click(cx.listener(|this, _, _, cx| this.pick_environment(cx))))
+        let mut items: Vec<AnyElement> = buttons.map(|b| b.into_any_element()).collect();
+        items.push(ui::button("start-choose", "Choose a folder", ui::Kind::Ghost).on_click(cx.listener(|this, _, _, cx| this.pick_environment(cx))).into_any_element());
+        // Explicit rows instead of flex-wrap: a wrapping container reported a one-row height, so the Options header
+        // below it overlapped the buttons.
+        let mut rows = div().flex_none().w_full().max_w(px(600.)).flex().flex_col().items_center().gap_2();
+        let mut it = items.into_iter().peekable();
+        while it.peek().is_some() {
+            rows = rows.child(div().flex_none().max_w_full().flex().justify_center().items_center().gap_2().children(it.by_ref().take(3)));
+        }
+        rows
     }
 
     /// Choices most people can leave alone, folded under "Options". Only git projects have one so far.
