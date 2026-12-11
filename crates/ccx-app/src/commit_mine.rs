@@ -395,7 +395,7 @@ fn plan(store: &Store, git: &Git, scratch: &Scratch, head: Option<&str>, sid: &s
                     out.notes.push(format!("{rel}: nothing of yours left to commit."));
                     continue;
                 }
-                out.notes.push(format!("{rel}: some of your changes were made through a shell command, so it is committed as it is on disk without the edits on record for {others}; anything in it on no session's record went in too."));
+                out.notes.push(format!("{rel}: some of your changes were made through a shell command, so the commit takes the file as it is on disk minus the recorded edits of {others}. Changes that no session made (a formatter or generator run by hand) would have gone in with yours."));
                 let partial = content != form.read(git, &on_disk)?;
                 out.files.push(File { rel, key, take: Take::Rebuilt { content, partial }, pending: owned });
                 continue;
