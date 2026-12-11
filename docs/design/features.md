@@ -34,6 +34,12 @@ Claude command. The queue itself is W1.
   for editing.
 - Worktree sessions use `claude --worktree`. Merge and Remove refuse on uncommitted or unmerged work unless you choose
   "Remove anyway".
+- **Merge separate copies** (`auto_merge_worktree`, off by default): after a successful turn, a worktree under
+  `.claude/worktrees` with commits and nothing uncommitted is merged into the main checkout's current branch. ccx does
+  it because the CLI keeps a worktree session's git inside its worktree. A trial merge (`git merge-tree`) finds
+  conflicts first, so the main checkout is not touched; Claude is then asked, once, to merge the base into its branch
+  and resolve them. Skipped with a notice when git would overwrite uncommitted work or another merge is in progress.
+  Workflow runs are never merged this way.
 
 ## X3. Search
 

@@ -1,0 +1,83 @@
+//! Merge a session worktree's branch back into the main checkout once its work is committed.
+
+use super::{list_worktrees, run, status};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AutoMerge {
+    /// Not a session worktree, or it has no commits the main checkout lacks.
+    Nothing,
+    Merged { branch: String, base: String, commits: usize },
+    /// There are commits to merge, but merging now is not safe; the reason, in words.
+    Skipped(String),
+    /// The two branches conflict. The main checkout was not touched.
+    Conflict { branch: String, base: String, files: Vec<String> },
+}
+
+/// Merge the branch checked out in `dir` into whatever branch the main checkout is on. Only for worktrees under
+/// `<repo>/.claude/worktrees` (the ones sessions make), so a worktree the user set up by hand is never merged. A
+/// conflict is found before the merge starts; uncommitted work in either checkout is never overwritten (git refuses).
+pub fn auto_merge(dir: &Path) -> AutoMerge {
+    try_merge(dir).unwrap_or_else(AutoMerge::Skipped)
+}
+
+/// The first line git printed about a failure.
+fn why(o: &super::Out) -> String {
+    o.stderr.lines().chain(o.stdout.lines()).map(str::trim).find(|l| !l.is_empty()).unwrap_or("git failed").to_owned()
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    canon(a) == canon(b)
+}
+
+fn try_merge(dir: &Path) -> Result<AutoMerge, String> {
+    let top = run(dir, &["rev-parse", "--show-toplevel"])?;
+    if !top.ok {
+        return Ok(AutoMerge::Nothing);
+    }
+    let top = PathBuf::from(top.stdout.trim());
+    let trees = list_worktrees(&top)?;
+    let Some(main) = trees.first() else { return Ok(AutoMerge::Nothing) };
+    let ours = main.path.join(".claude").join("worktrees");
+    if !top.parent().is_some_and(|p| same_dir(p, &ours)) {
+        return Ok(AutoMerge::Nothing);
+    }
+    let Some(tree) = trees.iter().find(|t| same_dir(&t.path, &top)) else { return Ok(AutoMerge::Nothing) };
+    let (Some(branch), Some(base)) = (tree.branch.clone(), main.branch.clone()) else { return Ok(AutoMerge::Nothing) };
+    let range = format!("refs/heads/{base}..refs/heads/{branch}");
+    let count = run(&top, &["rev-list", "--count", &range])?;
+    if !count.ok {
+        return Err(why(&count));
+    }
+    let commits: usize = count.stdout.trim().parse().unwrap_or(0);
+    if commits == 0 {
+        return Ok(AutoMerge::Nothing);
+    }
+    let dirty = status(&top)?.map_or(0, |s| s.entries.len());
+    if dirty > 0 {
+        return Err(format!("the worktree has {dirty} uncommitted change(s)"));
+    }
+    if run(&main.path, &["rev-parse", "-q", "--verify", "MERGE_HEAD"])?.ok {
+        return Err("the main checkout is in the middle of another merge".into());
+    }
+    // A trial merge in memory: exit 1 with a tree id first means conflicts, listed after it.
+    let trial = run(&main.path, &["merge-tree", "--write-tree", "--name-only", "--no-messages", &base, &branch])?;
+    if !trial.ok {
+        let mut lines = trial.stdout.lines();
+        if lines.next().is_some_and(|l| l.len() >= 40 && l.bytes().all(|b| b.is_ascii_hexdigit())) {
+            let files = lines.take_while(|l| !l.is_empty()).map(str::to_owned).collect();
+            return Ok(AutoMerge::Conflict { branch, base, files });
+        }
+        return Err(why(&trial));
+    }
+    let merge = run(&main.path, &["merge", "--no-edit", &branch])?;
+    if !merge.ok {
+        // A hook that rejects the merge commit leaves the merge half done; the check above means it is ours to undo.
+        if run(&main.path, &["rev-parse", "-q", "--verify", "MERGE_HEAD"])?.ok {
+            run(&main.path, &["merge", "--abort"])?;
+        }
+        return Err(why(&merge));
+    }
+    Ok(AutoMerge::Merged { branch, base, commits })
+}

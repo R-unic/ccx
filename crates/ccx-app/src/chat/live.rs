@@ -8,7 +8,6 @@ impl ChatView {
     /// closes a new session with nothing sent, whose only process is the idle one started ahead of time.
     pub(super) fn new_session(&mut self, cwd: PathBuf, cx: &mut Context<Self>) {
         let cwd = ccx_history::canonical(&cwd);
-        self.worktree = false;
         self.stash_draft(cx);
         let mut fresh = self.blank_live(cwd.clone());
         fresh.outbox.new_slot = self.free_new_slot(&cwd);
@@ -42,6 +41,7 @@ impl ChatView {
             ultracode: self.settings.ultracode,
             fast: self.fast,
             mode: self.default_mode(),
+            worktree: self.settings.worktree_default(),
             turn_started: None,
             resume: None,
             snap: Vec::new(),

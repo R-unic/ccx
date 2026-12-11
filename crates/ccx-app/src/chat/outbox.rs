@@ -37,6 +37,10 @@ pub(super) struct Outbox {
     pub hold_until: Option<u64>,
     /// V3.1: `prewarm` has looked at this session once (it never retries on its own).
     pub prewarm_seen: bool,
+    /// Auto-merge has asked Claude to resolve the current conflict (cleared by the next merge that works).
+    pub merge_conflict_sent: bool,
+    /// Why the last auto-merge was skipped, so the same notice is not repeated after every turn.
+    pub merge_skip: Option<String>,
     /// Tells apart the drafts of several sessions in one folder that have no session id yet (see `draft_key_for`).
     pub new_slot: u32,
     /// The row Alt+Up/Down moves (set by a click, a drag or a move; the newest row when `None`).
@@ -220,6 +224,9 @@ impl ChatView {
             let cwd = self.cwd.clone();
             self.workflows.fire_event(ccx_workflow::spec::Event::TurnEnd, &cwd);
             self.workflows.check_commit(&cwd);
+        }
+        if ok == Some(true) {
+            self.auto_merge_after_turn(cx);
         }
         if self.offer_turn_ended(ok, cx) || self.outbox.items.is_empty() || self.outbox.paused.is_some() || self.busy() {
             return;

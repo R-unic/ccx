@@ -98,6 +98,9 @@ The Settings modal (Ctrl+,) writes the same file.
 | `conflict_guard` | bool | true | Code | Tell a session about another session's uncommitted edits before it edits the same file, and refuse once a `git add`/`git commit` of files only another session changed ([sessions](design/sessions.md#conflict-guard)), and keep edited files' content so [`ccx commit-mine`](design/sessions.md#commit-only-my-changes) can split a shared file. New sessions |
 | `build_lock` | bool | true | Code | One build or test at a time per checkout across sessions ([sessions](design/sessions.md#build-lock)). New sessions |
 | `prewarm` | bool | true | Code | Start an idle `claude` for a new empty session before the first message (V3.1). 0.6 to 1.5 s faster first reply, no tokens spent until you send |
+| `worktree` | bool | false | Start screen, composer chip | The last "Work on a separate copy" (git worktree) choice; new sessions in a git project start with it |
+| `remember_worktree` | bool | true | Code | Keep that choice for new sessions. Off: each one starts without a separate copy |
+| `auto_merge_worktree` | bool | false | Code | After a turn ends in a session worktree with everything committed, merge it into the main checkout ([X2](design/features.md#x2-git-and-worktrees)). An edit to the file while ccx runs is refused |
 | `index_tool_results` | bool | true | Usage | Also index tool results in the search index (`ccx-index`) |
 | `route_rules` | list of rule objects | empty | settings.json only | Account-routing rules over folder, model, effort and tag; first match wins, only ever asks (X10) |
 | `auto_retro` | list of folder paths | empty | Self-improvement view (per folder toggle) | Folders where a retro runs automatically when a session ends ([W6](design/automation.md#w6-self-improvement-loop)) |

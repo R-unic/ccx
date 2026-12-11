@@ -142,7 +142,7 @@ impl ChatView {
         if std::mem::replace(&mut self.outbox.prewarm_seen, true) {
             return;
         }
-        let fresh = self.session.is_none() && self.turns == 0 && self.resume.is_none() && !self.worktree && !self.preparing && self.transcript.items.is_empty() && self.outbox.items.is_empty();
+        let fresh = self.session.is_none() && self.turns == 0 && self.resume.is_none() && !(self.worktree && in_git_repo(&self.cwd)) && !self.preparing && self.transcript.items.is_empty() && self.outbox.items.is_empty();
         if !self.settings.prewarm || !fresh || self.parked.iter().filter(|p| p.alive()).count() >= self.max_live {
             return;
         }

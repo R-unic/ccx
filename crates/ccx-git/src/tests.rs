@@ -93,6 +93,63 @@ fn worktree_delete_refuses_dirty_and_unmerged() {
     assert!(!wt.exists());
 }
 
+fn commit_file(d: &std::path::Path, name: &str, text: &str) {
+    std::fs::write(d.join(name), text).unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-q", "-m", name]);
+}
+
+#[test]
+fn auto_merge_takes_committed_work_and_nothing_else() {
+    let d = repo();
+    std::fs::write(d.path().join(".gitignore"), ".claude/\n").unwrap();
+    git(d.path(), &["add", "."]);
+    git(d.path(), &["commit", "-q", "-m", "ignore"]);
+    let wt = add_worktree(d.path(), "w1").unwrap();
+    assert_eq!(auto_merge(d.path()), AutoMerge::Nothing, "the main checkout is not a worktree to merge");
+    assert_eq!(auto_merge(&wt), AutoMerge::Nothing, "no commits yet");
+    commit_file(&wt, "b.txt", "b\n");
+    std::fs::write(wt.join("c.txt"), "unfinished").unwrap();
+    assert!(matches!(auto_merge(&wt), AutoMerge::Skipped(why) if why.contains("uncommitted")));
+    assert!(!d.path().join("b.txt").exists());
+    std::fs::remove_file(wt.join("c.txt")).unwrap();
+    // Uncommitted work in the main checkout that the merge does not touch stays as it is.
+    std::fs::write(d.path().join("a.txt"), "mine\n").unwrap();
+    assert_eq!(auto_merge(&wt), AutoMerge::Merged { branch: "w1".into(), base: "main".into(), commits: 1 });
+    assert!(d.path().join("b.txt").exists());
+    assert_eq!(std::fs::read_to_string(d.path().join("a.txt")).unwrap(), "mine\n");
+    assert_eq!(auto_merge(&wt), AutoMerge::Nothing);
+    // Work that it would overwrite makes git refuse.
+    commit_file(&wt, "a.txt", "theirs\n");
+    assert!(matches!(auto_merge(&wt), AutoMerge::Skipped(_)));
+    assert_eq!(std::fs::read_to_string(d.path().join("a.txt")).unwrap(), "mine\n");
+}
+
+#[test]
+fn auto_merge_leaves_the_main_checkout_alone_on_a_conflict() {
+    let d = repo();
+    std::fs::write(d.path().join(".gitignore"), ".claude/\n").unwrap();
+    git(d.path(), &["add", "."]);
+    git(d.path(), &["commit", "-q", "-m", "ignore"]);
+    let wt = add_worktree(d.path(), "w1").unwrap();
+    commit_file(&wt, "a.txt", "from the worktree\n");
+    commit_file(d.path(), "a.txt", "from main\n");
+    let head = run(d.path(), &["rev-parse", "HEAD"]).unwrap().stdout;
+    assert_eq!(auto_merge(&wt), AutoMerge::Conflict { branch: "w1".into(), base: "main".into(), files: vec!["a.txt".into()] });
+    assert_eq!(run(d.path(), &["rev-parse", "HEAD"]).unwrap().stdout, head);
+    assert!(!status(d.path()).unwrap().unwrap().dirty());
+}
+
+#[test]
+fn auto_merge_ignores_a_worktree_made_by_hand() {
+    let d = repo();
+    let other = tempfile::tempdir().unwrap();
+    let wt = other.path().join("hand");
+    git(d.path(), &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "hand"]);
+    commit_file(&wt, "b.txt", "b\n");
+    assert_eq!(auto_merge(&wt), AutoMerge::Nothing);
+}
+
 #[test]
 fn add_worktree_branches_from_head_and_leaves_uncommitted_work_behind() {
     let d = repo();

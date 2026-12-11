@@ -372,6 +372,8 @@ impl ChatView {
         let bghint = switch("set-bghint", self.settings.bg_hint, |s| s.bg_hint = !s.bg_hint, cx);
         let timing = switch("set-timing", self.settings.turn_timing, |s| s.turn_timing = !s.turn_timing, cx);
         let messaging = switch("set-messaging", self.settings.session_messaging, |s| s.session_messaging = !s.session_messaging, cx);
+        let remember_copy = switch("set-remember-worktree", self.settings.remember_worktree, |s| s.remember_worktree = !s.remember_worktree, cx);
+        let auto_merge = switch("set-auto-merge", self.settings.auto_merge_worktree, |s| s.auto_merge_worktree = !s.auto_merge_worktree, cx);
         let think = switch("set-think", self.settings.thinking_summaries, |s| s.thinking_summaries = !s.thinking_summaries, cx);
         let guard = switch("set-guard", self.settings.conflict_guard, |s| s.conflict_guard = !s.conflict_guard, cx);
         let lock = switch("set-build-lock", self.settings.build_lock, |s| s.build_lock = !s.build_lock, cx);
@@ -431,6 +433,8 @@ impl ChatView {
             ("Live session limit", "Most claude processes at once (1-8). Starting another stops the least recently used idle one.", stepper),
             ("Stop idle sessions after", "A claude process with nothing running is stopped after this long to free memory; its history stays and the next message resumes it. Never with Remote Control on. Within an hour the prompt cache is usually still warm.", idle_ctl.into_any_element()),
             ("Context window limit", "Caps the context window Claude Code works with (it compacts near the cap) and the meter. New sessions; Model = the model's own window.", limit_ctl.into_any_element()),
+            ("Remember separate copy", "New sessions in a git project start with your last \"Work on a separate copy\" choice. Off: each one starts without it.", remember_copy),
+            ("Merge separate copies", "When Claude finishes a turn on a separate copy with everything committed, ccx merges it into the branch your main folder is on, before you have reviewed it. On a conflict nothing is merged and Claude is asked to resolve it.", auto_merge),
             ("Short skill list", "Lists a few bundled skills by name only, so every request is about 2,600 tokens smaller. Claude can still use them. Skills you wrote or configured are not touched. New sessions.", skills),
             ("Mask secrets in pastes", "Replaces API keys, tokens, private keys and NAME_SECRET=value lines in text you paste with [masked: kind] before it can be sent. You are told when it happens; Ctrl+Z undoes it and Ctrl+Shift+V pastes the original.", paste_mask),
             ("Side terminal", "A shell beside the chat (Ctrl+`), one per session, started in the session's folder. Shell code blocks in replies get a Run button: it runs the block there and sends Claude the command, exit code and filtered output. Nothing runs or is sent without a click.", terminal),

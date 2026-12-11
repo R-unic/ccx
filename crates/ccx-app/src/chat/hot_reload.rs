@@ -307,6 +307,7 @@ impl ChatView {
                 load_history_into(&mut live.transcript, &info.path);
                 live.live_from = live.transcript.items.len();
                 live.resume = Some(id);
+                live.worktree = false;
                 this.parked.push(live);
                 cx.notify();
             });
@@ -335,6 +336,7 @@ impl ChatView {
                 }
                 this.live_from = this.transcript.items.len();
                 this.resume = Some(id);
+                this.worktree = false;
                 this.outbox = Default::default();
                 this.load_draft(cx);
                 this.toast(Notice::Info("Relaunched with the new build.".into()));
