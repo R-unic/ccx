@@ -4,8 +4,8 @@
 //! A file no other session has a pending edit in is taken whole from the working tree. A shared file is rebuilt from
 //! `HEAD` by merging in each of this session's edits (the before and after the guard's hooks stored). The commit is made
 //! from a private index, so nothing another session staged goes in, and the shared index is then brought up to the new
-//! `HEAD` for the committed paths. The working tree is never written. Anything that cannot be done safely commits
-//! nothing.
+//! `HEAD` for the committed paths. The working tree is never written. A named file that cannot be split safely is left
+//! out and listed; the rest is committed.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -18,6 +18,8 @@ use crate::guard_snap;
 const USAGE: &str = "usage: ccx commit-mine -m <message> [-m <paragraph>] [-F <file>|-] [--session <id>] -- <paths>...";
 /// Attempts when `HEAD` moves under a commit being built.
 const ATTEMPTS: usize = 3;
+/// Heads the files a commit left out; also tells the log a `partial` run from a full one.
+const LEFT_OUT: &str = "left out of the commit (none of their changes went in):";
 
 #[derive(Debug, PartialEq)]
 struct Args {
@@ -274,6 +276,9 @@ struct File {
 struct Plan {
     files: Vec<File>,
     notes: Vec<String>,
+    /// Named files that cannot be committed as this session's, with why. The rest is committed without them: before
+    /// 2026-12-11 one such file stopped the whole commit, and Claude's next call was the same command without it.
+    left: Vec<String>,
 }
 
 /// Uncommitted paths of the checkout, forward slashes, renames as a deletion and an addition.
@@ -282,11 +287,13 @@ fn changed(git: &Git) -> Result<Vec<String>, String> {
     Ok(String::from_utf8_lossy(&o.stdout).split('\0').filter(|e| e.len() > 3).map(|e| e[3..].to_owned()).collect())
 }
 
-/// The changed files the arguments name, each with whether it was named itself (not through a folder).
-fn selected(root: &Path, cwd: &Path, paths: &[String], changed: &[String]) -> Result<BTreeMap<String, bool>, String> {
+/// The changed files the arguments name, each with whether it was named itself (not through a folder), and a line for
+/// each argument with nothing to commit (already committed, or no such path).
+fn selected(root: &Path, cwd: &Path, paths: &[String], changed: &[String]) -> Result<(BTreeMap<String, bool>, Vec<String>), String> {
     let root_key = guard::key(&root.to_string_lossy());
     let root_key = root_key.trim_end_matches('/');
     let mut out: BTreeMap<String, bool> = BTreeMap::new();
+    let mut skipped = Vec::new();
     for p in paths {
         let k = guard::key(&guard::absolute(cwd, p).to_string_lossy());
         let spec = match k.strip_prefix(root_key) {
@@ -304,10 +311,11 @@ fn selected(root: &Path, cwd: &Path, paths: &[String], changed: &[String]) -> Re
             }
         }
         if !found {
-            return Err(format!("{p} has no uncommitted changes"));
+            let what = if guard::absolute(cwd, p).exists() { "has no uncommitted changes" } else { "does not exist" };
+            skipped.push(format!("{p}: {what}; skipped."));
         }
     }
-    Ok(out)
+    Ok((out, skipped))
 }
 
 fn who(store: &Store, edits: &[&Rec], now: u64) -> String {
@@ -320,9 +328,10 @@ fn who(store: &Store, edits: &[&Rec], now: u64) -> String {
 fn plan(store: &Store, git: &Git, scratch: &Scratch, head: Option<&str>, sid: &str, cwd: &Path, paths: &[String], now: u64) -> Result<Plan, String> {
     let recs = store.records();
     let root_key = guard::key(&git.root.to_string_lossy());
-    let mut out = Plan::default();
-    let mut refused = Vec::new();
-    for (rel, named) in selected(&git.root, cwd, paths, &changed(git)?)? {
+    let (chosen, skipped) = selected(&git.root, cwd, paths, &changed(git)?)?;
+    let mut out = Plan { notes: skipped, ..Plan::default() };
+    let refused = &mut out.left;
+    for (rel, named) in chosen {
         let key = format!("{}/{}", root_key.trim_end_matches('/'), rel.to_lowercase());
         let since = guard::settled(&git.root, &rel, &key, &recs);
         let pending: Vec<&Rec> = guard::pending(&recs, &key).into_iter().filter(|r| r.ts >= since).collect();
@@ -382,9 +391,6 @@ fn plan(store: &Store, git: &Git, scratch: &Scratch, head: Option<&str>, sid: &s
             let partial = content != form.read(git, &on_disk)?;
             out.files.push(File { rel, key, take: Take::Rebuilt { content, partial }, pending: owned });
         }
-    }
-    if !refused.is_empty() {
-        return Err(refused.join("\n"));
     }
     Ok(out)
 }
@@ -518,7 +524,8 @@ pub fn commit_mine(store: &Store, cwd: &Path, sid: &str, message: &str, paths: &
         let head = git.head()?;
         let mut plan = plan(store, &git, &scratch, head.as_deref(), sid, cwd, paths, now)?;
         if plan.files.is_empty() {
-            return Err(if plan.notes.is_empty() { "nothing to commit".into() } else { plan.notes.join("\n") });
+            let why: Vec<String> = plan.left.iter().chain(&plan.notes).cloned().collect();
+            return Err(if why.is_empty() { "nothing to commit".into() } else { why.join("\n") });
         }
         let Some((new, said)) = commit(&git, &private, &scratch, head.as_deref(), &plan, &msg)? else { continue };
         // From here on the commit exists: a failure is reported, never returned as "nothing committed".
@@ -548,6 +555,11 @@ pub fn commit_mine(store: &Store, cwd: &Path, sid: &str, message: &str, paths: &
                     Err(e) => notes.push(format!("{}: still has uncommitted changes ({e}).", f.rel)),
                 }
             }
+        }
+        if !plan.left.is_empty() {
+            report.push(LEFT_OUT.into());
+            report.extend(plan.left.iter().map(|l| format!("  {l}")));
+            report.push("  If one of them belongs in this commit anyway, take it whole with the other session's changes: `git commit -m \"...\" -- <file>`.".into());
         }
         report.extend(notes);
         return Ok(report.join("\n"));
@@ -588,7 +600,7 @@ pub fn run(args: Vec<String>) -> i32 {
     let (code, outcome, chars) = match commit_mine(&store, &cwd, &sid, &message, &a.paths, guard::now()) {
         Ok(report) => {
             let _ = writeln!(std::io::stdout(), "{report}");
-            (0, "committed", report.len())
+            (0, if report.contains(LEFT_OUT) { "partial" } else { "committed" }, report.len())
         }
         Err(e) => (fail(1, &format!("nothing committed.\n{e}")), "refused", e.len()),
     };
@@ -698,16 +710,35 @@ mod tests {
     }
 
     #[test]
-    fn overlapping_hunks_refuse_and_commit_nothing() {
+    fn overlapping_hunks_leave_the_file_out_and_commit_the_rest() {
         let f = Fixture::new("false");
         f.edit("B", "a.txt", "two", "bee");
         f.edit("A", "a.txt", "bee", "ay");
         f.edit("A", "b.txt", "two", "TWO");
+        let r = f.commit("A", &["a.txt", "b.txt"]).unwrap();
+        let (kept, left) = r.split_once(LEFT_OUT).expect(&r);
+        assert!(kept.contains("b.txt (whole file)") && !kept.contains("a.txt"), "{r}");
+        assert!(left.contains("a.txt: your changes touch lines") && left.contains("session B") && left.contains("git commit -m"), "{r}");
+        assert_eq!(f.committed("b.txt"), BASE.replace("two", "TWO"));
+        assert_eq!(f.committed("a.txt"), BASE);
+        assert_eq!(f.git(&["diff", "--cached", "--name-only"]), "");
+        // With nothing else named, nothing is committed.
         let head = f.git(&["rev-parse", "HEAD"]);
-        let e = f.commit("A", &["a.txt", "b.txt"]).unwrap_err();
+        let e = f.commit("A", &["a.txt"]).unwrap_err();
         assert!(e.contains("a.txt") && e.contains("session B"), "{e}");
         assert_eq!(f.git(&["rev-parse", "HEAD"]), head);
-        assert_eq!(f.git(&["diff", "--cached", "--name-only"]), "");
+    }
+
+    #[test]
+    fn clean_and_missing_paths_are_skipped() {
+        let f = Fixture::new("false");
+        f.edit("A", "b.txt", "two", "TWO");
+        let r = f.commit("A", &["a.txt", "nope.txt", "b.txt"]).unwrap();
+        assert!(r.contains("a.txt: has no uncommitted changes; skipped.") && r.contains("nope.txt: does not exist; skipped.") && r.contains("b.txt (whole file)"), "{r}");
+        assert!(!r.contains(LEFT_OUT), "{r}");
+        assert_eq!(f.committed("b.txt"), BASE.replace("two", "TWO"));
+        let e = f.commit("A", &["a.txt"]).unwrap_err();
+        assert!(e.contains("has no uncommitted changes"), "{e}");
     }
 
     #[test]
@@ -723,16 +754,17 @@ mod tests {
         std::fs::remove_file(f.root().join("a.txt")).unwrap();
         let e = f.commit("A", &["a.txt"]).unwrap_err();
         assert!(e.contains("deleted"), "{e}");
-        // A folder takes what is not another session's, and says what has no record.
+        // A folder takes what is not another session's, says what has no record, and leaves the shared file out.
         f.write("new.txt", "n\n");
         std::fs::remove_file(f.root().join("b.txt")).unwrap();
         f.write("a.txt", BASE);
         f.edit("B", "a.txt", "one", "ONE");
-        let r = f.commit("A", &["."]).expect_err("a.txt is shared with A's shell edit");
-        assert!(r.contains("a.txt"), "{r}");
-        let r = f.commit("C", &["."]).unwrap();
-        assert!(r.contains("a.txt: only another session") && r.contains("new.txt: taken whole"), "{r}");
+        let r = f.commit("A", &["."]).unwrap();
+        assert!(r.contains("new.txt: taken whole") && r.split_once(LEFT_OUT).is_some_and(|(_, l)| l.contains("a.txt")), "{r}");
         assert_eq!(f.git(&["status", "--porcelain"]), " M a.txt\n");
+        // A folder with only another session's file in it commits nothing.
+        let e = f.commit("C", &["."]).unwrap_err();
+        assert!(e.contains("a.txt: only another session"), "{e}");
     }
 
     #[test]
