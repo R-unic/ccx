@@ -148,6 +148,15 @@ fn hash(b: &[u8]) -> String {
     format!("{h:032x}")
 }
 
+/// The blob name the file's content on disk has now, to compare with the "after" an edit stored. `None` if the file is
+/// missing, too large or unreadable.
+pub fn disk_name(path: &Path) -> Option<String> {
+    if !path.is_file() {
+        return None;
+    }
+    content(path).map(|c| hash(&c))
+}
+
 /// Store `b`. An existing blob is written again so that it counts as new.
 fn put(dir: &Path, b: &[u8]) -> Option<String> {
     let name = hash(b);

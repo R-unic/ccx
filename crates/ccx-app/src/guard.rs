@@ -8,9 +8,11 @@
 //!   came after its last commit, add one line of context (who, how long ago, the name to message). Once per file per
 //!   session. The edit goes ahead; nothing is refused.
 //! * **PreToolUse on `Bash`, only for `git add` and `git commit`** (the hook's `if` filter, so no process starts for
-//!   other commands): work out which files the command would stage or commit. Files only another session changed are
-//!   refused once with their names; the same command again goes through (the user may want them). Files both changed
-//!   get a warning that a path commit takes all hunks.
+//!   other commands): work out which files the command would stage or commit. Files only another session changed that
+//!   the command sweeps in unasked (`-a`, `.`, a folder, a glob, what is already staged) are refused once with their
+//!   names; any retry that takes the same files goes through, however it is worded (the user may want them). A file the
+//!   command names itself, one both sessions changed, and one rewritten since the other session's last recorded edit
+//!   (a generator or build: the edit's stored result no longer matches the disk) get a warning, never a refusal.
 //! * **PostToolUseFailure on `Bash`, only for builds and tests** (the build lock's `if` rules): name the other
 //!   sessions with uncommitted edits in the checkout, and their files, so the failure is not debugged as this
 //!   session's own. Said again only when that set changes.
@@ -746,8 +748,19 @@ fn spec_takes(spec: &str, path: &str) -> bool {
     s.is_empty() || p == s || p.starts_with(&format!("{s}/"))
 }
 
+/// What a chain of git calls would stage or commit.
+#[derive(Debug, Default)]
+struct Candidates {
+    /// The files, relative to the repository root.
+    files: BTreeSet<String>,
+    /// Whether a commit is among the calls (else it only stages).
+    commits: bool,
+    /// The files a pathspec names one by one (no folder, `.` or glob): the command's author chose them.
+    named: BTreeSet<String>,
+}
+
 /// The files a chain of git calls would stage or commit, relative to `root`, from `git status` entries.
-fn candidates(ops: &[GitOp], root: &Path, entries: &[ccx_git::Entry]) -> (BTreeSet<String>, bool) {
+fn candidates(ops: &[GitOp], root: &Path, entries: &[ccx_git::Entry]) -> Candidates {
     let rel_spec = |dir: &Path, s: &str| -> Option<String> {
         // `:/path` counts from the repository root wherever the command runs.
         if let Some(from_root) = s.strip_prefix(":/") {
@@ -760,8 +773,13 @@ fn candidates(ops: &[GitOp], root: &Path, entries: &[ccx_git::Entry]) -> (BTreeS
         let specs: Vec<String> = specs.iter().filter_map(|s| rel_spec(dir, s)).collect();
         entries.iter().filter(|e| !(tracked_only && e.is_untracked())).filter(|e| specs.iter().any(|s| spec_takes(s, &e.path))).map(|e| e.path.clone()).collect()
     };
+    // A spec that is the file's own path, with no glob characters.
+    let naming = |dir: &Path, specs: &[String], tracked_only: bool| -> BTreeSet<String> {
+        let specs: Vec<String> = specs.iter().filter_map(|s| rel_spec(dir, s)).filter(|s| !s.contains(['*', '?', '['])).map(|s| s.to_lowercase()).collect();
+        entries.iter().filter(|e| !(tracked_only && e.is_untracked())).filter(|e| specs.iter().any(|s| *s == e.path.to_lowercase())).map(|e| e.path.clone()).collect()
+    };
     let mut staged: BTreeSet<String> = entries.iter().filter(|e| !e.is_untracked() && e.staged != ccx_git::Change::None).map(|e| e.path.clone()).collect();
-    let (mut out, mut commits) = (BTreeSet::new(), false);
+    let (mut out, mut commits, mut named) = (BTreeSet::new(), false, BTreeSet::new());
     for op in ops {
         if rel(root, &op.dir).is_none() {
             continue;
@@ -776,11 +794,13 @@ fn candidates(ops: &[GitOp], root: &Path, entries: &[ccx_git::Entry]) -> (BTreeS
                 let m = matching(&op.dir, specs, false);
                 out.extend(m.iter().cloned());
                 staged.extend(m);
+                named.extend(naming(&op.dir, specs, false));
             }
             Op::Commit { all, specs } => {
                 commits = true;
                 if !specs.is_empty() {
                     out.extend(matching(&op.dir, specs, true));
+                    named.extend(naming(&op.dir, specs, true));
                 } else {
                     if *all {
                         out.extend(entries.iter().filter(|e| !e.is_untracked()).map(|e| e.path.clone()));
@@ -790,7 +810,7 @@ fn candidates(ops: &[GitOp], root: &Path, entries: &[ccx_git::Entry]) -> (BTreeS
             }
         }
     }
-    (out, commits)
+    Candidates { files: out, commits, named }
 }
 
 /// PreToolUse on Bash: refuse once (deny) or warn (context) about other sessions' files in a `git add`/`git commit`.
@@ -808,7 +828,7 @@ pub fn check_commit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
     }
     // Every untracked file by name: the ledger knows files, not the new folder git would show for them.
     let st = ccx_git::status_all(&root).ok().flatten()?;
-    let (mut files, commits) = candidates(&ops, &root, &st.entries);
+    let Candidates { mut files, commits, named } = candidates(&ops, &root, &st.entries);
     let root_key = key(&root.to_string_lossy());
     // The limit is on the files git has to be asked about, which are the ones another session edited.
     let theirs: std::collections::HashSet<&str> = recs.iter().filter(|r| r.kind == Kind::Edit && r.sid != sid).map(|r| r.path.as_str()).collect();
@@ -816,7 +836,7 @@ pub fn check_commit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
     if files.is_empty() || files.len() > MAX_FILES {
         return None;
     }
-    let (mut foreign, mut shared): (Vec<(String, Vec<Other>)>, Vec<(String, Vec<Other>)>) = (Vec::new(), Vec::new());
+    let (mut foreign, mut shared, mut rewritten): (Vec<(String, Vec<Other>)>, Vec<(String, Vec<Other>)>, Vec<(String, Vec<Other>)>) = (Vec::new(), Vec::new(), Vec::new());
     for f in &files {
         let k = format!("{}/{}", root_key.trim_end_matches('/'), f.to_lowercase());
         let os = others(&recs, sid, &k);
@@ -831,6 +851,8 @@ pub fn check_commit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
         let mine = pending(&recs, &k).iter().any(|r| r.sid == sid && r.ts >= since);
         if mine {
             shared.push((f.clone(), os));
+        } else if rewritten_since_edit(&recs, &k, &root.join(f)) {
+            rewritten.push((f.clone(), os));
         } else {
             foreign.push((f.clone(), os));
         }
@@ -839,13 +861,17 @@ pub fn check_commit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
     let verb = if commits { "commit" } else { "stage" };
     let names = |v: &[(String, Vec<Other>)]| v.iter().map(|(f, _)| f.as_str()).collect::<Vec<_>>().join(", ");
     let whos = |v: &[(String, Vec<Other>)]| describe_all(&v.iter().flat_map(|(_, o)| o.clone()).collect::<Vec<_>>(), &peers, now);
+    // A file the command names itself was chosen on purpose: it gets a warning, never a refusal. Only what a folder,
+    // `.`, a glob, `-a` or the index would sweep in unasked is refused.
+    let (chosen, swept): (Vec<_>, Vec<_>) = foreign.into_iter().partition(|(f, _)| named.contains(f));
+    let foreign = swept;
     if !foreign.is_empty() {
-        let deny_key = format!("cmd:{}", fingerprint(cmd));
+        let deny_key = refusal_key(&root_key, &foreign);
         let refused_before = recs.iter().any(|r| r.kind == Kind::Denied && r.sid == sid && r.path == deny_key);
         if !refused_before {
             store.add(&Rec::new(now, sid, Kind::Denied, deny_key));
             return Some(deny(format!(
-                "{MARKER} Not run: this would {verb} files that only another session changed: {}. Changed by {}. {verb_cap} only your own paths: `git commit -m \"...\" -- <your paths>`. Do not `git restore --staged` or retry the plain command; the other session's files stay as they are. If these files should go in too, for example because the user asked, run the same command again and it will go through.",
+                "{MARKER} Not run: this would {verb} files that only another session changed: {}. Changed by {}. {verb_cap} only your own paths: `git commit -m \"...\" -- <your paths>`. Do not `git restore --staged` or retry the plain command; the other session's files stay as they are. If these files should go in too, for example because the user asked, run it again (in any form that takes the same files) and it will go through.",
                 names(&foreign),
                 whos(&foreign),
                 verb_cap = if commits { "Commit" } else { "Stage" }
@@ -853,18 +879,47 @@ pub fn check_commit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
         }
     }
     let mut warn = shared;
-    if !foreign.is_empty() {
-        warn.extend(foreign);
+    warn.extend(foreign);
+    let mut say = Vec::new();
+    if !warn.is_empty() {
+        say.push(format!(
+            "This {verb} takes all hunks of {}, which also hold uncommitted changes from {}. If only your part should go in, use {} instead.",
+            names(&warn),
+            whos(&warn),
+            commit_mine_hint()
+        ));
     }
-    if warn.is_empty() {
+    if !chosen.is_empty() {
+        say.push(format!("You named {}, which only {} changed; it goes in as asked. If that was not meant, undo with `git reset -- <path>` (staged) or `git revert` (committed) before anyone builds on it.", names(&chosen), whos(&chosen)));
+    }
+    if !rewritten.is_empty() {
+        say.push(format!(
+            "{} changed on disk after {}'s last edit, by something the guard did not see (a generator or a build?), so it may no longer hold their changes; `git diff` shows what this {verb} takes.",
+            names(&rewritten),
+            whos(&rewritten)
+        ));
+    }
+    if say.is_empty() {
         return None;
     }
-    Some(context(format!(
-        "{MARKER} This {verb} takes all hunks of {}, which also hold uncommitted changes from {}. If only your part should go in, use {} instead.",
-        names(&warn),
-        whos(&warn),
-        commit_mine_hint()
-    )))
+    Some(context(format!("{MARKER} {}", say.join(" "))))
+}
+
+/// The refusal's memory key: this checkout and the files with the time of their other sessions' last edit. A retry that
+/// takes the same files (with another `| tail`, a changed message, a split into two commands) is the same refusal; a
+/// new edit by the other session makes it a new situation.
+fn refusal_key(root_key: &str, foreign: &[(String, Vec<Other>)]) -> String {
+    let mut parts: Vec<String> = foreign.iter().map(|(f, os)| format!("{}@{}", f.to_lowercase(), os.iter().map(|o| o.ts).max().unwrap_or(0))).collect();
+    parts.sort();
+    format!("files:{}", fingerprint(&format!("{root_key}|{}", parts.join("|"))))
+}
+
+/// Did something change `file` after the last edit the ledger holds for it, so that edit no longer describes what is on
+/// disk? Only known when that edit stored its result (`guard_snap`) and the file is still there. A build or generator
+/// that rewrote the file is the usual cause: the owner on record then has no claim on what it now holds.
+fn rewritten_since_edit(recs: &[Rec], path_key: &str, file: &Path) -> bool {
+    let Some(after) = pending(recs, path_key).last().and_then(|r| r.snap.as_ref()).map(|(_, a)| a) else { return false };
+    crate::guard_snap::disk_name(file).is_some_and(|now| now != *after)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1247,8 +1302,9 @@ mod tests {
         assert!(spec_takes("src/?.rs", "src/a.rs"));
         let entries = [ccx_git::Entry { path: "a.rs".into(), orig_path: None,staged: ccx_git::Change::None, unstaged: ccx_git::Change::Modified }];
         let root = Path::new(r"C:\r");
-        let (files, _) = candidates(&git_ops("cd sub && git add :/", root), root, &entries);
-        assert_eq!(files.into_iter().collect::<Vec<_>>(), vec!["a.rs".to_owned()]);
+        let c = candidates(&git_ops("cd sub && git add :/", root), root, &entries);
+        assert_eq!(c.files.into_iter().collect::<Vec<_>>(), vec!["a.rs".to_owned()]);
+        assert!(c.named.is_empty(), "a whole-tree spec names no file");
     }
 
     #[test]
@@ -1324,6 +1380,84 @@ mod tests {
         // Only what is staged: B's unstaged files do not count.
         git(root, &["add", "a.rs"]);
         assert!(check_commit(&store, &bash("A", root, "git commit -m only-staged"), t0).is_none());
+    }
+
+    /// [`edits`] where the ledger also holds the edit's result, as `after_edit` stores it.
+    fn edits_kept(store: &Store, sid: &str, root: &Path, file: &str, ts: u64) {
+        edits(store, sid, root, file, ts);
+        let name = crate::guard_snap::disk_name(&root.join(file)).unwrap();
+        let mut r = Rec::new(ts, sid, Kind::Edit, key(&root.join(file).to_string_lossy()));
+        r.snap = Some((name.clone(), name));
+        store.add(&r);
+    }
+
+    fn denied(v: &Value) -> bool {
+        v["hookSpecificOutput"]["permissionDecision"] == "deny"
+    }
+
+    #[test]
+    fn a_retry_taking_the_same_files_goes_through_whatever_the_command_says() {
+        let (r, s) = (repo(), tempfile::tempdir().unwrap());
+        let (store, root, t0) = (Store::new(s.path()), r.path(), now() + 10);
+        edits(&store, "B", root, "b.rs", t0);
+        edits(&store, "B", root, "sub/c.rs", t0);
+        let d = check_commit(&store, &bash("A", root, "git add . && git commit -m x 2>&1 | tail -4"), t0).expect("refused");
+        assert!(denied(&d));
+        // The retry the retro saw refused three times: another tail, another message, another way to take the files.
+        for cmd in ["git add . && git commit -m x 2>&1 | tail -3", "git commit -am \"other message\" | head -5", "git add -A; git commit -m z"] {
+            let again = check_commit(&store, &bash("A", root, cmd), t0).expect("warned");
+            assert!(!denied(&again), "{cmd}: {}", text(&again));
+        }
+        // The other session edits again: a new situation, told once more.
+        edits(&store, "B", root, "b.rs", t0 + 5);
+        assert!(denied(&check_commit(&store, &bash("A", root, "git add . && git commit -m x"), t0 + 5).expect("refused")));
+        // A different file is not covered by the earlier refusal.
+        edits(&store, "B", root, "a.rs", t0 + 6);
+        assert!(denied(&check_commit(&store, &bash("A", root, "git add -A"), t0 + 6).expect("refused")));
+    }
+
+    #[test]
+    fn a_file_the_command_names_is_warned_about_not_refused() {
+        let (r, s) = (repo(), tempfile::tempdir().unwrap());
+        let (store, root, t0) = (Store::new(s.path()), r.path(), now() + 10);
+        edits(&store, "B", root, "b.rs", t0);
+        edits(&store, "B", root, "sub/c.rs", t0);
+        for cmd in ["git commit -m x -- b.rs", "git add b.rs", "git add ./b.rs && git commit -m x"] {
+            let w = check_commit(&store, &bash("A", root, cmd), t0).expect("warned");
+            assert!(!denied(&w), "{cmd}: {}", text(&w));
+            assert!(text(&w).contains("You named b.rs") && text(&w).contains("session B"), "{cmd}: {}", text(&w));
+        }
+        // A folder, a glob and `.` still sweep files in unasked: refused.
+        for (i, cmd) in ["git add sub", "git add sub/*.rs", "git commit -m x -- sub"].into_iter().enumerate() {
+            // A refusal is remembered per file set, so each command gets a session of its own.
+            let sid = format!("A{i}");
+            assert!(denied(&check_commit(&store, &bash(&sid, root, cmd), t0).expect("refused")), "{cmd}");
+        }
+        // Named and swept together: only the swept one is refused, the named one is mentioned.
+        let d = check_commit(&store, &bash("A", root, "git add b.rs sub"), t0 + 1).expect("refused");
+        assert!(denied(&d) && text(&d).contains("sub/c.rs") && !text(&d).contains("b.rs,"), "{}", text(&d));
+    }
+
+    #[test]
+    fn a_file_rewritten_since_the_last_recorded_edit_is_warned_about_not_refused() {
+        let (r, s) = (repo(), tempfile::tempdir().unwrap());
+        let (store, root, t0) = (Store::new(s.path()), r.path(), now() + 10);
+        edits_kept(&store, "B", root, "b.rs", t0);
+        edits_kept(&store, "B", root, "sub/c.rs", t0);
+        // Untouched since B's edit: B's claim is exact, so the sweep is refused.
+        assert!(denied(&check_commit(&store, &bash("A", root, "git add -A"), t0).expect("refused")));
+        // A generator rewrites one file outside any edit tool: B has no claim on what it holds now.
+        let (r2, s2) = (repo(), tempfile::tempdir().unwrap());
+        let (store2, root2) = (Store::new(s2.path()), r2.path());
+        edits_kept(&store2, "B", root2, "b.rs", t0);
+        std::fs::write(root2.join("b.rs"), "generated\n").unwrap();
+        let w = check_commit(&store2, &bash("A", root2, "git add -A"), t0).expect("warned");
+        assert!(!denied(&w), "{}", text(&w));
+        assert!(text(&w).contains("b.rs changed on disk after") && text(&w).contains("session B"), "{}", text(&w));
+        // An edit with no stored result (a Bash edit, a big file) cannot be compared, so it keeps its claim.
+        edits(&store2, "B", root2, "sub/c.rs", t0);
+        let d = check_commit(&store2, &bash("A", root2, "git add -A"), t0).expect("refused");
+        assert!(denied(&d) && text(&d).contains("sub/c.rs") && !text(&d).contains("b.rs"), "{}", text(&d));
     }
 
     #[test]
