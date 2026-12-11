@@ -16,7 +16,7 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `state.json` | Folder names, pins, archived sessions, the dragged order of the recent list (drag live rows too; their order lasts until exit), per-folder environment variables, each session's account tags and account pin (numbers only), and the names of the MCP servers each session disconnected. One that does not parse is copied to `state.json.bad` before ccx starts empty | the app |
 | `drafts.json` | Unsent drafts and the message queue | the app |
 | `checkpoints\` | File snapshots behind Rewind (content-addressed, size-capped) | the app |
-| `ledger.jsonl` | Token ledger: turn usage and what ccx kept out of the context ([token saving](design/token-saving.md)) | the app |
+| `ledger.jsonl` | Token ledger: turn usage and what ccx kept out of the context ([token saving](design/token-saving.md)), and session tags (`terse`, `rc`, `retro-suggested`, each with start and end times; list them with `ccx tags [tag]`) | the app |
 | `tee\` | Raw output saved when the filter trims a command (pruned) | `ccx filter` |
 | `improvements.json`, `backups\`, `runs\` | Retro inbox, backups of files it edits, workflow run records ([automation](design/automation.md)) | the app |
 | `prompts\`, `workflows\` | Prompt library and global workflow files | you; the app |

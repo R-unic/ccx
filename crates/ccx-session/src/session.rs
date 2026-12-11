@@ -350,6 +350,8 @@ struct Shared {
     stop: AtomicBool,
     /// The name other sessions know this one by, once ccx has given it one.
     name: Mutex<Option<String>>,
+    /// Remote Control was last asked on; tagged in the ledger once the session id is known.
+    rc_on: AtomicBool,
 }
 
 /// A reader thread. It hands its stream back, with the bytes of any unfinished line, so a detach can pass both on.
@@ -497,12 +499,21 @@ fn reply_bytes(p: &ccx_proto::Parsed) -> u64 {
     }
 }
 
+/// Record a tag change in the ledger (see `ccx_usage::tag_spans`).
+fn append_tag(path: &std::path::Path, session: &str, tag: &str, on: bool) {
+    let e = ccx_usage::Entry::Tag { ts: ccx_usage::now(), session: session.to_owned(), tag: tag.to_owned(), on };
+    if let Err(err) = ccx_usage::append(path, &e) {
+        ccx_log::warn!("ledger append failed path={} err={err}", path.display());
+    }
+}
+
 fn on_stdout_line(sh: &Shared, pid: u32, ledger: Option<&PathBuf>, short: &mut ShortList, reply: Option<&mut u64>, buf: &[u8]) {
     let line = String::from_utf8_lossy(buf);
     match parse_line(&line) {
         Ok(None) => {}
         Ok(Some(p)) => {
             let mut terse = None;
+            let terse_on = reply.is_some();
             if let Some(reply) = reply {
                 *reply += reply_bytes(&p);
                 if matches!(p.event, Event::Result(_)) {
@@ -511,7 +522,15 @@ fn on_stdout_line(sh: &Shared, pid: u32, ledger: Option<&PathBuf>, short: &mut S
             }
             match &p.event {
                 Event::Init(i) => {
-                    *sh.identity.lock().unwrap() = (i.session_id.clone(), i.model.clone());
+                    let first = std::mem::replace(&mut *sh.identity.lock().unwrap(), (i.session_id.clone(), i.model.clone())).0 != i.session_id;
+                    if let (true, Some(path)) = (first, ledger) {
+                        if terse_on {
+                            append_tag(path, &i.session_id, ccx_usage::TAG_TERSE, true);
+                        }
+                        if sh.rc_on.load(Ordering::SeqCst) {
+                            append_tag(path, &i.session_id, ccx_usage::TAG_REMOTE, true);
+                        }
+                    }
                     short.seen(&i.skills);
                     // The CLI sends this at the start of every turn and at no other time. It is all that announces a
                     // turn started by an idle notice or a finished background task.
@@ -614,6 +633,7 @@ impl Session {
             identity: Mutex::new(identity),
             stop: AtomicBool::new(false),
             name: Mutex::new(name),
+            rc_on: AtomicBool::new(false),
         });
 
         let (out_handle, err_handle) = (stdout.as_raw_handle() as usize, stderr.as_raw_handle() as usize);
@@ -795,6 +815,12 @@ impl Session {
         let id = self.next_request_id("rc");
         ccx_log::info!("pid={} remote control -> {enabled}", self.pid);
         self.write_line(&out::remote_control(&id, enabled))?;
+        self.shared.rc_on.store(enabled, Ordering::SeqCst);
+        let session = self.shared.identity.lock().unwrap().0.clone();
+        // Before the first `init` there is no id yet: that event writes the tag.
+        if let (Some(path), false) = (&self.config.ledger, session.is_empty()) {
+            append_tag(path, &session, ccx_usage::TAG_REMOTE, enabled);
+        }
         Ok(id)
     }
 

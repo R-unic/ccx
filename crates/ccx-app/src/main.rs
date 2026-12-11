@@ -52,6 +52,7 @@ mod theme_file;
 mod theme_store;
 mod tips;
 mod tool_card;
+mod tags_cmd;
 mod turn_log;
 mod ui;
 mod updates;

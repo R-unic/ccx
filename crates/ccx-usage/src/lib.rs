@@ -131,6 +131,40 @@ pub enum Entry {
     /// A turn answered under the terse-reply rules. `bytes` is the reply text it did write, from which the saving is
     /// estimated ([`terse_saved_tokens`]).
     Terse { ts: u64, session: String, bytes: u64 },
+    /// A session gained (`on`) or lost a tag: [`TAG_TERSE`], [`TAG_REMOTE`], [`TAG_RETRO`]. See [`tag_spans`].
+    Tag { ts: u64, session: String, tag: String, on: bool },
+}
+
+/// The session ran under the terse-reply rules (from process start; a respawn under other settings turns it off).
+pub const TAG_TERSE: &str = "terse";
+/// Remote Control was on.
+pub const TAG_REMOTE: &str = "rc";
+/// A retro was suggested for the session (a mark, with no end).
+pub const TAG_RETRO: &str = "retro-suggested";
+
+/// One stretch during which a session carried a tag. `end` is `None` while it still does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagSpan {
+    pub tag: String,
+    pub start: u64,
+    pub end: Option<u64>,
+}
+
+/// Tag spans per session id, oldest first. A repeated "on" while the tag is open and an "off" while it is not are
+/// ignored, so writers need not track state.
+pub fn tag_spans(entries: &[Entry]) -> BTreeMap<String, Vec<TagSpan>> {
+    let mut out: BTreeMap<String, Vec<TagSpan>> = BTreeMap::new();
+    for e in entries {
+        let Entry::Tag { ts, session, tag, on } = e else { continue };
+        let spans = out.entry(session.clone()).or_default();
+        let open = spans.iter_mut().rev().find(|s| s.tag == *tag && s.end.is_none());
+        match (on, open) {
+            (true, None) => spans.push(TagSpan { tag: tag.clone(), start: *ts, end: None }),
+            (false, Some(s)) => s.end = Some((*ts).max(s.start)),
+            _ => {}
+        }
+    }
+    out
 }
 
 impl Entry {
@@ -140,6 +174,7 @@ impl Entry {
             Entry::ReadDedup { ts, session, path, bytes } => json!({ "kind": "read_dedup", "ts": ts, "session": session, "path": path, "bytes": bytes }),
             Entry::SkillList { ts, session, bytes } => json!({ "kind": "skill_list", "ts": ts, "session": session, "bytes": bytes }),
             Entry::Terse { ts, session, bytes } => json!({ "kind": "terse", "ts": ts, "session": session, "bytes": bytes }),
+            Entry::Tag { ts, session, tag, on } => json!({ "kind": "tag", "ts": ts, "session": session, "tag": tag, "on": on }),
             Entry::Turn { ts, session, model, usage } => {
                 let mut v = usage.to_json();
                 v["kind"] = "turn".into();
@@ -168,6 +203,7 @@ impl Entry {
             "read_dedup" => Some(Entry::ReadDedup { ts, session: v["session"].as_str().unwrap_or("").to_owned(), path: v["path"].as_str()?.to_owned(), bytes: v["bytes"].as_u64().unwrap_or(0) }),
             "skill_list" => Some(Entry::SkillList { ts, session: v["session"].as_str().unwrap_or("").to_owned(), bytes: v["bytes"].as_u64().unwrap_or(0) }),
             "terse" => Some(Entry::Terse { ts, session: v["session"].as_str().unwrap_or("").to_owned(), bytes: v["bytes"].as_u64().unwrap_or(0) }),
+            "tag" => Some(Entry::Tag { ts, session: v["session"].as_str()?.to_owned(), tag: v["tag"].as_str()?.to_owned(), on: v["on"].as_bool().unwrap_or(true) }),
             _ => None,
         }
     }
@@ -325,6 +361,28 @@ mod tests {
         assert_eq!(terse_summary(&all, 6), (1, 100));
         // 820 tokens written is 82 % of 1,000: 180 not written.
         assert_eq!(terse_saved_tokens(3280), 180);
+    }
+
+    #[test]
+    fn tag_lines_round_trip_and_fold_into_spans() {
+        let tag = |ts, s: &str, t: &str, on| Entry::Tag { ts, session: s.into(), tag: t.into(), on };
+        let all = [
+            tag(1, "a", TAG_REMOTE, true),
+            tag(2, "a", TAG_REMOTE, true),
+            tag(3, "a", TAG_TERSE, true),
+            tag(5, "a", TAG_REMOTE, false),
+            tag(6, "a", TAG_REMOTE, false),
+            tag(8, "a", TAG_REMOTE, true),
+            tag(4, "b", TAG_RETRO, true),
+        ];
+        for e in &all {
+            assert_eq!(Entry::parse(&e.to_line()).as_ref(), Some(e));
+        }
+        assert_eq!(Entry::parse(r#"{"kind":"tag","ts":1,"tag":"rc"}"#), None, "no session id");
+        let spans = tag_spans(&all);
+        let span = |t: &str, start, end| TagSpan { tag: t.into(), start, end };
+        assert_eq!(spans["a"], [span("rc", 1, Some(5)), span("terse", 3, None), span("rc", 8, None)]);
+        assert_eq!(spans["b"], [span("retro-suggested", 4, None)]);
     }
 
     #[test]

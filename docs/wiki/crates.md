@@ -83,6 +83,7 @@ _No crate doc comment._
 | `settings` | ccx's own UI settings in `%APPDATA%\ccx\settings.json` (versioned, applied live). No credentials. |
 | `shell` | A shell tool's command as simple commands (word lists), read with the syntax of the tool that runs it: `Bash` with [`guard::segments`] and `ccx_filter::split_words`, `PowerShell` with the splitter here. The guard and the build lock only need program names, arguments, folder changes and `CARGO_TARGET_DIR`, so PowerShell's forms of those are rewritten to the Bash ones: `Set-Location`/`sl`/`pushd`/... become `cd`, `$env:NAME = 'v'` becomes `export NAME=v`, and a leading call operator (`& "C:\...\cargo.exe" test`) is dropped. |
 | `stall` | Finds what blocks the window. After a session is closed, a watcher thread checks for a while that the UI thread still answers and logs the last step it reached when it does not. It costs nothing the rest of the time. |
+| `tags_cmd` | `ccx tags [TAG]`: which sessions carried which tags (terse replies, Remote Control, retro suggested) and for how long, read from the token ledger. |
 | `task_list` | Claude's task list: turning it on, and reading it back for its checklist cards. |
 | `term_mcp` | M8.3: Claude's own access to the side terminal, as two MCP tools (`terminal_read`, `terminal_write`). |
 | `term_msg` | The message sent to Claude when a command run from the terminal panel finishes (M8.2): the command, its exit code and its output, filtered by `ccx-filter` and capped. Pure; the caller saves the unfiltered output when this reports that something was dropped. |

@@ -128,8 +128,10 @@ impl Improve {
             let Some(file) = ccx_history::LocalBackend::default_dir().and_then(|d| ccx_history::session_path(&d, &id)) else { return };
             let signals = ccx_workflow::signals::from_file(&file);
             if retro_hint(&signals, reviewed || reviewed_on_disk(&id)).is_some() {
-                if let Ok(mut s) = set.lock() {
-                    s.insert(id);
+                let new = set.lock().is_ok_and(|mut s| s.insert(id.clone()));
+                if let (true, Some(p)) = (new, ccx_usage::default_path().filter(|_| !cfg!(test))) {
+                    let e = ccx_usage::Entry::Tag { ts: ccx_usage::now(), session: id, tag: ccx_usage::TAG_RETRO.into(), on: true };
+                    let _ = ccx_usage::append(&p, &e);
                 }
                 wake();
             }
