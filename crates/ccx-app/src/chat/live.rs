@@ -115,12 +115,17 @@ impl ChatView {
         self.load_recent_folders(cx);
         // Don't wait for the file tick: drop the previous session's branch and read this one's now.
         if self.git.cwd != self.cwd {
-            self.git.status = None;
-            self.git.worktree = None;
-            self.git.root = None;
+            // Show the last known branch for this folder straight away; the refresh below corrects it.
+            let (status, worktree, root) = self.git.cache.get(&self.cwd).cloned().unwrap_or_default();
+            self.git.status = status;
+            self.git.worktree = worktree;
+            self.git.root = root;
             self.git.selected.clear();
             self.git.pending = None;
             self.git.stamp = None;
+            // A refresh for the previous folder may be in flight: its result is dropped on landing, so don't queue behind it.
+            self.git.loading = false;
+            self.git.stale = false;
         }
         if !cfg!(test) {
             self.git_refresh(cx);

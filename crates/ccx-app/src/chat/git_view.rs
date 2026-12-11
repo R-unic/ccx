@@ -40,11 +40,16 @@ pub(super) struct GitUi {
     /// [`crate::guard::key`] of every file any session's `Edit` (or Bash edit) recorded in the guard ledger, read during
     /// refresh. Keeps a file another session changed marked as Claude's.
     pub ledger_edits: HashSet<String>,
+    /// Last known status per folder, so switching to a session shows its branch at once while the refresh runs.
+    pub cache: HashMap<PathBuf, CachedGit>,
 }
+
+/// Status, linked-worktree info and repo root last read for one folder.
+pub(super) type CachedGit = (Option<ccx_git::Status>, Option<(PathBuf, String)>, Option<PathBuf>);
 
 impl GitUi {
     pub fn new() -> Self {
-        GitUi { ledger_edits: HashSet::new(), stale: false, open: false, drafting: false, status: None, cwd: PathBuf::new(), loading: false, selected: HashSet::new(), pending: None, message: None, result: None, stamp: None, worktree: None, root: None }
+        GitUi { cache: HashMap::new(), ledger_edits: HashSet::new(), stale: false, open: false, drafting: false, status: None, cwd: PathBuf::new(), loading: false, selected: HashSet::new(), pending: None, message: None, result: None, stamp: None, worktree: None, root: None }
     }
 }
 
@@ -122,6 +127,7 @@ impl ChatView {
                         let live: HashSet<&str> = s.entries.iter().map(|e| e.path.as_str()).collect();
                         t.git.selected.retain(|p| live.contains(p.as_str()));
                     }
+                    t.git.cache.insert(t.cwd.clone(), (status.clone(), wt.clone(), root.clone()));
                     t.git.status = status;
                     t.git.worktree = wt;
                     t.git.root = root;
