@@ -77,7 +77,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `terminal` | bool | true | Code | Side terminal, its header button and the Run button on shell code blocks ([design](design/terminal.md)) |
 | `terminal_tools` | bool | false | Code (Claude may use the terminal) | Gives new sessions two MCP tools, `terminal_read` and `terminal_write`, for their own shell; each use still asks ([design](design/terminal.md#claudes-access-m83)). Off until the cost of the two definitions (about 920 bytes; the CLI may defer them behind a `ToolSearch` step) is measured |
 | `terminal_shell` | `powershell`, `bash` | `powershell` | Code (Terminal uses Git Bash) | Shell new terminals start: Windows PowerShell or Git for Windows' bash. A WSL folder always gets a shell in its distro |
-| `terminal_w` | 300 to 900 (px) | 480 | drag the edge | Terminal panel width; drawn smaller in a narrow window, down to 300, so the chat column keeps 560 px |
+| `terminal_w` | 300 to 900 (px) | 480 | drag the edge | Terminal panel width, also used by the plan review sidebar; drawn smaller in a narrow window, down to 300, so the chat column keeps 560 px |
 | `paste_clean` | bool | true | Code | Remove ANSI escape codes and the earlier redraws of `\r` progress lines from pasted text (same toast) |
 | `short_skill_list` | bool | true | Code | List 12 bundled skills by name only (`skillOverrides` in `--settings`, `lean.rs`): about 2,600 tokens less on every request, and Claude can still use them. Skills you wrote or configured are left alone; new sessions, not WSL |
 | `claude_connectors` | bool | true | Code | Load the claude.ai connectors. Off passes `disableClaudeAiConnectors`: sessions cannot use them, and each request is about 1,800 to 2,800 tokens smaller; new sessions |

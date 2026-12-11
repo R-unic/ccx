@@ -17,7 +17,8 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
   or once a notice has replaced the start screen. Below are four example tasks that fill the composer: coding ones in a
   git project, file and document ones elsewhere. The tasks and the composer's placeholder are picked at random from
   larger sets, and stay the same for that session.
-- **Plan review:** "Claude's plan: review before it starts", with **Approve** (then asks before edits), **Approve and
+- **Plan review:** a sidebar right of the chat, in the [terminal](terminal.md)'s place and width until answered (its
+  headings are one size smaller than in the chat): "Claude's plan: review before it starts", with **Approve** (then asks before edits), **Approve and
   allow edits**, **Approve in Auto mode**, **Change** (tell Claude what to revise; Esc) and **Cancel**.
 - **Transcript:** a centred column (narrow, medium or wide). Tool calls are collapsed rows, grouped runs get captions
   ("Read 4 files, ran 2 searches"), thinking is one collapsed "Thought" row, edits end in an Edited-files card with

@@ -9,7 +9,8 @@ The spike's results are in [../findings/terminal-spike-2026-12-09.md](../finding
 
 - **Panel.** Ctrl+\`, the `>_` button in the header, or Run on a code block opens a terminal on the right, between the
   chat column and the context panel. It is resizable (`terminal_w`) and gives way to the chat column before the chat
-  column gives way to it. The header has a New shell and a hide button.
+  column gives way to it. The header has a New shell and a hide button. A plan waiting for review takes the panel's
+  place until it is answered.
 - **One shell per session.** Started on first open in the session's folder with the session's folder variables.
   Windows PowerShell by default, Git for Windows' bash with the "Terminal uses Git Bash" setting, a shell in the distro
   for a WSL folder. It survives hiding the panel and switching sessions and ends with its session (or New shell).
