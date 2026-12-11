@@ -2,6 +2,23 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.37.0] - 2026-12-11
+
+### Features
+
+- terse: No chatter between tool calls, no tool-output recaps, plain sentences for short answers (`bb42001`)
+- usage: Tag sessions that ran terse replies, Remote Control or got a retro suggestion, and list them with ccx tags (`607c602`)
+- sidebar: Outline the environment selector button in the theme accent (`b8666f7`)
+- retro: Stop proposing rules the owner keeps rejecting (guard clashes, one-off efforts, rewordings) (`0cb1f0e`)
+
+### Fixes
+
+- retro: Show the retro the end of a long CLAUDE.md, cap earlier decisions in its prompt, and drop rules CLAUDE.md already has (`a6c6d5b`)
+
+### Other changes
+
+- improve: Stop the Self-improvement view reading files on every frame (`ad61821`)
+
 ## [0.36.0] - 2026-12-11
 
 ### Features
