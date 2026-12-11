@@ -46,6 +46,8 @@ pub fn key_bytes(key: &str, key_char: Option<&str>, m: Mods, app_cursor: bool) -
         "backspace" if m.ctrl => Some(vec![0x08]),
         "backspace" => Some(vec![0x7f]),
         "space" if m.ctrl => Some(vec![0]),
+        // Some platforms give no `key_char` for space, so it must not depend on one.
+        "space" => Some(if m.alt { b"\x1b ".to_vec() } else { b" ".to_vec() }),
         "up" => Some(csi('A')),
         "down" => Some(csi('B')),
         "right" => Some(csi('C')),
@@ -194,6 +196,9 @@ mod tests {
     fn controls_and_text() {
         assert_eq!(key_bytes("c", Some("c"), Mods { ctrl: true, ..NONE }, false).unwrap(), vec![3]);
         assert_eq!(key_bytes("a", Some("a"), NONE, false).unwrap(), b"a");
+        assert_eq!(key_bytes("space", None, NONE, false).unwrap(), b" ");
+        assert_eq!(key_bytes("space", Some(" "), NONE, false).unwrap(), b" ");
+        assert_eq!(key_bytes("space", None, Mods { alt: true, ..NONE }, false).unwrap(), b"\x1b ");
         assert_eq!(key_bytes("a", Some("a"), Mods { alt: true, ..NONE }, false).unwrap(), b"\x1ba");
         assert_eq!(key_bytes("tab", None, Mods { shift: true, ..NONE }, false).unwrap(), b"\x1b[Z");
         assert_eq!(key_bytes("enter", None, NONE, false).unwrap(), b"\r");
