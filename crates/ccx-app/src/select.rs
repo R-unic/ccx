@@ -195,6 +195,8 @@ impl Element for Selectable {
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), hitbox: &mut Hitbox, window: &mut Window, cx: &mut App) {
         let len = self.text.len();
+        self.child.paint(window, cx);
+        // Painted over the text (the selection colour is translucent) so run backgrounds, such as inline code, can't hide it.
         if let Some(r) = range_for(self.key, len) {
             SEL.with(|s| s.borrow_mut().texts.insert(self.key, self.text.clone()));
             let lh = self.layout.line_height();
@@ -216,7 +218,6 @@ impl Element for Selectable {
                 st = end + 1;
             }
         }
-        self.child.paint(window, cx);
         window.set_cursor_style(CursorStyle::IBeam, hitbox);
 
         let (key, text, hb) = (self.key, self.text.clone(), hitbox.clone());
