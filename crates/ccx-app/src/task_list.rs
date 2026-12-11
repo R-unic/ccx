@@ -10,7 +10,7 @@ use serde_json::Value;
 const TOOLS: [&str; 4] = ["TaskCreate", "TaskGet", "TaskList", "TaskUpdate"];
 
 const PROMPT: &str = "# Task list (from the ccx app)
-For work with three or more steps, keep a task list with TaskCreate and TaskUpdate (load them first if deferred): the user follows progress from it. Create tasks in the order you will do them, with no umbrella task, and do them in that order, one in_progress at a time unless truly parallel. Mark each in_progress when you start it and completed the moment it is done, never batched at the end. Complete or delete every task before your final reply.
+For work with three or more steps, keep a task list with TaskCreate and TaskUpdate (load them first if deferred): the user follows progress from it. Create tasks in the order you will do them, with no umbrella task, one in_progress at a time. Mark each in_progress when you start it and completed the moment it is done, never batched. Your last tool call before the final reply must leave no task pending or in_progress: complete it, or delete it if skipped.
 ";
 
 /// Adds the task list to a session about to start, keeping what it already allows and appends.
