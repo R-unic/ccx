@@ -141,6 +141,10 @@ setting `conflict_guard`, on by default, new sessions). It is four hooks, all `c
   change and belong to that session. It is said again only when the set of sessions and files changes. An interrupt is
   not a failure. Checked with a real `claude`: the model then chose to leave the file and ask
   ([finding](../findings/cli-protocol.md#hooks-after-a-failed-bash-call-cli-21339-2026-12-08)).
+- **Said once per call.** One command can match several of the `if` rules (`git add` and `git commit` in one chain,
+  or "commit" in a file name), and the CLI runs one hook process per rule, each with the same line. The first to
+  create the call's marker in `guard\said\` prints it; the rest print nothing and log `dup`. A refusal still refuses
+  the call. Before 2026-12-11, 46 of the 118 lines the commit guard added (about 21K characters) were such repeats.
 - **Names.** The app writes the running sessions and their peer names to `guard\peers.json` when they change. A
   session ccx no longer runs is named by its id. The file is ignored once the ccx that wrote it has exited.
 
