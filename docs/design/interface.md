@@ -33,7 +33,8 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
   chips drop their arrows and the detail ("Default ·", "Auto ·", Fast speeds; the model and effort tooltips keep it),
   and past that their text is cut with "…".
 - **Background tasks:** a card above the composer lists the shells and agents still running, each with how long it has
-  run; a row opens its output.
+  run; a row opens its output. **stop** on a row, or in the output view, ends that task (the CLI's `stop_task`
+  request, and Claude is told); it is there only while the session's process is alive, and a refusal shows in the chat.
 - **Click away:** popovers, the `/` and `@` menu, the folder picker and settings dropdowns close on a click outside them.
 - **Context panel** (Ctrl+Shift+B): usage tips (when there are any, see [token-saving.md](token-saving.md#5-tips)), environment, plan usage, context, outputs, changes, git, branches, processes,
   workflows and improvements. The context section also lists every category of the CLI's `/context` report (system

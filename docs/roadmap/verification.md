@@ -23,6 +23,9 @@
 - **WSL sessions:** run on a real distro and record a fixture (WSL is not installed on the dev machine).
 - **Rebuild hand-over with a real `claude`:** checked with `mock-claude` only. Rebuild while a background task runs,
   then send a message: same process, task still listed, reply streams. Also with Remote Control on.
+- **Stopping a background task with a real `claude`:** the `stop_task` request comes from the CLI 2.1.345 binary and
+  is checked with `mock-claude` only (`bg_task` scenario). Start a background shell and an agent, press **stop** on
+  each: the process ends, the row leaves the card, and record the lines as a fixture. Spends a turn or two.
 - **Self-update:** "Check now" on an installed copy older than the latest release.
 - **Conflict guard and build lock with a real `claude`:** the `if` filters and the context after a failed build are
   checked (findings/cli-protocol.md, "Hooks after a failed Bash call"). Still to check: that the edit warning reaches the model as context, that a refused
