@@ -130,6 +130,9 @@ pub enum ContentBlock {
 pub struct UserMessage {
     pub text: Vec<String>,
     pub tool_results: Vec<ToolResult>,
+    /// Text of a replayed message (`isReplay`) other than the interrupt marker. For a turn the host did not start it
+    /// is the prompt that began it (typed in Remote Control); for one the host started it is the host's own words.
+    pub echo: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -271,7 +274,17 @@ pub fn parse_line(line: &str) -> Result<Option<Parsed>, ParseError> {
             let flag = |k: &str| v[k].as_bool().unwrap_or(false);
             match peer::inbound(&v["origin"], &v["message"]["content"], flag("isSynthetic") || flag("isMeta")) {
                 Some(p) => Event::Peer(p),
-                None => parse_user(&v["message"], flag("isReplay")),
+                None => {
+                    let mut e = parse_user(&v["message"], flag("isReplay"));
+                    // Only a person's words are a prompt; a finished background task also reaches stdout this way.
+                    let kind = v["origin"]["kind"].as_str().unwrap_or("human");
+                    if let Event::User(u) = &mut e {
+                        if matches!(kind, "task-notification" | "coordinator" | "system" | "scheduled" | "peer") || u.echo.iter().any(|t| t.trim_start().starts_with("<task-notification")) {
+                            u.echo.clear();
+                        }
+                    }
+                    e
+                }
             }
         }
         "command_lifecycle" if v["state"] == "started" => Event::CommandStarted,
@@ -462,7 +475,9 @@ fn parse_user(m: &Value, replay: bool) -> Event {
         _ => {}
     }
     if replay {
-        u.text.retain(|t| t.starts_with("[Request interrupted by user"));
+        let (marker, echo) = std::mem::take(&mut u.text).into_iter().partition(|t| t.starts_with("[Request interrupted by user"));
+        u.text = marker;
+        u.echo = echo;
     }
     Event::User(u)
 }

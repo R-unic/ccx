@@ -87,3 +87,35 @@ impl RemoteControl {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::session::SessionEvent;
+    use crate::transcript::{Item, Transcript};
+    use ccx_proto::parse_line;
+
+    fn apply(t: &mut Transcript, line: &str) {
+        t.apply(&SessionEvent::Proto(parse_line(line).unwrap().unwrap()));
+    }
+
+    #[test]
+    fn a_prompt_typed_in_remote_control_gets_a_row_once_and_only_in_a_turn_the_cli_started() {
+        let prompt = r#"{"type":"user","message":{"role":"user","content":"from my phone"},"isReplay":true}"#;
+        let mut t = Transcript::new(None);
+        apply(&mut t, prompt);
+        assert!(t.items.is_empty(), "our own replayed words already have a row");
+        t.outside_prompt = true;
+        apply(&mut t, prompt);
+        apply(&mut t, prompt);
+        let rows: Vec<_> = t.items.iter().filter(|i| matches!(i, Item::User { text } if text == "from my phone")).collect();
+        assert_eq!(rows.len(), 1);
+    }
+
+    #[test]
+    fn a_finished_background_task_is_not_a_prompt() {
+        let mut t = Transcript::new(None);
+        t.outside_prompt = true;
+        apply(&mut t, r#"{"type":"user","message":{"role":"user","content":"<task-notification>done</task-notification>"},"isReplay":true,"origin":{"kind":"task-notification"}}"#);
+        assert!(t.items.is_empty());
+    }
+}

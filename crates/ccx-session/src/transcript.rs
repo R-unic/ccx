@@ -198,6 +198,9 @@ pub struct Transcript {
     pub bad_lines: usize,
     /// Remote Control (continue this session from claude.ai or the phone app).
     pub remote: RemoteControl,
+    /// A turn the CLI started by itself is open and its prompt has not been seen yet: the next replayed user message
+    /// is that prompt (typed in Remote Control) and gets a row. Set by the host, cleared by the row, the reply or the result.
+    pub outside_prompt: bool,
     /// The answer to the last `mcp_status` request; read it through `mcp_servers()`.
     mcp_status: Option<Vec<NamedItem>>,
     /// Times the turn in progress (V0.3). The app starts it and feeds it events.
@@ -257,6 +260,7 @@ impl Transcript {
             title_requested: false,
             bad_lines: 0,
             remote: RemoteControl::default(),
+            outside_prompt: false,
             mcp_status: None,
             clock: TurnClock::default(),
             highlighter,
@@ -310,6 +314,7 @@ impl Transcript {
 
     pub fn push_user(&mut self, text: &str) {
         self.limit_hit = None;
+        self.outside_prompt = false;
         self.push(Item::User { text: text.to_owned() });
     }
 
@@ -458,6 +463,7 @@ impl Transcript {
                 self.grace = grace;
             }
             Event::MessageStart { message_id, context_tokens, .. } => {
+                self.outside_prompt = false;
                 if *context_tokens > 0 {
                     self.context_tokens = *context_tokens;
                     self.baseline_context = if self.baseline_context == 0 { *context_tokens } else { self.baseline_context.min(*context_tokens) };
@@ -547,6 +553,9 @@ impl Transcript {
                 }
             }
             Event::User(u) => {
+                if self.outside_prompt && !u.echo.is_empty() {
+                    self.push_user(&u.echo.join("\n"));
+                }
                 for tr in &u.tool_results {
                     if let Some((id, path)) = background_output(&tr.text) {
                         self.task_outputs.insert(id, path);
@@ -616,6 +625,7 @@ impl Transcript {
                 }
             }
             Event::Result(r) => {
+                self.outside_prompt = false;
                 ccx_log::info!("turn result subtype={} error={} turns={} cost=${:.4} {}ms in={} out={}", r.subtype, r.is_error, r.num_turns, r.total_cost_usd, r.duration_ms, r.input_tokens, r.output_tokens);
                 if r.is_error {
                     ccx_log::warn!("turn failed ({}): {}", r.error_detail.as_deref().unwrap_or("no detail"), ccx_log::clip(r.result.as_deref().unwrap_or(""), 300));

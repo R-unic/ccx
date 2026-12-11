@@ -114,6 +114,8 @@ impl ChatView {
         self.turn_started = Some(Instant::now());
         self.outbox.result_ok = None;
         self.transcript.limit_hit = None;
+        // Its prompt, if the CLI replays it, is the next user message: a row for what was typed in Remote Control.
+        self.transcript.outside_prompt = true;
         ccx_log::info!("turn started by the CLI uid={} turn={}", self.uid, self.turns);
         let anchor = format!("u{}", self.turns);
         if let Some(cp) = self.checkpoints_mut() {
