@@ -11,8 +11,14 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
   instead) under Today, Yesterday, Previous 7 days, Previous 30 days and Older; dragging reorders sessions
   within a date group.
 - **Top bar:** session title, folder chip, branch chip.
-- **Home** (before the first message): a title, the folder and four task cards that fill the composer. The title, the
-  composer's placeholder and the cards are picked at random from larger sets, and stay the same for that session.
+- **Start screen** (before the first message): "Which folder should Claude work in?", with the current folder, up to
+  three pinned or recent ones and **Choose a folder** (a folder's full path is its tooltip). In a git project,
+  **Options** holds **Work on a separate copy** (a git worktree); the composer shows a chip for it only while it is on,
+  or once a notice has replaced the start screen. Below are four example tasks that fill the composer: coding ones in a
+  git project, file and document ones elsewhere. The tasks and the composer's placeholder are picked at random from
+  larger sets, and stay the same for that session.
+- **Plan review:** "Claude's plan: review before it starts", with **Approve** (then asks before edits), **Approve and
+  allow edits**, **Approve in Auto mode**, **Change** (tell Claude what to revise; Esc) and **Cancel**.
 - **Transcript:** a centred column (narrow, medium or wide). Tool calls are collapsed rows, grouped runs get captions
   ("Read 4 files, ran 2 searches"), thinking is one collapsed "Thought" row, edits end in an Edited-files card with
   Undo, and a Jump to latest pill appears when scrolled up.

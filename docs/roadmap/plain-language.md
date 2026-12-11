@@ -67,7 +67,7 @@ Stop for review after each part.
 | Part | Scope | Done when |
 |---|---|---|
 | M14.1 | **Built, not yet seen by users:** permission prompt and tool rows in plain words (`ccx-session` `transcript/plain.rs`), raw tool and input in a tooltip and the expanded row. Open: the jargon test over recorded events, the "outside this folder" risk cue, screenshots | Tests over recorded events; screenshots; shortcuts unchanged |
-| M14.2 | **Start screen and plan card**: folder first, Options, example tasks | Screenshots; new-session tests |
+| M14.2 | **Built, not yet seen by users:** start screen (folder first, Options, example tasks) and plan card wording, described in [interface](../design/interface.md) | Screenshots; new-session tests |
 | M14.3 | **Files panel and Undo**, then plain errors and limits | Mock scenario: edit, view diff, undo restores files; error texts tested |
 | M14.4 | **Settings and menu wording** | Search finds old terms; docs updated |
 | M14.5 | **Walkthrough and click counts**, recorded in `findings/` | If developers click more or newcomers gain nothing, revert the change that caused it |
