@@ -318,6 +318,24 @@ fn selected(root: &Path, cwd: &Path, paths: &[String], changed: &[String]) -> Re
     Ok((out, skipped))
 }
 
+/// The file at `on_disk` (in its stored form) with each of `theirs` taken back out, newest first: what is left is this
+/// session's part plus whatever no session has on record. `None` when one of their edits has no stored content or does
+/// not come out cleanly (a later change touched its lines).
+fn without(store: &Store, git: &Git, scratch: &Scratch, form: &Form, on_disk: &Path, theirs: &[&Rec]) -> Result<Option<Vec<u8>>, String> {
+    let (runs, missing) = changes(store, theirs);
+    if missing > 0 || runs.is_empty() {
+        return Ok(None);
+    }
+    let mut content = form.read(git, on_disk)?;
+    for (before, after) in runs.iter().rev() {
+        match scratch.merge(git, &content, &form.read(git, after)?, &form.read(git, before)?)? {
+            Some(m) => content = m,
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(content))
+}
+
 fn who(store: &Store, edits: &[&Rec], now: u64) -> String {
     let mut os: Vec<Other> = edits.iter().map(|r| Other { sid: r.sid.clone(), ts: r.ts }).collect();
     os.sort_by_key(|o| std::cmp::Reverse(o.ts));
@@ -364,8 +382,22 @@ fn plan(store: &Store, git: &Git, scratch: &Scratch, head: Option<&str>, sid: &s
             None => Vec::new(),
         };
         let form = Form::of(git, scratch, &rel, &head_bytes)?;
-        let mut content = head_bytes.clone();
         let (runs, unsplit) = changes(store, &mine);
+        // Some of this session's part has no stored content (a shell edit): take the others' recorded edits out of the
+        // working tree instead of adding this session's to `HEAD`.
+        if unsplit > 0 {
+            if let Some(content) = without(store, git, scratch, &form, &on_disk, &theirs)? {
+                if content == head_bytes {
+                    out.notes.push(format!("{rel}: nothing of yours left to commit."));
+                    continue;
+                }
+                out.notes.push(format!("{rel}: some of your changes were made through a shell command, so it is committed as it is on disk without the edits on record for {others}; anything in it on no session's record went in too."));
+                let partial = content != form.read(git, &on_disk)?;
+                out.files.push(File { rel, key, take: Take::Rebuilt { content, partial }, pending: owned });
+                continue;
+            }
+        }
+        let mut content = head_bytes.clone();
         let mut conflict = false;
         for (before, after) in &runs {
             match scratch.merge(git, &content, &form.read(git, before)?, &form.read(git, after)?)? {
@@ -379,7 +411,7 @@ fn plan(store: &Store, git: &Git, scratch: &Scratch, head: Option<&str>, sid: &s
         if conflict {
             refused.push(format!("{rel}: your changes touch lines that {others} wrote, so they cannot be separated. Message that session, or commit the file together with its changes."));
         } else if runs.is_empty() {
-            refused.push(format!("{rel}: your changes to it were made through a shell command (or were not kept), so they cannot be separated from those of {others}."));
+            refused.push(format!("{rel}: your changes to it were made through a shell command (or were not kept), so they cannot be separated from those of {others}, whose own edits are not all on record or overlap yours."));
         } else {
             if unsplit > 0 {
                 out.notes.push(format!("{rel}: {unsplit} of your changes came from a shell command or were not kept, and are not in the commit."));
@@ -668,6 +700,11 @@ mod tests {
             std::fs::write(&path, next).unwrap();
             guard::record_edit(&self.store, &p("PostToolUse"), guard::now()).unwrap();
         }
+        /// Session `sid` replaces `old` with `new` through a shell command: the ledger names it, with no content kept.
+        fn shell(&self, sid: &str, rel: &str, old: &str, new: &str) {
+            self.write(rel, &self.read(rel).replacen(old, new, 1));
+            self.store.add(&Rec::new(guard::now(), sid, Kind::Edit, guard::key(&self.root().join(rel).to_string_lossy())));
+        }
         fn commit(&self, sid: &str, paths: &[&str]) -> Result<String, String> {
             let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
             commit_mine(&self.store, self.root(), sid, &format!("work of {sid}"), &paths, guard::now())
@@ -744,27 +781,54 @@ mod tests {
     #[test]
     fn shell_edits_unclaimed_files_and_deletions() {
         let f = Fixture::new("false");
-        // A's change to a shared file with no snapshot (a shell edit) cannot be split.
+        // A shell edit of A's on record that left nothing behind: with B's edits taken out, the file is as committed.
         f.edit("B", "a.txt", "seven", "SEVEN");
-        let key = guard::key(&f.root().join("a.txt").to_string_lossy());
-        f.store.add(&Rec::new(guard::now(), "A", Kind::Edit, key));
+        f.shell("A", "a.txt", "", "");
         let e = f.commit("A", &["a.txt"]).unwrap_err();
-        assert!(e.contains("shell command"), "{e}");
+        assert!(e.contains("nothing of yours left"), "{e}");
         // Deleting a shared file is refused.
         std::fs::remove_file(f.root().join("a.txt")).unwrap();
         let e = f.commit("A", &["a.txt"]).unwrap_err();
         assert!(e.contains("deleted"), "{e}");
-        // A folder takes what is not another session's, says what has no record, and leaves the shared file out.
+        // A folder takes what is not another session's and says what has no record.
         f.write("new.txt", "n\n");
         std::fs::remove_file(f.root().join("b.txt")).unwrap();
         f.write("a.txt", BASE);
         f.edit("B", "a.txt", "one", "ONE");
         let r = f.commit("A", &["."]).unwrap();
-        assert!(r.contains("new.txt: taken whole") && r.split_once(LEFT_OUT).is_some_and(|(_, l)| l.contains("a.txt")), "{r}");
+        assert!(r.contains("new.txt: taken whole") && r.contains("a.txt: nothing of yours left"), "{r}");
         assert_eq!(f.git(&["status", "--porcelain"]), " M a.txt\n");
         // A folder with only another session's file in it commits nothing.
         let e = f.commit("C", &["."]).unwrap_err();
         assert!(e.contains("a.txt: only another session"), "{e}");
+    }
+
+    #[test]
+    fn a_shell_edit_in_a_shared_file_is_split_by_taking_the_others_edits_out() {
+        let f = Fixture::new("false");
+        f.edit("B", "a.txt", "seven", "SEVEN");
+        f.shell("A", "a.txt", "two", "TWO");
+        f.edit("A", "a.txt", "four", "FOUR");
+        let tree = f.read("a.txt");
+        let r = f.commit("A", &["a.txt"]).unwrap();
+        assert!(r.contains("your hunks only") && r.contains("shell command") && r.contains("left uncommitted +1 -1") && !r.contains("Some of it may be"), "{r}");
+        assert_eq!(f.committed("a.txt"), BASE.replace("two", "TWO").replace("four", "FOUR"));
+        assert_eq!(f.read("a.txt"), tree);
+        // B takes the rest.
+        f.commit("B", &["a.txt"]).unwrap();
+        assert_eq!(f.committed("a.txt"), tree);
+        // When the other session's edits are not all on record either, the file is left out.
+        f.edit("B", "b.txt", "seven", "SEVEN");
+        f.shell("B", "b.txt", "eight", "EIGHT");
+        f.shell("A", "b.txt", "two", "TWO");
+        let e = f.commit("A", &["b.txt"]).unwrap_err();
+        assert!(e.contains("b.txt: your changes to it were made through a shell command"), "{e}");
+        // So is it when taking theirs out clashes with a later change of the same lines.
+        f.git(&["commit", "-qam", "both"]);
+        f.edit("B", "a.txt", "one", "ONE");
+        f.shell("A", "a.txt", "ONE", "UNO");
+        let e = f.commit("A", &["a.txt"]).unwrap_err();
+        assert!(e.contains("shell command"), "{e}");
     }
 
     #[test]
