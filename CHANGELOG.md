@@ -2,6 +2,21 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.42.0] - 2026-12-11
+
+### Features
+
+- ui: Import themes from a file or the clipboard into the theme bank, copy them out, and mark the one in use (`28a9263`)
+- ui: Stop a running background task from its card or output view (`23ad9be`)
+
+### Fixes
+
+- guard: Remember a refusal per file set so a reworded retry goes through, and warn instead of refusing files the command names or a build rewrote (`9bf93ea`)
+- env: Restart the session after folder variables change so it uses them (`e23d9ea`)
+- ui: Lay out the start-screen folder buttons in explicit rows so Options never overlaps them (`98fef06`)
+- ui: Stop the Options header overlapping the folder buttons on the start screen (`55548f2`)
+- ui: Keep the separate copy chip visible on resumed and reloaded worktree sessions (`6759c70`)
+
 ## [0.41.0] - 2026-12-11
 
 ### Features
