@@ -2,6 +2,20 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.38.0] - 2026-12-11
+
+### Features
+
+- ui: Toggle knobs slide on a flip and live status dots pulse two rings (`0556e6b`)
+- tasks: A task list left open by a normal reply leaves the pinned spot once the session is idle (`f6e7059`)
+- usage: Show per-tag turns, output and cost per turn in a Sessions by tag panel (`c36c8d2`)
+- composer: Show a thumbnail of a pasted image in its attachment chip (`ec60f6a`)
+
+### Fixes
+
+- worktree: Keep the Worktree button when a new chat is pinned to an account (`81ff139`)
+- tasks: Tell Claude its last tool call before the final reply must leave no open task (`cd3a32c`)
+
 ## [0.37.0] - 2026-12-11
 
 ### Features
