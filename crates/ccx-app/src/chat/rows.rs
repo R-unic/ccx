@@ -32,7 +32,54 @@ mod splice_tests {
     }
 }
 
+/// The file a finished Edit/MultiEdit call changed, and whether a subagent made it. Calls that failed, still run or
+/// save a memory return None: they keep their own row. So does Write, which replaces the file.
+fn edit_target(item: &Item) -> Option<(&str, bool)> {
+    let Item::Tool(t) = item else { return None };
+    if !matches!(t.name.as_str(), "Edit" | "MultiEdit") || t.status != ToolStatus::Done || ccx_session::memory_op(&t.name, t.input.as_ref()).is_some() {
+        return None;
+    }
+    Some((t.input.as_ref()?.get("file_path")?.as_str()?, t.nested))
+}
+
+/// True when item `ix` is drawn as part of the card of an earlier edit: the call right before it changed the same file.
+fn folded_edit(items: &[Item], ix: usize) -> bool {
+    let target = items.get(ix).and_then(edit_target);
+    target.is_some() && ix > 0 && edit_target(&items[ix - 1]) == target
+}
+
+/// How many back-to-back edits of one file the card at item `ix` stands for (1 for any other item).
+fn edit_count(items: &[Item], ix: usize) -> usize {
+    1 + (ix + 1..items.len()).take_while(|&i| folded_edit(items, i)).count()
+}
+
 impl ChatView {
+    /// The diff of the `count` edits starting at item `ix` as one file's hunks, cached until another edit joins them.
+    fn merged_preview(&mut self, ix: usize, count: usize) -> Option<Rc<EditPreview>> {
+        let Item::Tool(head) = &self.transcript.items[ix] else { return None };
+        let key = format!("{}+{count}", head.id);
+        if let Some(p) = self.previews.get(&key) {
+            return p.clone();
+        }
+        let mut all: Option<EditPreview> = None;
+        for item in &self.transcript.items[ix..ix + count] {
+            let Item::Tool(t) = item else { continue };
+            let Some(p) = t.input.as_ref().and_then(|i| preview_for_tool(&t.name, i)) else { continue };
+            match &mut all {
+                None => all = Some(p),
+                Some(a) => {
+                    a.diff.added += p.diff.added;
+                    a.diff.removed += p.diff.removed;
+                    a.diff.too_large |= p.diff.too_large;
+                    a.diff.hunks.extend(p.diff.hunks);
+                }
+            }
+        }
+        let all = all.map(Rc::new);
+        self.previews.insert(key, all.clone());
+        all
+    }
+
     /// Diff for an Edit/Write/MultiEdit input, cached per tool call.
     pub(super) fn preview(&mut self, id: &str, name: &str, input: &Value) -> Option<Rc<EditPreview>> {
         self.previews.entry(id.to_owned()).or_insert_with(|| preview_for_tool(name, input).map(Rc::new)).clone()
@@ -42,7 +89,9 @@ impl ChatView {
         let item_ix = self.starts.partition_point(|&s| s <= ix) - 1;
         let block_ix = ix - self.starts[item_ix];
         // Cached per tool call; the cache hit path allocates nothing (no input JSON clone, no id String).
+        let edits = edit_count(&self.transcript.items, item_ix);
         let preview = match &self.transcript.items[item_ix] {
+            Item::Tool(t) if t.expanded && edits > 1 => self.merged_preview(item_ix, edits),
             Item::Tool(t) if t.expanded => match (self.previews.get(t.id.as_str()), &t.input) {
                 (Some(p), _) => p.clone(),
                 (None, Some(input)) => {
@@ -55,7 +104,7 @@ impl ChatView {
             _ => None,
         };
         // A finished task list card shows even when the call that started it is folded into a collapsed run.
-        let hidden = self.tool_hidden(item_ix);
+        let hidden = self.tool_hidden(item_ix) || folded_edit(&self.transcript.items, item_ix);
         let tasks = self.task_card(item_ix, cx);
         if hidden && tasks.is_none() {
             return div().into_any_element();
@@ -603,6 +652,7 @@ impl ChatView {
         // Collapsed calls are one slim line, like the "Thought" and run-summary rows; the card frame only appears when
         // the call is open or waiting for a decision.
         let framed = t.expanded || t.status == ToolStatus::AwaitingPermission;
+        let edits = edit_count(&self.transcript.items, item_ix);
         let header = div()
             .id(("tool", item_ix))
             .flex()
@@ -613,6 +663,7 @@ impl ChatView {
             .tooltip(ui::tip_owned(format!("{} {}", t.name, t.summary).trim().to_owned()))
             .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).when(!framed, |d| d.text_color(if memory.is_some() { theme::accent() } else { theme::text() })).child(memory.as_ref().map_or_else(|| plain.as_ref().map_or_else(|| t.name.clone(), |p| p.0.clone()), |m| m.0.to_owned())))
             .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::dim()).font_family(ui::MONO).child(ui::ellipsis(memory.as_ref().map_or_else(|| if plain.as_ref().is_some_and(|p| p.1) { String::new() } else { t.summary.clone() }, |m| m.1.clone()))))
+            .children((edits > 1).then(|| div().flex_none().text_xs().text_color(theme::dim()).child(format!("{edits} edits"))))
             .children(preview.map(|p| tool_card::counts(&p.diff)))
             .child(status)
             .child(div().flex_none().w(px(10.)).child(ui::glyph(if t.expanded { "▾" } else { "▸" }, 10., theme::dim())))
@@ -632,7 +683,8 @@ impl ChatView {
                 .pt_1()
                 .pl(px(30.))
                 .child(tool_card::input_body(&format!("tool-{}-{item_ix}", self.uid), &t.name, t.input.as_ref(), preview))
-                .children(t.result.as_deref().map(|r| tool_card::result_body(&format!("tool-{}-{item_ix}", self.uid), r, t.status == ToolStatus::Error)))
+                // A merged card leaves out the results: each only says its edit applied.
+                .children(t.result.as_deref().filter(|_| edits == 1).map(|r| tool_card::result_body(&format!("tool-{}-{item_ix}", self.uid), r, t.status == ToolStatus::Error)))
         });
         let card = div().id(("tool-card", item_ix)).w_full().flex().flex_col();
         let card = if framed {
@@ -855,6 +907,31 @@ const BG_OFFER_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
 
 pub(super) fn bg_offer(name: &str, status: ToolStatus, elapsed: std::time::Duration, enabled: bool) -> bool {
     enabled && status == ToolStatus::Running && matches!(name, "Bash" | "PowerShell") && elapsed >= BG_OFFER_AFTER
+}
+
+#[cfg(test)]
+mod edit_group_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn back_to_back_edits_of_one_file_share_a_card() {
+        let mut t = Transcript::new(None);
+        let calls = [("Edit", "a.rs"), ("Edit", "a.rs"), ("MultiEdit", "a.rs"), ("Edit", "b.rs"), ("Read", "b.rs"), ("Edit", "b.rs"), ("Edit", "b.rs")];
+        for (i, (name, path)) in calls.iter().enumerate() {
+            t.apply_tool_for_test(&format!("t{i}"), name);
+            let Some(Item::Tool(tool)) = t.items.last_mut() else { panic!("tool expected") };
+            tool.status = ToolStatus::Done;
+            tool.input = Some(serde_json::json!({ "file_path": path }));
+        }
+        let shape = |t: &Transcript| (0..t.items.len()).map(|i| (folded_edit(&t.items, i), edit_count(&t.items, i))).collect::<Vec<_>>();
+        let counts: Vec<_> = shape(&t).into_iter().filter(|s| !s.0).map(|s| s.1).collect();
+        assert_eq!(counts, [3, 1, 1, 2], "a.rs ×3, b.rs, the read, b.rs ×2");
+        // A failed edit stays in view and splits the group.
+        let Item::Tool(tool) = &mut t.items[1] else { panic!("tool expected") };
+        tool.status = ToolStatus::Error;
+        assert_eq!(shape(&t)[..3], [(false, 1), (false, 1), (false, 1)]);
+    }
 }
 
 #[cfg(test)]

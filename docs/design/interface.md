@@ -22,8 +22,9 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
   headings are one size smaller than in the chat): "Claude's plan: review before it starts", with **Approve** (then asks before edits), **Approve and
   allow edits**, **Approve in Auto mode**, **Change** (tell Claude what to revise; Esc) and **Cancel**.
 - **Transcript:** a centred column (narrow, medium or wide). Tool calls are collapsed rows, grouped runs get captions
-  ("Read 4 files, ran 2 searches"), thinking is one collapsed "Thought" row, edits end in an Edited-files card with
-  Undo, and a Jump to latest pill appears when scrolled up.
+  ("Read 4 files, ran 2 searches"), thinking is one collapsed "Thought" row, back-to-back edits of one file share one
+  card ("4 edits", their changes as hunks of one diff; a failed or unfinished edit keeps its own row), edits end in an
+  Edited-files card with Undo, and a Jump to latest pill appears when scrolled up.
 - **Composer:** one card with attach and send, a status row below with model, effort, permission-mode and context
   chips that open popovers, `/` command menu and `@` file mentions. Both menus list every match, best first, in a
   scrolling list of eight rows (wheel, scrollbar or arrow keys). The status row stays on one line: when it is tight the
