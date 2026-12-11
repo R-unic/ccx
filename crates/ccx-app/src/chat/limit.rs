@@ -123,6 +123,21 @@ impl ChatView {
         }
     }
 
+    /// Hand the session off to account `n` and carry on at once: pin it there (the process moves with the next send,
+    /// history kept, cache cold), drop the wait for the old account's reset and send "Continue". Nothing runs on `n`
+    /// until the user clicks this.
+    pub(super) fn limit_hand_off(&mut self, n: u32, cx: &mut Context<Self>) {
+        ccx_log::info!("hand-off after usage limit uid={} to account {n}", self.uid);
+        if let Some(st) = self.limit.as_mut() {
+            st.auto = false;
+            st.modal = false;
+        }
+        self.set_session_pin(Some(n));
+        self.limit_remeasure();
+        self.limit_continue(cx);
+        cx.notify();
+    }
+
     /// Every armed session, visible or parked.
     pub(super) fn limit_tick(&mut self, cx: &mut Context<Self>) {
         self.limit_fire_if_due(cx);
@@ -280,7 +295,10 @@ impl ChatView {
                                 .gap_2()
                                 // X8: the account with the most room takes only this session; the others stay.
                                 .children(self.move_target().map(|n| {
-                                    ui::button("limit-move", format!("Move this session to #{n}"), Kind::Primary).tooltip(ui::tip("Pins this session to that account (it runs through `cswap run`); the active account and other sessions stay")).on_click(cx.listener(move |this, _, _, cx| {
+                                    ui::button("limit-hand-off", format!("Hand off to #{n} and continue"), Kind::Primary).tooltip(ui::tip("Pins this session to that account (it runs through `cswap run`) and sends \u{201c}Continue\u{201d} there now, with the history kept and a cold prompt cache; the active account and other sessions stay")).on_click(cx.listener(move |this, _, _, cx| this.limit_hand_off(n, cx)))
+                                }))
+                                .children(self.move_target().map(|n| {
+                                    ui::button("limit-move", format!("Move to #{n} only"), Kind::Secondary).tooltip(ui::tip("Pins this session to that account without continuing; the wait for the reset stays")).on_click(cx.listener(move |this, _, _, cx| {
                                         this.set_session_pin(Some(n));
                                         this.limit_close(cx);
                                     }))
@@ -385,6 +403,9 @@ impl ChatView {
             .items_center()
             .gap_1p5()
             .children(details)
+            .children(self.move_target().map(|n| {
+                ui::button("limit-bar-hand-off", format!("Hand off to #{n}"), Kind::Ghost).tooltip(ui::tip("Continue now on that account, keeping this session's history")).on_click(cx.listener(move |this, _, _, cx| this.limit_hand_off(n, cx)))
+            }))
             .child(ui::button("limit-now", "Continue now", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| this.limit_continue(cx))))
             .child(ui::checkbox("limit-arm", CHECKBOX_LABEL, auto).on_click(cx.listener(move |this, _, _, cx| this.limit_arm(!auto, cx))));
         Some(

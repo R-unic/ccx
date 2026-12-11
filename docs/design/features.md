@@ -116,8 +116,12 @@ wrapper adds about 1.2 s to a launch and 28 MB.
   session's first reading on it (baseline: the last figure known for the account, else that first reading). It counts
   other sessions on the same account at the same time too, restarts at a window reset, and clears when the session
   moves to another account. Not measured against real usage.
-- The routing banner and the usage-limit card offer **Move this session to #n** first (a pin), before switching
-  everything.
+- The routing banner offers **Move this session to #n** first (a pin), before switching everything.
+- The usage-limit card offers **Hand off to #n and continue**, and the slim bar above the composer **Hand off to #n**
+  (`chat/limit.rs`): it pins the session to the account with the most room, cancels the wait for the old reset and
+  sends "Continue" at once, so work resumes on the other account instead of idling until the reset. The process moves
+  with that send (history kept, cache cold). The card also has **Move to #n only** (a pin, still waiting for the
+  reset). Offered only where pinning is (see below). Not yet run against a real second account.
 - cswap's auto-switch already skips accounts with a live session profile; the popover says so.
 - A pinned launch that fails shows cswap's last stderr lines and points to **Follow active**. It never falls back to
   another account by itself. Not offered for WSL folders, API-key sessions, or without `cswap` (a saved pin there is
