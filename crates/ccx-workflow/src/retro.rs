@@ -107,7 +107,9 @@ Below is evidence of friction, extracted automatically. Propose at most 5 small,
 - `why` is one sentence a busy person can check against the evidence.\n\
 - Prefer proposals that prevent whole wasted turns (wrong command, misleading exit code, retrying the same failing call, doing something the user keeps correcting).\n\
 - Evidence marked \"huge output\" or \"read again\" is wasted context, not friction: propose a short CLAUDE.md line that avoids it (filter or limit that command's output, read a file once) or a narrow allow rule for the filtered form. Do not propose anything for waste unless it clearly repeats.\n\
-- Evidence marked \"another session\" means parallel sessions share this folder. Propose a short CLAUDE.md line aimed at what the evidence shows (commit only your own paths with `git commit -- <paths>`; do not debug or undo changes you did not make; ask the other session with ListAgents and SendMessage; build into a separate output folder), or a note to start such sessions in a git worktree.\n\
+- Evidence marked \"another session\" means parallel sessions share this folder. Propose a short CLAUDE.md line aimed at what the evidence shows (commit only your own paths with `git commit -- <paths>`; do not debug or undo changes you did not make; ask the other session with ListAgents and SendMessage; build into a separate output folder), or a note to start such sessions in a git worktree. If the project's CLAUDE.md already says to use worktrees, or the friction is a refusal by ccx's own guard (a blocked commit or stage), do not write a CLAUDE.md line for it: owners reject those as a defect for ccx to fix, not a rule for Claude. Use a `note` that names the exact message and what should change.\n\
+- A proposal that only fits a bounded effort (one port, one migration, one bug hunt) must not become a workflow or a standing CLAUDE.md rule: owners reject those. Propose only what stays useful after that effort ends.\n\
+- Before a CLAUDE.md line, check the current CLAUDE.md for one that covers the same cause in other words; a rewording is a duplicate, so propose nothing.\n\
 - Evidence marked \"filtered output fetched again\" means an output filter (rtk, or ccx's filter or read-dedup) hid something that was needed; `before` is the filtered call and the other is the extra step. Propose a short CLAUDE.md line naming that kind of command and how to get it whole the first time (`rtk proxy <cmd>`, `CCX_RAW=1 <cmd>`, or a narrower command), and only for a kind that repeats.\n\
 - Problems in the user's own setup (their hooks, permission rules, scripts, how commands are run) are fair game. Calls that Claude Code's auto mode gave no verdict on because a hook rewrote them after review are not: ccx handles those, so never propose changing a hook or how tool calls are batched to avoid them.\n\
 - Evidence marked \"recurring in N recent sessions\" is the same friction met in several sessions of this folder, not just this one. It is the strongest evidence there is: prefer a proposal that removes it for good over one aimed at a one-off, and say in `why` how many sessions it hit.\n\
@@ -501,6 +503,7 @@ Read the diff.".into() }],
         assert!(p.contains("Always run clippy (reason: too slow)"));
         assert!(p.contains("no CLAUDE.md yet"));
         assert!(p.contains("auto mode gave no verdict on"), "no-verdict failures are ccx's, not advice for the user");
+        assert!(p.contains("ccx's own guard") && p.contains("bounded effort") && p.contains("a rewording is a duplicate"), "rules learned from rejected proposals: {p}");
     }
 
     #[test]
