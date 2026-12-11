@@ -101,8 +101,9 @@ wrapper adds about 1.2 s to a launch and 28 MB.
 - A pin to the active account runs plain `claude` (cswap refuses a second copy of the default login). When the default
   moves away, that session restarts through `cswap run`.
 - Switching the default **to** an account with pinned sessions stops those processes first, because two copies of one
-  login can invalidate each other's token. The confirm box names them, a working one finishes its turn, and the switch
-  waits until they have stopped. They come back as plain `claude` on their next message.
+  login can invalidate each other's token. The confirm box names them. **Switch** / **Switch now** stops them at once,
+  cutting off a running turn; with **Switch when idle** their turns and background tasks finish first. They come back as plain
+  `claude` on their next message.
 - Live `rate_limit_event` figures are kept per account. Plan usage, the usage-limit card, pre-flight warnings, forecasts,
   session tags and workflow budgets use the session's own account.
 - The Plan usage card also shows "this session N%" under each window: the account's rise in that window since the

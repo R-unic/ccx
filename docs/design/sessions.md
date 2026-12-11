@@ -287,8 +287,16 @@ environment variables are in `state.json`. Renames are ccx's own; CLI `custom-ti
 - After the active account changes, live sessions restart with `--resume` on their next message. A working session
   finishes its turn first. The running `claude` does not wait for that restart: it uses the new login from its next
   request, mid-turn included, and rewrites its whole context on the new account's cold cache. The confirm box says so,
-  with the live sessions' total context, and while any session is mid-turn it offers **Switch after turns**, which holds
-  `cswap switch` until no turn is running (the account row shows "After running turns"). **Switch now** is still there.
+  with the live sessions' total context, and while any session is mid-turn or running background tasks it offers
+  **Switch when idle**, which holds `cswap switch` until all of that is done, including 30 s after the last background
+  task ended (the account row shows "When sessions are idle"). A task that never ends, such as a dev server, holds it
+  until you pick the account again and choose **Switch now**, which switches immediately, stopping any session pinned to
+  the target.
+- **A restart never cuts work off by itself.** Account moves, changed settings (effort, Ultracode, plugins), the
+  new-session hook, the idle exit and the live-session cap leave a process alone while it is mid-turn, has a permission
+  card or held message, runs background tasks (or one ended under 30 s ago), or (except the cap) waits for another
+  session. A changed setting applies once that is over, or on your next message, which stops the background tasks. A
+  session with background tasks cannot be deleted until they end or it is closed.
 - **Usage-limit modal** (`chat/limit.rs`): which limit, reset countdown, switch option, and an auto-continue checkbox
   that starts ticked for every hit. While it stays ticked, "Continue" is sent 30 s after the reset (or every 15 min if
   no reset time is known), at most 4 times. With the card closed, a banner above the composer has the same checkbox and
