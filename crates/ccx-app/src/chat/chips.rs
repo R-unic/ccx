@@ -97,13 +97,13 @@ impl ChatView {
                 cx.notify();
             }
         };
-        // Would the full labels fit? Fast, Worktree, account and retro chips count only when they will be drawn.
+        // Would the full labels fit? Fast, separate copy, account and retro chips count only when they will be drawn.
         self.chips_compact.set(false);
         let fast = self.fast_label();
         let retro = self.friction_chip(cx);
         let mut labels = vec![model_label.as_str(), effort_label.as_str(), self.mode.label()];
         labels.extend(fast.as_deref());
-        labels.extend((in_git_repo(&self.cwd) && (self.worktree || self.worktree_choosable())).then_some("Worktree"));
+        labels.extend((in_git_repo(&self.cwd) && self.worktree_chip_wanted()).then_some(if self.worktree { "Separate copy" } else { "Work on a separate copy" }));
         labels.extend(self.account_chip(cx).is_some().then_some("#1"));
         labels.extend(retro.is_some().then_some("Retro suggested"));
         let compact = too_wide(&labels, room);
@@ -164,16 +164,20 @@ impl ChatView {
         Some(self.chip("chip-fast", "⚡", if on { theme::accent() } else { theme::dim() }, label, on, true).tooltip(ui::tip(tip)).on_click(cx.listener(|this, _, _, cx| this.toggle_fast(cx))))
     }
 
-    /// The Worktree toggle. Offered for a session that has not started yet, in a git repository; afterwards it only
-    /// shows whether this session was started in a worktree.
+    /// The "Separate copy" (git worktree) chip. The start screen's Options holds the choice, so the chip shows only
+    /// while it is on, or on an unstarted chat that has left the start screen (a notice is showing).
     pub(super) fn worktree_chip(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let fresh = self.worktree_choosable();
-        if !in_git_repo(&self.cwd) || (!fresh && !self.worktree) {
+        if !in_git_repo(&self.cwd) || !self.worktree_chip_wanted() {
             return None;
         }
-        let tip = if fresh { "Run this session in its own git worktree (.claude/worktrees). Applies when the first message is sent." } else { "This session runs in its own git worktree" };
-        let chip = self.chip("chip-worktree", "⎇", if self.worktree { theme::accent() } else { theme::dim() }, if self.worktree { "Worktree on".into() } else { "Worktree".into() }, self.worktree, fresh).tooltip(ui::tip(tip));
+        let tip = if fresh { "Work on a separate copy: a git worktree (.claude/worktrees). Applies when the first message is sent." } else { "This session works on a separate copy, in its own git worktree" };
+        let chip = self.chip("chip-worktree", "⎇", if self.worktree { theme::accent() } else { theme::dim() }, if self.worktree { "Separate copy".into() } else { "Work on a separate copy".into() }, self.worktree, fresh).tooltip(ui::tip(tip));
         Some(if fresh { chip.on_click(cx.listener(|this, _, _, cx| this.toggle_worktree(cx))) } else { chip })
+    }
+
+    fn worktree_chip_wanted(&self) -> bool {
+        self.worktree || (self.worktree_choosable() && !self.transcript.items.is_empty())
     }
 
     /// Nothing has been sent or loaded, so the worktree choice can still change. A pre-warmed idle process does not
@@ -182,7 +186,7 @@ impl ChatView {
         self.turns == 0 && self.resume.is_none() && !self.preparing && self.transcript.items.iter().all(|i| matches!(i, Item::Notice(_)))
     }
 
-    fn toggle_worktree(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_worktree(&mut self, cx: &mut Context<Self>) {
         self.worktree = !self.worktree;
         // A warm process was started for the other choice: drop it, and warm again when the worktree is off.
         self.stop_session();
@@ -350,7 +354,7 @@ mod tests {
         assert!(!super::too_wide(&labels, 700.0));
     }
 
-    /// The Worktree chip stays on a new chat whose idle process is already running, and can be switched both ways.
+    /// The choice stays open on a new chat whose idle process is already running, and can be switched both ways.
     #[gpui::test]
     fn worktree_chip_survives_prewarm(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
@@ -364,7 +368,8 @@ mod tests {
             v.outbox.prewarm_seen = false;
             v.prewarm();
             assert!(v.session.is_some());
-            assert!(v.worktree_chip(cx).is_some());
+            assert!(v.worktree_choosable());
+            assert!(v.worktree_chip(cx).is_none(), "off, the choice lives under the start screen's Options");
             v.toggle_worktree(cx);
             // The killed process still reports its exit from its reader thread: that must not reach the chat.
             std::thread::sleep(Duration::from_secs(1));

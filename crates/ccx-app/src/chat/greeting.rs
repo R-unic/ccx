@@ -1,28 +1,7 @@
-//! The home screen's wording: a title, a composer placeholder and four task suggestions, picked at random per session.
+//! The start screen's wording: a composer placeholder and four example tasks, picked at random per session.
 
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
-
-const TITLES: &[&str] = &[
-    "What are we building today?",
-    "What are we working on?",
-    "What's the plan?",
-    "Where should we start?",
-    "What's next on the list?",
-    "What needs doing?",
-    "What are we shipping today?",
-    "What are we fixing today?",
-    "Ready when you are",
-    "Let's build something",
-    "What's on your mind?",
-    "What's the next move?",
-    "Which problem are we solving?",
-    "What shall we tackle first?",
-    "Got an idea to try?",
-    "What would make this project better?",
-    "Time to write some code?",
-    "What's broken, and what's next?",
-];
 
 const PLACEHOLDERS: &[&str] = &[
     "How can I help you today?",
@@ -44,7 +23,8 @@ const PLACEHOLDERS: &[&str] = &[
 /// (icon, card title, prompt put in the composer).
 pub(super) type Starter = (&'static str, &'static str, &'static str);
 
-const STARTERS: &[Starter] = &[
+/// Example tasks in a git project.
+const CODE_STARTERS: &[Starter] = &[
     ("◧", "Explain this codebase", "Give me a tour of how this project is put together and where to start reading."),
     ("⌕", "Hunt for bugs", "Look through the code I changed recently for likely bugs and explain each one."),
     ("✎", "Write tests", "Find the least-tested module in this project and add focused tests for it."),
@@ -65,38 +45,58 @@ const STARTERS: &[Starter] = &[
     ("⌕", "Probe edge cases", "Pick an important function, try to break it with unusual input, and fix what fails."),
 ];
 
-pub(super) struct Greeting {
-    pub title: &'static str,
-    pub placeholder: &'static str,
-    pub starters: [Starter; 4],
-}
+/// Example tasks in any other folder: documents, sheets and files, in everyday words.
+const FILE_STARTERS: &[Starter] = &[
+    ("◧", "Summarize this folder", "Tell me what is in this folder, in plain words."),
+    ("✎", "Improve a document", "Find a document in this folder that could read better, show me what you would change, then edit it."),
+    ("⌕", "Find something", "Help me find a file in this folder. Ask me what I remember about it."),
+    ("✦", "Organize the files", "Suggest a tidier way to name and group the files here. Don't move anything until I agree."),
+    ("✎", "Make a spreadsheet", "Collect the key facts from the files in this folder into a spreadsheet."),
+    ("◧", "Write a report", "Read the files in this folder and write a one-page report of what matters."),
+    ("⌕", "Find duplicates", "Look for duplicate or outdated files in this folder and list them. Don't delete anything."),
+    ("✦", "Make a to-do list", "Go through the notes in this folder and list what still needs doing."),
+];
 
-/// The wording for session `uid`: random from one launch to the next, but the same on every redraw of a session.
-pub(super) fn for_session(uid: u64) -> Greeting {
+/// A per-session seed: random from one launch to the next, but the same on every redraw of a session.
+fn seed(uid: u64) -> u64 {
     static LAUNCH: OnceLock<u64> = OnceLock::new();
     let launch = *LAUNCH.get_or_init(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64));
-    pick(launch ^ uid.wrapping_mul(0xD1B5_4A32_D192_ED03))
+    launch ^ uid.wrapping_mul(0xD1B5_4A32_D192_ED03)
 }
 
-fn pick(mut seed: u64) -> Greeting {
-    // SplitMix64: enough for choosing wording, without a dependency.
-    let mut below = |n: usize| {
-        seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = seed;
+/// The composer's placeholder for session `uid`.
+pub(super) fn placeholder(uid: u64) -> &'static str {
+    PLACEHOLDERS[Random(seed(uid)).below(PLACEHOLDERS.len())]
+}
+
+/// The four example tasks of session `uid`: coding ones in a git project (`code`), file ones elsewhere.
+pub(super) fn starters(uid: u64, code: bool) -> [Starter; 4] {
+    pick(seed(uid), if code { CODE_STARTERS } else { FILE_STARTERS })
+}
+
+/// SplitMix64: enough for choosing wording, without a dependency.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         ((z ^ (z >> 31)) % n as u64) as usize
-    };
-    let title = TITLES[below(TITLES.len())];
-    let placeholder = PLACEHOLDERS[below(PLACEHOLDERS.len())];
+    }
+}
+
+/// Four different entries of `from`.
+fn pick(seed: u64, from: &[Starter]) -> [Starter; 4] {
+    let mut random = Random(seed);
     // A partial shuffle, so the four cards never repeat.
-    let mut order: Vec<usize> = (0..STARTERS.len()).collect();
-    let starters = std::array::from_fn(|i| {
-        let j = i + below(order.len() - i);
+    let mut order: Vec<usize> = (0..from.len()).collect();
+    std::array::from_fn(|i| {
+        let j = i + random.below(order.len() - i);
         order.swap(i, j);
-        STARTERS[order[i]]
-    });
-    Greeting { title, placeholder, starters }
+        from[order[i]]
+    })
 }
 
 #[cfg(test)]
@@ -105,22 +105,20 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn four_different_starters_and_varied_wording() {
-        let (mut titles, mut placeholders, mut starters) = (HashSet::new(), HashSet::new(), HashSet::new());
-        for seed in 0..500 {
-            let g = pick(seed);
-            let cards: HashSet<_> = g.starters.iter().map(|s| s.1).collect();
-            assert_eq!(cards.len(), 4);
-            titles.insert(g.title);
-            placeholders.insert(g.placeholder);
-            starters.extend(cards);
+    fn four_different_starters_and_all_of_them_come_up() {
+        for from in [CODE_STARTERS, FILE_STARTERS] {
+            let mut seen = HashSet::new();
+            for seed in 0..500 {
+                let cards: HashSet<_> = pick(seed, from).iter().map(|s| s.1).collect();
+                assert_eq!(cards.len(), 4);
+                seen.extend(cards);
+            }
+            assert_eq!(seen.len(), from.len());
         }
-        assert_eq!((titles.len(), placeholders.len(), starters.len()), (TITLES.len(), PLACEHOLDERS.len(), STARTERS.len()));
     }
 
     #[test]
     fn stable_within_a_session() {
-        let (a, b) = (for_session(3), for_session(3));
-        assert_eq!((a.title, a.placeholder, a.starters), (b.title, b.placeholder, b.starters));
+        assert_eq!((placeholder(3), starters(3, true)), (placeholder(3), starters(3, true)));
     }
 }

@@ -109,9 +109,10 @@ impl ChatView {
         self.confirm_close = None;
         self.splice_list();
         self.load_draft(cx);
-        let placeholder = greeting::for_session(self.uid).placeholder;
+        let placeholder = greeting::placeholder(self.uid);
         self.composer.update(cx, |c, cx| c.set_placeholder(placeholder, cx));
         self.refresh_saved(cx);
+        self.load_recent_folders(cx);
         // Don't wait for the file tick: drop the previous session's branch and read this one's now.
         if self.git.cwd != self.cwd {
             self.git.status = None;

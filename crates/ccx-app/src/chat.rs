@@ -300,6 +300,10 @@ pub struct ChatView {
     envs_loading: bool,
     /// Environments offered in the picker: the current one, then folders with CLI history, most recent first.
     envs: Vec<PathBuf>,
+    /// Pinned and recently used folders offered on the start screen (filled off-thread).
+    recent_folders: Vec<PathBuf>,
+    /// The start screen's Options section is unfolded.
+    start_options_open: bool,
     /// Saved CLI sessions of the current environment, newest first (read-only history, filled off-thread).
     saved: Vec<ccx_history::SessionInfo>,
     /// The folder `saved` lists, and whether that list has been read yet (else the sidebar says it is loading).
@@ -662,6 +666,7 @@ mod env_vars;
 mod settings_pages;
 mod config_ui;
 mod greeting;
+mod start;
 
 // After `swap_live!`, which it uses.
 mod limit;
@@ -908,7 +913,7 @@ impl ChatView {
         Self::index_files_for(&files, opts.cwd.clone());
         let composer = cx.new(|cx| {
             // The first session's uid is 0.
-            let mut c = Composer::new(cx, greeting::for_session(0).placeholder);
+            let mut c = Composer::new(cx, greeting::placeholder(0));
             c.filter_paste = true;
             c
         });
@@ -1233,6 +1238,8 @@ impl ChatView {
             env_menu: false,
             envs_loading: false,
             envs: Vec::new(),
+            recent_folders: Vec::new(),
+            start_options_open: false,
             saved: Vec::new(),
             saved_for: PathBuf::new(),
             saved_loaded: false,
@@ -1317,6 +1324,7 @@ impl ChatView {
         }
         this.launch = defaults::LaunchFlags::of(&this.opts, &this.settings);
         this.refresh_saved(cx);
+        this.load_recent_folders(cx);
         if !cfg!(test) && !this.opts.claude.file_stem().is_some_and(|s| s == "mock-claude") {
             if let Some(dir) = crate::new_session::default_dir() {
                 this.start_new_session_server(&dir);
