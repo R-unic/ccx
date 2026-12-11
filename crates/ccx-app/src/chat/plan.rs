@@ -1,5 +1,5 @@
-//! Plan mode's `ExitPlanMode` tool as a plan review card, like the official app, instead of an "Allow ExitPlanMode?"
-//! card.
+//! Plan mode's `ExitPlanMode` tool as a plan review sidebar, beside the chat like the terminal, instead of an "Allow
+//! ExitPlanMode?" card.
 //!
 //! Wire format (checked in the CLI 2.1.336 bundle): when Claude is done planning it calls `ExitPlanMode`, which the
 //! CLI asks about through the normal `can_use_tool` permission request. The plan is `input.plan` (Markdown); newer
@@ -40,7 +40,7 @@ pub(super) const APPROVE_MODES: [(PermissionMode, &str, &str); 3] = [
     (PermissionMode::Auto, "Approve in Auto mode", "Claude starts in Auto mode"),
 ];
 
-/// The plan card shown for the first pending permission.
+/// The plan under review: the first pending permission.
 pub(super) struct PlanState {
     pub request_id: String,
     pub md: IncrementalMd,
@@ -114,7 +114,8 @@ impl ChatView {
         cx.notify();
     }
 
-    pub(super) fn plan_card(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    /// The review panel, in the terminal's place at the right of the chat until the plan is answered.
+    pub(super) fn plan_panel(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.plan.as_ref()?;
         let blocks: Vec<AnyElement> = p
             .md
@@ -123,7 +124,7 @@ impl ChatView {
             .map(|b| &**b)
             .chain(p.md.tail().iter())
             .enumerate()
-            .map(|(i, b)| crate::md_view::render_one(b, ROW_BASE + i))
+            .map(|(i, b)| crate::md_view::render_narrow(b, ROW_BASE + i))
             .collect();
         let more = self.transcript.permissions.len() - 1;
 
@@ -174,62 +175,57 @@ impl ChatView {
         // The plan file's path is detail: it stays one hover away.
         let tip = p.path.clone();
         Some(
-            div().w_full().flex().justify_center().px_6().pb_2().child(ui::enter(
-                div()
-                    .id("plan-card")
-                    .w_full()
-                    .max_w(px(self.settings.width.px()))
-                    .max_h(px(520.))
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .p_4()
-                    .rounded(ui::radius(12.))
-                    .bg(theme::panel())
-                    .border_1()
-                    .border_color(theme::accent().opacity(0.4))
-                    .shadow(theme::elevation(1))
-                    .child(
-                        div()
-                            .id("plan-header")
-                            .when_some(tip, |d, path| d.tooltip(ui::tip_owned(path)))
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(ui::glyph_tile("☰", theme::accent(), 30.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Claude's plan: review before it starts"))
-                                    .child(div().text_xs().text_color(theme::dim()).truncate().child("Nothing changes until you approve.")),
-                            )
-                            .children((more > 0).then(|| div().flex_none().px_2().rounded_full().bg(theme::surface()).text_xs().text_color(theme::dim()).child(format!("+{more} more waiting")))),
-                    )
-                    .child(
-                        div()
-                            .id("plan-body")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .px_3()
-                            .py_2()
-                            .rounded(ui::radius(8.))
-                            .bg(theme::bg())
-                            .border_1()
-                            .border_color(theme::border())
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .children(blocks),
-                    )
-                    .child(footer),
-                ElementId::Name(format!("plan-in-{}", p.request_id).into()),
-                260,
-                12.,
-            )),
+            div()
+                .id("plan-panel")
+                .flex_none()
+                .w(ui::px(width))
+                .h_full()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_4()
+                .border_l_1()
+                .border_color(theme::divider())
+                .bg(theme::panel())
+                .font_family(ui::SANS)
+                .child(
+                    div()
+                        .id("plan-header")
+                        .when_some(tip, |d, path| d.tooltip(ui::tip_owned(path)))
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(ui::glyph_tile("☰", theme::accent(), 30.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child("Claude's plan: review before it starts"))
+                                .child(div().text_xs().text_color(theme::dim()).truncate().child("Nothing changes until you approve.")),
+                        )
+                        .children((more > 0).then(|| div().flex_none().px_2().rounded_full().bg(theme::surface()).text_xs().text_color(theme::dim()).child(format!("+{more} more waiting")))),
+                )
+                .child(
+                    div()
+                        .id("plan-body")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .px_3()
+                        .py_2()
+                        .rounded(ui::radius(8.))
+                        .bg(theme::bg())
+                        .border_1()
+                        .border_color(theme::border())
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .children(blocks),
+                )
+                .child(footer)
+                .into_any_element(),
         )
     }
 }

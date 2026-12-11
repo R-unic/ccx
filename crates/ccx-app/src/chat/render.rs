@@ -154,13 +154,14 @@ impl Render for ChatView {
             if self.settings.context_open { context_w } else { 0.0 },
             self.settings.terminal_w,
         );
-        let terminal = self.terminal_panel(term_w, cx);
+        // A plan waiting for review takes the terminal's place (and width) until it is answered.
+        let dock = self.plan_panel(term_w, cx).or_else(|| self.terminal_panel(term_w, cx));
         // The chips' row: the composer column (24 px each side of the window column), less the box's padding and the
         // meter beside them.
         let column = f32::from(window.bounds().size.width) / ui::zoom()
             - if self.settings.sidebar_open { sidebar_w } else { 0.0 }
             - if self.settings.context_open { context_w } else { 0.0 }
-            - if terminal.is_some() { term_w } else { 0.0 };
+            - if dock.is_some() { term_w } else { 0.0 };
         let chips_room = (column - 48.0).min(self.settings.width.px()) - 26.0 - meter_w;
         div()
             .size_full()
@@ -278,7 +279,6 @@ impl Render for ChatView {
             .children(self.handoff_card(cx))
             .children(self.route_banner(cx))
             .children(self.ask_modal(cx))
-            .children(self.plan_card(cx))
             .children(self.permission_bar(cx))
             .children(self.held_card(cx))
             .children(self.rewind_bar(cx))
@@ -354,8 +354,8 @@ impl Render for ChatView {
                 ),
             )
             )
-            .children(terminal.is_some().then(|| self.resize_handle("rs-terminal", Resize::Terminal, cx)))
-            .children(terminal)
+            .children(dock.is_some().then(|| self.resize_handle("rs-terminal", Resize::Terminal, cx)))
+            .children(dock)
             .children(self.settings.context_open.then(|| self.resize_handle("rs-context", Resize::Context, cx)))
             .children(context)
             .children(self.settings_modal(cx))

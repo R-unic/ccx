@@ -16,6 +16,10 @@ use std::time::{Duration, Instant};
 /// The code block whose Copy button was clicked last, and when: drives the short "Copied" state.
 static COPIED: Mutex<Option<(usize, Instant)>> = Mutex::new(None);
 
+/// A list item's marker column, in rems so it grows with the interface font like the text beside it.
+const MARKER_W: Rems = Rems(1.375);
+const MARKER_H: Rems = Rems(1.25);
+
 /// Shell code blocks get a Run button while the terminal is enabled (Settings > Code).
 static RUN_BUTTONS: AtomicBool = AtomicBool::new(false);
 
@@ -34,6 +38,14 @@ impl Global for RunHandler {}
 pub fn render_one(b: &Block, id: usize) -> AnyElement {
     let mut piece = 0;
     render_block(b, id, &mut Pieces { row: id, n: &mut piece })
+}
+
+/// `render_one` for a side panel: headings are one size down, so they don't fill a narrow column.
+pub fn render_narrow(b: &Block, id: usize) -> AnyElement {
+    match b {
+        Block::Heading { level, text } => heading(level.saturating_add(1), text, id, &mut Pieces { row: id, n: &mut 0 }),
+        _ => render_one(b, id),
+    }
 }
 
 /// Hands out selection keys in document order within one list row.
@@ -104,16 +116,7 @@ fn inline_el(i: &Inline, id: usize, p: &mut Pieces) -> AnyElement {
 
 fn render_block(b: &Block, id: usize, p: &mut Pieces) -> AnyElement {
     match b {
-        Block::Heading { level, text } => {
-            let d = div().w_full().pt_3().pb_0p5().font_weight(FontWeight::BOLD).text_color(theme::heading()).child(inline_el(text, id, p));
-            match level {
-                1 => d.text_2xl(),
-                2 => d.text_xl(),
-                3 => d.text_base(),
-                _ => d.text_sm(),
-            }
-            .into_any_element()
-        }
+        Block::Heading { level, text } => heading(*level, text, id, p),
         Block::Paragraph(i) => div().w_full().child(inline_el(i, id, p)).into_any_element(),
         Block::Code(c) => code_block(c, id, p),
         Block::List { start, items } => div()
@@ -123,8 +126,8 @@ fn render_block(b: &Block, id: usize, p: &mut Pieces) -> AnyElement {
             .gap_1()
             .children(items.iter().enumerate().map(|(n, item)| {
                 let marker: AnyElement = match start {
-                    Some(s) => div().w(px(22.)).flex_none().text_color(theme::dim()).child(format!("{}.", s + n as u64)).into_any_element(),
-                    None => div().w(px(22.)).h(px(20.)).flex_none().flex().items_center().pl_1().child(div().size(px(5.)).rounded_full().bg(theme::dim())).into_any_element(),
+                    Some(s) => div().w(MARKER_W).flex_none().text_color(theme::dim()).child(format!("{}.", s + n as u64)).into_any_element(),
+                    None => div().w(MARKER_W).h(MARKER_H).flex_none().flex().items_center().pl_1().child(div().size(px(5.)).rounded_full().bg(theme::dim())).into_any_element(),
                 };
                 div()
                     .flex()
@@ -164,6 +167,17 @@ fn render_block(b: &Block, id: usize, p: &mut Pieces) -> AnyElement {
                 .into_any_element()
         }
     }
+}
+
+fn heading(level: u8, text: &Inline, id: usize, p: &mut Pieces) -> AnyElement {
+    let d = div().w_full().pt_3().pb_0p5().font_weight(FontWeight::BOLD).text_color(theme::heading()).child(inline_el(text, id, p));
+    match level {
+        1 => d.text_2xl(),
+        2 => d.text_xl(),
+        3 => d.text_base(),
+        _ => d.text_sm(),
+    }
+    .into_any_element()
 }
 
 fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
