@@ -265,6 +265,8 @@ impl ChatView {
                     .px_2()
                     .py_1p5()
                     .rounded(ui::radius(8.))
+                    .border_1()
+                    .border_color(theme::accent())
                     .cursor_pointer()
                     .when(self.env_menu, |d| d.bg(theme::panel()))
                     .hover(|s| s.bg(theme::hover_bg()))
