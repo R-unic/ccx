@@ -200,6 +200,43 @@ impl ChatView {
         open
     }
 
+    /// Ask the CLI to stop a background task. The row goes away when the CLI lists the tasks that are left.
+    pub(super) fn stop_bg_task(&mut self, task_id: &str, cx: &mut Context<Self>) {
+        if let Some(s) = self.session.as_ref().filter(|s| s.is_alive()) {
+            if let Err(e) = s.stop_task(task_id) {
+                self.transcript.push_notice(Notice::Error(format!("Could not stop the background task: {e}")));
+            }
+        }
+        cx.notify();
+    }
+
+    /// The "stop" control of a running task, on its card row and in the output overlay. `None` without a live process,
+    /// which is the only thing that can stop it.
+    pub(super) fn stop_task_button(&self, id: String, task_id: &str, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        self.session.as_ref().filter(|s| s.is_alive())?;
+        let task_id = task_id.to_owned();
+        Some(
+            div()
+                .id(SharedString::from(id))
+                .flex_none()
+                .px_2()
+                .rounded(ui::radius(6.))
+                .border_1()
+                .border_color(theme::border())
+                .text_xs()
+                .text_color(theme::dim())
+                .cursor_pointer()
+                .hover(|d| d.text_color(theme::text()).bg(theme::accent().opacity(0.15)))
+                .tooltip(ui::tip("Stop this task"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    // The row behind the button opens the output.
+                    cx.stop_propagation();
+                    this.stop_bg_task(&task_id, cx);
+                }))
+                .child("stop"),
+        )
+    }
+
     pub(super) fn bg_output_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let v = self.bg_view.as_ref().filter(|v| v.uid == self.uid)?;
         let running = self.transcript.background.iter().any(|t| t.task_id == v.task_id);
@@ -246,6 +283,7 @@ impl ChatView {
             .children((!v.kind.is_empty()).then(|| div().flex_none().text_xs().text_color(theme::dim()).font_family(ui::MONO).child(v.kind.clone())))
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(ui::ellipsis(title)))
             .child(div().flex_none().text_xs().text_color(theme::dim()).child(meta))
+            .children(running.then(|| self.stop_task_button("bg-out-stop".into(), &v.task_id, cx)).flatten())
             .children(v.path.clone().map(|p| {
                 ui::icon_button("bg-out-open", "↗", false).tooltip(ui::tip("Open the output file")).on_click(cx.listener(move |_, _, _, cx| cx.open_with_system(&p)))
             }))

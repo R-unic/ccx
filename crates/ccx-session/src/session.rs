@@ -754,6 +754,13 @@ impl Session {
         self.write_line(&out::background_tasks(&self.next_request_id("bg"), Some(tool_use_id)))
     }
 
+    /// Stop one running background task. The CLI then lists the tasks that are left (`Event::BackgroundTasks`); a
+    /// refusal shows in the transcript.
+    pub fn stop_task(&self, task_id: &str) -> std::io::Result<()> {
+        ccx_log::info!("pid={} stop task {task_id}", self.pid);
+        self.write_line(&out::stop_task(&self.next_request_id("stop"), task_id))
+    }
+
     /// Ask for the slash-command list etc. The answer arrives as `Event::ControlResponse`.
     pub fn initialize(&self) -> std::io::Result<String> {
         let id = self.next_request_id("init");

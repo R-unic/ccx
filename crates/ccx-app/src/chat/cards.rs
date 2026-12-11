@@ -44,6 +44,7 @@ impl ChatView {
             .child(div().flex_1().min_w_0().truncate().child(ui::ellipsis(if self.busy() { "" } else { "running after the turn ended" })));
         let rows = tasks.iter().take(SHOWN).map(|t| {
             let id = t.task_id.clone();
+            let stop = self.stop_task_button(format!("bg-stop-{id}"), &t.task_id, cx);
             div()
                 .id(SharedString::from(format!("bg-task-{id}")))
                 .flex()
@@ -64,7 +65,8 @@ impl ChatView {
                 })))
                 .children(self.task_elapsed(&t.task_id).map(|e| div().flex_none().text_xs().text_color(theme::dim()).child(e)))
                 .child(div().flex_none().text_xs().text_color(theme::dim()).child("view ›"))
-        });
+                .children(stop)
+        }).collect::<Vec<_>>();
         let more = (n > SHOWN).then(|| div().pl(px(20.)).text_xs().text_color(theme::dim()).child(format!("and {} more", n - SHOWN)));
         Some(
             div().w_full().flex().justify_center().px_6().pb_1().child(

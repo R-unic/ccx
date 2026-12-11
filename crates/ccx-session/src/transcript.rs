@@ -612,6 +612,10 @@ impl Transcript {
                 let why = response["error"].as_str().unwrap_or("no reason given");
                 self.push_notice(Notice::Error(format!("Claude Code refused the MCP server change: {why}")));
             }
+            Event::ControlResponse { request_id, success: false, response } if request_id.starts_with("stop-") => {
+                let why = response["error"].as_str().unwrap_or("no reason given");
+                self.push_notice(Notice::Error(format!("Claude Code could not stop the background task: {why}")));
+            }
             Event::ControlResponse { success: true, response, .. } => {
                 if let Some(s) = ccx_proto::mcp_status_servers(response) {
                     self.mcp_status = Some(s);

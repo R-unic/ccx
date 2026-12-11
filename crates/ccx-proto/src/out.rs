@@ -32,6 +32,12 @@ pub fn background_tasks(request_id: &str, tool_use_id: Option<&str>) -> String {
     json!({"type":"control_request","request_id":request_id,"request":request}).to_string()
 }
 
+/// Stop one running background task (a shell command or an agent), named by its id in `background_tasks_changed`.
+/// The CLI tells Claude it was stopped; an unknown id is an error response.
+pub fn stop_task(request_id: &str, task_id: &str) -> String {
+    json!({"type":"control_request","request_id":request_id,"request":{"subtype":"stop_task","task_id":task_id}}).to_string()
+}
+
 /// Ask the CLI to name the session from `description` (it uses a small model). With `persist` the name is appended to
 /// the session file as an `ai-title` line, like the interactive CLI does. The answer is a `control_response` with
 /// `{"title": "..."}`. In SDK mode the CLI never titles a session on its own; the host has to ask.
@@ -143,6 +149,12 @@ mod tests {
         assert_eq!(v["request"], json!({"subtype":"background_tasks","tool_use_id":"toolu_1"}));
         let v: Value = serde_json::from_str(&background_tasks("r2", None)).unwrap();
         assert_eq!(v["request"], json!({"subtype":"background_tasks"}));
+    }
+
+    #[test]
+    fn stop_task_names_the_task() {
+        let v: Value = serde_json::from_str(&stop_task("r1", "b1")).unwrap();
+        assert_eq!(v["request"], json!({"subtype":"stop_task","task_id":"b1"}));
     }
 
     #[test]

@@ -155,6 +155,20 @@ fn backgrounding_a_running_bash_call_returns_its_result_and_ends_the_turn() {
     assert!(h.s.is_alive());
 }
 
+/// Stopping one background task takes only that one off the list; the CLI's refusal is shown.
+#[test]
+fn stopping_a_background_task_removes_it_and_a_refusal_shows() {
+    let mut h = start("bg_task", &[], |_| {});
+    h.s.send_user_text("start the servers").unwrap();
+    h.until("both tasks listed", |t| t.last_result.is_some() && t.background.len() == 2);
+    h.s.stop_task("mockbg1").unwrap();
+    h.until("one task left", |t| t.background.len() == 1);
+    assert_eq!(h.t.background[0].task_id, "mockbg2");
+    h.s.stop_task("mockbg1").unwrap();
+    h.until("the refusal", |t| t.items.iter().any(|i| matches!(i, Item::Notice(Notice::Error(s)) if s.contains("No task found with ID: mockbg1"))));
+    assert!(h.s.is_alive());
+}
+
 #[test]
 fn stream_scenario_delivers_many_deltas_through_few_wakes() {
     let mut h = start("stream:600", &[], |_| {});

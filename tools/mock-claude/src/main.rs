@@ -36,6 +36,8 @@ struct Mock {
     inited: bool,
     /// MCP servers turned off by `mcp_toggle`.
     mcp_off: std::collections::HashSet<String>,
+    /// Background tasks "running" (`bg_task` scenario): `(task id, description)`. `stop_task` removes one.
+    tasks: Vec<(String, String)>,
     scenario: Vec<String>,
     turn: usize,
     out: std::io::Stdout,
@@ -107,6 +109,7 @@ fn main() {
         delay: Duration::from_millis(std::env::var("MOCK_CLAUDE_DELAY_MS").ok().and_then(|s| s.parse().ok()).unwrap_or(0)),
         inited: false,
         mcp_off: Default::default(),
+        tasks: Vec::new(),
         scenario: std::env::var("MOCK_CLAUDE_SCENARIO").unwrap_or_else(|_| "simple".into()).split(',').map(|s| s.trim().to_owned()).collect(),
         turn: 0,
         out: std::io::stdout(),
@@ -237,6 +240,17 @@ impl Mock {
                 };
                 self.emit(&r.to_string());
             }
+            Some("stop_task") => {
+                let task = msg["request"]["task_id"].as_str().unwrap_or("").to_owned();
+                let before = self.tasks.len();
+                self.tasks.retain(|(t, _)| *t != task);
+                if self.tasks.len() < before {
+                    self.emit_tasks();
+                    self.emit(&json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{}}}).to_string());
+                } else {
+                    self.emit(&json!({"type":"control_response","response":{"subtype":"error","request_id":id,"error":format!("No task found with ID: {task}")}}).to_string());
+                }
+            }
             Some("get_context_usage") => {
                 let row = |id: &str, name: &str, tokens: u64, kind: &str| json!({"id":id,"name":name,"tokens":tokens,"kind":kind});
                 let rows = json!([
@@ -274,6 +288,11 @@ impl Mock {
         }
     }
 
+    fn emit_tasks(&mut self) {
+        let tasks: Vec<Value> = self.tasks.iter().map(|(id, d)| json!({"task_id":id,"task_type":"local_bash","description":d})).collect();
+        self.emit(&json!({"type":"system","subtype":"background_tasks_changed","tasks":tasks,"session_id":self.session_id}).to_string());
+    }
+
     fn fix(&self, line: &str, old_sid: &str) -> String {
         line.replace(old_sid, &self.session_id)
     }
@@ -300,6 +319,12 @@ impl Mock {
             "perm_edit" => self.run_perm_edit(),
             "interrupt" => self.run_interrupt(),
             "slow_bash" => self.run_slow_bash(),
+            // Two background commands that run until the host stops them.
+            "bg_task" => {
+                self.tasks = vec![("mockbg1".into(), "Dev server".into()), ("mockbg2".into(), "Watch the tests".into())];
+                self.emit_tasks();
+                self.reply_and_finish("Both are running in the background.", false);
+            }
             "image" => self.run_image(),
             "ask" => self.run_ask(),
             "plan" => self.run_plan(),
