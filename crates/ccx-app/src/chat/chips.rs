@@ -1,6 +1,7 @@
 //! Composer status chips (model, effort, mode, worktree) and their popovers.
 
 use super::*;
+use std::path::Path;
 
 /// Estimated width in unzoomed px of one chip's text, per character, and of the rest of a chip (padding, glyph, gap).
 /// Only used to pick the compact form early: a chip that still does not fit is cut with "…".
@@ -13,6 +14,17 @@ const SWITCH_EXTRA_W: f32 = 12.0;
 /// Whether chips with these labels are wider than `room` in their full form (chevrons, `gap_1` between them).
 fn too_wide(labels: &[&str], room: f32) -> bool {
     labels.iter().map(|l| CHIP_FRAME_W + CHEVRON_W + 4.0 + l.chars().count() as f32 * CHIP_CHAR_W).sum::<f32>() > room
+}
+
+fn worktree_label(on: bool) -> &'static str {
+    if on { "Separate copy" } else { "Work on a separate copy" }
+}
+
+/// Whether `dir` is in a worktree made by `claude --worktree` (`<repo>/.claude/worktrees/<name>`). Reads only the
+/// path, as this runs on every render.
+fn is_session_worktree(dir: &Path) -> bool {
+    let parts: Vec<_> = dir.components().map(|c| c.as_os_str()).collect();
+    parts.windows(3).any(|w| w[0] == ".claude" && w[1] == "worktrees")
 }
 
 impl ChatView {
@@ -115,7 +127,7 @@ impl ChatView {
         let mut labels = vec![model_label.as_str(), effort_label.as_str(), self.mode.label()];
         labels.extend(fast.as_deref());
         let worktree = in_git_repo(&self.cwd) && self.worktree_chip_wanted();
-        labels.extend(worktree.then_some(if self.worktree { "Separate copy" } else { "Work on a separate copy" }));
+        labels.extend(worktree.then(|| worktree_label(self.worktree_chip_on())));
         let switches = usize::from(fast.is_some()) + usize::from(worktree);
         labels.extend(self.account_chip(cx).is_some().then_some("#1"));
         labels.extend(retro.is_some().then_some("Retro suggested"));
@@ -177,20 +189,28 @@ impl ChatView {
         Some(self.toggle_chip("chip-fast", "⚡", label, on, true).tooltip(ui::tip(tip)).on_click(cx.listener(|this, _, _, cx| this.toggle_fast(cx))))
     }
 
-    /// The "Separate copy" (git worktree) chip. The start screen's Options holds the choice, so the chip shows only
-    /// while it is on, or on an unstarted chat that has left the start screen (a notice is showing).
+    /// The "Separate copy" (git worktree) chip. The start screen's Options holds the choice, so before the first
+    /// message the chip shows only while it is on, or once the chat has left the start screen (a notice is showing).
+    /// After that it stays, greyed out, for as long as the session works in a worktree.
     pub(super) fn worktree_chip(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let fresh = self.worktree_choosable();
         if !in_git_repo(&self.cwd) || !self.worktree_chip_wanted() {
             return None;
         }
+        let on = self.worktree_chip_on();
         let tip = if fresh { "Work on a separate copy: a git worktree (.claude/worktrees). Applies when the first message is sent." } else { "This session works on a separate copy, in its own git worktree" };
-        let chip = self.toggle_chip("chip-worktree", "⎇", if self.worktree { "Separate copy".into() } else { "Work on a separate copy".into() }, self.worktree, fresh).tooltip(ui::tip(tip));
+        let chip = self.toggle_chip("chip-worktree", "⎇", worktree_label(on).into(), on, fresh).tooltip(ui::tip(tip));
         Some(if fresh { chip.on_click(cx.listener(|this, _, _, cx| this.toggle_worktree(cx))) } else { chip })
     }
 
     fn worktree_chip_wanted(&self) -> bool {
-        self.worktree || (self.worktree_choosable() && !self.transcript.items.is_empty())
+        self.worktree_chip_on() || (self.worktree_choosable() && !self.transcript.items.is_empty())
+    }
+
+    /// The choice, or where the session really is: `worktree` is cleared on a resumed or taken-over session, and
+    /// `claude --worktree` leaves `cwd` at the main checkout, so `init` is what says Claude moved.
+    fn worktree_chip_on(&self) -> bool {
+        self.worktree || is_session_worktree(&self.cwd) || self.transcript.init.as_ref().is_some_and(|i| is_session_worktree(Path::new(&i.cwd)))
     }
 
     /// Nothing has been sent or loaded, so the worktree choice can still change. A pre-warmed idle process does not
@@ -399,6 +419,30 @@ mod tests {
             v.prewarm();
             assert!(!v.worktree && v.session.is_some(), "warm again once the worktree is off");
         });
+    }
+
+    /// A resumed or taken-over session has `worktree` cleared: where it works still keeps the chip up.
+    #[gpui::test]
+    fn worktree_chip_stays_on_a_session_in_a_worktree(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let exe = crate::test_mock::exe("mock-claude");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let tree = dir.path().join(".claude").join("worktrees").join("a-b-c");
+        std::fs::create_dir_all(&tree).unwrap();
+        let opts = Arc::new(Options { claude: exe, cwd: dir.path().to_path_buf(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+        view.update(cx, |v, cx| {
+            v.settings.prewarm = false;
+            v.worktree = false;
+            v.turns = 1;
+            assert!(v.worktree_chip(cx).is_none(), "a session in the main checkout");
+            v.cwd = tree.clone();
+            assert!(v.worktree_chip(cx).is_some(), "a saved session opened in its worktree");
+        });
+        assert!(super::is_session_worktree(&tree.join("crates")));
+        assert!(!super::is_session_worktree(&dir.path().join(".claude").join("worktrees")));
+        assert!(!super::is_session_worktree(dir.path()));
     }
 
     #[gpui::test]

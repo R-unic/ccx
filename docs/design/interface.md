@@ -14,7 +14,8 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
 - **Start screen** (before the first message): "Which folder should Claude work in?", with the current folder, up to
   three pinned or recent ones and **Choose a folder** (a folder's full path is its tooltip). In a git project,
   **Options** holds **Work on a separate copy** (a git worktree); the composer shows a chip for it only while it is on,
-  or once a notice has replaced the start screen. New sessions start with the last choice (Settings > Code,
+  or once a notice has replaced the start screen. After the first message the chip stays, greyed out, while the session
+  works in a worktree under `.claude/worktrees`, including one that was resumed or taken over by a reload. New sessions start with the last choice (Settings > Code,
   **Remember separate copy**, turns that off); resumed ones are not affected. Composer chips that flip a setting (this
   one and Fast) show a switch; chips that open a list show a chevron. Below are four example tasks that fill the composer: coding ones in a
   git project, file and document ones elsewhere. The tasks and the composer's placeholder are picked at random from
