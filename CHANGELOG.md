@@ -2,6 +2,14 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.39.0] - 2026-12-11
+
+### Features
+
+- ui: Permission prompts and tool rows read as plain sentences, with the raw tool in a tooltip (`912d4f6`)
+- discord: Customize the Rich Presence text with variables such as {title} and {sessions} (`03c8d11`)
+- improve: Cap accepted and rejected rows to two lines with a Show more link when cut off (`4ce778a`)
+
 ## [0.38.0] - 2026-12-11
 
 ### Features
