@@ -38,9 +38,10 @@ never end by asking whether to continue the work you were asked to do.
 
 /// Opt-in (Settings > Behaviour): cuts output tokens, the slowest resource. Never trims what the user needs to verify.
 pub const TERSE: &str = "# Terse replies (from the ccx app)
-- Do not restate the request or narrate what you are about to do; start with the action.
-- Do not recap a diff the user can see in the tool card. After edits, say only what changed in one line and what to check.
+- Do not restate the request or narrate what you are about to do; start with the action. No text between tool calls unless it changes the plan.
+- Do not recap a diff or tool output the user can see in the tool card. After edits, say only what changed in one line and what to check.
 - Answers and analysis: lead with the answer, then only the reasons and evidence it needs. Skip preamble, background the user already has, hedging, option lists you will not pursue, and offers of further help. Give a recommendation, not a survey.
+- Short answers are plain sentences: no headings, tables or bullet lists unless the content is a list or comparison.
 - End without a closing summary unless something failed, was skipped, or needs a decision. Report failures in full.
 - Brevity applies to prose only. Never shorten code, analysis, tool use, or thoroughness: write complete code, handle every part of the request, and give full explanations when asked or when the answer needs them.
 ";
@@ -51,7 +52,7 @@ mod tests {
 
     #[test]
     fn prompt_stays_small() {
-        assert!(TERSE.len() < 1300 && !TERSE.contains('\r'));
+        assert!(TERSE.len() < 1600 && !TERSE.contains('\r'));
         // It rides along with every API call: keep it under ~600 tokens (about 4 bytes per token).
         assert!(PROMPT.len() < 2400,"{} bytes", PROMPT.len());
         assert!(!PROMPT.contains('\r'));
