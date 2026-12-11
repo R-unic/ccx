@@ -2,6 +2,20 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.36.0] - 2026-12-11
+
+### Features
+
+- efficiency: Tell Claude to finish every part of a plan that fits one session (`1e2a56f`)
+- git: Keep files another session edited marked as Claude's (`9e95cd0`)
+- bench: Record which targets failed and which calls were refused (`4309ef2`)
+- bench: Run the benchmark on a stored account without switching to it (`a41e8e4`)
+
+### Fixes
+
+- remote: Show a prompt typed in Remote Control as a row (`2160c0c`)
+- bench: Let a run filter its test output instead of refusing the command (`684b623`)
+
 ## [0.35.0] - 2026-12-10
 
 ### Features
