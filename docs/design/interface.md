@@ -29,7 +29,9 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
   Edited-files card with Undo, and a Jump to latest pill appears when scrolled up.
 - **Composer:** one card with attach and send, a status row below with model, effort, permission-mode and context
   chips that open popovers, `/` command menu and `@` file mentions. Both menus list every match, best first, in a
-  scrolling list of eight rows (wheel, scrollbar or arrow keys). The status row stays on one line: when it is tight the
+  scrolling list of eight rows (wheel, scrollbar or arrow keys). In a sent message a `/command` or `@file` token is
+  highlighted and hovering it explains it: a saved prompt or skill shows its description, an `@file` shows the full
+  path with size, "Folder", or "Not found in this folder". The status row stays on one line: when it is tight the
   chips drop their arrows and the detail ("Default ·", "Auto ·", Fast speeds; the model and effort tooltips keep it),
   and past that their text is cut with "…".
 - **Background tasks:** a card above the composer lists the shells and agents still running, each with how long it has
