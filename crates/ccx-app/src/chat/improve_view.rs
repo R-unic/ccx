@@ -10,7 +10,7 @@
 //! thread from the saved history and run records (nothing is sent anywhere).
 
 use super::dropdown::DropOpt;
-use super::improve::{kind_label, same_folder};
+use super::improve::kind_label;
 use super::search_view::fmt_n;
 use super::*;
 use ccx_workflow::inbox::{Proposal, Status as PStatus};
@@ -326,13 +326,13 @@ impl ChatView {
             return None;
         }
         let items = &self.improve.inbox.items;
-        let here = |p: &&Proposal| same_folder(&p.folder, &self.cwd);
+        let here = |p: &&Proposal| self.improve.is_here(&p.folder, &self.cwd);
         let pending: Vec<&Proposal> = items.iter().filter(here).filter(|p| p.status == PStatus::Pending).collect();
         let mut accepted: Vec<&Proposal> = items.iter().filter(here).filter(|p| matches!(p.status, PStatus::Accepted { .. })).collect();
         accepted.sort_by_key(|p| std::cmp::Reverse(p.created_unix_ms));
         let mut dropped: Vec<&Proposal> = items.iter().filter(here).filter(|p| matches!(p.status, PStatus::Rejected { .. } | PStatus::Reverted { .. })).collect();
         dropped.sort_by_key(|p| std::cmp::Reverse(p.created_unix_ms));
-        let elsewhere = items.iter().filter(|p| p.status == PStatus::Pending && !same_folder(&p.folder, &self.cwd)).count();
+        let elsewhere = items.iter().filter(|p| p.status == PStatus::Pending && !self.improve.is_here(&p.folder, &self.cwd)).count();
 
         let data = self.improve_ui.data.clone().unwrap_or_default();
         let f = data.mean(|p| p.friction);

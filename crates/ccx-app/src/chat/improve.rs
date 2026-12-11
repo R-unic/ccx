@@ -37,8 +37,11 @@ pub(super) struct Improve {
     editing: Option<(u64, Entity<Composer>)>,
     /// The proposal being rejected and its one-line reason box (Enter or Reject confirms; an empty reason is fine).
     rejecting: Option<(u64, Entity<Composer>)>,
-    /// "Friction since the change" per accepted proposal, recomputed at most once a minute (it reads session files).
-    after: std::cell::RefCell<HashMap<u64, (Instant, Option<(f32, usize)>)>>,
+    /// Whether a proposal's folder is the folder on screen, by folder, kept for [`COUNTS_TTL`]: the Self-improvement
+    /// view draws every frame and each answer touches the file system ([`same_folder`]).
+    here: std::cell::RefCell<(PathBuf, HashMap<PathBuf, (Instant, bool)>)>,
+    /// The week's retro spend and when it was read (the view draws every frame; the ledger is a file).
+    spent: std::cell::Cell<Option<(Instant, f64)>>,
     /// When an automatic retro last started per folder (the spacing rule).
     auto_last: HashMap<PathBuf, Instant>,
     /// Signals of the session on screen and whether the inbox on disk says it had a retro, read off the UI thread;
@@ -133,6 +136,21 @@ impl Improve {
         });
     }
 
+    /// [`same_folder`] of `folder` and `cwd`, kept so a per-frame caller does not touch the file system each time.
+    pub(super) fn is_here(&self, folder: &Path, cwd: &Path) -> bool {
+        let mut cache = self.here.borrow_mut();
+        if cache.0 != cwd {
+            *cache = (cwd.to_path_buf(), HashMap::new());
+        }
+        if let Some((at, v)) = cache.1.get(folder).filter(|(at, _)| at.elapsed() < COUNTS_TTL) {
+            let _ = at;
+            return *v;
+        }
+        let v = same_folder(folder, cwd);
+        cache.1.insert(folder.to_path_buf(), (Instant::now(), v));
+        v
+    }
+
     /// Counts for the card in the context panel, which draws every frame. Matching a proposal's folder to `cwd`
     /// ([`same_folder`]) touches the file system (`.git`, canonical paths), which made the card cost most of a frame
     /// (about 11 ms of 14 to 17 ms with 25 proposals, measured 2026-12-09), so the answer is kept until the inbox
@@ -192,7 +210,13 @@ impl ChatView {
         if cfg!(test) {
             return 0.0;
         }
-        ccx_workflow::spend::SpendLog::default_path().map_or(0.0, |p| ccx_workflow::spend::SpendLog::load(&p).week_spent(ccx_workflow::spend::now_ms()))
+        if let Some((at, v)) = self.improve.spent.get().filter(|(at, _)| at.elapsed() < Duration::from_secs(5)) {
+            let _ = at;
+            return v;
+        }
+        let v = ccx_workflow::spend::SpendLog::default_path().map_or(0.0, |p| ccx_workflow::spend::SpendLog::load(&p).week_spent(ccx_workflow::spend::now_ms()));
+        self.improve.spent.set(Some((Instant::now(), v)));
+        v
     }
 
     /// Session menu → "Run retro": signals from the saved history, one tool-less `claude -p` run, proposals to the inbox.
@@ -596,17 +620,11 @@ impl ChatView {
         }
     }
 
-    pub(super) fn friction_after(&self, p: &Proposal, since_ms: u64) -> Option<(f32, usize)> {
-        if let Some((at, v)) = self.improve.after.borrow().get(&p.id) {
-            if at.elapsed() < Duration::from_secs(60) {
-                return *v;
-            }
-        }
-        let v = ccx_history::LocalBackend::default_dir()
-            .and_then(|d| ccx_history::session_path(&d, &p.session_id))
-            .and_then(|f| ccx_workflow::improve::friction_since(&f, since_ms));
-        self.improve.after.borrow_mut().insert(p.id, (Instant::now(), v));
-        v
+    /// Friction since an accepted change, from the sessions the view already read in the background (no file reads
+    /// on the UI thread; `None` until they are loaded or there are too few).
+    pub(super) fn friction_after(&self, since_ms: u64) -> Option<(f32, usize)> {
+        let d = self.improve_ui.data.as_ref()?;
+        super::improve_view::friction_after_points(&d.sessions, since_ms)
     }
 
     /// One pending proposal: kind, text (or its editor), why, a few evidence quotes, and Accept / Edit / Reject.
@@ -703,7 +721,7 @@ impl ChatView {
     pub(super) fn accepted_row(&self, p: &Proposal, cx: &mut Context<Self>) -> Div {
         let id = p.id;
         let baseline = match &p.status {
-            PStatus::Accepted { baseline: Some(b), at_unix_ms, .. } => match self.friction_after(p, *at_unix_ms) {
+            PStatus::Accepted { baseline: Some(b), at_unix_ms, .. } => match self.friction_after(*at_unix_ms) {
                 Some((a, n)) => format!(" · friction {b:.1} → {a:.1}/session ({n} since)"),
                 None => format!(" · friction before: {b:.1}/session (after: too few sessions yet)"),
             },
