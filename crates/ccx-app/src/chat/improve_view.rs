@@ -102,13 +102,34 @@ fn tile(caption: &str, value: String, sub: Option<String>, accent: Option<Hsla>)
         .children(sub.map(|s| div().text_xs().text_color(theme::dim()).child(s)))
 }
 
-/// A proposal's text in a list row: its first line until the row is opened.
+/// Lines of a proposal's text (and of its status line) a closed row shows.
+const CLOSED_LINES: usize = 2;
+/// Characters that roughly fill the closed lines; longer text is cut off.
+const CLOSED_CHARS: usize = 150;
+
+/// Whether a closed row cuts `text` off (too many lines or too long), so it needs a "Show more".
+pub(super) fn is_cut(text: &str) -> bool {
+    text.lines().count() > CLOSED_LINES || text.chars().count() > CLOSED_CHARS
+}
+
+/// A proposal's text in a list row: capped to a couple of lines until the row is opened.
 pub(super) fn proposal_title(p: &Proposal, open: bool) -> Div {
     if open {
         div().child(p.text.clone())
     } else {
-        div().truncate().child(ui::ellipsis(p.text.lines().next().unwrap_or("").to_owned()))
+        div().line_clamp(CLOSED_LINES).child(p.text.clone())
     }
+}
+
+/// The dim status line under a row's text, capped like the text while the row is closed.
+pub(super) fn proposal_meta(line: String, open: bool) -> Div {
+    let d = div().text_xs().text_color(theme::dim());
+    if open { d.child(line) } else { d.line_clamp(CLOSED_LINES).child(line) }
+}
+
+/// "Show more" / "Show less" under a row whose text or status line is cut off while closed.
+pub(super) fn show_more(cut: bool, open: bool) -> Option<Div> {
+    (cut || open).then(|| div().text_xs().text_color(theme::link()).child(if open { "Show less" } else { "Show more" }))
 }
 
 /// Why a proposal was made and the evidence it cited, shown when its row is expanded.
@@ -429,7 +450,7 @@ impl ChatView {
                 .gap_1()
                 .on_click(cx.listener(move |t, _, _, cx| t.toggle_proposal_expanded(id, cx)))
                 .child(div().text_color(theme::dim()).child(if open { "▾" } else { "▸" }))
-                .child(div().min_w_0().flex_1().flex().flex_col().child(proposal_title(p, open)).child(div().text_xs().text_color(theme::dim()).child(format!("{}, {how}", kind_label(p.kind)))));
+                .child(div().min_w_0().flex_1().flex().flex_col().child(proposal_title(p, open)).child(proposal_meta(format!("{}, {how}", kind_label(p.kind)), open)).children(show_more(is_cut(&p.text) || is_cut(&how), open)));
             rejected = rejected.child(div().flex().flex_col().gap_1().child(head).when(open, |d| d.child(proposal_detail(p))));
         }
         if dropped.len() > SHOWN_REJECTED {

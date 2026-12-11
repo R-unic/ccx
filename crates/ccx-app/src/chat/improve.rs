@@ -2,7 +2,7 @@
 //! and the Improvements card in the context panel (Accept / Reject / Revert). The work lives in `ccx_workflow`
 //! (`signals`, `retro`, `inbox`, `improve`); this file only starts it off the UI thread and shows the inbox.
 
-use super::improve_view::{proposal_detail, proposal_title};
+use super::improve_view::{is_cut, proposal_detail, proposal_meta, proposal_title, show_more};
 use super::*;
 use std::path::Path;
 use ccx_workflow::inbox::{Inbox, Proposal, Status as PStatus};
@@ -746,7 +746,7 @@ impl ChatView {
                     .gap_1()
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_proposal_expanded(id, cx)))
                     .child(div().text_color(theme::dim()).child(if open { "▾" } else { "▸" }))
-                    .child(div().min_w_0().flex_1().flex().flex_col().child(proposal_title(p, open)).child(div().text_color(theme::dim()).child(format!("{}, accepted{baseline}", kind_label(p.kind))))),
+                    .child(div().min_w_0().flex_1().flex().flex_col().child(proposal_title(p, open)).child(proposal_meta(format!("{}, accepted{baseline}", kind_label(p.kind)), open)).children(show_more(is_cut(&p.text) || is_cut(&baseline), open))),
             )
             .when(p.kind != ProposalKind::Note, |d| {
                 d.child(ui::button(("imp-revert", id as usize), "Revert", Kind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.revert_proposal(id, cx))))
