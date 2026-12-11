@@ -171,6 +171,44 @@ pub fn apply(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Import theme JSON (a file's contents or clipboard text) into the bank under `name`, or the next free "Imported N" when
+/// `name` is empty or unusable. Rejects text that is not a valid theme; the current theme is not touched.
+pub fn import_text(name: &str, text: &str) -> Result<String, String> {
+    let text = text.trim_start_matches('\u{feff}').trim();
+    crate::theme_file::resolve_text(text)?;
+    let s = store().ok_or("no data folder")?;
+    let name = match Store::clean_name(name) {
+        Some(n) => n,
+        None => {
+            let taken = s.list();
+            (1..).map(|n| format!("Imported {n}")).find(|n| !taken.contains(n)).unwrap_or_default()
+        }
+    };
+    s.save_theme(&name, text)
+}
+
+/// Import a theme `.json` file into the bank, named after the file.
+pub fn import_file(path: &Path) -> Result<String, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    import_text(&path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), &text)
+}
+
+/// The text of a saved theme, for copying out.
+pub fn export(name: &str) -> Option<String> {
+    store().and_then(|s| s.load(name))
+}
+
+/// The saved theme whose contents equal the current `theme.json`, if any.
+pub fn active() -> Option<String> {
+    let now = read_file();
+    let now = now.trim();
+    if now.is_empty() {
+        return None;
+    }
+    let s = store()?;
+    s.list().into_iter().find(|n| s.load(n).is_some_and(|t| t.trim() == now))
+}
+
 pub fn delete(name: &str) {
     if let Some(s) = store() {
         s.delete(name);
@@ -195,6 +233,12 @@ mod tests {
         // The empty snapshot ("no file") round-trips.
         s.snapshot("");
         assert_eq!(s.pop().as_deref(), Some(""));
+    }
+
+    #[test]
+    fn import_rejects_text_that_is_not_a_theme() {
+        assert!(import_text("x", "not json").is_err());
+        assert!(import_text("x", "[1,2]").is_err());
     }
 
     #[test]

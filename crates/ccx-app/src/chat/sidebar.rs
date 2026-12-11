@@ -98,6 +98,34 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Appearance > Saved themes > Import file: pick a theme `.json` and add it to the bank (not applied).
+    pub(super) fn import_theme_file(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Import theme".into()) });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(p) = paths.first() {
+                    let r = crate::theme_store::import_file(p);
+                    let _ = this.update(cx, |this, cx| {
+                        if let Err(e) = r {
+                            this.transcript.push_notice(Notice::Error(e));
+                        }
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Appearance > Saved themes > Paste: import theme JSON from the clipboard.
+    pub(super) fn import_theme_clipboard(&mut self, cx: &mut Context<Self>) {
+        let text = cx.read_from_clipboard().and_then(|i| i.text()).unwrap_or_default();
+        if let Err(e) = crate::theme_store::import_text("", &text) {
+            self.transcript.push_notice(Notice::Error(e));
+        }
+        cx.notify();
+    }
+
     pub(super) fn apply_saved_theme(&mut self, name: &str, cx: &mut Context<Self>) {
         let r = crate::theme_store::apply(name).and_then(|()| crate::theme_file::reload().map(|_| ()));
         if let Err(e) = r {

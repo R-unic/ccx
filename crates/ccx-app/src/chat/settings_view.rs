@@ -358,24 +358,38 @@ impl ChatView {
             .child(ui::button("set-theme-reset", "Reset", ui::Kind::Ghost).text_xs().when(current.is_none(), |b| b.opacity(0.5)).on_click(cx.listener(|t, _, _, cx| t.reset_theme(cx))));
         let saved = crate::theme_store::list();
         let can_undo = crate::theme_store::can_undo();
+        let active = crate::theme_store::active();
         let saved_ctl = div()
             .flex()
             .flex_col()
             .items_end()
             .gap_1()
             .children(saved.iter().enumerate().map(|(i, n)| {
-                let (a, d) = (n.clone(), n.clone());
+                let (a, d, c) = (n.clone(), n.clone(), n.clone());
+                let label = if active.as_deref() == Some(n.as_str()) { format!("● {n}") } else { n.clone() };
                 div()
                     .flex()
                     .items_center()
                     .gap_1()
-                    .child(ui::button(("set-theme-apply", i), n.clone(), ui::Kind::Secondary).text_xs().on_click(cx.listener(move |t, _, _, cx| t.apply_saved_theme(&a, cx))))
+                    .child(ui::button(("set-theme-apply", i), label, ui::Kind::Secondary).text_xs().tooltip(ui::tip("Apply this theme")).on_click(cx.listener(move |t, _, _, cx| t.apply_saved_theme(&a, cx))))
+                    .child(ui::icon_button(("set-theme-copy", i), "⧉", false).tooltip(ui::tip("Copy this theme's JSON to share")).on_click(move |_, _, cx| {
+                        if let Some(t) = crate::theme_store::export(&c) {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(t));
+                        }
+                    }))
                     .child(ui::icon_button(("set-theme-del", i), "×", false).tooltip(ui::tip("Delete this saved theme")).on_click(cx.listener(move |_, _, _, cx| {
                         crate::theme_store::delete(&d);
                         cx.notify();
                     })))
             }))
-            .child(ui::button("set-theme-save", "Save current theme", ui::Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.save_theme_copy(cx))));
+            .child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(ui::button("set-theme-save", "Save current", ui::Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.save_theme_copy(cx))))
+                    .child(ui::button("set-theme-import", "Import file", ui::Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.import_theme_file(cx))))
+                    .child(ui::button("set-theme-paste", "Paste", ui::Kind::Ghost).text_xs().tooltip(ui::tip("Import theme JSON from the clipboard")).on_click(cx.listener(|t, _, _, cx| t.import_theme_clipboard(cx)))),
+            );
         let undo_ctl = ui::button("set-theme-undo", "Undo", ui::Kind::Secondary).text_xs().when(!can_undo, |b| b.opacity(0.5)).on_click(cx.listener(|t, _, _, cx| t.undo_theme(cx)));
         let customize_ctl = ui::toggle("set-customize", self.settings.claude_customize).on_click(cx.listener(|t, _, _, cx| {
             t.settings.claude_customize = !t.settings.claude_customize;
@@ -390,7 +404,7 @@ impl ChatView {
             ("Allow low contrast", "Use theme.json colours exactly as written. Off, ccx nudges text that would be hard to read (4.5:1).", low_ctl.into_any_element()),
             ("Theme file", "theme.json in the data folder sets any colour and applies live. Claude can write it: ask \"make my theme pink\".", file_ctl.into_any_element()),
             ("Undo theme change", "Every change to theme.json, by Claude or by you, keeps the previous file (last 50).", undo_ctl.into_any_element()),
-            ("Saved themes", "Copies of theme.json in the data folder's themes folder.", saved_ctl.into_any_element()),
+            ("Theme bank", "Saved copies of theme.json (themes folder). Click one to apply it (● = in use), ⧉ copies it to share, Import file or Paste adds one without applying it.", saved_ctl.into_any_element()),
             ("Claude can restyle ccx", "Tells Claude where theme.json is and how to ask ccx to rebuild itself (\"hot reload ccx\"). Costs about 250 cached tokens per request. New sessions.", customize_ctl.into_any_element()),
             ("Zoom", "Scales the whole interface. Ctrl+= / Ctrl+- / Ctrl+0.", zoom_ctl.into_any_element()),
             ("Interface text size", "In px (14 is the default). Scales spacing set in rems too.", ui_font_ctl.into_any_element()),
