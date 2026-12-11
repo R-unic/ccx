@@ -141,7 +141,10 @@ and settings picked on purpose are not mistakes.
 - **Efficiency guide** (`efficiency.rs`, setting `efficiency`, on): a short system-prompt addition about exit codes,
   cut output, line ranges, batching independent calls, not polling with `sleep`, keeping output small and not retrying
   identical failures. It also limits those savings: read the docs that apply to a task in full and follow them, read
-  code before changing it, and finish the whole task. It is under about 500 cached tokens.
+  code before changing it, and finish the whole task: when a roadmap or plan splits the request into a few parts, do every
+  part in order in the same turn and never end by asking whether to continue (added after a session built 1 of 4 items
+  of an API roadmap and stopped to ask). Only a giant plan may stop early, at a committed stage, so a long context does not
+  burn usage. That rule is unmeasured. It is under about 600 cached tokens.
 - **Terse replies** (`terse_output`, on): 18 % fewer output tokens across code-fix and analysis prompts, with no drop in a blinded rubric check (21/24 correct with and without). Small sample (3 runs per prompt, one model); see [measurements](../findings/measurements.md). Token history's "Saved by ccx" shows an estimate of the output not written: that 18 % projected onto the `terse` ledger bytes (4 bytes per token). It is a projection, not a measurement of those turns, and is not added to "Kept out of context"; "Total saved" is the two added together, in estimated tokens. Recorded from this version on.
 - **Attachment hygiene** (`attach.rs`): images are downscaled only past what the API would shrink itself (2576 px or
   3.75 MP), transparency stays PNG, and an over-size image is re-encoded as JPEG before being refused. Files and `@`

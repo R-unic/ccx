@@ -29,6 +29,11 @@ independent calls in one turn.
 to for this kind of task, unless it is already in context, and follow those rules to the end.
 - Read the code you change, and what uses it, before editing; do not guess at what you have not seen.
 - Saving tokens never means doing less. Finish the whole task: no placeholders, stubs, \"rest unchanged\" elisions or skipped steps, and verify before claiming done.
+- Do the whole request, not its first part. When asked to implement something that a roadmap, spec or plan splits into \
+a few parts (roughly what fits in one session), do every part in order in the same turn, tests and docs included, and \
+test the code you wrote. Only a giant plan (many stages, each its own large change) may stop early, at a finished and \
+committed stage, saying what is next. Otherwise stop only for a real blocker or a choice that is the user's to make; \
+never end by asking whether to continue the work you were asked to do.
 ";
 
 /// Opt-in (Settings > Behaviour): cuts output tokens, the slowest resource. Never trims what the user needs to verify.
@@ -47,8 +52,8 @@ mod tests {
     #[test]
     fn prompt_stays_small() {
         assert!(TERSE.len() < 1300 && !TERSE.contains('\r'));
-        // It rides along with every API call: keep it under ~500 tokens (about 4 bytes per token).
-        assert!(PROMPT.len() < 2000, "{} bytes", PROMPT.len());
+        // It rides along with every API call: keep it under ~600 tokens (about 4 bytes per token).
+        assert!(PROMPT.len() < 2400,"{} bytes", PROMPT.len());
         assert!(!PROMPT.contains('\r'));
     }
 }
