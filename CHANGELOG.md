@@ -2,6 +2,19 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.41.0] - 2026-12-11
+
+### Features
+
+- git: Optionally merge a session worktree into the main checkout when a turn ends (`4816d30`)
+- ui: New sessions remember the separate-copy (worktree) choice, with a setting to turn it off (`e75bc58`)
+- ui: Show back-to-back edits of one file as a single card (`78d231c`)
+
+### Fixes
+
+- ui: Show a switch instead of a dropdown chevron on the separate copy and Fast chips (`ae70236`)
+- accounts: Wait for background tasks before switching or restarting, and make Switch now immediate (`e4ef042`)
+
 ## [0.40.0] - 2026-12-11
 
 ### Features
