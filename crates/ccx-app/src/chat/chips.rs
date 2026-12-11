@@ -177,9 +177,9 @@ impl ChatView {
     }
 
     /// Nothing has been sent or loaded, so the worktree choice can still change. A pre-warmed idle process does not
-    /// count as started.
-    fn worktree_choosable(&self) -> bool {
-        self.turns == 0 && self.resume.is_none() && !self.preparing && self.transcript.items.is_empty()
+    /// count as started, nor do ccx's own notices (a dropped pin, a launch that failed).
+    pub(super) fn worktree_choosable(&self) -> bool {
+        self.turns == 0 && self.resume.is_none() && !self.preparing && self.transcript.items.iter().all(|i| matches!(i, Item::Notice(_)))
     }
 
     fn toggle_worktree(&mut self, cx: &mut Context<Self>) {

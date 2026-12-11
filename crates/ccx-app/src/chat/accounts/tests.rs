@@ -492,8 +492,14 @@ fn a_pinned_session_runs_through_cswap_and_stops_before_a_switch_to_its_account(
     view.update(cx, |v, cx| {
         v.accounts = AccountsState::with_cswap(Some(mock_cswap(dir.path())), waker());
         wait(&mut v.accounts, |a| a.list.is_some());
+        v.settings.prewarm = true;
+        v.outbox.prewarm_seen = false;
+        v.prewarm();
+        assert!(v.session.is_some(), "warm on the default login");
         v.set_session_pin(Some(2));
         v.restart_if_due(); // a prewarmed process on the default login moves before the first message
+        assert!(v.session.is_none());
+        assert!(v.transcript.items.is_empty() && v.worktree_choosable(), "pinning a new chat leaves it new: the Worktree chip stays");
         v.submit("go".into(), cx);
         let s = v.session.as_ref().expect("spawned");
         assert_eq!(s.config.pin.as_ref().map(|p| p.account), Some(2), "spawned through cswap run");

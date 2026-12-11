@@ -75,6 +75,11 @@ impl ChatView {
         let moved = self.accounts.running(self.uid).zip(wanted).is_some_and(|(r, w)| r.account != w.account);
         self.stop_session(); // the next message respawns with --resume
         self.accounts.set_running(self.uid, None);
+        // Nothing sent yet: no history or cache to speak of. Warm again, on the wanted account.
+        if self.worktree_choosable() {
+            self.outbox.prewarm_seen = false;
+            return;
+        }
         if moved {
             self.transcript.grace = None; // it was the previous account's limit
         }
