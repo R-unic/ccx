@@ -99,7 +99,12 @@ impl ChatView {
     /// splicing it would jump, and it is measured anyway).
     pub(super) fn sync_task_lists(&mut self) {
         let was = self.pinned_list().map(|n| self.task_lists[n].at);
-        let old = std::mem::replace(&mut self.task_lists, crate::task_list::Checklist::all(&self.transcript.items));
+        let mut lists = crate::task_list::Checklist::all(&self.transcript.items);
+        let idle = !self.busy() && !self.turn_active && !super::has_running_work(&self.transcript) && crate::task_list::Checklist::ends_with_reply(&self.transcript.items);
+        if let Some(l) = lists.last_mut() {
+            l.settled = idle;
+        }
+        let old = std::mem::replace(&mut self.task_lists, lists);
         let now = self.pinned_list().map(|n| self.task_lists[n].at);
         for l in &self.task_lists {
             let moved = (was == Some(l.at)) != (now == Some(l.at));
@@ -143,6 +148,8 @@ impl ChatView {
             (format!("{current}…"), "◐", theme::accent())
         } else if list.cancelled {
             ("Stopped".to_owned(), "◐", theme::dim())
+        } else if list.settled {
+            ("Left open".to_owned(), "◐", theme::dim())
         } else if latest {
             ("Paused".to_owned(), "◐", theme::warn())
         } else {

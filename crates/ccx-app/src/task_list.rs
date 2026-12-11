@@ -33,6 +33,9 @@ pub struct Checklist {
     pub cancelled: bool,
     /// The user has sent a message since the list last changed.
     pub answered: bool,
+    /// The turn ended with a normal reply and the session is idle with no background work: nothing will touch the list
+    /// until the user speaks, so it leaves the spot above the composer. Set by the chat, not read from the transcript.
+    pub settled: bool,
 }
 
 #[derive(Default)]
@@ -147,7 +150,7 @@ impl Checklist {
                     "in_progress" => (1, e.4),
                     _ => (2, 0),
                 });
-                Self { at: l.at, cancelled: l.cancelled, answered: l.answered, items: l.tasks.into_iter().map(|(_, st, sub, af, _)| if st == "in_progress" { (st, af.unwrap_or(sub)) } else { (st, sub) }).collect() }
+                Self { at: l.at, cancelled: l.cancelled, answered: l.answered, settled: false, items: l.tasks.into_iter().map(|(_, st, sub, af, _)| if st == "in_progress" { (st, af.unwrap_or(sub)) } else { (st, sub) }).collect() }
             })
             .collect()
     }
@@ -161,9 +164,16 @@ impl Checklist {
         !self.cancelled && self.done() < self.items.len()
     }
 
-    /// The newest list stays above the composer while it has open work, and after that until the next message.
+    /// The newest list stays above the composer while it has open work, and after that until the next message, unless
+    /// the session has settled (see `settled`).
     pub fn pinned(&self) -> bool {
-        self.open() || !self.answered
+        !self.settled && (self.open() || !self.answered)
+    }
+
+    /// Whether `transcript` ends in a normal reply: the last item is finished assistant text, not a stop, an error or a
+    /// tool still running.
+    pub fn ends_with_reply(transcript: &[Item]) -> bool {
+        matches!(transcript.last(), Some(Item::Text { streaming: false, nested: false, .. }))
     }
 }
 
@@ -263,6 +273,19 @@ mod tests {
         assert!(Checklist::read(&t.items).pinned(), "the stop itself is not a message");
         t.push_user("never mind");
         assert!(!Checklist::read(&t.items).pinned());
+    }
+
+    #[test]
+    fn a_settled_list_leaves_the_pinned_spot_even_with_open_work() {
+        let mut t = Transcript::new(None);
+        t.push_user("one");
+        create(&mut t, "a");
+        let mut c = Checklist::read(&t.items);
+        assert!(c.pinned() && c.open());
+        c.settled = true;
+        assert!(!c.pinned(), "the turn ended with a reply and nothing is running");
+        assert!(!Checklist::ends_with_reply(&t.items), "a tool call is not a reply");
+        assert!(!Checklist::ends_with_reply(&[]));
     }
 
     #[test]

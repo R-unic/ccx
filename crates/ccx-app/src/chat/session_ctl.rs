@@ -416,6 +416,10 @@ impl ChatView {
         let was_active = self.turn_active;
         self.pump_session();
         let ended = was_active && !self.turn_active;
+        if ended {
+            // The session just went idle: a list the reply left open leaves its spot above the composer.
+            self.sync_task_lists();
+        }
         self.add_prompt_hook_when_idle();
         self.pump_parked();
         self.sync_peer_names();
@@ -457,6 +461,9 @@ impl ChatView {
             let (was, rows) = (self.turn_active, self.transcript.items.len());
             self.pump_apply();
             // A background turn ended, or another session wrote: the sidebar shows an unread dot until it is opened.
+            if was && !self.turn_active {
+                self.sync_task_lists();
+            }
             if (was && !self.turn_active) || self.transcript.items.iter().skip(rows).any(|i| matches!(i, Item::Peer { .. })) {
                 self.unread = true;
                 if !cfg!(test) && !self.is_job() {
