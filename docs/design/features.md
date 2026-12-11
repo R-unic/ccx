@@ -55,7 +55,7 @@ turn from plan usage, and plan usage is never converted to dollars.
 file that does not parse). Settings > Permissions lists rules across user, project and local scope with shadowed,
 redundant and unused-for-30-days marks and hygiene warnings; add, edit, delete, move, and "Test a call". The matcher is
 **approximate** and labelled so; it follows the documented rule syntax (`WebFetch(domain:x)` is that host only, absolute
-paths are written `//c/...`, `/path` in user settings is under `~/.claude`). User-scope writes need a second click. "Always allow in this project" on a permission
+paths are written `//c/...`, `/path` in user settings is under `~/.claude`). User-scope writes need a second click. "Always allow in this folder" on a permission
 card writes the narrowest exact rule to `settings.local.json`. A tool row that auto mode's classifier denied ("denied by
 the Claude Code auto mode classifier", not the "no verdict" harness failure) shows an "Add allow rule" button with the
 same narrowest rule, and "Allow similar calls" with a wider one when it is safe: a shell command keeps its program and

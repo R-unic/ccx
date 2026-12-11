@@ -85,7 +85,7 @@ MCP tools for its own shell. The CLI lists them as `mcp__ccx-terminal__terminal_
 - **Never starts a shell.** With no shell in the session, or after it ended, the call is refused with what to ask the
   user to do. The user opening the panel is the consent to have a shell at all.
 - **Permissions.** Both tools go through the CLI's normal permission card; ccx adds no allow rule. The card does not
-  offer **Always allow in this project** for `terminal_write` (for an MCP tool that rule covers any input, here any
+  offer **Always allow in this folder** for `terminal_write` (for an MCP tool that rule covers any input, here any
   command, for good), nor the "allow it" offer after an auto-mode denial. The CLI's own per-session choice is
   unchanged. The setting is also checked on every call, so turning it off stops a session that already has the tools.
 - **Transport.** `ccx.exe mcp` is a stdio MCP server the CLI starts from an inline `--mcp-config` (added to the user's

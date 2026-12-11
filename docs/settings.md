@@ -214,7 +214,7 @@ id is `APP_ID` in `discord.rs`, or set `CCX_DISCORD_APP_ID` when building.
 | Ctrl+L | Focus the composer |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous live session |
 | Ctrl+J | Jump to the next session that needs attention |
-| Alt+Y / Alt+S / Alt+A / Alt+N / Alt+M | On a permission card: allow once / allow for the session / always allow in this project / deny / deny with a message (hints are on the buttons) |
+| Alt+Y / Alt+S / Alt+A / Alt+N / Alt+M | On a permission card: Allow / allow for the session / Always allow in this folder / Don't allow / Tell Claude what to do instead (hints are on the buttons) |
 | Ctrl+Shift+F | Search all sessions (`ccx-index`) |
 | Ctrl+K | Quick switcher: type part of a session's name or folder, Enter jumps to a live session or opens a recent saved one |
 | Ctrl+Shift+U | Token history |
