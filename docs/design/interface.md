@@ -14,7 +14,8 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
 - **Start screen** (before the first message): "Which folder should Claude work in?", with the current folder, up to
   three pinned or recent ones and **Choose a folder** (a folder's full path is its tooltip). In a git project,
   **Options** holds **Work on a separate copy** (a git worktree); the composer shows a chip for it only while it is on,
-  or once a notice has replaced the start screen. Below are four example tasks that fill the composer: coding ones in a
+  or once a notice has replaced the start screen. Composer chips that flip a setting (this one and Fast) show a switch;
+  chips that open a list show a chevron. Below are four example tasks that fill the composer: coding ones in a
   git project, file and document ones elsewhere. The tasks and the composer's placeholder are picked at random from
   larger sets, and stay the same for that session.
 - **Plan review:** a sidebar right of the chat, in the [terminal](terminal.md)'s place and width until answered (its

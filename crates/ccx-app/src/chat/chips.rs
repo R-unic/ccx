@@ -7,6 +7,8 @@ use super::*;
 const CHIP_CHAR_W: f32 = 5.8;
 const CHIP_FRAME_W: f32 = 38.0;
 const CHEVRON_W: f32 = 14.0;
+/// How much wider a toggle chip's switch is than a chevron.
+const SWITCH_EXTRA_W: f32 = 12.0;
 
 /// Whether chips with these labels are wider than `room` in their full form (chevrons, `gap_1` between them).
 fn too_wide(labels: &[&str], room: f32) -> bool {
@@ -16,6 +18,16 @@ fn too_wide(labels: &[&str], room: f32) -> bool {
 impl ChatView {
     /// A toolbar pill that opens a popover; `on` highlights it while its popover is open.
     pub(super) fn chip(&self, id: &'static str, glyph: &'static str, glyph_color: Hsla, label: String, on: bool, enabled: bool) -> Stateful<Div> {
+        self.pill(id, glyph, glyph_color, label, on, enabled).children((!self.chips_compact.get()).then(|| ui::glyph(if on { "▴" } else { "▾" }, 12., theme::dim())))
+    }
+
+    /// A toolbar pill that flips a setting on click: a switch where `chip` has its chevron.
+    fn toggle_chip(&self, id: &'static str, glyph: &'static str, label: String, on: bool, enabled: bool) -> Stateful<Div> {
+        let color = if on { theme::accent() } else { theme::dim() };
+        self.pill(id, glyph, color, label, on, enabled).children((!self.chips_compact.get()).then(|| switch(on)))
+    }
+
+    fn pill(&self, id: &'static str, glyph: &'static str, glyph_color: Hsla, label: String, on: bool, enabled: bool) -> Stateful<Div> {
         let d = div()
             .id(id)
             .flex()
@@ -29,8 +41,7 @@ impl ChatView {
             .when(on, |d| d.bg(theme::accent_bg()).text_color(theme::accent()))
             .when(!on, |d| d.text_color(theme::dim()))
             .child(ui::glyph(glyph, 13., glyph_color))
-            .child(div().min_w_0().truncate().child(ui::ellipsis(label)))
-            .children((!self.chips_compact.get()).then(|| ui::glyph(if on { "▴" } else { "▾" }, 12., theme::dim())));
+            .child(div().min_w_0().truncate().child(ui::ellipsis(label)));
         if enabled { d.cursor_pointer().hover(|s| s.bg(theme::surface()).text_color(theme::text())).active(|s| s.opacity(0.7)) } else { d.opacity(0.5) }
     }
 
@@ -103,10 +114,12 @@ impl ChatView {
         let retro = self.friction_chip(cx);
         let mut labels = vec![model_label.as_str(), effort_label.as_str(), self.mode.label()];
         labels.extend(fast.as_deref());
-        labels.extend((in_git_repo(&self.cwd) && self.worktree_chip_wanted()).then_some(if self.worktree { "Separate copy" } else { "Work on a separate copy" }));
+        let worktree = in_git_repo(&self.cwd) && self.worktree_chip_wanted();
+        labels.extend(worktree.then_some(if self.worktree { "Separate copy" } else { "Work on a separate copy" }));
+        let switches = usize::from(fast.is_some()) + usize::from(worktree);
         labels.extend(self.account_chip(cx).is_some().then_some("#1"));
         labels.extend(retro.is_some().then_some("Retro suggested"));
-        let compact = too_wide(&labels, room);
+        let compact = too_wide(&labels, room - switches as f32 * SWITCH_EXTRA_W);
         self.chips_compact.set(compact);
         let retro = if compact { retro.and_then(|_| self.friction_chip(cx)) } else { retro };
         let model_tip = ui::tip_owned(format!("Model and version: {model_label}"));
@@ -156,12 +169,12 @@ impl ChatView {
         let label = self.fast_label()?;
         if let Some(why) = self.fast_blocked() {
             let tip = format!("Claude Code reports that fast mode cannot serve on this account right now ({})", why.replace('_', " "));
-            return Some(self.chip("chip-fast", "⚡", theme::dim(), label, false, false).tooltip(ui::tip_owned(tip)));
+            return Some(self.toggle_chip("chip-fast", "⚡", label, false, false).tooltip(ui::tip_owned(tip)));
         }
         let on = self.fast_on();
         let cooling = self.transcript.last_result.as_ref().and_then(|r| r.fast_mode_state.as_deref()) == Some("cooldown");
         let tip = if cooling { "Fast mode is paused after a rate limit; requests run at standard speed for now" } else { "Fast mode: faster output on the same model, at a higher price per token. Speeds are measured on this session's replies of 100+ tokens. Applies from the next request." };
-        Some(self.chip("chip-fast", "⚡", if on { theme::accent() } else { theme::dim() }, label, on, true).tooltip(ui::tip(tip)).on_click(cx.listener(|this, _, _, cx| this.toggle_fast(cx))))
+        Some(self.toggle_chip("chip-fast", "⚡", label, on, true).tooltip(ui::tip(tip)).on_click(cx.listener(|this, _, _, cx| this.toggle_fast(cx))))
     }
 
     /// The "Separate copy" (git worktree) chip. The start screen's Options holds the choice, so the chip shows only
@@ -172,7 +185,7 @@ impl ChatView {
             return None;
         }
         let tip = if fresh { "Work on a separate copy: a git worktree (.claude/worktrees). Applies when the first message is sent." } else { "This session works on a separate copy, in its own git worktree" };
-        let chip = self.chip("chip-worktree", "⎇", if self.worktree { theme::accent() } else { theme::dim() }, if self.worktree { "Separate copy".into() } else { "Work on a separate copy".into() }, self.worktree, fresh).tooltip(ui::tip(tip));
+        let chip = self.toggle_chip("chip-worktree", "⎇", if self.worktree { "Separate copy".into() } else { "Work on a separate copy".into() }, self.worktree, fresh).tooltip(ui::tip(tip));
         Some(if fresh { chip.on_click(cx.listener(|this, _, _, cx| this.toggle_worktree(cx))) } else { chip })
     }
 
