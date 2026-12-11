@@ -60,10 +60,16 @@ impl ChatView {
         self.parked.iter().filter(|p| p.alive()).count() + usize::from(self.session.as_ref().is_some_and(|s| s.is_alive()))
     }
 
-    /// Live sessions in the middle of a turn (working, or waiting for a permission): a switch now moves them to the new
-    /// account before the turn ends.
-    pub(in crate::chat) fn mid_turn_count(&self) -> usize {
-        self.live_rows().iter().filter(|r| matches!(r.1, LiveStatus::Working | LiveStatus::NeedsPermission)).count()
+    /// Live sessions with unfinished work (mid-turn, waiting for a permission, or running background tasks): a switch
+    /// now moves them to the new account before it is done.
+    pub(in crate::chat) fn unfinished_count(&self) -> usize {
+        let unfinished = |t: &Transcript, s: &Option<Session>, turn_active: bool| match LiveStatus::of(t, s, turn_active) {
+            LiveStatus::Stopped => false,
+            // A task that just ended still has its notification turn to come.
+            LiveStatus::Idle => t.background_busy(),
+            _ => true,
+        };
+        self.parked.iter().filter(|p| unfinished(&p.transcript, &p.session, p.turn_active)).count() + usize::from(unfinished(&self.transcript, &self.session, self.turn_active))
     }
 
     /// Context held by the live sessions: what a switch makes them write again on the new account's cold cache.

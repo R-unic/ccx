@@ -254,12 +254,37 @@ fn sessions_restart_when_quiet_after_a_switch(cx: &mut gpui::TestAppContext) {
 #[test]
 fn switch_text_names_the_real_cost() {
     let s = switch_text(2, 3, 241_600, 1);
-    assert!(s.contains("3 running sessions move to it at their next request") && s.contains("about 242k tokens"), "{s}");
-    assert!(s.contains("loses Claude's earlier thinking") && s.contains("1 is mid-turn now"), "{s}");
-    assert!(!s.contains("restart on"), "sessions do not wait for a restart to change login: {s}");
+    assert!(s.contains("3 running sessions re-read their context (~242k tokens) uncached"), "{s}");
+    assert!(s.contains("1 is still working"), "{s}");
     let quiet = switch_text(2, 1, 400, 0);
-    assert!(quiet.contains("1 running session moves to it at its next request and writes its context again") && !quiet.contains("about") && !quiet.contains("mid-turn now"), "{quiet}");
+    assert!(quiet.contains("1 running session re-reads its context uncached") && !quiet.contains('~') && !quiet.contains("still working"), "{quiet}");
     assert!(!switch_text(2, 0, 0, 0).contains("running session"));
+}
+
+/// "Switch now" does not wait for a working session pinned to the target: it stops it and switches.
+#[gpui::test]
+fn switch_now_stops_a_working_pinned_session_and_switches_at_once(cx: &mut gpui::TestAppContext) {
+    let exe = crate::test_mock::exe("mock-claude");
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state.json");
+    let env = vec![("MOCK_CLAUDE_SCENARIO".into(), "stream:200".into()), ("MOCK_CLAUDE_DELAY_MS".into(), "50".into()), ("MOCK_CSWAP_STATE".into(), state.into_os_string())];
+    let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env, model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    view.update(cx, |v, cx| {
+        v.accounts = AccountsState::with_cswap(Some(mock_cswap(dir.path())), waker());
+        wait(&mut v.accounts, |a| a.list.is_some());
+        v.stop_session(); // a prewarmed process would run unpinned
+        v.set_session_pin(Some(2));
+        v.submit("go".into(), cx);
+        assert!(v.busy());
+        assert_eq!(v.accounts.running(v.uid), Some(Run { account: 2, isolated: true }));
+        v.switch_now(2);
+        assert!(v.session.is_none(), "the pinned process stops at once");
+        assert_eq!(v.accounts.switching, Some(2));
+        assert_eq!(v.accounts.queued_switch, None);
+        assert_eq!(v.accounts.wanted(v.uid), Some(Run { account: 2, isolated: false }), "no second copy while the switch runs");
+    });
 }
 
 /// "Switch after turns" holds `cswap switch` while a session is mid-turn and runs it once the turn ends.
@@ -274,7 +299,7 @@ fn a_queued_switch_waits_for_the_running_turn(cx: &mut gpui::TestAppContext) {
         v.accounts = AccountsState::with_cswap(Some(mock_cswap(dir.path())), waker());
         wait(&mut v.accounts, |a| a.list.is_some());
         v.submit("go".into(), cx);
-        assert!(v.busy() && v.mid_turn_count() == 1);
+        assert!(v.busy() && v.unfinished_count() == 1);
         v.accounts.queue_switch(2);
         v.pump_accounts();
         assert_eq!(v.accounts.switching, None, "a session is mid-turn: the switch waits");
@@ -556,7 +581,43 @@ fn a_pinned_session_is_advised_about_its_own_account(cx: &mut gpui::TestAppConte
 #[test]
 fn the_switch_box_names_the_sessions_pinned_to_the_target() {
     let one = pinned_stop_text(2, &["Fix the parser".to_owned()]);
-    assert!(one.contains("Pinned to #2: \u{201c}Fix the parser\u{201d}") && one.contains("This session stops first") && one.contains("sign each other out"), "{one}");
+    assert!(one.contains("Stops \u{201c}Fix the parser\u{201d} (pinned to #2)"), "{one}");
     let two = pinned_stop_text(3, &["a".to_owned(), "b".to_owned()]);
-    assert!(two.contains("These sessions stop first") && two.contains("They come back on #3"), "{two}");
+    assert!(two.contains("\u{201c}a\u{201d}, \u{201c}b\u{201d}"), "{two}");
+}
+
+/// "Switch when idle" also waits for background tasks, and for the turn a finished one is about to start.
+#[gpui::test]
+fn a_queued_switch_waits_for_background_tasks(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = mock_view(cx);
+    let dir = tempfile::tempdir().unwrap();
+    view.update(cx, |v, cx| {
+        v.accounts = AccountsState::with_cswap(Some(mock_cswap(dir.path())), waker());
+        wait(&mut v.accounts, |a| a.list.is_some());
+        v.submit("go".into(), cx);
+    });
+    let end = Instant::now() + Duration::from_secs(20);
+    while view.update(cx, |v, cx| {
+        v.pump(cx);
+        v.busy() || v.turn_active
+    }) {
+        assert!(Instant::now() < end, "the turn never ended");
+        std::thread::sleep(Duration::from_millis(20));
+        cx.run_until_parked();
+    }
+    view.update(cx, |v, _| {
+        v.transcript.background.push(ccx_proto::BackgroundTask { task_id: "b1".into(), task_type: "local_agent".into(), description: "review".into() });
+        assert_eq!(v.unfinished_count(), 1);
+        v.accounts.queue_switch(2);
+        v.pump_accounts();
+        assert_eq!(v.accounts.switching, None, "a background task is running: the switch waits");
+        v.transcript.background.clear();
+        v.transcript.background_ended = Some(Instant::now());
+        v.pump_accounts();
+        assert_eq!(v.accounts.switching, None, "its notification turn may still start");
+        assert!(v.waiting_to_act(), "something has to tick until the settle time is over");
+        v.transcript.background_ended = None;
+        v.pump_accounts();
+        assert_eq!(v.accounts.switching, Some(2));
+    });
 }

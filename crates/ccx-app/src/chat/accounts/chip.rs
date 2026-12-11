@@ -83,7 +83,7 @@ impl ChatView {
                 _ if pinned == Some(n) => "Pinned here",
                 (true, true) => "Active",
                 (true, false) => "Active · next message",
-                (false, _) if a.queued_switch == Some(n) => "After running turns",
+                (false, _) if a.queued_switch == Some(n) => "When sessions are idle",
                 (false, true) => "This session",
                 (false, false) if is_best => "Best next",
                 (false, false) => "",

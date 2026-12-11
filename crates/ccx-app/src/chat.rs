@@ -352,6 +352,8 @@ pub struct ChatView {
     projects_dir: Option<PathBuf>,
     /// Uid of the idle session the user was told would be stopped to make room; a second send confirms.
     evict_warned: Option<u64>,
+    /// Sessions (by uid) whose process restarts for changed settings once its running work is done.
+    restart_pending: HashSet<u64>,
     /// Last time the CLI process did or was asked to do something (idle-exit clock).
     last_active: Instant,
     unread: bool,
@@ -738,7 +740,7 @@ impl LiveSession {
     }
     /// Stopping is allowed only for a quiet process: never one that is working or waiting for a permission.
     fn stoppable(&self) -> bool {
-        self.alive() && self.status() == LiveStatus::Idle && !has_running_work(&self.transcript)
+        self.alive() && self.status() == LiveStatus::Idle && !has_running_work(&self.transcript) && !self.transcript.background_busy()
     }
 }
 
@@ -895,11 +897,17 @@ impl ChatView {
         .detach();
 
         // The running time on background tasks. Between turns nothing else redraws, so tick once a second while the
-        // session on screen has a task and the window can be seen.
+        // session on screen has a task and the window can be seen. Also tick while something waits for background work
+        // to be over: the settle time after a task ends passes without any event to wake us.
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             let tick = this.update(cx, |this, cx| {
-                if ui::window_active() && !this.transcript.background_since.is_empty() {
+                if this.waiting_to_act() {
+                    if this.shell_hidden() {
+                        this.pump(cx);
+                    }
+                    cx.notify();
+                } else if ui::window_active() && !this.transcript.background_since.is_empty() {
                     cx.notify();
                 }
             });
@@ -1268,6 +1276,7 @@ impl ChatView {
             elsewhere_warned: None,
             projects_dir: ccx_history::LocalBackend::default_dir(),
             evict_warned: None,
+            restart_pending: HashSet::new(),
             last_active: Instant::now(),
             unread: false,
             tips_key: None,

@@ -37,24 +37,23 @@ impl ChatView {
         self.ensure_session();
     }
 
-    /// Remote Control was turned on while the process could not be restarted (mid-turn, a permission card open, or
-    /// a background shell or agent running): restart it as soon as it can be, so `ccx new` works from then on. Runs
-    /// once per frame for the visible session and, through `pump_parked`, for each parked one.
+    /// Remote Control was turned on while the process could not be restarted (see `holds_work`): restart it as soon
+    /// as it can be, so `ccx new` works from then on. Runs once per frame for the visible session and, through
+    /// `pump_parked`, for each parked one.
     pub(super) fn add_prompt_hook_when_idle(&mut self) {
-        if self.transcript.remote.wanted && !self.turn_active && !self.preparing && self.lacks_prompt_hook() {
+        if self.transcript.remote.wanted && !self.preparing && self.lacks_prompt_hook() {
             self.restart_with_prompt_hook();
         }
     }
 
-    /// A live process without the new-session hook while that setting is on, and safe to restart: not working, no
-    /// permission card open, and no background shell or agent (a restart would kill them). A busy process keeps Remote
-    /// Control without the hook until it is idle (`add_prompt_hook_when_idle`). Never when the hook command cannot be
-    /// built, since every restart would then come up without it again.
+    /// A live process without the new-session hook while that setting is on, and safe to restart (a restart would
+    /// lose nothing, see `holds_work`). A busy process keeps Remote Control without the hook until it is idle
+    /// (`add_prompt_hook_when_idle`). Never when the hook command cannot be built, since every restart would then come
+    /// up without it again.
     fn lacks_prompt_hook(&self) -> bool {
         self.settings.rc_new_session
-            && self.transcript.permissions.is_empty()
-            && !self.transcript.background_busy()
-            && self.session.as_ref().is_some_and(|s| s.is_alive() && !s.is_busy() && s.config.prompt_hook.is_none())
+            && !self.holds_work()
+            && self.session.as_ref().is_some_and(|s| s.is_alive() && s.config.prompt_hook.is_none())
             && crate::new_session::hook_command(&self.settings).is_some()
     }
 

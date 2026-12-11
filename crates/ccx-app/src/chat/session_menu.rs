@@ -60,7 +60,7 @@ impl ChatView {
     /// because the killed `claude` may hold the file for a moment). Sessions that are working or waiting are refused.
     pub(super) fn delete_session(&mut self, id: String, cx: &mut Context<Self>) {
         if let Some(uid) = self.live_uid_of(&id) {
-            if matches!(self.live_status(uid), Some(LiveStatus::Working | LiveStatus::NeedsPermission)) {
+            if matches!(self.live_status(uid), Some(LiveStatus::Working | LiveStatus::NeedsPermission | LiveStatus::Background)) {
                 return;
             }
             self.confirm_close = Some(uid); // the menu's own confirmation already happened
@@ -172,8 +172,10 @@ impl ChatView {
         if let Some(uid) = m.live {
             rows.push(("×", "Close session".into(), Some("Stops its process; the history stays"), true, false, Box::new(move |t, _, cx| t.close_live(uid, cx))));
         }
-        let delete_hint = if busy { "Wait for it to finish or stop it first" } else { "Moves its history to the Recycle Bin" };
-        rows.push(("⌫", if m.confirm_delete { "Click again to delete".into() } else { "Delete".into() }, Some(delete_hint), has_id && !busy, true, with_id(|t, id, _, cx| t.delete_session(id, cx))));
+        // Deleting stops the process, so background tasks hold it too.
+        let running = busy || m.live.and_then(|u| self.live_status(u)) == Some(LiveStatus::Background);
+        let delete_hint = if running { "Wait for it to finish or close it first" } else { "Moves its history to the Recycle Bin" };
+        rows.push(("⌫", if m.confirm_delete { "Click again to delete".into() } else { "Delete".into() }, Some(delete_hint), has_id && !running, true, with_id(|t, id, _, cx| t.delete_session(id, cx))));
         let confirm = m.confirm_delete;
         let last = rows.len() - 1;
         let items = rows.into_iter().enumerate().map(|(i, (g, label, hint, enabled, danger, act))| {

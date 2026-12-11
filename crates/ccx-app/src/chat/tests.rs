@@ -1274,3 +1274,27 @@ fn mcp_servers_turned_off_in_a_session_are_turned_off_again_when_it_restarts(cx:
     });
     assert_eq!(view.read_with(cx, |v, _| status(v)).as_deref(), Some("connected"));
 }
+
+/// A settings change that needs a restart leaves a process with a background task running, and restarts it once the
+/// task (and the settle time after it) is over.
+#[gpui::test]
+fn a_settings_restart_waits_for_background_tasks(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    view.update(cx, |v, cx| v.submit("go".into(), cx));
+    wait_for(&view, cx, "the turn to end", |v| v.turns == 1 && !v.busy() && !v.turn_active);
+    view.update(cx, |v, cx| {
+        v.transcript.background.push(ccx_proto::BackgroundTask { task_id: "b1".into(), task_type: "local_bash".into(), description: "tests".into() });
+        v.set_effort(Some("high"), cx);
+        v.pump(cx);
+        assert!(v.session.is_some(), "restarting now would kill the task");
+        assert!(v.waiting_to_act());
+        v.transcript.background.clear();
+        v.transcript.background_ended = Some(Instant::now());
+        v.pump(cx);
+        assert!(v.session.is_some(), "the task's notification turn may still start");
+        v.transcript.background_ended = None;
+        v.pump(cx);
+        assert!(v.session.is_none() && v.restart_pending.is_empty());
+    });
+}

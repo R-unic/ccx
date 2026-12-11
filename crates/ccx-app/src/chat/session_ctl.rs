@@ -8,9 +8,23 @@ impl ChatView {
         self.session.as_ref().is_some_and(|s| s.is_busy())
     }
 
+    /// Stopping this session's process now would cut something off: a turn, a permission card or held message, a
+    /// background task (or the turn its end is about to start), or a wait for another session.
+    pub(super) fn holds_work(&self) -> bool {
+        self.busy() || self.turn_active || has_running_work(&self.transcript) || self.transcript.background_busy() || self.transcript.waiting_for().next().is_some()
+    }
+
+    /// Something is queued behind running work (an account switch or a restart), or a background task ended so
+    /// recently that its settle time has yet to run out.
+    pub(super) fn waiting_to_act(&self) -> bool {
+        let recent = |t: &Transcript| t.background_ended.is_some_and(|at| at.elapsed() < ccx_session::transcript::BACKGROUND_SETTLE + Duration::from_secs(2));
+        self.accounts.switch_queued() || !self.restart_pending.is_empty() || recent(&self.transcript) || self.parked.iter().any(|p| recent(&p.transcript))
+    }
+
     /// Stop the process on purpose (drop kills its tree). The queue is replaced too, so the exit and anything else the
     /// old process still reports never reaches the transcript as a crash.
     pub(super) fn stop_session(&mut self) -> bool {
+        self.restart_pending.remove(&self.uid); // the next spawn picks the settings up
         if self.session.take().is_none() {
             return false;
         }
@@ -160,6 +174,10 @@ impl ChatView {
             return false;
         }
         let text = text.trim().to_owned();
+        // Sending is the user's say-so: a restart still waiting for background tasks happens now.
+        if self.restart_pending.contains(&self.uid) {
+            self.restart_process();
+        }
         self.restart_before_send();
         if !self.ensure_session() {
             cx.notify();
@@ -263,13 +281,32 @@ impl ChatView {
     }
 
     /// Model and permission mode are spawn-time flags: change them by restarting with `--resume` on the next send.
+    /// A process with unfinished work is left running until it is done, or until the user sends.
     pub(super) fn restart_for_settings(&mut self, cx: &mut Context<Self>) {
-        let id = self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty());
-        if self.stop_session() {
-            self.resume = id;
-            self.outbox.prewarm_seen = false; // a new chat's warm process was spawned with the old settings: warm a new one
+        if self.session.as_ref().is_some_and(|s| s.is_alive()) && self.holds_work() {
+            if self.restart_pending.insert(self.uid) {
+                self.transcript.push_notice(Notice::Info("The change applies when this session's running work finishes, so nothing is cut off. Sending a message applies it at once and stops any background tasks.".into()));
+            }
+        } else {
+            self.restart_process();
         }
         cx.notify();
+    }
+
+    /// A restart put off by [`Self::restart_for_settings`] runs once nothing would be lost. Runs after each pump of a
+    /// session, visible or parked.
+    fn restart_if_pending(&mut self) {
+        if self.restart_pending.contains(&self.uid) && !self.holds_work() {
+            self.restart_process();
+        }
+    }
+
+    /// Stop the process so the next spawn takes the current settings. Never mid-turn. `resume` stays as it is: the
+    /// spawn resumes the transcript's session id, and setting it would take our own writes for another app's.
+    fn restart_process(&mut self) {
+        if !self.busy() && self.stop_session() {
+            self.outbox.prewarm_seen = false; // a new chat's warm process was spawned with the old settings: warm a new one
+        }
     }
 
     pub(super) fn set_model(&mut self, m: Option<&'static str>, cx: &mut Context<Self>) {
@@ -546,6 +583,7 @@ impl ChatView {
             }
         }
         self.limit_observe();
+        self.restart_if_pending();
         self.restart_if_due();
         self.tag_session_account();
         self.record_pending_fork();

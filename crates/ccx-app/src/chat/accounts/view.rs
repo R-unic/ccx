@@ -14,11 +14,11 @@ impl ChatView {
         }
         self.pump_branches();
         if let Some(n) = self.accounts.queued_switch {
-            if self.mid_turn_count() == 0 {
+            if self.unfinished_count() == 0 {
                 // Sessions pinned to `n` run their own copy of its login: they stop before it becomes the default one.
                 let pinned = self.accounts.isolated_on(n);
                 if pinned.is_empty() {
-                    ccx_log::info!("accounts: no session mid-turn, starting the queued switch to #{n}");
+                    ccx_log::info!("accounts: starting the queued switch to #{n}");
                     self.accounts.evicting = None;
                     self.accounts.start_switch(n);
                 } else if self.accounts.evicting != Some(n) {
@@ -29,8 +29,22 @@ impl ChatView {
         }
     }
 
+    /// The confirmed "switch now": sessions pinned to `n` stop at once, cutting off a running turn (two copies of one
+    /// login can sign each other out), and the switch starts without waiting for anything.
+    pub(in crate::chat) fn switch_now(&mut self, n: u32) {
+        if self.accounts.switching.is_some() {
+            return;
+        }
+        for uid in self.accounts.isolated_on(n) {
+            self.with_session(uid, |this| this.restart_now());
+        }
+        self.accounts.evicting = None;
+        self.accounts.start_switch(n);
+    }
+
     /// Per-session half (runs for the visible session and, swapped in, for each parked one): moves the process to the
-    /// account the session wants. A busy session finishes its turn first; a permission card is never auto-resolved.
+    /// account the session wants. A busy session finishes its turn first; a permission card or held message is never
+    /// dropped.
     pub(in crate::chat) fn restart_if_due(&mut self) {
         let alive = self.session.as_ref().is_some_and(|s| s.is_alive());
         if !alive {
@@ -49,13 +63,13 @@ impl ChatView {
         if !evict && !self.accounts.restart_due(self.uid) {
             return;
         }
-        if self.busy() || !self.transcript.permissions.is_empty() {
+        if self.busy() || self.turn_active || !self.transcript.permissions.is_empty() || !self.transcript.held.is_empty() {
             return;
         }
-        // Killing the process kills its background shells and agents: leave them running on the old account and move
-        // the session over on the user's next message instead (`restart_before_send`). A switch the user confirmed to
-        // this session's pinned account cannot wait for that.
-        if self.transcript.background_busy() && !evict {
+        // Killing the process kills its background shells and agents, and ends a wait for another session: leave it
+        // running on the old account and move the session over on the user's next message instead
+        // (`restart_before_send`). A switch the user confirmed to this session's pinned account cannot wait for that.
+        if self.holds_work() && !evict {
             return;
         }
         self.restart_now();
@@ -416,14 +430,12 @@ impl ChatView {
     fn confirm_box(&self, c: Confirm, cx: &mut Context<Self>) -> impl IntoElement {
         let (text, yes): (String, Box<dyn Fn(&mut ChatView)>) = match c {
             Confirm::Switch(n) => {
-                let mut text = switch_text(n, self.live_session_count(), self.live_context_tokens(), self.mid_turn_count());
+                let mut text = switch_text(n, self.live_session_count(), self.live_context_tokens(), self.unfinished_count());
                 let pinned = self.pinned_titles(n);
                 if !pinned.is_empty() {
                     text = format!("{text}\n\n{}", pinned_stop_text(n, &pinned));
                 }
-                // Sessions pinned to `n` stop first, so the switch waits for them (`pump_accounts`).
-                let wait = !pinned.is_empty();
-                (text, Box::new(move |this: &mut ChatView| if wait { this.accounts.queue_switch(n) } else { this.accounts.start_switch(n) }))
+                (text, Box::new(move |this: &mut ChatView| this.switch_now(n)))
             }
             Confirm::Remove(n) => (
                 remove_text(n, self.accounts.list.as_ref().and_then(|l| l.get(n)).map(|a| a.email.as_str())),
@@ -439,13 +451,13 @@ impl ChatView {
         };
         let opts = matches!(c, Confirm::Auto).then(|| div().text_color(theme::dim()).child(format!("Options: {}  (change them in Settings > Accounts)", describe(&self.settings.auto))));
         let mut row = div().flex().gap_2();
-        // A session mid-turn would move accounts before the turn ends: waiting is offered first.
+        // A session still working would move accounts before it is done: waiting is offered first.
         let wait = match c {
-            Confirm::Switch(n) if self.mid_turn_count() > 0 => Some(n),
+            Confirm::Switch(n) if self.unfinished_count() > 0 => Some(n),
             _ => None,
         };
         if let Some(n) = wait {
-            row = row.child(ui::button("acc-after-turns", "Switch after turns", Kind::Primary).on_click(cx.listener(move |this, _, _, cx| {
+            row = row.child(ui::button("acc-after-turns", "Switch when idle", Kind::Primary).on_click(cx.listener(move |this, _, _, cx| {
                 this.accounts.queue_switch(n);
                 cx.notify();
             })));
@@ -534,38 +546,32 @@ pub(in crate::chat) fn step_cooldown(o: &mut AutoOptions, up: bool) {
     o.cooldown = Some(if up { (c + 60).min(hi) } else { c.saturating_sub(60).max(lo) });
 }
 
-/// What a switch to `n` does and costs. `live`: live `claude` processes; `context`: tokens they hold; `mid_turn`: those
-/// working or waiting for a permission. Each process moves to the new login at its next request (seen in transcripts:
-/// a `credential_org` change seconds after `cswap switch`, mid-turn, with "can't use thinking from another
-/// organization"), not when ccx restarts it.
 /// The remove confirmation: what goes (cswap's stored login) and what stays (the account itself).
 pub(super) fn remove_text(n: u32, email: Option<&str>) -> String {
     let who = email.filter(|e| !e.is_empty()).map_or(format!("account #{n}"), |e| format!("#{n} ({e})"));
     format!("Runs `cswap remove {n}`: cswap forgets {who} and deletes its saved login. The account itself is not affected; you can add it again with \"Log in another account\".")
 }
 
-/// What a switch to `n` does to the sessions pinned to it: they stop first (a working one finishes its turn).
+/// What a switch to `n` does to the sessions pinned to it: they stop, since two copies of one login can sign each
+/// other out.
 pub(super) fn pinned_stop_text(n: u32, titles: &[String]) -> String {
     let names = titles.iter().map(|t| format!("\u{201c}{}\u{201d}", ccx_log::clip(t, 40))).collect::<Vec<_>>().join(", ");
-    let one = titles.len() == 1;
-    format!(
-        "Pinned to #{n}: {names}. {} first (a working one finishes its turn), because two copies of one login can sign each other out. {} back on #{n} as the active account on the next message.",
-        if one { "This session stops" } else { "These sessions stop" },
-        if one { "It comes" } else { "They come" }
-    )
+    format!("Stops {names} (pinned to #{n}) until the next message.")
 }
 
-pub(super) fn switch_text(n: u32, live: usize, context: u64, mid_turn: usize) -> String {
-    let mut s = format!("Switch the active account to #{n}? This runs `cswap switch {n}` and changes the login for every terminal and every ccx session, not just this window.");
+/// What a switch to `n` does and costs. `live`: live `claude` processes; `context`: tokens they hold; `unfinished`:
+/// those mid-turn, waiting for a permission or running background tasks. Each process moves to the new login at its
+/// next request (seen in transcripts: a `credential_org` change seconds after `cswap switch`, mid-turn, with "can't use
+/// thinking from another organization"), not when ccx restarts it.
+pub(super) fn switch_text(n: u32, live: usize, context: u64, unfinished: usize) -> String {
+    let mut s = format!("Changes every terminal and session to #{n}.");
     if live > 0 {
-        let size = if context >= 1_000 { format!(" (about {}k tokens)", (context + 500) / 1000) } else { String::new() };
+        let size = if context >= 1_000 { format!(" (~{}k tokens)", (context + 500) / 1000) } else { String::new() };
         let (noun, verb_s, their) = if live == 1 { ("session", "s", "its") } else { ("sessions", "", "their") };
-        s.push_str(&format!(
-            " {live} running {noun} move{verb_s} to it at {their} next request and write{verb_s} {their} context{size} again at the full rate, because its prompt cache is cold. A turn caught mid-way also loses Claude's earlier thinking. History is kept."
-        ));
+        s.push_str(&format!(" {live} running {noun} re-read{verb_s} {their} context{size} uncached."));
     }
-    if mid_turn > 0 {
-        s.push_str(&format!(" {mid_turn} {} mid-turn now: \"Switch after turns\" waits until no turn is running.", if mid_turn == 1 { "is" } else { "are" }));
+    if unfinished > 0 {
+        s.push_str(&format!(" {unfinished} {} still working: switching now can cut that work off.", if unfinished == 1 { "is" } else { "are" }));
     }
     s
 }

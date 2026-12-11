@@ -140,9 +140,10 @@ pub struct AccountsState {
     confirm: Option<Confirm>,
     /// A `cswap switch` is running for this account.
     switching: Option<u32>,
-    /// A switch to this account waits until no live session is mid-turn (`pump_accounts` starts it). Every running
-    /// `claude` moves to the new login at its next request, so a switch mid-turn makes that turn rewrite its whole
-    /// context on the new account's cold cache and drop Claude's earlier thinking.
+    /// A switch to this account waits until no live session has unfinished work, a turn or background tasks
+    /// (`pump_accounts` starts it). Every running `claude` moves to the new login at its next request, so a switch
+    /// mid-turn makes that turn (or background agent) rewrite its whole context on the new account's cold cache and
+    /// drop Claude's earlier thinking.
     queued_switch: Option<u32>,
     /// A `cswap remove` is running for this account.
     removing: Option<u32>,
@@ -293,11 +294,16 @@ impl AccountsState {
             .ok();
     }
 
-    /// Switch to `n` once no live session is mid-turn (see `queued_switch`).
+    /// A switch is waiting for sessions to finish.
+    pub(super) fn switch_queued(&self) -> bool {
+        self.queued_switch.is_some()
+    }
+
+    /// Switch to `n` once no live session has unfinished work (see `queued_switch`).
     fn queue_switch(&mut self, n: u32) {
         self.confirm = None;
         self.queued_switch = Some(n);
-        self.notes.push(format!("Switching to account #{n} once the running turns finish."));
+        self.notes.push(format!("Switching to account #{n} once running turns and background tasks finish."));
     }
 
     /// Sign in to another account (`cswap login`); the active account is unchanged.
@@ -539,7 +545,8 @@ impl AccountsState {
     pub(super) fn wanted(&self, uid: u64) -> Option<Run> {
         let active = self.active_number();
         match self.pin(uid) {
-            Some(p) => Some(Run { account: p, isolated: active != Some(p) }),
+            // While the switch to its pin runs, a respawn must not start a second copy of that login.
+            Some(p) => Some(Run { account: p, isolated: active != Some(p) && self.switching != Some(p) }),
             None => active.map(|a| Run { account: a, isolated: false }),
         }
     }

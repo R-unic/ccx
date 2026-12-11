@@ -356,7 +356,7 @@ impl ChatView {
 
     fn drop_wait(&mut self) {
         self.transcript.stop_waiting();
-        let quiet = !self.busy() && !self.turn_active && !has_running_work(&self.transcript) && !self.transcript.remote.wanted;
+        let quiet = !self.holds_work() && !self.transcript.remote.wanted;
         if quiet && self.stop_session() {
             self.toast(Notice::Info("Stopped waiting. The session's process was stopped so the other session cannot start a turn in it; your next message resumes it.".into()));
         } else {
@@ -419,7 +419,7 @@ impl ChatView {
     pub(super) fn idle_check(&mut self) -> bool {
         let (Some(limit), Some(s)) = (self.idle_exit, self.session.as_ref()) else { return false };
         // Waiting on another session is pending work too: its notice or answer can only reach a running process.
-        let pending = has_running_work(&self.transcript) || self.transcript.waiting_for().next().is_some();
+        let pending = self.holds_work();
         if idle_exit_due(s.is_alive(), s.is_busy(), !self.transcript.permissions.is_empty() || !self.transcript.held.is_empty(), pending, self.transcript.remote.wanted, self.last_active.elapsed(), limit) {
             self.stop_session();
             return true;
