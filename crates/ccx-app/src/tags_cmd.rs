@@ -63,16 +63,9 @@ pub fn report(entries: &[Entry], only: Option<&str>) -> String {
     if shown == 0 {
         out += "No tagged sessions in the ledger.\n";
     }
-    let tags: Vec<&str> = [ccx_usage::TAG_TERSE, ccx_usage::TAG_REMOTE, ccx_usage::TAG_RETRO].into();
-    for tag in tags.into_iter().filter(|t| only.is_none_or(|o| o == *t)) {
-        let (mut with, mut without) = ((0u64, 0u64), (0u64, 0u64));
-        for (id, &(n, o)) in &turns {
-            let side = if spans.get(*id).is_some_and(|l| l.iter().any(|s| s.tag == tag)) { &mut with } else { &mut without };
-            side.0 += n;
-            side.1 = side.1.saturating_add(o);
-        }
-        let mean = |(n, o): (u64, u64)| if n == 0 { "-".to_owned() } else { (o / n).to_string() };
-        out += &format!("{tag}: {} output tokens per turn over {} turns with it, {} over {} without\n", mean(with), with.0, mean(without), without.0);
+    for st in ccx_usage::tag_stats(entries, 0).iter().filter(|s| only.is_none_or(|o| o == s.tag)) {
+        let mean = |t: &ccx_usage::TagSide| t.output_per_turn().map_or("-".to_owned(), |o| o.to_string());
+        out += &format!("{}: {} output tokens per turn over {} turns with it, {} over {} without\n", st.tag, mean(&st.with), st.with.turns, mean(&st.without), st.without.turns);
     }
     out
 }

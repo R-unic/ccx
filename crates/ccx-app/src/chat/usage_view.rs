@@ -37,6 +37,8 @@ pub(super) struct Savings {
     /// context: kept out of the totals below.
     pub terse_turns: u64,
     pub terse_tokens: u64,
+    /// Per-tag turn analytics for the range ([`ccx_usage::tag_stats`]).
+    pub tags: Vec<ccx_usage::TagStat>,
 }
 
 impl Savings {
@@ -47,7 +49,7 @@ impl Savings {
         let (dedup_reads, bytes, _) = ccx_usage::read_dedup_summary(&entries, since, 0);
         let (skill_sessions, skill_bytes) = ccx_usage::skill_list_summary(&entries, since);
         let (terse_turns, terse_bytes) = ccx_usage::terse_summary(&entries, since);
-        Savings { terse_turns, terse_tokens: ccx_usage::terse_saved_tokens(terse_bytes), filter: ccx_usage::filter_summary(&entries, since), dedup_reads, dedup_bytes: bytes, dedup_tokens: ccx_usage::est_tokens_for("read", bytes), skill_sessions, skill_bytes, skill_tokens: ccx_usage::est_tokens_for("skill-list", skill_bytes) }
+        Savings { tags: ccx_usage::tag_stats(&entries, since), terse_turns, terse_tokens: ccx_usage::terse_saved_tokens(terse_bytes), filter: ccx_usage::filter_summary(&entries, since), dedup_reads, dedup_bytes: bytes, dedup_tokens: ccx_usage::est_tokens_for("read", bytes), skill_sessions, skill_bytes, skill_tokens: ccx_usage::est_tokens_for("skill-list", skill_bytes) }
     }
 
     pub fn total_bytes(&self) -> u64 {
@@ -278,6 +280,32 @@ impl ChatView {
             .child(div().text_xs().text_color(theme::dim()).child(if none { "Nothing saved in this range yet. Savings are recorded as sessions start, as Claude replies tersely and as the output filter and read dedup run." } else { "Bytes and counts are from ccx's own ledger. Tokens are estimated from bytes (about 3 to 3.5 bytes per token) and are not part of the exact token counts above. The skill list is counted once per session, though every request in it is that much smaller. Terse replies is not measured on your turns: it applies the 18% cut from one small test to the reply text written, and is not part of \"Kept out of context\"." }))
     }
 
+    /// Sessions that carried each tag against those that did not: turns, output tokens and cost per turn. Not a
+    /// measurement of the tag: the sessions did different work.
+    fn usage_tags(d: &UsageData) -> Div {
+        let label = |tag: &str| match tag {
+            ccx_usage::TAG_TERSE => "Terse replies",
+            ccx_usage::TAG_REMOTE => "Remote Control",
+            _ => "Retro suggested",
+        };
+        let side = |s: &ccx_usage::TagSide| match (s.output_per_turn(), s.cost_per_turn()) {
+            (Some(o), Some(c)) => format!("{} sessions · {} turns · {} out/turn · ${c:.2}/turn", fmt_n(s.sessions), fmt_n(s.turns), fmt_n(o)),
+            _ => "no turns".to_owned(),
+        };
+        let rows = d.saved.tags.iter().filter(|t| t.with.turns > 0).map(|t| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().font_weight(FontWeight::MEDIUM).child(label(&t.tag)))
+                .child(div().flex().justify_between().gap_2().text_xs().child("With the tag").child(div().font_family(ui::MONO).text_color(theme::dim()).child(side(&t.with))))
+                .child(div().flex().justify_between().gap_2().text_xs().child("Without").child(div().font_family(ui::MONO).text_color(theme::dim()).child(side(&t.without))))
+        });
+        Self::usage_panel("Sessions by tag")
+            .children(rows.collect::<Vec<_>>())
+            .child(div().text_xs().text_color(theme::dim()).child("Tags are recorded from now on (see `ccx tags`). A session counts as tagged if it ever had the tag. The two sides did different work, so differences show where to look, not what the tag caused."))
+    }
+
     pub(super) fn usage_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if !self.usage.open {
             return None;
@@ -349,6 +377,7 @@ impl ChatView {
                         ]),
                     )
                     .child(Self::usage_savings(d, crate::filter_cmd::status(&self.settings)))
+                    .child(Self::usage_tags(d))
                     .child(
                         Self::usage_panel("Tokens per day")
                             .child(div().flex().items_center().justify_end().child(div().flex().gap_3().text_xs().children(colors.iter().filter(|(n, _)| !(hide && *n == "Cache read")).map(|(n, c)| div().flex().items_center().gap_1().child(div().size(px(8.)).rounded(ui::radius(4.)).bg(*c)).child(*n)))))

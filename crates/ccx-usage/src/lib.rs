@@ -209,6 +209,61 @@ impl Entry {
     }
 }
 
+/// Turns of the sessions with and without one tag.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TagSide {
+    pub sessions: u64,
+    pub turns: u64,
+    pub output: u64,
+    pub cost_usd: f64,
+}
+
+impl TagSide {
+    fn add(&mut self, u: &TurnUsage) {
+        self.turns += 1;
+        self.output = self.output.saturating_add(u.output);
+        self.cost_usd += u.cost_usd;
+    }
+
+    pub fn output_per_turn(&self) -> Option<u64> {
+        (self.turns > 0).then(|| self.output / self.turns)
+    }
+
+    pub fn cost_per_turn(&self) -> Option<f64> {
+        (self.turns > 0).then(|| self.cost_usd / self.turns as f64)
+    }
+}
+
+/// One tag's analytics: the turns at or after `since` of sessions that carried it, against the rest. Sessions differ
+/// in the work they did, so the sides show where to look, not what the tag caused.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TagStat {
+    pub tag: String,
+    pub with: TagSide,
+    pub without: TagSide,
+}
+
+/// [`TagStat`] for each of [`TAG_TERSE`], [`TAG_REMOTE`] and [`TAG_RETRO`], in that order. A session counts as tagged
+/// if it ever carried the tag.
+pub fn tag_stats(entries: &[Entry], since: u64) -> Vec<TagStat> {
+    let spans = tag_spans(entries);
+    let mut stats: Vec<TagStat> = [TAG_TERSE, TAG_REMOTE, TAG_RETRO].iter().map(|t| TagStat { tag: (*t).to_owned(), ..Default::default() }).collect();
+    let mut seen: BTreeMap<&str, ()> = BTreeMap::new();
+    for e in entries {
+        let Entry::Turn { ts, session, usage, .. } = e else { continue };
+        if *ts < since {
+            continue;
+        }
+        let first = seen.insert(session, ()).is_none();
+        for st in &mut stats {
+            let side = if spans.get(session).is_some_and(|l| l.iter().any(|s| s.tag == st.tag)) { &mut st.with } else { &mut st.without };
+            side.add(usage);
+            side.sessions += u64::from(first);
+        }
+    }
+    stats
+}
+
 /// Output-filter savings over a set of runs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FilterSummary {
@@ -383,6 +438,19 @@ mod tests {
         let span = |t: &str, start, end| TagSpan { tag: t.into(), start, end };
         assert_eq!(spans["a"], [span("rc", 1, Some(5)), span("terse", 3, None), span("rc", 8, None)]);
         assert_eq!(spans["b"], [span("retro-suggested", 4, None)]);
+    }
+
+    #[test]
+    fn tag_stats_split_turns_by_whether_the_session_ever_had_the_tag() {
+        let tag = |s: &str, t: &str| Entry::Tag { ts: 1, session: s.into(), tag: t.into(), on: true };
+        let turn = |ts, s: &str, out, cost_usd| Entry::Turn { ts, session: s.into(), model: "m".into(), usage: TurnUsage { output: out, cost_usd, ..Default::default() } };
+        let all = [tag("a", TAG_TERSE), turn(5, "a", 100, 1.0), turn(6, "a", 300, 1.0), turn(7, "b", 600, 4.0), turn(1, "b", 9999, 9.0)];
+        let t = &tag_stats(&all, 2)[0];
+        assert_eq!(t.tag, "terse");
+        assert_eq!(t.with, TagSide { sessions: 1, turns: 2, output: 400, cost_usd: 2.0 });
+        assert_eq!((t.with.output_per_turn(), t.without.output_per_turn(), t.without.cost_per_turn()), (Some(200), Some(600), Some(4.0)));
+        assert_eq!(tag_stats(&all, 2)[1].with.turns, 0);
+        assert_eq!(tag_stats(&all, 2)[1].with.output_per_turn(), None);
     }
 
     #[test]
