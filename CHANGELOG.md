@@ -2,6 +2,18 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.43.0] - 2026-12-11
+
+### Features
+
+- commit-mine: Split a shared file holding shell edits by taking the other session's recorded edits out (`84e8ae2`)
+- commit-mine: Commit the files that can be split and list the ones left out, instead of committing nothing (`3a20fd9`)
+
+### Fixes
+
+- term: Send a space for the spacebar even when the platform gives no key text (`a89746b`)
+- ui: Show the text selection highlight over inline code (`2a0dbf3`)
+
 ## [0.42.0] - 2026-12-11
 
 ### Features
