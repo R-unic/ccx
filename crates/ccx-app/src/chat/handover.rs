@@ -144,6 +144,7 @@ impl ChatView {
             live.fast = state.fast;
             live.mode = state.mode;
             live.resume = state.resume;
+            live.worktree = false;
             live.turns = state.turns;
             // A turn still running carries on here: it ends (and its queue moves on) when the process reports its result.
             live.turn_active = state.turn_active;

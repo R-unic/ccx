@@ -188,6 +188,10 @@ impl ChatView {
 
     pub(super) fn toggle_worktree(&mut self, cx: &mut Context<Self>) {
         self.worktree = !self.worktree;
+        if self.settings.remember_worktree {
+            self.settings.worktree = self.worktree;
+            self.settings.save();
+        }
         // A warm process was started for the other choice: drop it, and warm again when the worktree is off.
         self.stop_session();
         self.outbox.prewarm_seen = false;
@@ -381,6 +385,34 @@ mod tests {
             v.toggle_worktree(cx);
             v.prewarm();
             assert!(!v.worktree && v.session.is_some(), "warm again once the worktree is off");
+        });
+    }
+
+    #[gpui::test]
+    fn new_sessions_start_with_the_last_worktree_choice(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let exe = crate::test_mock::exe("mock-claude");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let cwd = dir.path().to_path_buf();
+        let opts = Arc::new(Options { claude: exe, cwd: cwd.clone(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+        view.update(cx, |v, cx| {
+            v.settings.prewarm = false;
+            assert!(!v.worktree);
+            v.toggle_worktree(cx);
+            v.new_session(cwd.clone(), cx);
+            assert!(v.worktree, "on is remembered");
+            v.toggle_worktree(cx);
+            v.new_session(cwd.clone(), cx);
+            assert!(!v.worktree, "so is off");
+            v.toggle_worktree(cx);
+            v.settings.remember_worktree = false;
+            v.new_session(cwd.clone(), cx);
+            assert!(!v.worktree, "not carried over once remembering is off");
+            v.toggle_worktree(cx);
+            v.toggle_worktree(cx);
+            assert!(v.settings.worktree, "and the stored choice is left alone");
         });
     }
 }

@@ -75,6 +75,10 @@ pub struct Settings {
     pub build_lock: bool,
     /// Start an idle `claude` for a new, empty session before the first message (V3.1): the first reply comes 0.6 to 1.5 s sooner. Costs no tokens.
     pub prewarm: bool,
+    /// The last "Separate copy" (git worktree) choice, which new sessions start with while `remember_worktree` is on.
+    pub worktree: bool,
+    /// Keep the "Separate copy" choice for new sessions. Off: each one starts without it.
+    pub remember_worktree: bool,
     /// List some bundled skills by name only, so every request carries a shorter skill list (`lean.rs`).
     pub short_skill_list: bool,
     /// Strip terminal escape codes and progress-bar redraws from text pasted into the composer (`paste_filter.rs`).
@@ -284,7 +288,7 @@ mod fit_tests {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, ui_font: 14, code_font: 14, density: 1, corner_radius: 100, animations: true, fps: 60, efficiency: true, terse_output: true, fast_chip: true, bg_hint: true, turn_timing: true, session_messaging: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, start_hidden: false, notify_done: false, loud_alerts: true, auto_update: true, output_filter: true, read_dedup: false, conflict_guard: true, build_lock: true, prewarm: true, short_skill_list: true, paste_clean: true, terminal: true, terminal_shell: "powershell".into(), terminal_tools: false, terminal_w: TERMINAL_W.1, paste_mask_secrets: true, twelve_hour: false, claude_connectors: true, filter_over_rtk: false, discord_rpc: true, discord_details: false, discord_app_id: String::new(), discord_line1: String::new(), discord_line2: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, idle_exit_mins: IDLE_EXIT_DEFAULT, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true, commit_trailer: String::new(), system_prompt: String::new(), auto_retro: vec![], retro_weekly_cap_usd: 2.0 }
+        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, ui_font: 14, code_font: 14, density: 1, corner_radius: 100, animations: true, fps: 60, efficiency: true, terse_output: true, fast_chip: true, bg_hint: true, turn_timing: true, session_messaging: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, start_hidden: false, notify_done: false, loud_alerts: true, auto_update: true, output_filter: true, read_dedup: false, conflict_guard: true, build_lock: true, prewarm: true, worktree: false, remember_worktree: true, short_skill_list: true, paste_clean: true, terminal: true, terminal_shell: "powershell".into(), terminal_tools: false, terminal_w: TERMINAL_W.1, paste_mask_secrets: true, twelve_hour: false, claude_connectors: true, filter_over_rtk: false, discord_rpc: true, discord_details: false, discord_app_id: String::new(), discord_line1: String::new(), discord_line2: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, idle_exit_mins: IDLE_EXIT_DEFAULT, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true, commit_trailer: String::new(), system_prompt: String::new(), auto_retro: vec![], retro_weekly_cap_usd: 2.0 }
     }
 }
 
@@ -292,6 +296,11 @@ impl Settings {
     /// The idle exit as a duration; `None` = never.
     pub fn idle_exit(&self) -> Option<std::time::Duration> {
         (self.idle_exit_mins > 0).then(|| std::time::Duration::from_secs(u64::from(self.idle_exit_mins) * 60))
+    }
+
+    /// Whether a new session starts with "Separate copy" on.
+    pub fn worktree_default(&self) -> bool {
+        self.remember_worktree && self.worktree
     }
 
     /// `None` in test builds: tests click settings controls, and a save would change the user's real settings under a
@@ -359,6 +368,8 @@ impl Settings {
             conflict_guard: v.get("conflict_guard").and_then(Value::as_bool).unwrap_or(d.conflict_guard),
             build_lock: v.get("build_lock").and_then(Value::as_bool).unwrap_or(d.build_lock),
             prewarm: v.get("prewarm").and_then(Value::as_bool).unwrap_or(d.prewarm),
+            worktree: v.get("worktree").and_then(Value::as_bool).unwrap_or(d.worktree),
+            remember_worktree: v.get("remember_worktree").and_then(Value::as_bool).unwrap_or(d.remember_worktree),
             short_skill_list: v.get("short_skill_list").and_then(Value::as_bool).unwrap_or(d.short_skill_list),
             paste_clean: v.get("paste_clean").and_then(Value::as_bool).unwrap_or(d.paste_clean),
             terminal: v.get("terminal").and_then(Value::as_bool).unwrap_or(d.terminal),
@@ -416,6 +427,8 @@ impl Settings {
         v["turn_timing"] = self.turn_timing.into();
         v["session_messaging"] = self.session_messaging.into();
         v["prewarm"] = self.prewarm.into();
+        v["worktree"] = self.worktree.into();
+        v["remember_worktree"] = self.remember_worktree.into();
         v["conflict_guard"] = self.conflict_guard.into();
         v["build_lock"] = self.build_lock.into();
         v["idle_exit_mins"] = self.idle_exit_mins.into();
@@ -549,7 +562,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_tolerates_junk() {
-        let s = Settings { short_skill_list: false, terminal: false, terminal_shell: "bash".into(), terminal_tools: true, terminal_w: 400.0, paste_clean: false, paste_mask_secrets: false, twelve_hour: true, claude_connectors: false, theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, route_rules: vec![ccx_accounts::Rule { model: "opus".into(), pick: Some(ccx_accounts::Pick::MostWeeklyHeadroom), ..Default::default() }], zoom: 130, ui_font: 16, code_font: 12, density: 2, corner_radius: 50, animations: false, fps: 120, efficiency: false, terse_output: true, fast_chip: false, bg_hint: false, turn_timing: false, session_messaging: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, start_hidden: true, notify_done: true, loud_alerts: false, auto_update: false, output_filter: false, read_dedup: false, conflict_guard: false, build_lock: false, prewarm: false, filter_over_rtk: true, discord_rpc: true, discord_details: true, discord_app_id: "123456789012345678".into(), discord_line1: "{title}".into(), discord_line2: "{working} busy".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, idle_exit_mins: 0, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false, commit_trailer: "Co-Authored-By: X <x@example.com>".into(), system_prompt: "Answer in French.".into(),auto_retro: vec!["proj".into()], retro_weekly_cap_usd: 5.0 };
+        let s = Settings { short_skill_list: false, terminal: false, terminal_shell: "bash".into(), terminal_tools: true, terminal_w: 400.0, paste_clean: false, paste_mask_secrets: false, twelve_hour: true, claude_connectors: false, theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, route_rules: vec![ccx_accounts::Rule { model: "opus".into(), pick: Some(ccx_accounts::Pick::MostWeeklyHeadroom), ..Default::default() }], zoom: 130, ui_font: 16, code_font: 12, density: 2, corner_radius: 50, animations: false, fps: 120, efficiency: false, terse_output: true, fast_chip: false, bg_hint: false, turn_timing: false, session_messaging: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, start_hidden: true, notify_done: true, loud_alerts: false, auto_update: false, output_filter: false, read_dedup: false, conflict_guard: false, build_lock: false, prewarm: false, worktree: true, remember_worktree: false, filter_over_rtk: true, discord_rpc: true, discord_details: true, discord_app_id: "123456789012345678".into(), discord_line1: "{title}".into(), discord_line2: "{working} busy".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, idle_exit_mins: 0, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false, commit_trailer: "Co-Authored-By: X <x@example.com>".into(), system_prompt: "Answer in French.".into(),auto_retro: vec!["proj".into()], retro_weekly_cap_usd: 5.0 };
         assert_eq!(Settings::from_bytes(&s.to_bytes()), s);
         assert_eq!(Settings::from_bytes(b"{ nope"), Settings::default());
         assert_eq!(Settings::from_bytes(br#"{"theme":"neon"}"#), Settings::default());

@@ -443,6 +443,7 @@ impl ChatView {
         }
         let mut fresh = self.blank_live(env.clone());
         fresh.mode = PermissionMode::from_str(wf.permission_mode.cli()).unwrap_or(PermissionMode::Default);
+        fresh.worktree = wf.worktree;
         let uid = fresh.uid;
         self.workflows.cfgs.insert(uid, JobCfg { model: wf.model.clone(), allowed_tools: wf.allowed_tools.clone(), worktree: wf.worktree });
         let mut runner = Runner::new(wf, env.clone());

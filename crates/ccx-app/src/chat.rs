@@ -387,8 +387,8 @@ pub struct ChatView {
     accounts: AccountsState,
     /// X7: the Branches card's tree (loaded in the background when the context panel is open).
     branches: branches_view::BranchesState,
-    /// "Worktree" toggle: the next session that starts in this window runs in its own git worktree (`claude --worktree`).
-    /// Off for every new session; only offered in a git repository and only before the session has started.
+    /// "Separate copy" toggle: this session runs in its own git worktree (`claude --worktree`). A new session starts
+    /// with the last choice (`Settings::worktree_default`); only offered in a git repository, before the first message.
     worktree: bool,
     model: Option<&'static str>,
     effort: Option<&'static str>,
@@ -568,6 +568,8 @@ struct LiveSession {
     /// Fast mode picked in the Fast chip for this session; `None` = whatever the CLI reports (its own settings).
     fast: Option<bool>,
     mode: PermissionMode,
+    /// See the field of the same name on `ChatView`.
+    worktree: bool,
     turn_started: Option<Instant>,
     resume: Option<String>,
     snap: Vec<(usize, usize)>,
@@ -616,7 +618,7 @@ struct LiveSession {
 /// Exchange every per-session field of `$a` and `$b` (same names on both).
 macro_rules! swap_live {
     ($a:expr, $b:expr) => {
-        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, fast, mode, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer, term, mcp_off, mcp_off_sent)
+        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, fast, mode, worktree, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer, term, mcp_off, mcp_off_sent)
     };
     (@ $a:expr, $b:expr; $($f:ident),*) => { $( std::mem::swap(&mut $a.$f, &mut $b.$f); )* };
 }
@@ -1322,6 +1324,7 @@ impl ChatView {
             this.effort = defaults::effort_id(this.settings.effort.as_deref());
             this.ultracode = this.settings.ultracode;
         }
+        this.worktree = this.settings.worktree_default();
         this.launch = defaults::LaunchFlags::of(&this.opts, &this.settings);
         this.refresh_saved(cx);
         this.load_recent_folders(cx);

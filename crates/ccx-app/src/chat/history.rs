@@ -259,6 +259,7 @@ impl ChatView {
         self.live_from = self.transcript.items.len();
         self.history_seen.insert(info.id.clone(), std::fs::metadata(&info.path).map(|m| m.len()).unwrap_or(0));
         self.resume = Some(info.id);
+        self.worktree = false;
         self.outbox = Default::default();
         self.load_draft(cx);
         cx.notify();
