@@ -454,6 +454,12 @@ pub fn mean_friction(sessions: &[SessionSignals]) -> Option<f32> {
     (!s.is_empty()).then(|| s.iter().map(|x| x.friction() as f32).sum::<f32>() / s.len() as f32)
 }
 
+/// Whether `md` (a CLAUDE.md) already has a line that says what the proposed `text` says (same test as for two proposals),
+/// so a retro cannot file a rule the project already has, however it is worded.
+pub fn already_in_claude_md(md: &str, text: &str) -> bool {
+    text.lines().map(str::trim).filter(|t| !t.is_empty()).all(|t| md.lines().map(str::trim).any(|l| !l.is_empty() && same_idea(ProposalKind::ClaudeMd, l, t)))
+}
+
 /// Whether two proposals of one kind say the same thing. Exact text always counts. Rule and note lines also count
 /// when their words overlap a lot (the owner rejected a reworded copy as "duplicate"); workflows and skills are whole
 /// files, so they only match exactly.
@@ -475,6 +481,14 @@ fn same_idea(kind: ProposalKind, a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rule_the_claude_md_already_has_is_not_filed_again() {
+        let md = "# P\n- Run the workspace tests with `cargo test --workspace --no-fail-fast` the first time.\n- Keep builds on D.\n";
+        assert!(already_in_claude_md(md, "- Run the workspace tests the first time with `cargo test --workspace --no-fail-fast`."));
+        assert!(!already_in_claude_md(md, "- Pipe cargo output through Select-String for results only."));
+        assert!(!already_in_claude_md(md, "- Keep builds on D.\n- Also never use unwrap in tests."), "every line must be covered");
+    }
 
     #[test]
     fn reworded_rule_is_a_duplicate() {

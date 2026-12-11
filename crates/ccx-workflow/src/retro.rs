@@ -155,30 +155,60 @@ Below is evidence of friction, extracted automatically. Propose at most 5 small,
     }
     match i.claude_md {
         Some(md) if !md.trim().is_empty() => {
-            let md: String = md.chars().take(CLAUDE_MD_CHARS).collect();
+            let md = md_for_prompt(md);
             p.push_str(&format!("Current project CLAUDE.md:\n<claude_md>\n{md}\n</claude_md>\n\n"));
         }
         _ => p.push_str("The project has no CLAUDE.md yet.\n\n"),
     }
+    // Newest first-line summaries only: a rejected workflow or skill edit is a whole file, and the lists only grow.
+    let recent = |n: usize| n.saturating_sub(MAX_LISTED);
     if !i.accepted.is_empty() {
         p.push_str("Already accepted earlier (do not propose again):\n");
-        for a in i.accepted {
-            p.push_str(&format!("- {a}\n"));
+        for a in &i.accepted[recent(i.accepted.len())..] {
+            p.push_str(&format!("- {}\n", one_line(a)));
         }
         p.push('\n');
     }
     if !i.rejected.is_empty() {
         p.push_str("Rejected earlier by the user (do not propose these or close variants):\n");
-        for (t, why) in i.rejected {
+        for (t, why) in &i.rejected[recent(i.rejected.len())..] {
             if why.is_empty() {
-                p.push_str(&format!("- {t}\n"));
+                p.push_str(&format!("- {}\n", one_line(t)));
             } else {
-                p.push_str(&format!("- {t} (reason: {why})\n"));
+                p.push_str(&format!("- {} (reason: {why})\n", one_line(t)));
             }
         }
         p.push('\n');
     }
     p
+}
+
+/// Earlier decisions listed in a prompt, newest only.
+const MAX_LISTED: usize = 40;
+/// Characters of one earlier decision shown.
+const LISTED_CHARS: usize = 240;
+/// The tail of a CLAUDE.md kept when it is cut: accepted lines are appended at the end, and a retro that cannot see
+/// them proposes them again.
+const CLAUDE_MD_TAIL: usize = 3_000;
+
+fn one_line(s: &str) -> String {
+    let first = s.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    if first.chars().count() > LISTED_CHARS {
+        format!("{}…", first.chars().take(LISTED_CHARS).collect::<String>())
+    } else {
+        first.to_owned()
+    }
+}
+
+/// `md` for the prompt: whole when it fits, else its start and its end (where retro lines are appended) with a marker.
+fn md_for_prompt(md: &str) -> String {
+    let n = md.chars().count();
+    if n <= CLAUDE_MD_CHARS {
+        return md.to_owned();
+    }
+    let head: String = md.chars().take(CLAUDE_MD_CHARS - CLAUDE_MD_TAIL).collect();
+    let tail: String = md.chars().skip(n - CLAUDE_MD_TAIL).collect();
+    format!("{head}\n[... middle of CLAUDE.md left out ...]\n{tail}")
 }
 
 /// The parsed retro result.
@@ -466,6 +496,18 @@ Read the diff first.";
         for bad in ["Bash", "Bash(*)", "Edit", "Write", "Bash(rm -rf:*)", "Bash(git push:*)", "Bash(:*)", "PowerShell(Remove-Item:*)", "Bash(cargo"] {
             assert!(!allow_rule_ok(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_long_claude_md_keeps_its_end_and_old_decisions_are_short_and_capped() {
+        let md = format!("{}\n- LAST retro line", "x".repeat(CLAUDE_MD_CHARS + 500));
+        let cut = md_for_prompt(&md);
+        assert!(cut.ends_with("- LAST retro line") && cut.contains("left out"));
+        assert!(cut.chars().count() < CLAUDE_MD_CHARS + 100);
+        let s = from_history("x", &[]);
+        let rejected: Vec<(String, String)> = (0..60).map(|n| (format!("rule {n}\nname = \"{}\"", "w".repeat(5_000)), String::new())).collect();
+        let p = prompt(&RetroInput { folder: Path::new("C:/repo"), signals: &s, repeated: &[], claude_md: Some(&md), rejected: &rejected, accepted: &[], skills: &[] });
+        assert!(p.contains("- rule 59\n") && !p.contains("- rule 19\n") && !p.contains("www"), "{} chars", p.len());
     }
 
     #[test]

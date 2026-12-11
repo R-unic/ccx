@@ -111,7 +111,10 @@ pub fn retro_session(session_file: &Path, folder: &Path, inbox_path: &Path, run:
     let skills = crate::skills::project_skills(folder);
     let p = prompt(&RetroInput { folder, signals: &sig, repeated: &repeated, claude_md: claude_md.as_deref(), rejected: &rejected, accepted: &accepted, skills: &skills });
     let evidence_count = sig.evidence.len() + repeated.len();
-    let out = run.run(&p, evidence_count)?;
+    let mut out = run.run(&p, evidence_count)?;
+    if let Some(md) = claude_md.as_deref() {
+        out.proposals.retain(|d| !(d.kind == crate::retro::ProposalKind::ClaudeMd && crate::inbox::already_in_claude_md(md, &d.text)));
+    }
     let mut inbox = Inbox::load(inbox_path);
     let added = inbox.add_from_retro(folder, &sig, &repeated, out.proposals);
     inbox.save(inbox_path).map_err(|e| format!("could not save the inbox: {e}"))?;
