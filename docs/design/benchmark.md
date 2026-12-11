@@ -51,8 +51,9 @@ files changed, note).
 - The sandbox is a new repository holding only the parent commit (shallow fetch), so the answer is not in its history.
   The test files are added after `claude` has finished. A tool call that names the source repository drops the run from
   the comparison.
-- `claude` runs headless with `--permission-mode acceptEdits`, `--no-session-persistence` and an allow list of `cargo`
-  and local `git` commands. Anything else is refused and counted.
+- `claude` runs headless with `--permission-mode acceptEdits`, `--no-session-persistence` and an allow list of `cargo`,
+  local `git` and the read-only commands their output is piped through. Anything else is refused and counted. The
+  PowerShell tool is switched off, so every arm works in Bash.
 - Your user settings, hooks and global `CLAUDE.md` apply to every arm.
 
 ## Quality scores

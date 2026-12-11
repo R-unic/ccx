@@ -9,11 +9,12 @@ use ccx_proc::{spawn_hidden, ChildProcess, SpawnSpec};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// What a run may do without asking. Anything else is refused (nobody is there to answer) and counted. Edits inside
-/// the sandbox come from `acceptEdits`.
-const ALLOWED: &str = "Bash(cargo:*),Bash(git add:*),Bash(git commit:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),\
-Bash(rtk cargo:*),Bash(rtk git add:*),Bash(rtk git commit:*),Bash(rtk git status:*),Bash(rtk git diff:*),Bash(rtk git log:*),Bash(rtk git show:*),\
-PowerShell(cargo *),PowerShell(git add *),PowerShell(git commit *),PowerShell(git status*),PowerShell(git diff*),PowerShell(git log*)";
+/// What a run may do without asking: `cargo`, local `git`, and the read-only commands their output is piped through
+/// (a pipeline is refused if any part of it is). Anything else is refused (nobody is there to answer) and counted.
+/// Edits inside the sandbox come from `acceptEdits`.
+const ALLOWED: &str = "Bash(cargo:*),Bash(git add:*),Bash(git commit:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-list:*),\
+Bash(rtk cargo:*),Bash(rtk git add:*),Bash(rtk git commit:*),Bash(rtk git status:*),Bash(rtk git diff:*),Bash(rtk git log:*),Bash(rtk git show:*),Bash(rtk git rev-list:*),\
+Bash(grep:*),Bash(rtk grep:*),Bash(head:*),Bash(tail:*),Bash(cut:*),Bash(wc:*),Bash(rtk wc:*),Bash(cat:*),Bash(rtk read:*),Bash(ls:*),Bash(rtk ls:*),Bash(file:*)";
 
 #[derive(Serialize, Deserialize, Default, Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
@@ -149,7 +150,9 @@ impl Session {
             .spec()
             .cwd(s.cwd)
             .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"])
-            .args(["--permission-mode", "acceptEdits", "--allowedTools", ALLOWED]);
+            // The CLI asks about a PowerShell pipeline into `Select-String` whatever the rules say (2.1.341), so a run
+            // could never filter its test output; with Bash alone it can.
+            .args(["--permission-mode", "acceptEdits", "--allowedTools", ALLOWED, "--disallowedTools", "PowerShell"]);
         if let Some(m) = s.model {
             spec = spec.args(["--model", m]);
         }
