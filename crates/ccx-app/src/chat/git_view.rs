@@ -37,11 +37,14 @@ pub(super) struct GitUi {
     pub drafting: bool,
     /// A refresh was requested while one was running; rerun when it finishes.
     pub stale: bool,
+    /// [`crate::guard::key`] of every file any session's `Edit` (or Bash edit) recorded in the guard ledger, read during
+    /// refresh. Keeps a file another session changed marked as Claude's.
+    pub ledger_edits: HashSet<String>,
 }
 
 impl GitUi {
     pub fn new() -> Self {
-        GitUi { stale: false, open: false, drafting: false, status: None, cwd: PathBuf::new(), loading: false, selected: HashSet::new(), pending: None, message: None, result: None, stamp: None, worktree: None, root: None }
+        GitUi { ledger_edits: HashSet::new(), stale: false, open: false, drafting: false, status: None, cwd: PathBuf::new(), loading: false, selected: HashSet::new(), pending: None, message: None, result: None, stamp: None, worktree: None, root: None }
     }
 }
 
@@ -93,7 +96,7 @@ impl ChatView {
         let cwd = self.cwd.clone();
         cx.spawn(async move |this, cx| {
             let c = cwd.clone();
-            let (status, wt, root) = cx
+            let (status, wt, root, ledger) = cx
                 .background_executor()
                 .spawn(async move {
                     let st = ccx_git::status(&c).ok().flatten();
@@ -104,7 +107,10 @@ impl ChatView {
                         (linked && l.len() > 1).then(|| (main.path, main.branch.unwrap_or_else(|| "HEAD".into())))
                     });
                     let root = ccx_git::run(&c, &["rev-parse", "--show-toplevel"]).ok().map(|o| PathBuf::from(o.stdout.trim()));
-                    (st, wt, root)
+                    let ledger: HashSet<String> = crate::guard::Store::default_dir()
+                        .map(|d| crate::guard::Store::new(d).records().into_iter().filter(|r| r.kind == crate::guard::Kind::Edit).map(|r| crate::guard::key(&r.path)).collect())
+                        .unwrap_or_default();
+                    (st, wt, root, ledger)
                 })
                 .await;
             let _ = this.update(cx, |t, cx| {
@@ -119,6 +125,7 @@ impl ChatView {
                     t.git.status = status;
                     t.git.worktree = wt;
                     t.git.root = root;
+                    t.git.ledger_edits = ledger;
                     cx.notify();
                 }
                 if t.git.stale {
@@ -164,12 +171,13 @@ impl ChatView {
         cx.notify();
     }
 
-    /// True when `rel` (relative to the repo root) is one of the files this session edited.
+    /// True when `rel` (relative to the repo root) is a file this session edited, or that any session's edit recorded in
+    /// the guard ledger (so work another session did still counts as Claude's).
     fn is_edited(&self, rel: &str, root: Option<&std::path::Path>, edited: &[PathBuf]) -> bool {
         let abs = root.map(|r| r.join(rel)).unwrap_or_else(|| self.cwd.join(rel));
         let norm = |p: &std::path::Path| p.to_string_lossy().replace('\\', "/").to_lowercase();
         let a = norm(&abs);
-        edited.iter().any(|e| norm(e) == a)
+        edited.iter().any(|e| norm(e) == a) || self.git.ledger_edits.contains(&crate::guard::key(&abs.to_string_lossy()))
     }
 
     pub(super) fn git_ask_commit(&mut self, cx: &mut Context<Self>) {
