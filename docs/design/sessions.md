@@ -173,6 +173,12 @@ this one's. Files outside a repository or over 2 MB are not kept.
   the same command without the file.) The log records a run that left files out as `partial`. Setting
   `partial_commits` (Settings > Code, on by default, read on every run) turns this off: then any such file, or a
   named path with no changes, commits nothing.
+- **Shell edits in the same call.** A shell edit reaches the ledger when its call ends, so in
+  `sed -i ... && ccx commit-mine ...` the commit would come first and see the file as the other session's alone. Run
+  from Claude's shell, `commit-mine` first records what this session's still-running shell calls have changed in
+  the checkout, by the same rules as the hook (waiting up to 2 s for the call's window, which an async hook writes),
+  and the call's own hook then finds those files already on record. Seen with a real `claude` on 2026-12-11, which
+  chained the two exactly so. Skipped when the guard is off.
 - **Nothing is committed** while a merge, rebase, cherry-pick or revert is in progress.
 - **Private index.** The commit is built on its own index (`GIT_INDEX_FILE`), so nothing another session staged goes
   in, and git's commit hooks run as usual. If `HEAD` moves meanwhile it is built again. The shared index is then

@@ -18,6 +18,8 @@ use crate::guard_snap;
 const USAGE: &str = "usage: ccx commit-mine -m <message> [-m <paragraph>] [-F <file>|-] [--session <id>] -- <paths>...";
 /// Attempts when `HEAD` moves under a commit being built.
 const ATTEMPTS: usize = 3;
+/// How long to wait for the guard to open the window of the shell call this runs in.
+const OPEN_CALL_WAIT: Duration = Duration::from_secs(2);
 /// Heads the files a commit left out; also tells the log a `partial` run from a full one.
 const LEFT_OUT: &str = "left out of the commit (none of their changes went in):";
 
@@ -613,7 +615,8 @@ pub fn run(args: Vec<String>) -> i32 {
         Ok(a) => a,
         Err(e) => return fail(2, &e),
     };
-    // Claude Code sets this for its shell tools.
+    // Claude Code sets this for its shell tools: then this runs inside one of the session's shell calls.
+    let in_call = a.session.is_none();
     let Some(sid) = a.session.or_else(|| std::env::var("CLAUDE_CODE_SESSION_ID").ok()).filter(|s| !s.is_empty()) else {
         return fail(2, "no session id: run it from Claude Code's shell, or pass --session <id>");
     };
@@ -632,7 +635,16 @@ pub fn run(args: Vec<String>) -> i32 {
     }
     let (Some(dir), Ok(cwd)) = (Store::default_dir(), std::env::current_dir()) else { return fail(1, "no APPDATA folder or working directory") };
     let store = Store::new(dir);
-    let partial = crate::settings::Settings::load().partial_commits;
+    let settings = crate::settings::Settings::load();
+    // Shell edits made earlier in this same call (`sed -i ... && ccx commit-mine ...`) reach the ledger only when the
+    // call ends: take them now. The guard's Pre hook opens the call's window asynchronously, so it is waited for a
+    // moment, but only when the guard is on to write one.
+    if settings.conflict_guard && std::env::var_os("CCX_NO_GUARD").is_none() {
+        if let Some(root) = guard::repo_root(&cwd) {
+            crate::guard_bash::record_open(&store, &sid, &root, if in_call { OPEN_CALL_WAIT } else { Duration::ZERO });
+        }
+    }
+    let partial = settings.partial_commits;
     let (code, outcome, chars) = match commit_mine(&store, &cwd, &sid, &message, &a.paths, partial, guard::now()) {
         Ok(report) => {
             let _ = writeln!(std::io::stdout(), "{report}");
@@ -843,6 +855,26 @@ mod tests {
         f.shell("A", "a.txt", "ONE", "UNO");
         let e = f.commit("A", &["a.txt"]).unwrap_err();
         assert!(e.contains("shell command"), "{e}");
+    }
+
+    #[test]
+    fn a_shell_edit_in_the_same_call_as_the_commit_is_taken() {
+        // `sed -i ... && ccx commit-mine ...`: the call's Post hook, which records the sed, comes after the commit.
+        let f = Fixture::new("false");
+        f.edit("B", "a.txt", "seven", "SEVEN");
+        // B's edit comes before the call's window (which reaches 2 s back): an edit by anyone inside it would make the
+        // file ambiguous.
+        std::thread::sleep(Duration::from_millis(3100));
+        let cmd = "sed -i s/two/TWO/ a.txt && ccx commit-mine -m x -- a.txt";
+        let pre = json!({ "session_id": "A", "tool_use_id": "call1", "hook_event_name": "PreToolUse", "cwd": f.root().to_string_lossy(), "tool_name": "Bash", "tool_input": { "command": cmd } });
+        assert_eq!(crate::guard_bash::start(f.data.path(), &pre, guard::now() * 1000), "opened");
+        f.write("a.txt", &f.read("a.txt").replace("two", "TWO"));
+        let e = f.commit("A", &["a.txt"]).unwrap_err();
+        assert!(e.contains("only another session"), "without the open call: {e}");
+        assert_eq!(crate::guard_bash::record_open(&f.store, "A", f.root(), Duration::ZERO), 1);
+        let r = f.commit("A", &["a.txt"]).unwrap();
+        assert!(r.contains("your hunks only") && r.contains("shell command"), "{r}");
+        assert_eq!(f.committed("a.txt"), BASE.replace("two", "TWO"));
     }
 
     #[test]

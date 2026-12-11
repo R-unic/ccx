@@ -200,29 +200,40 @@ pub fn finish(store: &Store, store_dir: &Path, payload: &Value, now: u64) -> (&'
     let _ = std::fs::write(&file, mine.to_json());
     let Some((tool, cmd, cwd)) = tracked_command(payload) else { return ("pass", 0) };
     let others: Vec<Window> = windows(store_dir, now).into_iter().filter(|w| w.sid != sid).collect();
+    let Some(found) = claims(store, &mine, &others, &roots(tool, cmd, &cwd), now) else { return ("too_many", 0) };
+    record(store, sid, &found, now)
+}
+
+/// The changed files in `roots` that `mine` wrote, as ledger keys: modified inside its window, in no other session's
+/// window, and named by no `Edit` record in it. `None` past [`MAX_FILES`].
+fn claims(store: &Store, mine: &Window, others: &[Window], roots: &[PathBuf], now: u64) -> Option<Vec<String>> {
     let recs = store.records();
     let (lo, hi) = ((mine.start.saturating_sub(BEFORE_MS)) / 1000, (now + AFTER_MS) / 1000 + 1);
     let mut found: Vec<String> = Vec::new();
-    for root in roots(tool, cmd, &cwd) {
+    for root in roots {
         let prefix = guard::key(&root.to_string_lossy());
-        for rel in changed(&root) {
+        for rel in changed(root) {
             let Some(t) = mtime_ms(&root.join(&rel)) else { continue };
             if !mine.covers(&prefix, t, now) || others.iter().any(|w| w.covers(&prefix, t, now)) {
                 continue;
             }
             let k = format!("{}/{}", prefix.trim_end_matches('/'), rel.to_lowercase());
             // An `Edit` in the window, by anyone, already says who wrote it.
-            if recs.iter().any(|r| r.kind == Kind::Edit && r.path == k && r.ts >= lo && r.ts <= hi) {
+            if recs.iter().any(|r| r.kind == Kind::Edit && r.path == k && r.ts >= lo && r.ts <= hi) || found.contains(&k) {
                 continue;
             }
             found.push(k);
             if found.len() > MAX_FILES {
-                return ("too_many", 0);
+                return None;
             }
         }
     }
+    Some(found)
+}
+
+fn record(store: &Store, sid: &str, found: &[String], now: u64) -> (&'static str, usize) {
     let ts = now / 1000;
-    for k in &found {
+    for k in found {
         store.add(&Rec::new(ts, sid, Kind::Edit, k.clone()));
     }
     if found.is_empty() {
@@ -231,6 +242,31 @@ pub fn finish(store: &Store, store_dir: &Path, payload: &Value, now: u64) -> (&'
         store.prune(ts);
         ("recorded", found.len())
     }
+}
+
+/// Record now what `sid`'s shell calls that are still running have changed in the checkout `root`, as their Post
+/// hooks would later. For `ccx commit-mine` run in the same call as the edit (`sed -i ... && ccx commit-mine ...`),
+/// whose Post hook only comes after it: seen with a real `claude` on 2026-12-11. The Post hook then leaves these
+/// files out, as edits already on record in its window. `wait` is how long to wait for a Pre hook that has not
+/// written its window yet (async hooks are not ordered). Returns how many files were recorded.
+pub fn record_open(store: &Store, sid: &str, root: &Path, wait: Duration) -> usize {
+    let prefix = guard::key(&root.to_string_lossy());
+    let t = Instant::now();
+    let (now, all) = loop {
+        let now = now_ms();
+        let all = windows(store.dir(), now);
+        if all.iter().any(|w| w.sid == sid && w.end.is_none() && w.roots.contains(&prefix)) || t.elapsed() >= wait {
+            break (now, all);
+        }
+        std::thread::sleep(LATE_PRE_POLL);
+    };
+    let (mine, others): (Vec<Window>, Vec<Window>) = all.into_iter().partition(|w| w.sid == sid);
+    let mut found: Vec<String> = Vec::new();
+    for w in mine.iter().filter(|w| w.end.is_none() && w.roots.contains(&prefix)) {
+        let Some(ks) = claims(store, w, &others, &[root.to_path_buf()], now) else { return 0 };
+        found.extend(ks.into_iter().filter(|k| !found.contains(k)).collect::<Vec<_>>());
+    }
+    record(store, sid, &found, now).1
 }
 
 /// [`finish`], first waiting up to `wait` for a window the Pre hook has not written yet. `now` is when the Post hook
@@ -365,6 +401,28 @@ mod tests {
         let edit = json!({ "session_id": "A", "cwd": root.to_string_lossy(), "hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": { "file_path": root.join("a.rs").to_string_lossy() } });
         let w = guard::check_edit(&store, &edit, now_ms() / 1000).expect("warned about B's sed edit");
         assert!(w.to_string().contains("session B"), "{w}");
+    }
+
+    #[test]
+    fn a_call_still_running_is_recorded_on_request_and_not_again_by_its_post_hook() {
+        let (r, s) = (repo(), tempfile::tempdir().unwrap());
+        let store = Store::new(s.path());
+        let root = r.path();
+        let cmd = "sed -i s/one/two/ a.rs && ccx commit-mine -m x -- a.rs";
+        assert_eq!(start(s.path(), &call("A", "a1", "PreToolUse", root, cmd), now_ms()), "opened");
+        std::fs::write(root.join("a.rs"), "two\n").unwrap();
+        assert_eq!(record_open(&store, "A", root, Duration::ZERO), 1);
+        assert_eq!(edits_of(&store, "A").len(), 1);
+        // Another session takes nothing from A's call, and waits no longer than it was told for a window of its own.
+        let t = Instant::now();
+        assert_eq!(record_open(&store, "B", root, Duration::from_millis(100)), 0);
+        assert!(t.elapsed() >= Duration::from_millis(100) && t.elapsed() < LATE_PRE);
+        // The call's own Post hook finds the file on record in its window.
+        assert_eq!(finish(&store, s.path(), &call("A", "a1", "PostToolUse", root, cmd), now_ms()), ("pass", 0));
+        assert_eq!(edits_of(&store, "A").len(), 1);
+        // A closed call is left to its Post hook.
+        std::fs::write(root.join("b.rs"), "two\n").unwrap();
+        assert_eq!(record_open(&store, "A", root, Duration::ZERO), 0);
     }
 
     #[test]
