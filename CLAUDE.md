@@ -64,3 +64,4 @@ When behavior, settings, UI or commands change, update docs in the same turn (se
 - Cargo output filtering: pipe `cargo test --workspace` through `Select-String` only for `^test result|FAILED|panicked|^error`, and on exit 101 re-run just the failing test by name (`cargo test -p <crate> <name>`) instead of repeating the whole workspace run.
 - Backticks inside a Bash `grep` pattern (e.g. a Markdown fence) break the shell with `unexpected EOF`: use the Grep tool, or put the pattern in single quotes.
 - Keep each file's existing line endings (many docs are CRLF). Never rewrite a whole file via a script or full-file Write; use Edit, and check `git diff --stat <paths>` shows only your lines before committing.
+- Run the workspace tests as `cargo test --workspace --no-fail-fast` the first time, so one run lists every failing crate (yours and other sessions') and needs no second full run to find them.
