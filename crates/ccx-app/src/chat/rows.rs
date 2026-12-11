@@ -205,7 +205,7 @@ impl ChatView {
                                 .border_color(theme::accent().opacity(0.28))
                                 .bg(theme::accent_bg())
                                 .text_color(theme::user_text())
-                                .child(select::text((ix, 0), StyledText::new(text.clone()).with_highlights(mention_runs(text)), text.clone().into())),
+                                .child(self.user_text_el(ix, item_ix, text)),
                         )
                     })
                     .child(actions)
@@ -765,6 +765,27 @@ impl ChatView {
             .children(body)
             .children(strip)
             .into_any_element()
+    }
+
+    /// Text of a sent message: `/command` and `@file` tokens are highlighted and show what they are on hover.
+    fn user_text_el(&self, ix: usize, item_ix: usize, text: &str) -> AnyElement {
+        let shared = SharedString::from(text.to_owned());
+        let st = StyledText::new(shared.clone()).with_highlights(mention_runs(text));
+        let ranges = super::mention_tip::mention_ranges(text);
+        if ranges.is_empty() {
+            return select::text((ix, 0), st, shared).into_any_element();
+        }
+        let layout = st.layout().clone();
+        let (cwd, known, body) = (self.cwd.clone(), self.transcript.commands.clone(), text.to_owned());
+        let child = gpui::InteractiveText::new(ElementId::Name(format!("user-mention-{item_ix}").into()), st)
+            .tooltip(move |at, w, cx| {
+                let r = ranges.iter().find(|r| r.contains(&at))?;
+                let tok = &body[r.clone()];
+                let detail = if tok.starts_with('@') { Some(super::mention_tip::file_detail(tok, &cwd)) } else { super::mention_tip::command_detail(tok, &cwd, &known) };
+                detail.map(|d| ui::tip_owned(d)(w, cx))
+            })
+            .into_any_element();
+        select::with_child((ix, 0), layout, shared, child).into_any_element()
     }
 
     /// A message from another session: on Claude's side of the column and labelled with its sender, so it can never
