@@ -587,6 +587,12 @@ impl ChatView {
         if memory.is_some() {
             (glyph, gcolor) = ("✦", theme::accent());
         }
+        // Plain sentence for the row ("Changed Budget.xlsx"); the raw tool name and input stay in the tooltip and body.
+        let phase = match t.status {
+            ToolStatus::Running | ToolStatus::AwaitingPermission => ccx_session::transcript::Phase::Running,
+            _ => ccx_session::transcript::Phase::Done,
+        };
+        let plain = ccx_session::transcript::plain_action(&t.name, t.input.as_ref(), phase);
         let status: AnyElement = match t.status {
             ToolStatus::Running if self.tools_in_flight() => div().flex().flex_none().items_center().gap_1().text_xs().text_color(color).child(ui::spinner(("tool-spin", item_ix), color)).child(label).into_any_element(),
             ToolStatus::AwaitingPermission => div().flex_none().text_xs().text_color(color).child(label).into_any_element(),
@@ -604,8 +610,9 @@ impl ChatView {
             .gap_2()
             .cursor_pointer()
             .child(div().w(px(if framed { 22. } else { 16. })).flex_none().flex().justify_center().child(ui::glyph(glyph, 14., gcolor)))
-            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).when(!framed, |d| d.text_color(if memory.is_some() { theme::accent() } else { theme::text() })).child(memory.as_ref().map_or_else(|| t.name.clone(), |m| m.0.to_owned())))
-            .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::dim()).font_family(ui::MONO).child(ui::ellipsis(memory.as_ref().map_or_else(|| t.summary.clone(), |m| m.1.clone()))))
+            .tooltip(ui::tip_owned(format!("{} {}", t.name, t.summary).trim().to_owned()))
+            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).when(!framed, |d| d.text_color(if memory.is_some() { theme::accent() } else { theme::text() })).child(memory.as_ref().map_or_else(|| plain.as_ref().map_or_else(|| t.name.clone(), |p| p.0.clone()), |m| m.0.to_owned())))
+            .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::dim()).font_family(ui::MONO).child(ui::ellipsis(memory.as_ref().map_or_else(|| if plain.as_ref().is_some_and(|p| p.1) { String::new() } else { t.summary.clone() }, |m| m.1.clone()))))
             .children(preview.map(|p| tool_card::counts(&p.diff)))
             .child(status)
             .child(div().flex_none().w(px(10.)).child(ui::glyph(if t.expanded { "▾" } else { "▸" }, 10., theme::dim())))

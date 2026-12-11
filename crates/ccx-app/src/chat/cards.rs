@@ -397,19 +397,20 @@ impl ChatView {
         let more = self.transcript.permissions.len() - 1;
         let preview = self.preview(&p.tool_use_id, &p.tool_name, &p.input);
         let summary = ccx_session::transcript::summarize(&p.tool_name, Some(&p.input));
-        let session_label = (!p.suggestions.is_empty()).then(|| suggestions_label(&p.suggestions));
+        let risk = ccx_session::transcript::risk_note(&p.tool_name, Some(&p.input));
+        let session_label =(!p.suggestions.is_empty()).then(|| suggestions_label(&p.suggestions));
         let (glyph, gcolor) = tool_glyph(&p.tool_name);
-        let mut buttons = div().flex().flex_wrap().items_center().gap_2().child(ui::button("perm-allow", "Allow once (Alt+Y)", Kind::Primary).on_click(cx.listener(|this, _, w, cx| this.perm_allow(w, cx))));
+        let mut buttons = div().flex().flex_wrap().items_center().gap_2().child(ui::button("perm-allow", "Allow (Alt+Y)", Kind::Primary).on_click(cx.listener(|this, _, w, cx| this.perm_allow(w, cx))));
         if let Some(l) = session_label {
             buttons = buttons.child(ui::button("perm-session", format!("{l} (Alt+S)"), Kind::Secondary).on_click(cx.listener(|this, _, w, cx| this.perm_allow_session(w, cx))));
         }
         let always = self.always_suggestion();
         if let Some(s) = always.clone() {
-            buttons = buttons.child(ui::button("perm-always", "Always allow in this project (Alt+A)", Kind::Secondary).tooltip(ui::tip_owned(format!("Writes {} to .claude/settings.local.json ({})", s.rule, s.covers))).on_click(cx.listener(|this, _, w, cx| this.perm_always(w, cx))));
+            buttons = buttons.child(ui::button("perm-always", "Always allow in this folder (Alt+A)", Kind::Secondary).tooltip(ui::tip_owned(format!("Writes {} to .claude/settings.local.json ({})", s.rule, s.covers))).on_click(cx.listener(|this, _, w, cx| this.perm_always(w, cx))));
         }
         buttons = buttons
-            .child(ui::button("perm-deny", "Deny (Alt+N)", Kind::Danger).on_click(cx.listener(|this, _, w, cx| this.perm_deny(w, cx))))
-            .child(ui::button("perm-deny-msg", if self.deny_open { "Cancel message (Alt+M)" } else { "Deny with message (Alt+M)" }, Kind::Ghost).on_click(cx.listener(|this, _, w, cx| this.perm_deny_message(w, cx))));
+            .child(ui::button("perm-deny", "Don't allow (Alt+N)", Kind::Danger).on_click(cx.listener(|this, _, w, cx| this.perm_deny(w, cx))))
+            .child(ui::button("perm-deny-msg", if self.deny_open { "Cancel (Alt+M)" } else { "Tell Claude what to do instead (Alt+M)" }, Kind::Ghost).on_click(cx.listener(|this, _, w, cx| this.perm_deny_message(w, cx))));
         Some(bottom_card(
             self.settings.width.px(),
             ElementId::Name(format!("perm-in-{}", p.request_id).into()),
@@ -424,11 +425,12 @@ impl ChatView {
                         .items_center()
                         .gap_2()
                         .child(div().text_color(gcolor).child(glyph))
-                        .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).child(format!("Allow {}?", p.tool_name)))
+                        .child(div().id(ElementId::Name(format!("perm-title-{}", p.request_id).into())).min_w_0().font_weight(FontWeight::SEMIBOLD).tooltip(ui::tip_owned(format!("Tool: {}", p.tool_name))).child(ccx_session::transcript::permission_title(&p.tool_name, Some(&p.input))))
                         .children((more > 0).then(|| div().px_2().rounded_full().bg(theme::surface()).text_xs().text_color(theme::dim()).child(format!("+{more} more waiting"))))
                         .child(div().flex_1()),
                 )
-                .children(always.map(|s| div().text_xs().text_color(theme::dim()).child(format!("\"Always allow\" saves {} to this project's settings.local.json: {}.", s.rule, s.covers))))
+                .children(risk.map(|r| div().text_xs().text_color(theme::warn()).child(r)))
+                .children(always.map(|s| div().text_xs().text_color(theme::dim()).child(format!("\"Always allow\" remembers this for this folder: {}. Undo it in Settings > Permissions.", s.covers))))
                 .children(p.decision_reason.clone().map(|r| div().text_xs().text_color(theme::dim()).child(r)))
                 .children((preview.is_none() && !summary.is_empty()).then(|| div().text_xs().font_family(ui::MONO).text_color(theme::dim()).child(summary)))
                 .child(div().id(ElementId::Name(format!("perm-body-{}", p.request_id).into())).max_h(px(260.)).overflow_y_scroll().child(tool_card::input_body(&p.request_id, &p.tool_name, Some(&p.input), preview.as_deref())))

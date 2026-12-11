@@ -17,6 +17,7 @@ mod carry;
 mod labels;
 mod limits;
 mod peers;
+mod plain;
 mod remote;
 mod usage;
 
@@ -24,6 +25,7 @@ pub use carry::Carried;
 pub use labels::{memory_op, memory_title, MemoryOp};
 pub use labels::{background_output, suggestion_mode, suggestions_label, summarize, usable_suggestions};
 pub use limits::{limit_failure, Grace, LimitHit};
+pub use plain::{permission_title, plain_action, risk_note, Phase};
 pub use remote::RemoteControl;
 pub use usage::{ContextUsage, RowKind, UsageRow};
 
