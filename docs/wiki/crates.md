@@ -160,6 +160,7 @@ Git awareness for ccx (X2): parse `git status --porcelain=v2 -z --branch`, run a
 
 | Module | Purpose |
 |---|---|
+| `auto_merge` | Merge a session worktree's branch back into the main checkout once its work is committed. |
 | `draft` | "Draft with Claude" for a commit message (X2b): one small `claude -p` run with no tools and no saved session, fed only the diff of the selected files. The result is shown in the confirmation box for the user to edit; nothing is committed by this. Costs a few thousand tokens at most (the diff is capped), on a small model. |
 | `head` | The commit a folder's checkout is at, read straight from `.git` (no process is spawned), so the app can notice a new commit cheaply after each turn. Handles plain repos, linked worktrees (`.git` is a file) and packed refs. |
 | `parse` | `git status --porcelain=v2 -z --branch` parser. With `-z`, entries are NUL separated; a rename entry (`2`) is followed by one extra NUL-separated field holding the original path. Header lines (`# branch.*`) are NUL separated too. |

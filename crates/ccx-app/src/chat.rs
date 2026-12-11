@@ -625,6 +625,7 @@ macro_rules! swap_live {
 
 // After `swap_live!`, which they use (macro_rules scoping is textual).
 mod session_ctl;
+mod auto_merge_view;
 mod mcp_off;
 mod peers_view;
 mod defaults;
