@@ -254,7 +254,7 @@ fn main() {
     if !has("--mock") {
         discord::start(|| {
             let s = settings::Settings::load();
-            (s.discord_rpc, s.discord_app_id)
+            (s.discord_rpc, s.discord_app_id, [s.discord_line1, s.discord_line2])
         });
     }
     let s = settings::Settings::load();

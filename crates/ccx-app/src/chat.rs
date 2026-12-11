@@ -468,6 +468,8 @@ pub struct ChatView {
     settings_search: Entity<Composer>,
     /// Settings > Window: where the Discord application id is pasted.
     discord_id_input: Entity<Composer>,
+    /// Settings > Window: the custom Discord presence lines.
+    discord_line_inputs: [Entity<Composer>; 2],
     system_prompt_input: Entity<Composer>,
     /// Settings > Privacy: what ccx keeps on disk, (read at, rows); re-read at most every few seconds while shown.
     privacy_files: crate::lazy::Lazy<(), (Vec<settings_pages::StoredItem>, Vec<PathBuf>)>,
@@ -997,6 +999,26 @@ impl ChatView {
             }
         })
         .detach();
+        let discord_line_inputs = [0, 1].map(|i| {
+            let input = cx.new(|cx| {
+                let mut c = Composer::new(cx, ["Default: {title}", "Default: {status} · {project} · {model}"][i]);
+                let s = crate::settings::Settings::load();
+                c.set_text(&[s.discord_line1, s.discord_line2][i], cx);
+                c
+            });
+            cx.subscribe(&input, move |this, input, ev: &ComposerEvent, cx| {
+                if matches!(ev, ComposerEvent::Changed) {
+                    let t = crate::settings::clean_discord_line(input.read(cx).text());
+                    let saved = if i == 0 { &this.settings.discord_line1 } else { &this.settings.discord_line2 };
+                    if t != *saved {
+                        this.set_window_setting(|s| *if i == 0 { &mut s.discord_line1 } else { &mut s.discord_line2 } = t, cx);
+                    }
+                    cx.notify();
+                }
+            })
+            .detach();
+            input
+        });
         let system_prompt_input = cx.new(|cx| {
             let mut c = Composer::new(cx, "Instructions added to Claude's system prompt");
             c.enter_newline = true;
@@ -1202,6 +1224,7 @@ impl ChatView {
             settings_page: SettingsPage::Appearance,
             settings_search,
             discord_id_input,
+            discord_line_inputs,
             system_prompt_input,
             privacy_files: Default::default(),
             elsewhere: Default::default(),

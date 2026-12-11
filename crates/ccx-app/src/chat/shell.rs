@@ -373,6 +373,17 @@ impl ChatView {
             ("Not an application id: it is 17 to 20 digits", false)
         };
         let id_box = div().w(px(300.)).flex().flex_col().items_end().gap_1().child(div().w_full().px_2().py_1().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::border()).child(self.discord_id_input.clone())).child(div().text_xs().text_color(if id_ok { theme::dim() } else { theme::warn() }).child(id_note));
+        // What each line would say right now, so a typo in a variable shows before anyone else sees it.
+        let rows = self.live_rows();
+        let working = rows.iter().filter(|r| r.1 == LiveStatus::Working).count();
+        let shown = s.discord_details.then(|| self.presence(&rows, working));
+        let custom = [s.discord_line1.clone(), s.discord_line2.clone()];
+        let preview = crate::discord::lines(shown.as_ref(), &custom);
+        let [line1, line2] = [(0, preview.0), (1, preview.1)].map(|(i, text)| {
+            let needs_details = !s.discord_details && crate::discord::uses_variables(&custom[i]);
+            let note = if needs_details { "Variables need \"Show session details\" on; showing the default".to_owned() } else { format!("Shows: {text}") };
+            div().w(px(360.)).flex().flex_col().items_end().gap_1().child(div().w_full().px_2().py_1().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::border()).child(self.discord_line_inputs[i].clone())).child(div().max_w_full().text_xs().text_color(if needs_details { theme::warn() } else { theme::dim() }).child(note)).into_any_element()
+        });
         let rc = ui::toggle("set-rc-new", s.rc_new_session).on_click(cx.listener(|t, _, _, cx| t.set_window_setting(|s| s.rc_new_session = !s.rc_new_session, cx)));
         vec![
             ("Close button", "Hide to tray keeps sessions running; quit from the tray icon or Ctrl+Q.", close.into_any_element()),
@@ -380,6 +391,8 @@ impl ChatView {
             ("Start hidden in the tray", "ccx starts with its window hidden; click the tray icon to show it. Sessions started by a workflow schedule or a queue keep running. Ignored when the tray icon is unavailable.", hidden.into_any_element()),
             ("Discord Rich Presence", "Shows \"Coding with Claude in ccx\" and the elapsed time on your Discord profile. Needs the Discord desktop app running. Nothing to set up.", div().flex().flex_col().items_end().gap_1().child(rpc).child(div().text_xs().text_color(if rpc_id { theme::dim() } else { theme::warn() }).child(if rpc_id { "Ready" } else { "No application id in this build (see next row)" })).into_any_element()),
             ("Show session details in Discord", "Adds the session title, status, folder name, model and how many sessions are working. Anyone who can see your Discord activity sees them. Message text and full paths are never sent.", details.into_any_element()),
+            ("Discord first line", "Your own text, or empty for the default. Variables: {title} {status} {project} {model} {sessions} (open) {working} (busy). Variables need session details on.", line1),
+            ("Discord second line", "Same variables. A part between \u{b7} separators that comes out empty is left out. Applies within seconds.", line2),
             ("Custom Discord application id (optional)", "Leave empty. Only for builds without a built-in id, or to show your own application name after \"Playing\". Saves as you paste, applies within seconds.", id_box.into_any_element()),
             ("New session from Remote Control (experimental)", "A Remote Control message that starts with \"ccx new \" (change it with rc_prefix in settings.json) opens a fresh session here, same folder and permission mode, and replies with its link. Costs the original session no tokens. Applies to sessions started after you switch it.", rc.into_any_element()),
         ]

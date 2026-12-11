@@ -11,7 +11,7 @@ are enforced, there are presets, saved themes and a 50-step undo (`theme_file.rs
 refused.
 
 There is **no MCP tool**, by choice: its schema would cost tokens every turn. Because the file is the only channel, a
-live edit to `env`, `mode`, `auto`, `auto_retro`, `rc_new_session`, `rc_prefix`, `commit_trailer` or `discord_app_id`
+live edit to `env`, `mode`, `auto`, `auto_retro`, `rc_new_session`, `rc_prefix`, `commit_trailer`, `system_prompt`, `discord_app_id`, `discord_line1` or `discord_line2`
 is refused, the file is rewritten without it, and a notice names the keys (`settings::refuse_gated`).
 
 ## X1. Prompt library

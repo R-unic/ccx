@@ -6,6 +6,9 @@
 //! elapsed time are shown. With `discord_details` switched on, the chat view also [`publish`]es the session on screen
 //! (title, status, folder name, model); message text and full paths are never sent.
 //!
+//! Either text line can be replaced by the user's own (`discord_line1`, `discord_line2`), with `{variables}` filled from
+//! the published session ([`VARIABLES`]). A line that needs a variable while details are off keeps its default.
+//!
 //! The application id is ccx's built-in [`APP_ID`]. Power users can override it in Settings > Window (`discord_app_id`)
 //! or with `CCX_DISCORD_APP_ID` at launch.
 
@@ -48,6 +51,64 @@ pub fn publish(p: Option<Presence>) {
     }
 }
 
+/// Longest line Discord accepts.
+pub const TEXT_MAX: usize = 128;
+
+/// What `{name}` in a custom line stands for. An unnamed session has an empty title.
+const VARIABLES: [(&str, fn(&Presence) -> String); 6] = [
+    ("title", |p| if named(&p.title) { p.title.clone() } else { String::new() }),
+    ("status", |p| p.status.to_owned()),
+    ("project", |p| p.project.clone()),
+    ("model", |p| short_model(&p.model).to_owned()),
+    ("sessions", |p| p.sessions.to_string()),
+    ("working", |p| p.working.to_string()),
+];
+
+/// An unnamed session says nothing, and Discord rejects a one-character line.
+fn named(title: &str) -> bool {
+    title.trim().chars().count() >= 2 && title != "New session"
+}
+
+/// "Opus · latest" and "(1M)" are picker detail; the family and version are enough here.
+fn short_model(model: &str) -> &str {
+    model.split(" · ").next().unwrap_or_default().split(" (").next().unwrap_or_default()
+}
+
+/// `template` with its variables filled in; `None` if it has one and there is no session to fill it from. Parts between
+/// `·` that come out empty are dropped with their separator. Unknown `{names}` stay as typed.
+fn render(template: &str, p: Option<&Presence>) -> Option<String> {
+    let mut parts = Vec::new();
+    for part in template.split('·') {
+        let mut out = String::new();
+        let mut rest = part;
+        while let Some(open) = rest.find('{') {
+            out.push_str(&rest[..open]);
+            rest = &rest[open..];
+            let found = VARIABLES.iter().find_map(|(name, value)| Some((rest[1..].strip_prefix(name)?.strip_prefix('}')?, value)));
+            match found {
+                Some((after, value)) => {
+                    out.push_str(&value(p?));
+                    rest = after;
+                }
+                None => {
+                    out.push('{');
+                    rest = &rest[1..];
+                }
+            }
+        }
+        out.push_str(rest);
+        if !out.trim().is_empty() {
+            parts.push(out.trim().to_owned());
+        }
+    }
+    Some(clip(&parts.join(" · "), TEXT_MAX))
+}
+
+/// Does `template` need session details to be shown?
+pub fn uses_variables(template: &str) -> bool {
+    render(template, None).is_none()
+}
+
 /// Roughly what one line of the profile card shows before Discord cuts it off.
 const LINE: usize = 40;
 
@@ -63,16 +124,21 @@ fn clip(s: &str, max: usize) -> String {
     format!("{}…", cut.trim_end())
 }
 
-/// The activity's two text lines. The cover art's hover text is always [`HOVER`].
-fn lines(p: Option<&Presence>) -> (String, String) {
+/// The activity's two text lines: the user's own where set and showable, else the default. The cover art's hover text is
+/// always [`HOVER`].
+pub fn lines(p: Option<&Presence>, custom: &[String; 2]) -> (String, String) {
+    let (first, second) = default_lines(p);
+    let pick = |template: &str, default: String| render(template, p).filter(|s| s.chars().count() >= 2).unwrap_or(default);
+    (pick(&custom[0], first), pick(&custom[1], second))
+}
+
+fn default_lines(p: Option<&Presence>) -> (String, String) {
     let Some(p) = p else {
         return (HEADLINE.into(), "Fast desktop client for Claude Code".into());
     };
-    // An unnamed session says nothing, and Discord rejects a one-character line.
-    let title = if p.title.trim().chars().count() < 2 || p.title == "New session" { HEADLINE.into() } else { clip(&p.title, LINE) };
+    let title = if named(&p.title) { clip(&p.title, LINE) } else { HEADLINE.into() };
     let status = if p.working > 1 && p.status != NEEDS_APPROVAL { format!("{} sessions working", p.working) } else { p.status.to_owned() };
-    // "Opus · latest" and "(1M)" are picker detail; the family and version are enough here.
-    let model = p.model.split(" · ").next().unwrap_or_default().split(" (").next().unwrap_or_default();
+    let model = short_model(&p.model);
     let join = |parts: &[&str]| parts.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ");
     let mut state = join(&[&status, &p.project, model]);
     // Too long: the model goes first, then the folder name is shortened.
@@ -88,13 +154,13 @@ pub fn app_id(setting: &str) -> Option<String> {
     (!setting.is_empty()).then(|| setting.to_owned()).or_else(|| std::env::var("CCX_DISCORD_APP_ID").ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())).or_else(|| (!APP_ID.is_empty()).then(|| APP_ID.to_owned()))
 }
 
-/// What the thread asks for on every poll: `(switched on, id pasted in settings)`.
-pub fn start(config: impl Fn() -> (bool, String) + Send + 'static) {
+/// What the thread asks for on every poll: `(switched on, id pasted in settings, custom text lines)`.
+pub fn start(config: impl Fn() -> (bool, String, [String; 2]) + Send + 'static) {
     let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     let spawned = std::thread::Builder::new().name("discord-rpc".into()).spawn(move || {
         let mut client: Option<(DiscordIpcClient, String)> = None;
         loop {
-            let (on, pasted) = config();
+            let (on, pasted, custom) = config();
             let want = if on { app_id(&pasted) } else { None };
             // Switched off, or a different id: drop the current connection first.
             if client.as_ref().is_some_and(|(_, cur)| want.as_ref() != Some(cur)) {
@@ -103,7 +169,7 @@ pub fn start(config: impl Fn() -> (bool, String) + Send + 'static) {
                     let _ = c.close();
                 }
             }
-            let (details, state) = lines(SHOWN.lock().ok().and_then(|p| p.clone()).as_ref());
+            let (details, state) = lines(SHOWN.lock().ok().and_then(|p| p.clone()).as_ref(), &custom);
             let activity = || Activity::new()
                 .details(details.as_str())
                 .state(state.as_str())
@@ -138,6 +204,34 @@ pub fn start(config: impl Fn() -> (bool, String) + Send + 'static) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lines(p: Option<&Presence>) -> (String, String) {
+        super::lines(p, &Default::default())
+    }
+
+    #[test]
+    fn custom_lines() {
+        let p = Presence { title: "Fix the parser".into(), status: "Working", project: "ccx".into(), model: "Sonnet 5.5 (1M)".into(), sessions: 3, working: 2 };
+        let custom = |a: &str, b: &str| super::lines(Some(&p), &[a.into(), b.into()]);
+        assert_eq!(custom("{title} in {project}", "{working}/{sessions} busy · {model} · {status}"), ("Fix the parser in ccx".into(), "2/3 busy · Sonnet 5.5 · Working".into()));
+        // One line set: the other keeps its default. Unknown names and stray braces stay as typed.
+        assert_eq!(custom("{nope} {title {", ""), ("{nope} {title {".into(), "2 sessions working · ccx · Sonnet 5.5".into()));
+        // A value is never expanded again.
+        let sly = Presence { title: "{project}".into(), ..p.clone() };
+        assert_eq!(super::lines(Some(&sly), &["{title}".into(), String::new()]).0, "{project}");
+        // Empty values take their separator with them; a line left empty falls back.
+        let unnamed = Presence { title: "New session".into(), project: String::new(), ..p.clone() };
+        let out = super::lines(Some(&unnamed), &["{title}".into(), "{project} · {status}".into()]);
+        assert_eq!(out, (HEADLINE.into(), "Working".into()));
+        assert_eq!(custom(&"x".repeat(300), "").0.chars().count(), TEXT_MAX);
+    }
+
+    #[test]
+    fn custom_lines_without_session_details() {
+        let out = super::lines(None, &["Building things".into(), "{sessions} sessions".into()]);
+        assert_eq!(out, ("Building things".into(), lines(None).1));
+        assert!(uses_variables("on {project}") && !uses_variables("{other} text"));
+    }
 
     #[test]
     fn presence_lines() {

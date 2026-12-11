@@ -59,6 +59,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `start_hidden` | bool | false | Window | Start with the window hidden in the tray (ignored without the tray icon) |
 | `discord_rpc` | bool | true | Window | Discord Rich Presence, see [Discord Rich Presence](#discord-rich-presence) |
 | `discord_details` | bool | false | Window | Show the session on screen in the presence |
+| `discord_line1`, `discord_line2` | string, up to 128 characters | empty | Window | Your own text for the presence lines, see [Discord Rich Presence](#discord-rich-presence). Empty = the default line |
 | `discord_app_id` | 15 to 22 digits | empty | Window | Application id for the presence; pasted in the Window page. Invalid values are dropped |
 | `system_prompt` | text, up to 4000 characters | empty | Code | Your own text appended to Claude's system prompt (`--append-system-prompt`), after ccx's own parts; new sessions. Edited in a multi-line box in Settings > Code (saved as you type, Enter adds a line). Gated like `commit_trailer`: edits Claude makes to the file are refused |
 | `commit_trailer` | one line, up to 200 characters | empty | settings.json only | Trailer line added to commits made from the Git page (for example `Co-Authored-By: Name <mail>`); shown in the confirmation |
@@ -161,6 +162,24 @@ text lines with the title of the session on screen and its status, folder name a
 working, the status says how many. Long lines are shortened to fit the profile card (the model is dropped first), and
 hovering the cover art still shows "ccx, a native desktop client for Claude Code". Titles can come from your first prompt,
 and anyone who can see your activity sees them. Message text, full paths and account details are never sent.
+
+**Your own text:** **Discord first line** and **Discord second line** (`discord_line1`, `discord_line2`) replace either
+line; an empty box keeps the default. The page previews what each line will say.
+
+| Variable | Replaced by |
+|---|---|
+| `{title}` | Title of the session on screen (empty while it is unnamed) |
+| `{status}` | `Working`, `Needs approval`, `Running tasks` or `Idle`, for the session on screen |
+| `{project}` | Folder name |
+| `{model}` | Model, e.g. `Sonnet 5.5` |
+| `{sessions}` | Number of live sessions |
+| `{working}` | Number of sessions working now |
+
+For example `{title}` and `{working} of {sessions} sessions busy · {project}`. Variables are filled only while **Show
+session details in Discord** is on; otherwise a line that uses one shows the default. Plain text works either way. A part
+between `·` separators that comes out empty is dropped, a line with fewer than two characters falls back to the default,
+and unknown names stay as typed. Because others see this text, a change to either key in `settings.json` while ccx runs
+is refused: edit it in Settings, or restart ccx.
 
 **Setup:** none. It is on by default; switch **Discord Rich Presence** off in Settings > Window. ccx ships its own application id, so the
 profile shows "Playing ccx".

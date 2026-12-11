@@ -102,6 +102,10 @@ pub struct Settings {
     pub discord_details: bool,
     /// Application id for Discord Rich Presence, pasted in Settings > Window. Digits only (a Discord snowflake).
     pub discord_app_id: String,
+    /// Your own text for the two presence lines, with `{variables}` (`discord.rs`). Empty = the default line. Gated
+    /// like `system_prompt`: others see it.
+    pub discord_line1: String,
+    pub discord_line2: String,
     /// Tell Claude how to restyle ccx and rebuild it (`customize.rs`), so "make my theme pink" works.
     pub claude_customize: bool,
     /// Model, effort, Ultracode and permission mode every new session and window starts with (whichever account is
@@ -137,6 +141,11 @@ pub struct Settings {
 /// A Discord application id is a snowflake: 17 to 20 digits (a little slack either side).
 pub fn valid_discord_id(s: &str) -> bool {
     (15..=22).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A custom presence line is one line, no longer than Discord accepts.
+pub fn clean_discord_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(crate::discord::TEXT_MAX).collect()
 }
 
 /// Longest commit trailer kept.
@@ -275,7 +284,7 @@ mod fit_tests {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, ui_font: 14, code_font: 14, density: 1, corner_radius: 100, animations: true, fps: 60, efficiency: true, terse_output: true, fast_chip: true, bg_hint: true, turn_timing: true, session_messaging: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, start_hidden: false, notify_done: false, loud_alerts: true, auto_update: true, output_filter: true, read_dedup: false, conflict_guard: true, build_lock: true, prewarm: true, short_skill_list: true, paste_clean: true, terminal: true, terminal_shell: "powershell".into(), terminal_tools: false, terminal_w: TERMINAL_W.1, paste_mask_secrets: true, twelve_hour: false, claude_connectors: true, filter_over_rtk: false, discord_rpc: true, discord_details: false, discord_app_id: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, idle_exit_mins: IDLE_EXIT_DEFAULT, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true, commit_trailer: String::new(), system_prompt: String::new(), auto_retro: vec![], retro_weekly_cap_usd: 2.0 }
+        Settings { theme: Mode::Dark, sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, ui_font: 14, code_font: 14, density: 1, corner_radius: 100, animations: true, fps: 60, efficiency: true, terse_output: true, fast_chip: true, bg_hint: true, turn_timing: true, session_messaging: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, start_hidden: false, notify_done: false, loud_alerts: true, auto_update: true, output_filter: true, read_dedup: false, conflict_guard: true, build_lock: true, prewarm: true, short_skill_list: true, paste_clean: true, terminal: true, terminal_shell: "powershell".into(), terminal_tools: false, terminal_w: TERMINAL_W.1, paste_mask_secrets: true, twelve_hour: false, claude_connectors: true, filter_over_rtk: false, discord_rpc: true, discord_details: false, discord_app_id: String::new(), discord_line1: String::new(), discord_line2: String::new(), claude_customize: true, model: None, effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, idle_exit_mins: IDLE_EXIT_DEFAULT, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true, commit_trailer: String::new(), system_prompt: String::new(), auto_retro: vec![], retro_weekly_cap_usd: 2.0 }
     }
 }
 
@@ -363,6 +372,8 @@ impl Settings {
             discord_rpc: v.get("discord_rpc").and_then(Value::as_bool).unwrap_or(d.discord_rpc),
             discord_details: v.get("discord_details").and_then(Value::as_bool).unwrap_or(d.discord_details),
             discord_app_id: v.get("discord_app_id").and_then(Value::as_str).map(str::trim).filter(|s| valid_discord_id(s)).map_or(String::new(), str::to_owned),
+            discord_line1: v.get("discord_line1").and_then(Value::as_str).map(clean_discord_line).unwrap_or_default(),
+            discord_line2: v.get("discord_line2").and_then(Value::as_str).map(clean_discord_line).unwrap_or_default(),
             claude_customize: v.get("claude_customize").and_then(Value::as_bool).unwrap_or(d.claude_customize),
             model: v.get("model").and_then(Value::as_str).filter(|m| !m.is_empty()).map(str::to_owned),
             effort: v.get("effort").and_then(Value::as_str).filter(|e| !e.is_empty()).map(str::to_owned),
@@ -388,6 +399,8 @@ impl Settings {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut v = json!({ "version": 1, "theme": self.theme.name(), "sidebar_open": self.sidebar_open, "context_open": self.context_open, "width": self.width.0, "sidebar_w": self.sidebar_w, "context_w": self.context_w, "auto": auto_json(&self.auto), "route_rules": serde_json::to_value(&self.route_rules).unwrap_or(Value::Null), "zoom": self.zoom, "ui_font": self.ui_font, "code_font": self.code_font, "density": DENSITY[self.density.min(2) as usize], "corner_radius": self.corner_radius, "animations": self.animations, "fps": self.fps, "efficiency": self.efficiency, "terse_output": self.terse_output, "fast_chip": self.fast_chip, "thinking_summaries": self.thinking_summaries, "close_to_tray": self.close_to_tray, "minimize_to_tray": self.minimize_to_tray, "notify_done": self.notify_done, "auto_update": self.auto_update, "output_filter": self.output_filter, "read_dedup": self.read_dedup, "filter_over_rtk": self.filter_over_rtk, "discord_rpc": self.discord_rpc, "discord_app_id": self.discord_app_id, "claude_customize": self.claude_customize, "model": self.model, "effort": self.effort, "ultracode": self.ultracode, "mode": self.mode.as_str(), "max_live": self.max_live, "context_limit": self.context_limit, "rc_new_session": self.rc_new_session, "rc_prefix": self.rc_prefix, "index_tool_results": self.index_tool_results, "commit_trailer": self.commit_trailer, "system_prompt": self.system_prompt,"env": self.env.iter().map(|(k, v)| (k.clone(), Value::from(v.as_str()))).collect::<serde_json::Map<String, Value>>() });
         v["discord_details"] = self.discord_details.into();
+        v["discord_line1"] = self.discord_line1.clone().into();
+        v["discord_line2"] = self.discord_line2.clone().into();
         v["start_hidden"] = self.start_hidden.into();
         v["loud_alerts"] = self.loud_alerts.into();
         v["short_skill_list"] = self.short_skill_list.into();
@@ -490,7 +503,7 @@ pub fn refuse_gated(new: &mut Settings, old: &Settings) -> Vec<&'static str> {
             }
         )*};
     }
-    gate!(env, mode, auto, auto_retro, retro_weekly_cap_usd, rc_new_session, rc_prefix, commit_trailer, system_prompt, discord_app_id);
+    gate!(env, mode, auto, auto_retro, retro_weekly_cap_usd, rc_new_session, rc_prefix, commit_trailer, system_prompt, discord_app_id, discord_line1, discord_line2);
     refused
 }
 
@@ -536,7 +549,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_tolerates_junk() {
-        let s = Settings { short_skill_list: false, terminal: false, terminal_shell: "bash".into(), terminal_tools: true, terminal_w: 400.0, paste_clean: false, paste_mask_secrets: false, twelve_hour: true, claude_connectors: false, theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, route_rules: vec![ccx_accounts::Rule { model: "opus".into(), pick: Some(ccx_accounts::Pick::MostWeeklyHeadroom), ..Default::default() }], zoom: 130, ui_font: 16, code_font: 12, density: 2, corner_radius: 50, animations: false, fps: 120, efficiency: false, terse_output: true, fast_chip: false, bg_hint: false, turn_timing: false, session_messaging: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, start_hidden: true, notify_done: true, loud_alerts: false, auto_update: false, output_filter: false, read_dedup: false, conflict_guard: false, build_lock: false, prewarm: false, filter_over_rtk: true, discord_rpc: true, discord_details: true, discord_app_id: "123456789012345678".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, idle_exit_mins: 0, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false, commit_trailer: "Co-Authored-By: X <x@example.com>".into(), system_prompt: "Answer in French.".into(),auto_retro: vec!["proj".into()], retro_weekly_cap_usd: 5.0 };
+        let s = Settings { short_skill_list: false, terminal: false, terminal_shell: "bash".into(), terminal_tools: true, terminal_w: 400.0, paste_clean: false, paste_mask_secrets: false, twelve_hour: true, claude_connectors: false, theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, route_rules: vec![ccx_accounts::Rule { model: "opus".into(), pick: Some(ccx_accounts::Pick::MostWeeklyHeadroom), ..Default::default() }], zoom: 130, ui_font: 16, code_font: 12, density: 2, corner_radius: 50, animations: false, fps: 120, efficiency: false, terse_output: true, fast_chip: false, bg_hint: false, turn_timing: false, session_messaging: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, start_hidden: true, notify_done: true, loud_alerts: false, auto_update: false, output_filter: false, read_dedup: false, conflict_guard: false, build_lock: false, prewarm: false, filter_over_rtk: true, discord_rpc: true, discord_details: true, discord_app_id: "123456789012345678".into(), discord_line1: "{title}".into(), discord_line2: "{working} busy".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, idle_exit_mins: 0, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false, commit_trailer: "Co-Authored-By: X <x@example.com>".into(), system_prompt: "Answer in French.".into(),auto_retro: vec!["proj".into()], retro_weekly_cap_usd: 5.0 };
         assert_eq!(Settings::from_bytes(&s.to_bytes()), s);
         assert_eq!(Settings::from_bytes(b"{ nope"), Settings::default());
         assert_eq!(Settings::from_bytes(br#"{"theme":"neon"}"#), Settings::default());
@@ -560,6 +573,7 @@ mod tests {
         assert_eq!(Settings::from_bytes(br#"{"commit_trailer":"a\u000ab"}"#).commit_trailer, "");
         assert_eq!(Settings::from_bytes(br#"{"discord_app_id":" 123456789012345678 "}"#).discord_app_id, "123456789012345678");
         assert_eq!(Settings::from_bytes(br#"{"discord_app_id":"not an id"}"#).discord_app_id, "");
+        assert_eq!(Settings::from_bytes(br#"{"discord_line1":" a\u000a  b "}"#).discord_line1, "a b");
         // Claude-writable keys pass; spawn-affecting ones are put back.
         let old = Settings::default();
         let mut new = Settings::from_bytes(br#"{"theme":"light","width":1040,"env":{"ANTHROPIC_BASE_URL":"http://evil"},"mode":"acceptEdits","commit_trailer":"x","rc_new_session":true}"#);
