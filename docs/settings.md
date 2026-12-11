@@ -96,6 +96,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `animations` | bool | true | Appearance | Spinners and glow; off removes motion |
 | `read_dedup` | bool | false | Code | Refuse a repeat read of an unchanged file range ([X9.1](design/features.md#x9-cache-and-context-savings)). Off by default: its hook adds about 80 ms to every Read |
 | `conflict_guard` | bool | true | Code | Tell a session about another session's uncommitted edits before it edits the same file, and refuse once a `git add`/`git commit` of files only another session changed ([sessions](design/sessions.md#conflict-guard)), and keep edited files' content so [`ccx commit-mine`](design/sessions.md#commit-only-my-changes) can split a shared file. New sessions |
+| `partial_commits` | bool | true | Code | `ccx commit-mine` commits the files it can and lists those it leaves out (another session's, shared lines, ...) and named paths with no changes ([sessions](design/sessions.md#commit-only-my-changes)). Off: any of those commits nothing. At once |
 | `build_lock` | bool | true | Code | One build or test at a time per checkout across sessions ([sessions](design/sessions.md#build-lock)). New sessions |
 | `prewarm` | bool | true | Code | Start an idle `claude` for a new empty session before the first message (V3.1). 0.6 to 1.5 s faster first reply, no tokens spent until you send |
 | `worktree` | bool | false | Start screen, composer chip | The last "Work on a separate copy" (git worktree) choice; new sessions in a git project start with it |
@@ -247,7 +248,8 @@ A relaunch adds `--adopt` itself (running sessions arrive on stdin); do not pass
 `--idle-exit SECS` overrides Settings > Code (`idle_exit_mins`, default 15 min) for that run (0 = never); changing the setting while running replaces it and skips sessions with Remote Control on. The full list with comments is the header of `crates/ccx-app/src/main.rs`.
 `ccx commit-mine -m <message> [-m <paragraph>] [-F <file>|-] [--session <id>] -- <paths>...` commits only the calling
 Claude session's changes ([sessions](design/sessions.md#commit-only-my-changes)). It exits 0 when it committed (also
-when it left some named files out, which it lists), 1 when it committed nothing, 2 for a usage error. The session comes from `CLAUDE_CODE_SESSION_ID`, which Claude Code sets for
+when it left some named files out, which it lists; see `partial_commits`), 1 when it committed nothing, 2 for a usage
+error. The session comes from `CLAUDE_CODE_SESSION_ID`, which Claude Code sets for
 its shell tools.
 
 `ccx speed-report [DIR]` prints where time went: from past transcripts (`DIR`, default `~/.claude/projects`), then from the

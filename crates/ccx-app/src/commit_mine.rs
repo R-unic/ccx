@@ -279,6 +279,8 @@ struct Plan {
     /// Named files that cannot be committed as this session's, with why. The rest is committed without them: before
     /// 2026-12-11 one such file stopped the whole commit, and Claude's next call was the same command without it.
     left: Vec<String>,
+    /// A named path had no changes (said in `notes`).
+    skipped: bool,
 }
 
 /// Uncommitted paths of the checkout, forward slashes, renames as a deletion and an addition.
@@ -347,7 +349,7 @@ fn plan(store: &Store, git: &Git, scratch: &Scratch, head: Option<&str>, sid: &s
     let recs = store.records();
     let root_key = guard::key(&git.root.to_string_lossy());
     let (chosen, skipped) = selected(&git.root, cwd, paths, &changed(git)?)?;
-    let mut out = Plan { notes: skipped, ..Plan::default() };
+    let mut out = Plan { skipped: !skipped.is_empty(), notes: skipped, ..Plan::default() };
     let refused = &mut out.left;
     for (rel, named) in chosen {
         let key = format!("{}/{}", root_key.trim_end_matches('/'), rel.to_lowercase());
@@ -538,8 +540,9 @@ fn leftover(store: &Store, git: &Git, scratch: &Scratch, new: &str, sid: &str, f
     Ok(format!("{}: left uncommitted {size}, changed by {}.{unclaimed}", f.rel, who(store, &theirs, now)))
 }
 
-/// Do the commit. `Ok` is the report; `Err` says why nothing was committed.
-pub fn commit_mine(store: &Store, cwd: &Path, sid: &str, message: &str, paths: &[String], now: u64) -> Result<String, String> {
+/// Do the commit. `Ok` is the report; `Err` says why nothing was committed. `partial` (setting `partial_commits`)
+/// commits the rest when named files are left out or have no changes; otherwise any of those commits nothing.
+pub fn commit_mine(store: &Store, cwd: &Path, sid: &str, message: &str, paths: &[String], partial: bool, now: u64) -> Result<String, String> {
     if message.trim().is_empty() {
         return Err("the commit message is empty".into());
     }
@@ -555,7 +558,7 @@ pub fn commit_mine(store: &Store, cwd: &Path, sid: &str, message: &str, paths: &
     for _ in 0..ATTEMPTS {
         let head = git.head()?;
         let mut plan = plan(store, &git, &scratch, head.as_deref(), sid, cwd, paths, now)?;
-        if plan.files.is_empty() {
+        if plan.files.is_empty() || (!partial && (!plan.left.is_empty() || plan.skipped)) {
             let why: Vec<String> = plan.left.iter().chain(&plan.notes).cloned().collect();
             return Err(if why.is_empty() { "nothing to commit".into() } else { why.join("\n") });
         }
@@ -629,7 +632,8 @@ pub fn run(args: Vec<String>) -> i32 {
     }
     let (Some(dir), Ok(cwd)) = (Store::default_dir(), std::env::current_dir()) else { return fail(1, "no APPDATA folder or working directory") };
     let store = Store::new(dir);
-    let (code, outcome, chars) = match commit_mine(&store, &cwd, &sid, &message, &a.paths, guard::now()) {
+    let partial = crate::settings::Settings::load().partial_commits;
+    let (code, outcome, chars) = match commit_mine(&store, &cwd, &sid, &message, &a.paths, partial, guard::now()) {
         Ok(report) => {
             let _ = writeln!(std::io::stdout(), "{report}");
             (0, if report.contains(LEFT_OUT) { "partial" } else { "committed" }, report.len())
@@ -706,8 +710,11 @@ mod tests {
             self.store.add(&Rec::new(guard::now(), sid, Kind::Edit, guard::key(&self.root().join(rel).to_string_lossy())));
         }
         fn commit(&self, sid: &str, paths: &[&str]) -> Result<String, String> {
+            self.commit_with(sid, paths, true)
+        }
+        fn commit_with(&self, sid: &str, paths: &[&str], partial: bool) -> Result<String, String> {
             let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
-            commit_mine(&self.store, self.root(), sid, &format!("work of {sid}"), &paths, guard::now())
+            commit_mine(&self.store, self.root(), sid, &format!("work of {sid}"), &paths, partial, guard::now())
         }
     }
 
@@ -752,6 +759,11 @@ mod tests {
         f.edit("B", "a.txt", "two", "bee");
         f.edit("A", "a.txt", "bee", "ay");
         f.edit("A", "b.txt", "two", "TWO");
+        // With partial commits off, the file that cannot be split stops the whole commit.
+        let head = f.git(&["rev-parse", "HEAD"]);
+        let e = f.commit_with("A", &["a.txt", "b.txt"], false).unwrap_err();
+        assert!(e.contains("a.txt: your changes touch lines") && !e.contains(LEFT_OUT), "{e}");
+        assert_eq!(f.git(&["rev-parse", "HEAD"]), head);
         let r = f.commit("A", &["a.txt", "b.txt"]).unwrap();
         let (kept, left) = r.split_once(LEFT_OUT).expect(&r);
         assert!(kept.contains("b.txt (whole file)") && !kept.contains("a.txt"), "{r}");
@@ -770,6 +782,8 @@ mod tests {
     fn clean_and_missing_paths_are_skipped() {
         let f = Fixture::new("false");
         f.edit("A", "b.txt", "two", "TWO");
+        let e = f.commit_with("A", &["a.txt", "b.txt"], false).unwrap_err();
+        assert!(e.contains("a.txt: has no uncommitted changes"), "{e}");
         let r = f.commit("A", &["a.txt", "nope.txt", "b.txt"]).unwrap();
         assert!(r.contains("a.txt: has no uncommitted changes; skipped.") && r.contains("nope.txt: does not exist; skipped.") && r.contains("b.txt (whole file)"), "{r}");
         assert!(!r.contains(LEFT_OUT), "{r}");

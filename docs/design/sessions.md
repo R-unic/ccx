@@ -170,7 +170,9 @@ this one's. Files outside a repository or over 2 MB are not kept.
   that takes it whole. Named paths with no changes, or that do not exist, are skipped with a note. Only when nothing
   is left to commit does it commit nothing and exit 1. (Before 2026-12-11 one such file stopped the whole commit: in
   transcripts since 2026-12-07, 16 of about 52 runs committed nothing, and where Claude went on, its next call was
-  the same command without the file.) The log records a run that left files out as `partial`.
+  the same command without the file.) The log records a run that left files out as `partial`. Setting
+  `partial_commits` (Settings > Code, on by default, read on every run) turns this off: then any such file, or a
+  named path with no changes, commits nothing.
 - **Nothing is committed** while a merge, rebase, cherry-pick or revert is in progress.
 - **Private index.** The commit is built on its own index (`GIT_INDEX_FILE`), so nothing another session staged goes
   in, and git's commit hooks run as usual. If `HEAD` moves meanwhile it is built again. The shared index is then

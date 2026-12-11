@@ -376,6 +376,7 @@ impl ChatView {
         let auto_merge = switch("set-auto-merge", self.settings.auto_merge_worktree, |s| s.auto_merge_worktree = !s.auto_merge_worktree, cx);
         let think = switch("set-think", self.settings.thinking_summaries, |s| s.thinking_summaries = !s.thinking_summaries, cx);
         let guard = switch("set-guard", self.settings.conflict_guard, |s| s.conflict_guard = !s.conflict_guard, cx);
+        let partial = switch("set-partial-commits", self.settings.partial_commits, |s| s.partial_commits = !s.partial_commits, cx);
         let lock = switch("set-build-lock", self.settings.build_lock, |s| s.build_lock = !s.build_lock, cx);
         let out_filter = switch("set-output-filter", self.settings.output_filter, |s| s.output_filter = !s.output_filter, cx);
         let filter_rtk = switch("set-filter-over-rtk", self.settings.filter_over_rtk, |s| s.filter_over_rtk = !s.filter_over_rtk, cx);
@@ -450,6 +451,7 @@ impl ChatView {
             ("Turn timing", "Records where each turn's time went (model, tools, waiting for you) in turns.jsonl on this PC: numbers and tool names only. Run ccx speed-report to read it.", timing),
             ("Messages between sessions", "Show what other Claude sessions on this PC send, name each session after its title, and ask you about held messages. Off: sessions refuse messages. Only a running session can receive one. New sessions.", messaging),
             ("Conflict guard", "Before Claude edits a file another session has uncommitted changes in, it is told who and how to message them. A git add or commit that would take only another session's files is refused once (the same command again goes through). Spends no tokens unless it fires. New sessions.", guard),
+            ("Partial commits", "When Claude commits only its own changes (ccx commit-mine), files it cannot separate from another session's are left out and listed, and the rest is committed. Off: one such file stops the whole commit. Takes effect at once.", partial),
             ("One build at a time", "A build or test (cargo, gradlew, dotnet, npm, ...) waits while another session's runs in the same checkout, up to 10 minutes, and Claude is told how long it waited. New sessions.", lock),
             ("Output filter", "Runs simple git, cargo and test-runner commands through ccx filter, which trims their output before Claude reads it. The raw output is kept on disk. New sessions.", out_filter),
             ("Filter even with rtk", "Filter Bash output even when the global rtk hook is installed. Off: Bash is left to rtk, since two rewriting hooks would race. New sessions.", filter_rtk),
