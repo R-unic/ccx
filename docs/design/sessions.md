@@ -114,10 +114,21 @@ setting `conflict_guard`, on by default, new sessions). It is four hooks, all `c
   `Bash(*git*stage*)`), wide enough for `rtk git commit` and `git -C x commit`; the hook ignores what else they match.
   It follows `cd` and `-C` through a chain (and subshells) and works out which files the command would stage or commit:
   named paths and folders, `-A`, `-a`, or what is staged (including what an earlier `git add` in the chain stages).
-  Redirections, comments and heredoc bodies are not taken for paths or commands, and dry runs are ignored. Files that only another session changed are **refused once** with their names. The
-  same command again goes through, because the user may want them. Files both sessions changed get a warning that
-  a path commit takes all their hunks, naming [`ccx commit-mine`](#commit-only-my-changes) as the way to take only
-  one session's.
+  Redirections, comments and heredoc bodies are not taken for paths or commands, and dry runs are ignored.
+  - Files that only another session changed and that the command sweeps in unasked (`-a`, `.`, a folder, a glob, or
+    what is already staged) are **refused once** with their names. The refusal is remembered per checkout and file
+    set, with the time of the other session's last edit, not per command text: a retry that takes the same files goes
+    through however it is worded (another `| tail`, a new message, two commands instead of one), because the user may
+    want them. A new edit by the other session makes it a new refusal. (Before 2026-12-11 the memory was the exact
+    command, so a retry with a different `| tail -3` was refused again: three wasted turns in one retro.)
+  - A file the command names one by one (`git commit -- b.rs`, `git add b.rs`) was chosen on purpose, so it gets a
+    warning that only the other session changed it, never a refusal.
+  - A file the other session edited with an edit tool, but whose content on disk is no longer what that edit left (a
+    generator or build rewrote it, which the ledger does not see: build commands are not tracked), gets a warning
+    instead: the owner on record has no exact claim on it. An edit whose result was not stored (a shell edit, a file
+    over 2 MB) cannot be compared and keeps its claim.
+  - Files both sessions changed get a warning that a path commit takes all their hunks, naming
+    [`ccx commit-mine`](#commit-only-my-changes) as the way to take only one session's.
 - **After a failed build or test.** On `PostToolUseFailure`, with the build lock's `if` rules (it runs whether or not
   the lock is on), Claude gets one line naming the other sessions with uncommitted edits in the checkout, and their
   files (six each, then a count). The line says that if the errors are in those files, they may be partway through a
