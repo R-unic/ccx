@@ -90,6 +90,12 @@ it this removes is not known. Still open:
   process starts per merge is the likely cut, if the wait is felt.
 - **Measure:** commit and staging episodes in `interference.py`, before and after. It went in before the two-week
   measurement of steps 2 and 3 was done, so their effects cannot be told apart.
+- **Partial commits (2026-12-11):** a file that cannot be split is now left out instead of stopping the commit, and
+  shell edits in a shared file are split when the other session's edits are all on record. Before: 16 of about 52
+  runs committed nothing (5 named another session's file, 5 shell edits, 4 shared lines, 2 a clean path). Measure:
+  `refused` against `partial` rows for `commit_mine` in `guard\log.jsonl`, and whether a `partial` run is followed by
+  a second commit of the left-out file or by a message to its session. Not yet checked: whether Claude reads the
+  "left out" list rather than taking exit 0 as all done.
 
 ## Step 7: wait for the other session (7a built)
 
@@ -160,8 +166,10 @@ session's remaining locks at the end of its turn. Still open:
 - **Whether an interrupted Bash call** also gets no Post event (the app's releases cover it either way).
 - **Measure:** `lock` rows in `guard\log.jsonl`, which now record the tool (`"tool"`), and `call_end` and `turn_end`
   rows, which count locks left by interrupted or refused builds.
-- **Follow-up:** the commit guard (`git add`, `git commit`) is still Bash only. `shell::simple_commands` would serve it
-  too; add it with its own tests.
+- **Follow-up, not worth building yet:** the commit guard (`git add`, `git commit`) is still Bash only. In transcripts
+  from 2026-12-07 to 2026-12-11, 1 of 398 `git add`/`git commit` calls went through PowerShell (and none of 52
+  `commit-mine` calls), so a PowerShell guard would cover almost nothing. Recount if that share grows;
+  `shell::simple_commands` would serve it.
 
 ## Order and measurement
 

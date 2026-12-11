@@ -246,8 +246,8 @@ ccx [--cwd DIR] [--claude PATH] [--env KEY=VALUE]... [--model haiku|sonnet|opus]
 A relaunch adds `--adopt` itself (running sessions arrive on stdin); do not pass it by hand.
 `--idle-exit SECS` overrides Settings > Code (`idle_exit_mins`, default 15 min) for that run (0 = never); changing the setting while running replaces it and skips sessions with Remote Control on. The full list with comments is the header of `crates/ccx-app/src/main.rs`.
 `ccx commit-mine -m <message> [-m <paragraph>] [-F <file>|-] [--session <id>] -- <paths>...` commits only the calling
-Claude session's changes ([sessions](design/sessions.md#commit-only-my-changes)). It exits 0 when it committed, 1 when
-it committed nothing, 2 for a usage error. The session comes from `CLAUDE_CODE_SESSION_ID`, which Claude Code sets for
+Claude session's changes ([sessions](design/sessions.md#commit-only-my-changes)). It exits 0 when it committed (also
+when it left some named files out, which it lists), 1 when it committed nothing, 2 for a usage error. The session comes from `CLAUDE_CODE_SESSION_ID`, which Claude Code sets for
 its shell tools.
 
 `ccx speed-report [DIR]` prints where time went: from past transcripts (`DIR`, default `~/.claude/projects`), then from the

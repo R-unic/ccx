@@ -160,11 +160,18 @@ this one's. Files outside a repository or over 2 MB are not kept.
 |---|---|
 | No other session has a pending edit in it | The whole working-tree file or deletion, shell edits and formatting included. Called out if no session has it on record at all |
 | Shared | `HEAD` plus each of this session's pending edits, merged three ways (base = before, theirs = after) in git's stored form, so line endings do not show as changes |
-| Only another session changed it | Refused if named; left out if it came in through a folder |
+| Shared, and some of this session's part was made by shell commands | The working-tree file with each of the other sessions' pending edits taken back out, newest first (base = after, theirs = before). Whatever is in it on no session's record goes in too, and the report says so |
+| Only another session changed it | Left out |
 
-- **Nothing is committed** if a named file's changes touch lines another session wrote, if this session's part of a
-  shared file was all made by shell commands, if a shared file was deleted or renamed, or while a merge, rebase,
-  cherry-pick or revert is in progress.
+- **A file that cannot be split is left out, and the rest is committed.** That is a file only another session
+  changed, one whose changes touch lines another session wrote, a shared one whose shell edits cannot be split (the
+  other session's edits are not all on record either, or do not come out cleanly), and a shared one that was deleted
+  or renamed. The report lists each under "left out of the commit" with the reason and the `git commit -- <file>`
+  that takes it whole. Named paths with no changes, or that do not exist, are skipped with a note. Only when nothing
+  is left to commit does it commit nothing and exit 1. (Before 2026-12-11 one such file stopped the whole commit: in
+  transcripts since 2026-12-07, 16 of about 52 runs committed nothing, and where Claude went on, its next call was
+  the same command without the file.) The log records a run that left files out as `partial`.
+- **Nothing is committed** while a merge, rebase, cherry-pick or revert is in progress.
 - **Private index.** The commit is built on its own index (`GIT_INDEX_FILE`), so nothing another session staged goes
   in, and git's commit hooks run as usual. If `HEAD` moves meanwhile it is built again. The shared index is then
   brought up to the new commit for those paths, keeping what was staged there; a staged change that clashes is
@@ -174,7 +181,8 @@ this one's. Files outside a repository or over 2 MB are not kept.
 - **Pending** means not yet committed: since the file's last commit that was not a partial `commit-mine`, and, for the
   session that made one, since that. So the other session's claim survives the commit, and it can take the rest.
 
-Limits: shell edits in a shared file cannot be split. Tests run on the working tree, so a commit of one session's hunks
+Limits: shell edits in a shared file are split only when every pending edit of the other sessions in it is on
+record. A commit that left a file out may not build alone until that file follows. Tests run on the working tree, so a commit of one session's hunks
 is not proven to build alone. Amending or rebasing a partial commit makes it count as a full one. Not yet checked: that
 Claude takes up the command when the guard names it ([roadmap](../roadmap/multi-session.md#step-6-commit-only-my-changes-built)).
 
