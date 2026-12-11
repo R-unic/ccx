@@ -12,7 +12,7 @@
 | [crews.md](crews.md) | M11: a group chat of agents with their own roles and models, planned |
 | [backlog.md](backlog.md) | M12: tasks worked through while you are away, merged on a passing check and reviewed in a batch; M12.0 built, rest planned |
 | [staged-plans.md](staged-plans.md) | M13: an approved plan run as stages, each in a fresh session, planned |
-| [everyday-mode.md](everyday-mode.md) | M14: a folder-first, plain-language face for non-developers (the Cowork-like part ccx can do), planned |
+| [plain-language.md](plain-language.md) | M14: permissions, tool cards, start screen and errors rewritten in plain words for non-developers, no toggle, planned |
 | [accounts.md](accounts.md) | X8: sessions on different accounts at once, built; real two-account check open |
 | [multi-session.md](multi-session.md) | Shared checkouts: messaging, conflict guard, build lock, committing only your changes, waiting for another session and a build lock for PowerShell built (the middle two not yet run with a real `claude`); isolation and a server registry planned |
 | [../design/telemetry.md](../design/telemetry.md) | T-series: optional, off-by-default telemetry with a first-start prompt, planned |
