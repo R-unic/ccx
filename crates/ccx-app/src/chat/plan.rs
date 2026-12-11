@@ -5,14 +5,15 @@
 //! CLI asks about through the normal `can_use_tool` permission request. The plan is `input.plan` (Markdown); newer
 //! CLIs may leave it out and point at the plan file with `input.planFilePath` instead. Approving is an *allow*; its
 //! `updatedPermissions: [{type: "setMode", mode, destination: "session"}]` picks the mode the session continues in
-//! (the same shape the CLI itself suggests for "allow edits for this session"). Keep planning is a deny whose message
-//! carries the user's feedback.
+//! (the same shape the CLI itself suggests for "allow edits for this session"). Change and Cancel are both a deny: its
+//! message carries the user's feedback, or says the plan was cancelled.
 
 use super::*;
 use ccx_md::IncrementalMd;
 
 pub(super) const PLAN_TOOL: &str = "ExitPlanMode";
 const KEEP_PLANNING: &str = "The user wants to keep planning and did not approve the plan yet. Stay in plan mode: ask what they would like changed, or refine the plan and present it again.";
+const CANCELLED: &str = "The user cancelled this plan. Do not carry it out and do not propose another one yet. Stop here and wait for their next message.";
 /// Selection keys of the plan's text: far above any transcript row, so they never collide with list rows, yet small
 /// enough for `md_view`, which multiplies ids by 64 per nesting level.
 const ROW_BASE: usize = 1 << 32;
@@ -31,11 +32,12 @@ pub(super) fn set_mode_update(mode: PermissionMode) -> Value {
     serde_json::json!({ "type": "setMode", "mode": mode.as_str(), "destination": "session" })
 }
 
-/// Modes the user can continue in after approving, best first (never skip-permissions, hard rule 5).
+/// Modes the user can continue in after approving, the most careful first: it is the primary button (never
+/// skip-permissions, hard rule 5).
 pub(super) const APPROVE_MODES: [(PermissionMode, &str, &str); 3] = [
-    (PermissionMode::AcceptEdits, "Approve, auto-accept edits", "Claude starts coding; file edits go through without asking"),
-    (PermissionMode::Default, "Approve, ask before edits", "Claude starts coding and asks before each edit"),
-    (PermissionMode::Auto, "Approve in Auto mode", "Claude starts coding in Auto mode"),
+    (PermissionMode::Default, "Approve", "Claude starts, and asks before it changes a file (ask before edits mode)"),
+    (PermissionMode::AcceptEdits, "Approve and allow edits", "Claude starts and changes files without asking (accept edits mode)"),
+    (PermissionMode::Auto, "Approve in Auto mode", "Claude starts in Auto mode"),
 ];
 
 /// The plan card shown for the first pending permission.
@@ -43,7 +45,7 @@ pub(super) struct PlanState {
     pub request_id: String,
     pub md: IncrementalMd,
     pub path: Option<String>,
-    /// The "Keep planning" feedback box is open.
+    /// The "Change" feedback box is open.
     pub feedback_open: bool,
 }
 
@@ -93,6 +95,16 @@ impl ChatView {
         w.focus(&self.composer.focus_handle(cx));
     }
 
+    /// Turn the plan down altogether.
+    pub(super) fn plan_cancel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.plan.take().is_none() {
+            return;
+        }
+        self.answer_permission(Decision::Deny(CANCELLED.to_owned()), cx);
+        self.plan_feedback.update(cx, |c, cx| c.clear(cx));
+        w.focus(&self.composer.focus_handle(cx));
+    }
+
     /// Esc: close the feedback box if open, else open it (the plan is never dismissed by accident).
     pub(super) fn plan_escape(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(p) = self.plan.as_mut() else { return };
@@ -137,9 +149,14 @@ impl ChatView {
                     .child(approve)
                     .child(div().flex_1())
                     .child(
-                        ui::button("plan-keep", if p.feedback_open { "Cancel" } else { "Keep planning" }, Kind::Ghost)
+                        ui::button("plan-change", "Change", Kind::Secondary)
                             .tooltip(ui::tip("Tell Claude what to change  ·  Esc"))
                             .on_click(cx.listener(|this, _, w, cx| this.plan_escape(w, cx))),
+                    )
+                    .child(
+                        ui::button("plan-cancel", "Cancel", Kind::Ghost)
+                            .tooltip(ui::tip("Turn this plan down. Claude stops and waits for you."))
+                            .on_click(cx.listener(|this, _, w, cx| this.plan_cancel(w, cx))),
                     ),
             )
             .children(p.feedback_open.then(|| {
@@ -154,10 +171,8 @@ impl ChatView {
                     })))
             }));
 
-        let subtitle = match &p.path {
-            Some(path) => format!("Approve to start coding  ·  {path}"),
-            None => "Approve to start coding, or tell Claude what to change".to_owned(),
-        };
+        // The plan file's path is detail: it stays one hover away.
+        let tip = p.path.clone();
         Some(
             div().w_full().flex().justify_center().px_6().pb_2().child(ui::enter(
                 div()
@@ -176,6 +191,8 @@ impl ChatView {
                     .shadow(theme::elevation(1))
                     .child(
                         div()
+                            .id("plan-header")
+                            .when_some(tip, |d, path| d.tooltip(ui::tip_owned(path)))
                             .flex()
                             .items_center()
                             .gap_3()
@@ -186,8 +203,8 @@ impl ChatView {
                                     .min_w_0()
                                     .flex()
                                     .flex_col()
-                                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Claude's plan is ready"))
-                                    .child(div().text_xs().text_color(theme::dim()).truncate().child(ui::ellipsis(subtitle))),
+                                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Claude's plan: review before it starts"))
+                                    .child(div().text_xs().text_color(theme::dim()).truncate().child("Nothing changes until you approve.")),
                             )
                             .children((more > 0).then(|| div().flex_none().px_2().rounded_full().bg(theme::surface()).text_xs().text_color(theme::dim()).child(format!("+{more} more waiting")))),
                     )

@@ -930,7 +930,28 @@ fn plan_approval_sets_the_mode(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert!(v.plan.is_none() && v.mode == PermissionMode::AcceptEdits));
 }
 
-/// "Keep planning" denies with the user's feedback and leaves the mode alone.
+/// "Cancel" denies the plan, says so, and leaves the mode alone.
+#[gpui::test]
+fn plan_cancel_denies(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let log = std::env::temp_dir().join(format!("ccx-plan-cancel-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let opts = opts_with("plan", "plan a health endpoint", &[("MOCK_CLAUDE_RESPONSES_LOG", log.display().to_string())]);
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    wait_for(&view, cx, "plan", |v| !v.transcript.permissions.is_empty());
+    view.update(cx, |v, cx| v.plan_sync(cx));
+    let mode = view.read_with(cx, |v, _| v.mode);
+    view.update_in(cx, |v, w, cx| v.plan_cancel(w, cx));
+    wait_for(&view, cx, "turn end", |v| !v.busy() && v.transcript.last_result.is_some());
+    let sent = std::fs::read_to_string(&log).unwrap();
+    let r: Value = serde_json::from_str(sent.lines().last().unwrap()).unwrap();
+    let resp = &r["response"]["response"];
+    assert_eq!(resp["behavior"], "deny");
+    assert!(resp["message"].as_str().unwrap().contains("cancelled"));
+    view.read_with(cx, |v, _| assert!(v.plan.is_none() && v.mode == mode));
+}
+
+/// "Change" denies with the user's feedback and leaves the mode alone.
 #[gpui::test]
 fn plan_feedback_keeps_planning(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
