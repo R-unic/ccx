@@ -131,6 +131,10 @@ pub enum Kind {
     /// `ccx commit-mine` committed this session's part of the file and left others' changes: its earlier edits are in,
     /// and the commit is not one that settles theirs.
     Committed,
+    /// Git showed the file matching its last commit while other sessions had edits of it on record: those were
+    /// committed or undone, and every edit before this record is settled. Without it, an edit that dirties the file
+    /// again revived them, and the guard named a session whose changes were long gone (seen 2026-12-11).
+    Clean,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,6 +159,7 @@ impl Rec {
             Kind::Warned => "w",
             Kind::Denied => "d",
             Kind::Committed => "c",
+            Kind::Clean => "n",
         };
         let mut v = json!({ "t": self.ts, "s": self.sid, "k": k, "p": self.path });
         if let Some((b, a)) = &self.snap {
@@ -173,6 +178,7 @@ impl Rec {
             "w" => Kind::Warned,
             "d" => Kind::Denied,
             "c" => Kind::Committed,
+            "n" => Kind::Clean,
             _ => return None,
         };
         let snap = v["b"].as_str().zip(v["a"].as_str()).map(|(b, a)| (b.to_owned(), a.to_owned()));
@@ -303,6 +309,8 @@ pub(crate) fn pending<'a>(recs: &'a [Rec], path_key: &str) -> Vec<&'a Rec> {
         match r.kind {
             Kind::Edit => out.push(r),
             Kind::Committed => out.retain(|e| e.sid != r.sid),
+            // Only earlier seconds: an edit in the same second may have come after git looked.
+            Kind::Clean => out.retain(|e| e.ts >= r.ts),
             Kind::Warned | Kind::Denied => {}
         }
     }
@@ -388,21 +396,29 @@ fn deny(text: String) -> Value {
 /// Edits by `others` that git still shows as uncommitted: the file is dirty, and they came after its last commit, or
 /// in the same second (commit times are whole seconds, and the file being dirty already rules out most of those).
 /// Outside a repository, edits from the last hour count.
-fn live_claims(path: &Path, mut os: Vec<Other>, now: u64, recs: &[Rec]) -> Vec<Other> {
+fn live_claims(path: &Path, mut os: Vec<Other>, now: u64, recs: &[Rec]) -> Claims {
     if os.is_empty() {
-        return os;
+        return Claims::Live(os);
     }
     match repo_root(path).and_then(|root| rel(&root, path).map(|r| (root, r))) {
         Some((root, r)) => {
             if !dirty(&root, &r) {
-                return Vec::new();
+                return Claims::Clean;
             }
             let since = settled(&root, &r, &key(&path.to_string_lossy()), recs);
             os.retain(|o| o.ts >= since);
         }
         None => os.retain(|o| o.ts + NO_REPO_WINDOW >= now),
     }
-    os
+    Claims::Live(os)
+}
+
+/// What [`live_claims`] found.
+enum Claims {
+    /// Other sessions' edits git still shows (possibly none).
+    Live(Vec<Other>),
+    /// Others have edits on record, but git shows the file matching its last commit.
+    Clean,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -445,10 +461,15 @@ pub fn check_edit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
     if recs.iter().any(|r| r.kind == Kind::Warned && r.sid == sid && r.path == k) {
         return None;
     }
-    let os = live_claims(&path, others(&recs, sid, &k), now, &recs);
-    if os.is_empty() {
-        return None;
-    }
+    let os = match live_claims(&path, others(&recs, sid, &k), now, &recs) {
+        Claims::Live(os) if !os.is_empty() => os,
+        Claims::Clean => {
+            // Said once: after this edit the file is dirty again, and those edits must not count then.
+            store.add(&Rec::new(now, sid, Kind::Clean, k));
+            return None;
+        }
+        Claims::Live(_) => return None,
+    };
     store.add(&Rec::new(now, sid, Kind::Warned, k));
     let shown = repo_root(&path).and_then(|r| rel(&r, &path)).unwrap_or_else(|| path.to_string_lossy().into_owned());
     let peers = store.peers();
@@ -944,9 +965,12 @@ pub fn check_failed_build(store: &Store, payload: &Value, now: u64) -> Option<Va
     let recs = store.records();
     // Latest edit per (other session, file under this checkout); nothing there means no git call at all.
     let mut last: BTreeMap<(&str, &str), u64> = BTreeMap::new();
-    for r in recs.iter().filter(|r| r.sid != sid) {
+    for r in &recs {
         let Some(f) = r.path.strip_prefix(&prefix) else { continue };
         match r.kind {
+            // Whoever saw it clean, everyone's earlier edits of it are settled.
+            Kind::Clean => last.retain(|(_, g), ts| *g != f || *ts >= r.ts),
+            _ if r.sid == sid => {}
             Kind::Edit => {
                 let e = last.entry((r.sid.as_str(), f)).or_insert(0);
                 *e = (*e).max(r.ts);
@@ -1339,6 +1363,16 @@ mod tests {
         edits(&store, "B", root, "a.rs", 10);
         git(root, &["checkout", "--", "a.rs"]);
         assert!(check_edit(&store, &edit("A", root, "a.rs", "PreToolUse"), 20).is_none());
+        // Seen clean once, B's edit stays settled after A's edit makes the file dirty again: for A's next edit, for
+        // another session, and for commit-mine.
+        std::fs::write(root.join("a.rs"), "A\n").unwrap();
+        assert!(check_edit(&store, &edit("A", root, "a.rs", "PreToolUse"), 30).is_none());
+        assert!(check_edit(&store, &edit("C", root, "a.rs", "PreToolUse"), 30).is_none());
+        let k = key(&root.join("a.rs").to_string_lossy());
+        assert!(pending(&store.records(), &k).is_empty());
+        // An edit B makes after that is a claim again.
+        edits(&store, "B", root, "a.rs", now());
+        assert!(check_edit(&store, &edit("C", root, "a.rs", "PreToolUse"), now()).is_some());
         // Committed after B's edit, then changed by someone else (A, through Bash): B's edit is history.
         edits(&store, "B", root, "b.rs", 10);
         git(root, &["commit", "-q", "-am", "b"]);

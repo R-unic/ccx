@@ -110,6 +110,12 @@ setting `conflict_guard`, on by default, new sessions). It is four hooks, all `c
   file's last commit, Claude gets one line of context: who, how long ago, and the name to message
   (`SendMessage`). Once per file per session. The edit itself goes ahead. Outside a git repository only edits from the
   last hour count.
+- **A file seen clean settles older claims.** When this check finds other sessions' edits on record but git shows the
+  file as committed, it adds a `clean` line to the ledger, and every edit of the file from an earlier second stops
+  counting, for the edit warning, the commit guard, the failed-build line and `commit-mine` alike. Before
+  (2026-12-11), the session's own first edit made the file dirty again, its second edit revived a 13-hour-old edit
+  whose changes were long gone, and the guard named that session on every later edit, `git add` and `git commit` of
+  the file.
 - **Before `git add` and `git commit`.** The Bash hook carries `if` rules (`Bash(*git*add*)`, `Bash(*git*commit*)`,
   `Bash(*git*stage*)`), wide enough for `rtk git commit` and `git -C x commit`; the hook ignores what else they match.
   It follows `cd` and `-C` through a chain (and subshells) and works out which files the command would stage or commit:

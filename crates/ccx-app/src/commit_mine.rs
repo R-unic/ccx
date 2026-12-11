@@ -816,13 +816,14 @@ mod tests {
         std::fs::remove_file(f.root().join("a.txt")).unwrap();
         let e = f.commit("A", &["a.txt"]).unwrap_err();
         assert!(e.contains("deleted"), "{e}");
-        // A folder takes what is not another session's and says what has no record.
+        // A folder takes what is not another session's and says what has no record. a.txt is put back as committed:
+        // B's next edit finds it clean, which settles A's earlier shell edit, so a.txt is B's alone now.
         f.write("new.txt", "n\n");
         std::fs::remove_file(f.root().join("b.txt")).unwrap();
         f.write("a.txt", BASE);
         f.edit("B", "a.txt", "one", "ONE");
         let r = f.commit("A", &["."]).unwrap();
-        assert!(r.contains("new.txt: taken whole") && r.contains("a.txt: nothing of yours left"), "{r}");
+        assert!(r.contains("new.txt: taken whole") && r.contains("a.txt: only another session changed it") && r.contains("Left out."), "{r}");
         assert_eq!(f.git(&["status", "--porcelain"]), " M a.txt\n");
         // A folder with only another session's file in it commits nothing.
         let e = f.commit("C", &["."]).unwrap_err();
