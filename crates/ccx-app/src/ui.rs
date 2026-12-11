@@ -430,15 +430,14 @@ pub fn dot(_id: impl Into<ElementId>, color: Hsla, live: bool) -> AnyElement {
     if !live {
         return base.into_any_element();
     }
-    let d = ease_out_quint()(phase(1400));
-    let s = 8. + 12. * d;
-    div()
-        .relative()
-        .size(px(8.))
-        .flex_none()
-        .child(div().absolute().size(px(s)).top(px(-(s - 8.) / 2.)).left(px(-(s - 8.) / 2.)).rounded_full().border_1().border_color(color).opacity(1. - d))
-        .child(base)
-        .into_any_element()
+    // Two rings half a beat apart, fading as they grow, read as a smoother sonar pulse than one.
+    let ring = |p: f32| {
+        let d = ease_out_quint()(p);
+        let s = 8. + 12. * d;
+        div().absolute().size(px(s)).top(px(-(s - 8.) / 2.)).left(px(-(s - 8.) / 2.)).rounded_full().border_1().border_color(color).opacity((1. - d) * 0.9)
+    };
+    let p = phase(1800);
+    div().relative().size(px(8.)).flex_none().child(ring(p)).child(ring((p + 0.5) % 1.)).child(base).into_any_element()
 }
 
 const SPIN: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -545,11 +544,26 @@ pub fn toggle(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
         .rounded_full()
         .cursor_pointer()
         .border_1()
-        .when(on, |d| d.justify_end().bg(theme::accent()).border_color(theme::accent()))
-        .when(!on, |d| d.justify_start().bg(theme::panel()).border_color(theme::dim().opacity(0.6)))
+        .justify_start()
+        .when(on, |d| d.bg(theme::accent()).border_color(theme::accent()))
+        .when(!on, |d| d.bg(theme::panel()).border_color(theme::dim().opacity(0.6)))
         .hover(|s| s.opacity(0.85))
         .active(|s| s.opacity(0.7))
-        .child(div().size(px(14.)).rounded_full().bg(if on { theme::on_accent() } else { theme::dim() }))
+        .child(toggle_knob(on))
+}
+
+/// The knob of a [`toggle`]: slides to its side with a soft ease, one short run per flip. Position
+/// is an offset, so layout never changes. Off or with animations disabled it just sits at its side.
+fn toggle_knob(on: bool) -> AnyElement {
+    const TRAVEL: f32 = 14.;
+    let knob = div().relative().size(px(14.)).rounded_full().bg(if on { theme::on_accent() } else { theme::dim() });
+    if !ANIMATIONS.load(std::sync::atomic::Ordering::Relaxed) {
+        return knob.left(px(if on { TRAVEL } else { 0. })).into_any_element();
+    }
+    knob.with_animation(if on { "knob-on" } else { "knob-off" }, Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()), move |el, d| {
+        el.left(px(TRAVEL * if on { d } else { 1. - d }))
+    })
+    .into_any_element()
 }
 
 /// The square of a checkbox, ticked or not. The caller owns the state and the click.
