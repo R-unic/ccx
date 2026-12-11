@@ -201,8 +201,10 @@ this one's. Files outside a repository or over 2 MB are not kept.
 
 Limits: shell edits in a shared file are split only when every pending edit of the other sessions in it is on
 record. A commit that left a file out may not build alone until that file follows. Tests run on the working tree, so a commit of one session's hunks
-is not proven to build alone. Amending or rebasing a partial commit makes it count as a full one. Not yet checked: that
-Claude takes up the command when the guard names it ([roadmap](../roadmap/multi-session.md#step-6-commit-only-my-changes-built)).
+is not proven to build alone. Amending or rebasing a partial commit makes it count as a full one. Checked with a real
+`claude`: told to use it, it reads what was left out and asks before taking the rest
+([finding](../findings/commit-mine-real-claude-2026-12-11.md)). Not yet checked: that Claude takes up the command when
+only the guard names it ([roadmap](../roadmap/multi-session.md#step-6-commit-only-my-changes-built)).
 
 ## Build lock
 

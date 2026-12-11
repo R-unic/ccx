@@ -94,8 +94,10 @@ it this removes is not known. Still open:
   shell edits in a shared file are split when the other session's edits are all on record. Before: 16 of about 52
   runs committed nothing (5 named another session's file, 5 shell edits, 4 shared lines, 2 a clean path). Measure:
   `refused` against `partial` rows for `commit_mine` in `guard\log.jsonl`, and whether a `partial` run is followed by
-  a second commit of the left-out file or by a message to its session. Not yet checked: whether Claude reads the
-  "left out" list rather than taking exit 0 as all done.
+  a second commit of the left-out file or by a message to its session. Checked with a real `claude` (Sonnet): it
+  reads the "left out" list and asks before a path commit of the rest, and a shell edit chained with the commit in
+  one call is now taken ([finding](../findings/commit-mine-real-claude-2026-12-11.md)). Still open: Opus, and
+  whether Claude reaches for `commit-mine` when only the guard's lines name it.
 
 ## Step 7: wait for the other session (7a built)
 
