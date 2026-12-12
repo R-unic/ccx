@@ -133,6 +133,9 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    evaluations add what the CLI reported to `%APPDATA%\ccx\retro_spend.json`. A run whose worst case (its
    `--max-budget-usd`, three times that for an evaluation) would pass the cap in the last 7 days does not start. The
    cap and the week's spend show in the Self-improvement view.
+7. **Account** (`retro_account`, default the active one): retros and evaluations can run on another stored account
+   through `cswap run <n> --require-session --share-history --`, the same launch a pinned session uses, so the spend
+   comes off that account's limits. Chosen under "Run on account" in the Self-improvement view.
 
 7. **Self-audit** (`audit`, no tokens; "Audit of the loop itself" panel and an "Audit warnings" tile in the view): the
    loop checks its own record against the files and history, per folder, whenever the view opens or a proposal is

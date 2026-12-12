@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::retro::{run_json, with_stderr_tail};
+use crate::retro::{run_json, with_stderr_tail, AccountPin};
 use crate::skills::{skill_name_ok, skill_path, valid_skill_text};
 
 /// Characters of an answer shown to the judge.
@@ -73,6 +73,8 @@ pub struct EvalRun {
     pub timeout: Duration,
     /// Where the worktrees go (a fresh folder per evaluation is made inside it) and the judge runs.
     pub scratch: PathBuf,
+    /// Run on this stored account instead of the active one. `None` = the active account.
+    pub account: Option<AccountPin>,
 }
 
 impl EvalRun {
@@ -232,7 +234,7 @@ pub fn evaluate(repo: &Path, skill: &str, old_text: &str, new_text: &str, task: 
     let (new_answer, new_stats) = new.map_err(|e| format!("new skill: {e}"))?;
     let new_first = seed % 2 == 0;
     let prompt = if new_first { judge_prompt(task, skill, &new_answer, &old_answer) } else { judge_prompt(task, skill, &old_answer, &new_answer) };
-    let (stdout, stderr) = run_json(&run.program, &run.judge_args(), &prompt, &run.scratch, run.timeout, "the judge")?;
+    let (stdout, stderr) = run_json(&run.program, run.account.as_ref(), &run.judge_args(), &prompt, &run.scratch, run.timeout, "the judge")?;
     let (winner, reason, judge_cost) = parse_judge(&stdout).map_err(|e| with_stderr_tail(e, &stderr))?;
     Ok(EvalResult {
         at_unix_ms: crate::spend::now_ms(),
@@ -245,7 +247,7 @@ pub fn evaluate(repo: &Path, skill: &str, old_text: &str, new_text: &str, task: 
 }
 
 fn run_task(run: &EvalRun, args: &[String], cwd: &Path, task: &str) -> Result<(String, RunStats), String> {
-    let (stdout, stderr) = run_json(&run.program, args, task, cwd, run.timeout, "the run")?;
+    let (stdout, stderr) = run_json(&run.program, run.account.as_ref(), args, task, cwd, run.timeout, "the run")?;
     parse_task_output(&stdout).map_err(|e| with_stderr_tail(e, &stderr))
 }
 
@@ -285,7 +287,7 @@ mod tests {
 
     #[test]
     fn refuses_a_pointless_or_invalid_edit_before_spending_anything() {
-        let run = EvalRun { program: "claude".into(), model: "sonnet".into(), budget_usd: 0.3, timeout: Duration::from_secs(1), scratch: std::env::temp_dir() };
+        let run = EvalRun { program: "claude".into(), model: "sonnet".into(), budget_usd: 0.3, timeout: Duration::from_secs(1), scratch: std::env::temp_dir(), account: None };
         let good = "---\nname: r\ndescription: d\n---\nbody\n";
         assert!(evaluate(Path::new("."), "r", good, good, "t", 1, &run).unwrap_err().contains("same"));
         assert!(evaluate(Path::new("."), "r", good, "no front matter", "t", 1, &run).unwrap_err().contains("front matter"));
@@ -321,7 +323,7 @@ mod tests {
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-q", "-m", "init"]);
         let scratch = d.path().join("scratch");
-        let run = EvalRun { program: mock, model: "sonnet".into(), budget_usd: 0.3, timeout: Duration::from_secs(60), scratch: scratch.clone() };
+        let run = EvalRun { program: mock, model: "sonnet".into(), budget_usd: 0.3, timeout: Duration::from_secs(60), scratch: scratch.clone(), account: None };
         // Even seed: the new answer is shown first and the mock judge picks "a", so the new skill wins.
         let r = evaluate(&repo, "review", old, new, "Review the repo.", 2, &run).unwrap();
         assert_eq!(r.verdict, Verdict::Better, "{r:?}");

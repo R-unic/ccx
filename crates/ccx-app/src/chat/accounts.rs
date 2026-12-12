@@ -608,6 +608,18 @@ impl AccountsState {
         self.list.as_ref()?.get(self.session_number(uid)?)
     }
 
+    /// Stored accounts as (number, email, is the active one), in cswap's order.
+    pub(super) fn choices(&self) -> Vec<(u32, String, bool)> {
+        self.list.as_ref().map(|l| l.accounts.iter().map(|a| (a.number, a.email.clone(), a.active)).collect()).unwrap_or_default()
+    }
+
+    /// How a one-shot run (retro, skill eval) gets onto account `n`: through `cswap run`, unless `n` is the active
+    /// account (then plain `claude` is already on it) or cswap or the account is missing (then the active account runs it).
+    pub(super) fn one_shot_pin(&self, n: Option<u32>) -> Option<ccx_workflow::retro::AccountPin> {
+        let n = n.filter(|n| Some(*n) != self.active_number() && self.list.as_ref().is_some_and(|l| l.get(*n).is_some()))?;
+        Some(ccx_workflow::retro::AccountPin { cswap: self.cswap_program()?.to_owned(), number: n })
+    }
+
     /// cswap is there to pin with.
     pub(super) fn cswap_program(&self) -> Option<&std::path::Path> {
         self.cswap.as_ref().map(|c| c.program.as_path())

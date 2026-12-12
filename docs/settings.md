@@ -106,6 +106,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `route_rules` | list of rule objects | empty | settings.json only | Account-routing rules over folder, model, effort and tag; first match wins, only ever asks (X10) |
 | `auto_retro` | list of folder paths | empty | Self-improvement view (per folder toggle) | Folders where a retro runs automatically when a session ends ([W6](design/automation.md#w6-self-improvement-loop)) |
 | `retro_weekly_cap_usd` | number (dollars) | 2 | Self-improvement view (cycles Off, $1, $2, $5, $10) | Most retros and skill evaluations may cost in any 7 days; a run that could pass it does not start. 0 = no cap. The spend is kept in `%APPDATA%\ccx\retro_spend.json`. Edits to this key in `settings.json` are refused while ccx runs, like `auto_retro` |
+| `retro_account` | number (cswap account) | none (the active account) | Self-improvement view, "Run on account" (shown with two or more accounts) | Stored account retros and skill evaluations run on, through `cswap run`, so they draw on its plan limits and leave the active account and your sessions alone. The active account, a missing account or a missing cswap run them as plain `claude`. Gated like `auto_retro` |
 | `env` | object of strings | empty | Code (names only) | Extra environment variables for every `claude` process. Values are never shown. Per-folder variables are in the context panel |
 | `auto` | object | cswap defaults | Accounts | `cswap auto` options, below |
 

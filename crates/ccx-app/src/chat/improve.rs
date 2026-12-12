@@ -243,6 +243,7 @@ impl ChatView {
             max_budget_usd: RETRO_BUDGET_USD,
             timeout: RETRO_TIMEOUT,
             cwd: std::env::temp_dir().join("ccx-retro"),
+            account: self.accounts.one_shot_pin(self.settings.retro_account),
         };
         let fallback = self.cwd.clone();
         self.improve.running.insert(id.clone());
@@ -397,7 +398,7 @@ impl ChatView {
             ccx_log::info!("auto retro for {id} skipped: {e}");
             return;
         }
-        let run = RetroRun { program: self.opts.claude.clone(), model: RETRO_MODEL.into(), max_budget_usd: RETRO_BUDGET_USD, timeout: RETRO_TIMEOUT, cwd: std::env::temp_dir().join("ccx-retro") };
+        let run = RetroRun { program: self.opts.claude.clone(), model: RETRO_MODEL.into(), max_budget_usd: RETRO_BUDGET_USD, timeout: RETRO_TIMEOUT, cwd: std::env::temp_dir().join("ccx-retro"), account: self.accounts.one_shot_pin(self.settings.retro_account) };
         self.improve.auto_last.insert(key, now);
         self.improve.running.insert(id.clone());
         let session = id.clone();
@@ -449,7 +450,7 @@ impl ChatView {
             return cx.notify();
         }
         self.improve.eval_confirm = None;
-        let run = ccx_workflow::skill_eval::EvalRun { program: self.opts.claude.clone(), model: EVAL_MODEL.into(), budget_usd: EVAL_RUN_BUDGET_USD, timeout: EVAL_TIMEOUT, scratch: std::env::temp_dir().join("ccx-skill-eval") };
+        let run = ccx_workflow::skill_eval::EvalRun { program: self.opts.claude.clone(), model: EVAL_MODEL.into(), budget_usd: EVAL_RUN_BUDGET_USD, timeout: EVAL_TIMEOUT, scratch: std::env::temp_dir().join("ccx-skill-eval"), account: self.accounts.one_shot_pin(self.settings.retro_account) };
         if let Err(e) = self.spend_gate(run.worst_case_usd()) {
             self.toast(Notice::Error(format!("Evaluation not started: {e}")));
             return cx.notify();

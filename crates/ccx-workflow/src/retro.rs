@@ -339,6 +339,25 @@ pub struct RetroRun {
     pub timeout: Duration,
     /// Where the process runs. A neutral folder, so the project's own context is not loaded a second time.
     pub cwd: PathBuf,
+    /// Run on this stored account instead of the active one (through `cswap run`). `None` = the active account.
+    pub account: Option<AccountPin>,
+}
+
+/// A stored account a one-shot `claude` run goes through `cswap run` for, leaving the active account alone.
+#[derive(Debug, Clone)]
+pub struct AccountPin {
+    pub cswap: PathBuf,
+    pub number: u32,
+}
+
+impl AccountPin {
+    /// The program and arguments that run `claude args` on this account (same flags as a pinned session; `cswap run`
+    /// launches its own `claude`).
+    pub fn wrap(&self, args: &[String]) -> (PathBuf, Vec<String>) {
+        let mut a: Vec<String> = ["run".to_owned(), self.number.to_string()].into_iter().chain(["--require-session", "--share-history", "--"].map(String::from)).collect();
+        a.extend_from_slice(args);
+        (self.cswap.clone(), a)
+    }
 }
 
 impl RetroRun {
@@ -363,7 +382,7 @@ impl RetroRun {
 
     /// Run the retro (blocking; call it off the UI thread). The prompt goes on stdin.
     pub fn run(&self, prompt: &str, evidence_count: usize) -> Result<RetroOutput, String> {
-        let (stdout, stderr) = run_json(&self.program, &self.args(), prompt, &self.cwd, self.timeout, "the retro")?;
+        let (stdout, stderr) = run_json(&self.program, self.account.as_ref(), &self.args(), prompt, &self.cwd, self.timeout, "the retro")?;
         parse_output(&stdout, evidence_count).map_err(|e| with_stderr_tail(e, &stderr))
     }
 }
@@ -376,9 +395,13 @@ pub(crate) fn with_stderr_tail(e: String, stderr: &str) -> String {
 
 /// Run `program args` hidden in `cwd` with `prompt` on stdin, and return (stdout, stderr) once it exits; kill its whole
 /// tree after `timeout`. Blocking. `what` names the run in the timeout message.
-pub(crate) fn run_json(program: &Path, args: &[String], prompt: &str, cwd: &Path, timeout: Duration, what: &str) -> Result<(String, String), String> {
+pub(crate) fn run_json(program: &Path, account: Option<&AccountPin>, args: &[String], prompt: &str, cwd: &Path, timeout: Duration, what: &str) -> Result<(String, String), String> {
     let _ = std::fs::create_dir_all(cwd);
-    let spec = ccx_proc::SpawnSpec::new(program).args(args.to_vec()).cwd(cwd);
+    let (program, args) = match account {
+        Some(a) => a.wrap(args),
+        None => (program.to_path_buf(), args.to_vec()),
+    };
+    let spec = ccx_proc::SpawnSpec::new(program).args(args).cwd(cwd);
     let mut child = ccx_proc::spawn_hidden(&spec).map_err(|e| format!("could not start claude: {e}"))?;
     let mut stdin = child.stdin.take().ok_or("no stdin")?;
     let prompt = prompt.to_owned();
@@ -549,8 +572,16 @@ Read the diff.".into() }],
     }
 
     #[test]
+    fn a_pinned_run_goes_through_cswap_run_on_that_account() {
+        let pin = AccountPin { cswap: "cswap".into(), number: 3 };
+        let (program, args) = pin.wrap(&["-p".to_owned(), "--model".to_owned(), "haiku".to_owned()]);
+        assert_eq!(program, PathBuf::from("cswap"));
+        assert_eq!(args, ["run", "3", "--require-session", "--share-history", "--", "-p", "--model", "haiku"]);
+    }
+
+    #[test]
     fn args_never_skip_permissions() {
-        let r = RetroRun { program: "claude".into(), model: "sonnet".into(), max_budget_usd: 0.25, timeout: Duration::from_secs(1), cwd: ".".into() };
+        let r = RetroRun { program: "claude".into(), model: "sonnet".into(), max_budget_usd: 0.25, timeout: Duration::from_secs(1), cwd: ".".into(), account: None };
         let a = r.args();
         assert!(!a.iter().any(|x| x.contains("dangerously") || x.contains("bypass")));
         assert_eq!(a[a.iter().position(|x| x == "--tools").unwrap() + 1], "");
