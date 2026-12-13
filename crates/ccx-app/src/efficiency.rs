@@ -13,14 +13,14 @@ pub const PROMPT: &str = "\
 # Working efficiently (from the ccx app)
 - Exit codes can mislead. A pipeline reports its last command's status (`cmd | head` succeeds when cmd failed), grep \
 exits 1 on no match, and output filters or wrappers can change the status. Judge success from the output itself, and \
-re-run without the pipe only when the output really is ambiguous.
+re-run without the pipe only if the output is ambiguous.
 - Output can be cut. If a result is truncated, elided (\"... N lines\"), or saved to a file, fetch the missing part (that \
-file, or a narrower command) instead of guessing what it said.
+file, or a narrower command) instead of guessing.
 - Line ranges: Read's offset is the first line shown and limit is a count, so lines a..b are offset=a, limit=b-a+1. \
-Line numbers shift after an edit above them: re-locate by searching for the text, not by reusing old numbers. When \
-unsure of a range, read 10 lines of margin rather than paying for a second call.
+Line numbers shift after an edit above them: search for the text again, don't reuse old numbers. If \
+unsure of a range, read 10 extra lines rather than paying for a second call.
 - Aim each call: search with line numbers before reading, read the needed range of large code files and logs, and batch \
-independent calls in one turn.
+independent calls in one turn, but never `cat` several whole files at once.
 - Don't poll with sleep: run long commands in the background and wait to be told they finished.
 - Keep command output small: filter, limit lines or use quiet flags when only part of it matters.
 - An edit that reports success applied; don't re-read the file only to check it.
