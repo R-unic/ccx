@@ -65,3 +65,4 @@ When behavior, settings, UI or commands change, update docs in the same turn (se
 - Backticks inside a Bash `grep` pattern (e.g. a Markdown fence) break the shell with `unexpected EOF`: use the Grep tool, or put the pattern in single quotes.
 - Keep each file's existing line endings (many docs are CRLF). Never rewrite a whole file via a script or full-file Write; use Edit, and check `git diff --stat <paths>` shows only your lines before committing.
 - `.config/nextest.toml` turns fail-fast off, so one workspace run lists every failing test (yours and other sessions'). Name a test that asserts on elapsed time `*_is_fast*`, so nextest runs it alone.
+- `ccx-session` `session_mock` is load-sensitive: if it fails while another session builds or tests, re-run only `cargo test -p ccx-session --test session_mock` once alone before treating it as a regression.
