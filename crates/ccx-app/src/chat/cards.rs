@@ -402,17 +402,17 @@ impl ChatView {
         let risk = ccx_session::transcript::risk_note(&p.tool_name, Some(&p.input));
         let session_label =(!p.suggestions.is_empty()).then(|| suggestions_label(&p.suggestions));
         let (glyph, gcolor) = tool_glyph(&p.tool_name);
-        let mut buttons = div().flex().flex_wrap().items_center().gap_2().child(ui::button("perm-allow", "Allow (Alt+Y)", Kind::Primary).on_click(cx.listener(|this, _, w, cx| this.perm_allow(w, cx))));
+        let mut buttons = div().flex().flex_wrap().items_center().gap_2().child(ui::button("perm-allow", "Allow", Kind::Primary).child(ui::kbd("Alt+Y")).on_click(cx.listener(|this, _, w, cx| this.perm_allow(w, cx))));
         if let Some(l) = session_label {
-            buttons = buttons.child(ui::button("perm-session", format!("{l} (Alt+S)"), Kind::Secondary).on_click(cx.listener(|this, _, w, cx| this.perm_allow_session(w, cx))));
+            buttons = buttons.child(ui::button("perm-session", l, Kind::Secondary).child(ui::kbd("Alt+S")).on_click(cx.listener(|this, _, w, cx| this.perm_allow_session(w, cx))));
         }
         let always = self.always_suggestion();
         if let Some(s) = always.clone() {
-            buttons = buttons.child(ui::button("perm-always", "Always allow in this folder (Alt+A)", Kind::Secondary).tooltip(ui::tip_owned(format!("Writes {} to .claude/settings.local.json ({})", s.rule, s.covers))).on_click(cx.listener(|this, _, w, cx| this.perm_always(w, cx))));
+            buttons = buttons.child(ui::button("perm-always", "Always allow in this folder", Kind::Secondary).child(ui::kbd("Alt+A")).tooltip(ui::tip_owned(format!("Writes {} to .claude/settings.local.json ({})", s.rule, s.covers))).on_click(cx.listener(|this, _, w, cx| this.perm_always(w, cx))));
         }
         buttons = buttons
-            .child(ui::button("perm-deny", "Don't allow (Alt+N)", Kind::Danger).on_click(cx.listener(|this, _, w, cx| this.perm_deny(w, cx))))
-            .child(ui::button("perm-deny-msg", if self.deny_open { "Cancel (Alt+M)" } else { "Tell Claude what to do instead (Alt+M)" }, Kind::Ghost).on_click(cx.listener(|this, _, w, cx| this.perm_deny_message(w, cx))));
+            .child(ui::button("perm-deny", "Don't allow", Kind::Danger).child(ui::kbd("Alt+N")).on_click(cx.listener(|this, _, w, cx| this.perm_deny(w, cx))))
+            .child(ui::button("perm-deny-msg", if self.deny_open { "Cancel" } else { "Tell Claude what to do instead" }, Kind::Ghost).child(ui::kbd("Alt+M")).on_click(cx.listener(|this, _, w, cx| this.perm_deny_message(w, cx))));
         Some(bottom_card(
             self.settings.width.px(),
             ElementId::Name(format!("perm-in-{}", p.request_id).into()),
