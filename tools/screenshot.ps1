@@ -2,7 +2,7 @@
 # optionally drives a scenario, and saves the window as a PNG.
 #   powershell -File tools\screenshot.ps1 [-Out shots\chat.png] [-Scenario simple] [-Prompt "hello"] [-Wait 4]
 #                                         [-Size 1040x780] [-Pos 80,60] [-Theme dark|light] [-Exe D:\ccx-target\debug\ccx.exe]
-#                                         [-Keys "^,"] [-Rows 0] [-Build (rebuild into target-shot)]
+#                                         [-Keys "^,"] [-Rows 0] [-Cwd DIR (default: the repo)] [-Build (rebuild into target-shot)]
 # Scenarios are tools/mock-claude's (simple, perm_allow, perm_edit, ask, plan, image, limit, error, ...; comma list OK).
 # -Keys is a SendKeys string sent after -Wait (e.g. "^," opens settings, "^+u" usage), then -Wait2 seconds pass.
 # -Theme runs with an isolated APPDATA so your real settings.json and theme.json are neither read nor changed.
@@ -19,6 +19,7 @@ param(
     [string]$Keys = "",
     [int]$Rows = 0,
     [string]$Exe = "",
+    [string]$Cwd = "",
     [switch]$Build
 )
 $ErrorActionPreference = "Stop"
@@ -40,7 +41,7 @@ if (-not (Test-Path (Join-Path (Split-Path $Exe) "mock-claude.exe"))) { throw "m
 
 $w, $h = $Size -split "x"
 $x, $y = $Pos -split ","
-$argv = @("--mock", "--new-instance", "--idle-exit", "0", "--scenario", $Scenario, "--bounds", "$x,$y,$w,$h", "--cwd", "`"$root`"")
+$argv = @("--mock", "--new-instance", "--idle-exit", "0", "--scenario", $Scenario, "--bounds", "$x,$y,$w,$h", "--cwd", "`"$(if ($Cwd) { $Cwd } else { $root })`"")
 if ($Prompt) { $argv += @("--auto-prompt", "`"$Prompt`"") }
 if ($Rows -gt 0) { $argv += @("--load", "$Rows") }
 
