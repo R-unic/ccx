@@ -106,7 +106,8 @@ Bash to it, because two rewriting hooks would race.
 `rtk ls`, `rtk git` and `rtk proxy` itself. rtk leaves commands that already start with `rtk` alone, so auto mode
 checks the command that actually runs instead of one the hook rewrites afterwards, and rtk still saves its tokens. It
 is added in every permission mode, so switching to auto mode mid-session needs no restart. Claude may still forget it,
-and then the call fails as before. Terminal `claude` sessions do not get it. Not measured yet.
+and then the call fails as before. It also says `rtk grep` needs `-r` for a folder (a plain grep exits 2 with "Is a
+directory"; seen in 10 recent sessions of one project). Terminal `claude` sessions do not get it. Not measured yet.
 
 ## 4. Token ledger
 

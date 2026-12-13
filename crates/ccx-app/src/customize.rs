@@ -26,7 +26,7 @@ fn theme_text(theme: &Path, settings: &Path) -> String {
 /// auto mode checks exactly what runs instead of a command the hook rewrites afterwards. Added in every mode, not only
 /// auto, so switching to auto mode mid-session needs no restart.
 pub const RTK: &str = "# rtk
-An rtk hook rewrites Bash commands. Write the rtk form yourself so the checked command is the one that runs: `rtk read <file>` (not cat/head/tail), `rtk grep`, `rtk ls`, `rtk git ...`; for full unfiltered output, `rtk proxy <cmd>`.
+An rtk hook rewrites Bash commands. Write the rtk form yourself so the checked command is the one that runs: `rtk read <file>` (not cat/head/tail), `rtk grep` (`-r` for a folder), `rtk ls`, `rtk git ...`; for full unfiltered output, `rtk proxy <cmd>`.
 ";
 
 /// The text appended to Claude's system prompt, or `None` when every part is off. `rtk`: the global rtk hook is on.
