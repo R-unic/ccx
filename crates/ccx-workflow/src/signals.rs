@@ -68,6 +68,9 @@ pub struct SessionSignals {
     /// Characters of tool output beyond [`BIG_OUTPUT_CHARS`]-sized results, summed (a rough measure of wasted context).
     #[serde(default)]
     pub big_output_chars: u64,
+    /// What went wrong, as [`crate::targets`] signatures. Unlike `evidence`, never capped.
+    #[serde(default)]
+    pub signatures: HashSet<String>,
 }
 
 impl SessionSignals {
@@ -124,6 +127,7 @@ impl SessionSignals {
 
     fn add(&mut self, kind: Kind, excerpt: &str, context: &str) {
         *self.counts.entry(kind).or_default() += 1;
+        self.signatures.extend(crate::targets::signature(kind, excerpt, context));
         if self.evidence.iter().filter(|e| e.kind == kind).count() < MAX_EVIDENCE {
             self.evidence.push(Evidence { kind, excerpt: short(excerpt), context: short(context) });
         }

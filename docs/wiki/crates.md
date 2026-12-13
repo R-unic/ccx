@@ -304,6 +304,7 @@ Workflows (W5 in `docs/design/automation.md`): repeatable `claude` jobs that sen
 | `skills` | Project skills a retro may propose edits to (`<project>\.claude\skills\<name>\SKILL.md`). Only an existing skill of the project can be edited: no new skills, no user-level skills (outside the project), no other files in the skill folder. |
 | `spec` | Workflow files: one TOML file per workflow, in `%APPDATA%\ccx\workflows\` (global) or `<repo>\.ccx\workflows\` (per project). Format in `docs/design/automation.md` (W5). |
 | `spend` | What retros and skill evals have cost: a small ledger (`%APPDATA%\ccx\retro_spend.json`) so a weekly cap can stop the self-improvement loop from running up a bill. Costs are the `total_cost_usd` the CLI reports for each run; before a run, the most it may cost (its `--max-budget-usd`) is counted as if spent. |
+| `targets` | What a change was meant to stop (W6, no tokens): a signature per kind of failure, how many sessions hit it before and after the change, and whether an accepted rule has earned its place. |
 
 ## ccx-bench
 

@@ -15,7 +15,7 @@
 //!
 //! Self-improvement (W6): [`signals`] (friction from saved history, no tokens) → [`retro`] (one tool-less `claude -p`
 //! run that proposes small changes) → [`inbox`] (Accept with backup / Reject with reason / Revert), tied together by
-//! [`improve::retro_session`].
+//! [`improve::retro_session`]. [`targets`] measures whether an accepted change stopped what it was made for.
 
 pub mod audit;
 pub mod builtin;
@@ -32,6 +32,7 @@ pub mod skill_eval;
 pub mod skills;
 pub mod spec;
 pub mod spend;
+pub mod targets;
 
 pub use check::{run_check, CheckResult};
 pub use record::RunRecord;

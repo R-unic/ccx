@@ -1,0 +1,357 @@
+//! What a change was meant to stop (W6, no tokens): a signature per kind of failure, how many sessions hit it before
+//! and after the change, and whether an accepted rule has earned its place.
+//!
+//! Friction per session is too rare to show whether one rule worked, so a proposal is judged by its own evidence. A
+//! signature is derived from an evidence item (or from the same event in a session), so proposals filed before this
+//! existed are measured too. Corrections and interrupts are what a person typed, and clashes with other sessions depend
+//! on what else was running; a rule cannot be judged by either, so they have no signature.
+//!
+//! A signature that matched too little would make a working rule look unused, so when in doubt it is the broader one:
+//! a failed command with no recognisable message counts as any failure of that program.
+
+use std::collections::{BTreeSet, HashSet};
+
+use crate::inbox::{Proposal, Status};
+use crate::signals::{Evidence, Kind};
+
+/// Sessions counted on each side of the accept time, newest first.
+pub const WINDOW: usize = 30;
+/// Fewest sessions before a change for its "before" figure to mean anything.
+const MIN_BEFORE: u32 = 3;
+/// Fewest sessions since a change before it is called helped, flat or worse.
+pub const MIN_JUDGED: u32 = 5;
+/// Fewest sessions since before a rule that did not lower the rate is offered for removal.
+const MIN_INEFFECTIVE: u32 = 10;
+/// Fewest hits on each side for a failure to count as still recurring; one or two are noise.
+const RECURS: u32 = 3;
+/// Sessions without the failure since, and before, for a rule to count as guarding against a one-off.
+const QUIET: u32 = WINDOW as u32;
+const QUIET_BEFORE: u32 = 10;
+/// Words of an error message that identify it.
+const ERROR_WORDS: usize = 6;
+/// Shell messages that say what went wrong without an `error:` label.
+const SHELL_ERRORS: [&str; 5] = ["is a directory", "no such file or directory", "command not found", "unexpected eof", "permission denied"];
+/// How a message from the harness (not from the command that ran) starts.
+const HARNESS: [&str; 5] = ["<tool_use_error>", "PreToolUse:", "Permission ", "This session ", "The server-side "];
+
+/// The signature of one event: `context` is the call it happened in ("Bash git status"), `excerpt` what was said. For
+/// [`Kind::FilterRecovery`] the call is in `excerpt`.
+pub fn signature(kind: Kind, excerpt: &str, context: &str) -> Option<String> {
+    // Evidence that recurred across sessions says so before the call.
+    let context = context.split_once("; before: ").filter(|_| context.starts_with("in ")).map_or(context, |x| x.1);
+    let (tool, cmd) = context.split_once(char::is_whitespace).unwrap_or((context, ""));
+    if tool.is_empty() {
+        return None;
+    }
+    Some(match kind {
+        Kind::Correction | Kind::Interrupt | Kind::OtherSession => return None,
+        Kind::ToolError | Kind::RepeatedFailure => {
+            let words = error_words(tool, excerpt);
+            // A message of its own says what went wrong wherever it was; without one, only the program does.
+            if words.len() >= 2 {
+                format!("fail|{tool}|{}", words.join(" "))
+            } else {
+                format!("fail|{}|{}", program(tool, cmd), words.join(" "))
+            }
+        }
+        Kind::Denial => format!("denied|{}", program(tool, cmd)),
+        Kind::BigOutput => match std::path::Path::new(cmd).extension().filter(|_| tool == "Read") {
+            Some(x) => format!("big|{tool}|{}", x.to_string_lossy().to_lowercase()),
+            None => format!("big|{}", program(tool, cmd)),
+        },
+        Kind::RepeatedRead => format!("reread|{tool}"),
+        Kind::FilterRecovery => {
+            let (tool, cmd) = excerpt.split_once(char::is_whitespace).unwrap_or((excerpt, ""));
+            format!("refetch|{}", program(tool, cmd))
+        }
+    })
+}
+
+/// The signatures a proposal's evidence targets.
+pub fn of_evidence(evidence: &[Evidence]) -> BTreeSet<String> {
+    evidence.iter().filter_map(|e| signature(e.kind, &e.excerpt, &e.context)).collect()
+}
+
+/// For a shell call, the first program it really runs (past `cd`, `rtk` and the like), with the subcommand of tools
+/// that have one; else the tool's name.
+fn program(tool: &str, cmd: &str) -> String {
+    if !matches!(tool, "Bash" | "PowerShell") {
+        return tool.to_owned();
+    }
+    for part in cmd.split(['&', ';', '|', '\n']) {
+        let mut rest = part.trim_start();
+        // `cd <dir>`, also when a newline that separated it from the command was collapsed into a space.
+        while let Some(arg) = ["cd ", "Set-Location "].iter().find_map(|c| rest.strip_prefix(c)) {
+            let arg = arg.trim_start();
+            let end = match arg.chars().next() {
+                Some(q @ ('"' | '\'')) => arg[1..].find(q).map_or(arg.len(), |i| i + 2),
+                _ => arg.find(char::is_whitespace).unwrap_or(arg.len()),
+            };
+            rest = arg[end..].trim_start();
+        }
+        let mut words = rest.split_whitespace().skip_while(|w| matches!(*w, "rtk" | "proxy" | "timeout") || w.contains('=') || w.chars().all(|c| c.is_ascii_digit()));
+        let Some(first) = words.next() else { continue };
+        let name = first.trim_matches(['"', '\'']).rsplit(['/', '\\']).next().unwrap_or(first).to_lowercase();
+        let name = name.strip_suffix(".exe").unwrap_or(&name).to_owned();
+        if matches!(name.as_str(), "cargo" | "git" | "dotnet" | "npm" | "pnpm" | "gh" | "go") {
+            if let Some(sub) = words.find(|w| !w.starts_with('-') && !w.contains(['/', '\\', '"', '\''])) {
+                return format!("{name} {sub}");
+            }
+        }
+        return name;
+    }
+    tool.to_owned()
+}
+
+/// The words that identify an error message: from its `error:` when it has one, without paths, numbers or the
+/// harness's wrapping, which differ from session to session. Empty when a command only printed output.
+fn error_words(tool: &str, message: &str) -> Vec<String> {
+    let mut text = message.trim();
+    if let Some(rest) = text.strip_prefix("Exit code ") {
+        text = rest.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start();
+    }
+    let harness = HARNESS.iter().any(|h| text.starts_with(h));
+    let text = text.replace("<tool_use_error>", " ").replace("</tool_use_error>", " ");
+    let mut text = text.trim();
+    if text.starts_with("PreToolUse:") {
+        text = text.split_once("hook error:").map_or(text, |x| x.1);
+    }
+    let all: Vec<&str> = text.split_whitespace().collect();
+    let labelled = all.iter().position(|w| {
+        let w = w.to_lowercase();
+        w.ends_with("error:") || w.starts_with("error[") || w == "fatal:"
+    });
+    if labelled.is_none() && !harness && matches!(tool, "Bash" | "PowerShell") {
+        let low = text.to_lowercase();
+        return SHELL_ERRORS.iter().find(|p| low.contains(*p)).map(|p| p.split(' ').map(str::to_owned).collect()).unwrap_or_default();
+    }
+    all[labelled.unwrap_or(0)..]
+        .iter()
+        // Nor `name:` prefixes, which mostly name a file or a program; the error's own label stays.
+        .filter(|w| !w.ends_with(':') || w.to_lowercase().ends_with("error:") || **w == "fatal:")
+        .filter(|w| !w.contains(['/', '\\']) && !w.contains(|c: char| c.is_ascii_digit()))
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
+        .filter(|w| w.chars().count() > 1)
+        .take(ERROR_WORDS)
+        .collect()
+}
+
+/// One saved session, as far as measuring goes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Seen {
+    pub id: String,
+    pub modified_ms: u64,
+    /// The signatures of everything that went wrong in it (`SessionSignals::signatures`).
+    pub signatures: HashSet<String>,
+}
+
+/// Sessions that hit what a change targets, before and after it was accepted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Hits {
+    pub before: u32,
+    pub before_n: u32,
+    pub after: u32,
+    pub after_n: u32,
+    /// The change came from a call the user denied: one instance of that matters, so it is never called a one-off.
+    pub denied: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Helped,
+    Flat,
+    Hurt,
+}
+
+impl Hits {
+    fn rates(&self) -> (f32, f32) {
+        (self.before as f32 / self.before_n.max(1) as f32, self.after as f32 / self.after_n.max(1) as f32)
+    }
+
+    /// `None` while there is not enough on either side, or the failure was never seen before (then there is nothing it
+    /// could have lowered, and "0 after" would read as a success).
+    pub fn verdict(&self) -> Option<Verdict> {
+        if self.before == 0 || self.before_n < MIN_BEFORE || self.after_n < MIN_JUDGED {
+            return None;
+        }
+        let (b, a) = self.rates();
+        Some(if a <= b / 2.0 {
+            Verdict::Helped
+        } else if a >= b + 0.2 && self.after >= 2 {
+            Verdict::Hurt
+        } else {
+            Verdict::Flat
+        })
+    }
+
+    /// "hit in 10 of 20 sessions before, 1 of 20 after"; only the second half when no session from before is left.
+    pub fn summary(&self) -> String {
+        if self.before_n == 0 {
+            return format!("hit in {} of {} sessions since", self.after, self.after_n);
+        }
+        format!("hit in {} of {} sessions before, {} of {} after", self.before, self.before_n, self.after, self.after_n)
+    }
+
+    /// Why a rule that has been in force this long should be considered for removal, if it should.
+    pub fn retire_reason(&self) -> Option<String> {
+        // Seen before and gone since is a rule that works, and is kept.
+        if !self.denied && self.before == 0 && self.before_n >= QUIET_BEFORE && self.after == 0 && self.after_n >= QUIET {
+            return Some(format!("The failure it targets was not seen in {} sessions before it was added or {} since, so it looks like a one-off. The line is sent with every request.", self.before_n, self.after_n));
+        }
+        let (b, a) = self.rates();
+        let ineffective = self.after_n >= MIN_INEFFECTIVE && self.before_n >= MIN_BEFORE && self.before >= RECURS && self.after >= RECURS && a >= b * 0.75;
+        ineffective.then(|| format!("The failure it targets still happens ({}), so the rule is not doing its job.", self.summary()))
+    }
+}
+
+/// Which of a folder's sessions [`measure`] needs for changes accepted at `accepted_ms`, given when each session was
+/// last written: a window each side of every change, so the rest are not read. One extra per side covers the source
+/// session being left out.
+pub fn wanted(modified_ms: &[u64], accepted_ms: &[u64]) -> HashSet<usize> {
+    let mut newest: Vec<usize> = (0..modified_ms.len()).collect();
+    newest.sort_by_key(|&i| std::cmp::Reverse(modified_ms[i]));
+    let mut out = HashSet::new();
+    for &at in accepted_ms {
+        for after in [false, true] {
+            out.extend(newest.iter().copied().filter(|&i| (modified_ms[i] > at) == after).take(WINDOW + 1));
+        }
+    }
+    out
+}
+
+/// How the sessions went around an accepted proposal. `None` when it is not accepted or its evidence has no signature.
+/// The session the proposal came from is left out: it hit the failure by definition.
+pub fn measure(p: &Proposal, sessions: &[Seen]) -> Option<Hits> {
+    let Status::Accepted { at_unix_ms, .. } = p.status else { return None };
+    let want = of_evidence(&p.evidence);
+    if want.is_empty() {
+        return None;
+    }
+    let mut newest: Vec<&Seen> = sessions.iter().filter(|s| s.id != p.session_id).collect();
+    newest.sort_by_key(|s| std::cmp::Reverse(s.modified_ms));
+    let count = |after: bool| {
+        let side: Vec<&&Seen> = newest.iter().filter(|s| (s.modified_ms > at_unix_ms) == after).take(WINDOW).collect();
+        (side.iter().filter(|s| want.iter().any(|w| s.signatures.contains(w))).count() as u32, side.len() as u32)
+    };
+    let ((before, before_n), (after, after_n)) = (count(false), count(true));
+    Some(Hits { before, before_n, after, after_n, denied: p.evidence.iter().any(|e| e.kind == Kind::Denial) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::retro::ProposalKind;
+
+    fn fail(cmd: &str, out: &str) -> String {
+        signature(Kind::ToolError, out, &format!("Bash {cmd}")).unwrap()
+    }
+
+    #[test]
+    fn the_same_failure_has_one_signature_across_folders_and_files() {
+        let a = fail("cd \"/c/a b/repo\" && rtk grep -n x forge/porttest", "Exit code 2\n/usr/bin/grep: forge/porttest: Is a directory");
+        let b = fail("rtk grep -n y src", "Exit code 2 /usr/bin/grep: src: Is a directory");
+        assert_eq!(a, b);
+        assert_eq!(a, "fail|Bash|is a directory");
+        assert_eq!(fail("cd /x && rtk grep -n z a", "Exit code 1 pub fn highlighter(self) {"), "fail|grep|", "output is not a message");
+        assert_ne!(a, fail("rtk grep -n y src", "Exit code 2 /usr/bin/grep: src: No such file or directory"));
+        let read = |f: &str| signature(Kind::ToolError, "<tool_use_error>File has not been read yet. Read it first before writing to it.</tool_use_error>", &format!("Edit {f}")).unwrap();
+        assert_eq!(read("C:/a.rs"), read("C:/b.py"));
+        assert_eq!(fail("cargo test -p a", "Exit code 101 Compiling a v0.1.0\nerror: could not compile `a`"), fail("cargo test", "Exit code 101\nerror: could not compile `b`"));
+        // No message: the program is all there is to go on.
+        assert_eq!(fail("cd /x && cargo test --workspace", "Exit code 1"), "fail|cargo test|");
+        assert_ne!(fail("cargo build", "Exit code 1"), fail("cargo test", "Exit code 1"));
+    }
+
+    #[test]
+    fn shell_programs_are_found_past_cd_and_wrappers() {
+        for (cmd, want) in [
+            ("cd \"/c/Users/R P/repo\" rtk proxy cat a.py b.py", "cat"),
+            ("cd /x; timeout 60 rtk git --no-pager log", "git log"),
+            ("FOO=1 '/d/bin/ccx.exe' commit-mine -m x", "ccx"),
+            ("cd /x", "Bash"),
+        ] {
+            assert_eq!(program("Bash", cmd), want, "{cmd}");
+        }
+        assert_eq!(program("Read", "C:/x.rs"), "Read");
+    }
+
+    #[test]
+    fn kinds_without_a_shape_have_none_and_recurring_context_is_unwrapped() {
+        assert_eq!(signature(Kind::OtherSession, "Another session is editing.", "Bash git status"), None);
+        assert_eq!(signature(Kind::ToolError, "x", ""), None);
+        assert_eq!(signature(Kind::BigOutput, "9", "Read C:/t/b1.TXT").unwrap(), "big|Read|txt");
+        assert_eq!(signature(Kind::Correction, "no", "I did it"), None);
+        assert_eq!(signature(Kind::Interrupt, "x", "y"), None);
+        assert_eq!(signature(Kind::BigOutput, "9 characters", "in 5 sessions; before: Bash cd /x && cat a b"), signature(Kind::BigOutput, "1 characters", "Bash cat c"));
+        assert_eq!(signature(Kind::FilterRecovery, "Bash rtk proxy git diff", "Bash git diff").unwrap(), "refetch|git diff");
+    }
+
+    fn proposal(at: u64) -> Proposal {
+        Proposal {
+            id: 1,
+            folder: "/p".into(),
+            session_id: "source".into(),
+            created_unix_ms: 0,
+            kind: ProposalKind::ClaudeMd,
+            text: "r".into(),
+            why: String::new(),
+            evidence: vec![Evidence { kind: Kind::BigOutput, excerpt: "30000 characters of output".into(), context: "Bash cat a b".into() }],
+            status: Status::Accepted { at_unix_ms: at, target: None, backup: None, baseline: None },
+            skill: None,
+            eval_task: None,
+            eval: None,
+            removes: None,
+            retired_by: None,
+        }
+    }
+
+    fn seen(id: &str, ms: u64, hit: bool) -> Seen {
+        Seen { id: id.into(), modified_ms: ms, signatures: hit.then(|| "big|cat".to_owned()).into_iter().collect() }
+    }
+
+    #[test]
+    fn measures_both_sides_and_leaves_the_source_session_out() {
+        let mut s: Vec<Seen> = (0..6).map(|i| seen(&format!("b{i}"), 10 + i, i < 3)).collect();
+        s.extend((0..6).map(|i| seen(&format!("a{i}"), 200 + i, i == 0)));
+        s.push(seen("source", 20, true));
+        let h = measure(&proposal(100), &s).unwrap();
+        assert_eq!(h, Hits { before: 3, before_n: 6, after: 1, after_n: 6, denied: false });
+        assert_eq!(h.verdict(), Some(Verdict::Helped));
+        assert_eq!(h.summary(), "hit in 3 of 6 sessions before, 1 of 6 after");
+        let mut pending = proposal(100);
+        pending.status = Status::Pending;
+        assert_eq!(measure(&pending, &s), None);
+        let mut typed = proposal(100);
+        typed.evidence[0].kind = Kind::Correction;
+        assert_eq!(measure(&typed, &s), None);
+    }
+
+    #[test]
+    fn only_the_sessions_around_a_change_are_wanted() {
+        let times: Vec<u64> = (0..200).collect();
+        let w = wanted(&times, &[100]);
+        assert_eq!(w.len(), 2 * (WINDOW + 1));
+        assert!(w.contains(&199) && w.contains(&100) && !w.contains(&150) && !w.contains(&0));
+        assert!(wanted(&times, &[]).is_empty());
+        assert_eq!(Hits { after: 1, after_n: 4, ..Hits::default() }.summary(), "hit in 1 of 4 sessions since");
+    }
+
+    #[test]
+    fn verdicts_and_retirement_need_enough_sessions() {
+        let h = |before, before_n, after, after_n| Hits { before, before_n, after, after_n, denied: false };
+        assert_eq!(h(5, 10, 0, 4).verdict(), None, "too few since");
+        assert_eq!(h(0, 10, 0, 20).verdict(), None, "never seen before");
+        assert_eq!(h(5, 10, 5, 10).verdict(), Some(Verdict::Flat));
+        assert_eq!(h(2, 10, 6, 10).verdict(), Some(Verdict::Hurt));
+        assert!(h(5, 10, 5, 9).retire_reason().is_none());
+        assert!(h(5, 10, 5, 10).retire_reason().unwrap().contains("still happens"));
+        assert!(h(5, 10, 2, 10).retire_reason().is_none(), "clearly lower");
+        assert!(h(5, 10, 1, 30).retire_reason().is_none());
+        assert!(h(5, 10, 0, 30).retire_reason().is_none(), "it stopped: the rule works");
+        assert!(h(2, 30, 2, 30).retire_reason().is_none(), "too few to call recurring");
+        assert!(Hits { denied: true, ..h(0, 30, 0, 30) }.retire_reason().is_none());
+        assert!(h(0, 9, 0, 30).retire_reason().is_none(), "too little history before");
+        assert!(h(0, 10, 0, 29).retire_reason().is_none());
+        assert!(h(0, 10, 0, 30).retire_reason().unwrap().contains("one-off"));
+    }
+}

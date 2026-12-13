@@ -162,7 +162,7 @@ impl Improve {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for p in &self.inbox.items {
             p.folder.hash(&mut h);
-            (p.status == PStatus::Pending, matches!(p.status, PStatus::Accepted { .. })).hash(&mut h);
+            (p.status == PStatus::Pending, p.in_use()).hash(&mut h);
         }
         let sig = h.finish();
         if let Some(c) = self.counts.borrow().as_ref().filter(|c| c.sig == sig && c.cwd == cwd && c.at.elapsed() < COUNTS_TTL) {
@@ -175,7 +175,7 @@ impl Improve {
             match (&p.status, mine) {
                 (PStatus::Pending, true) => counts.pending += 1,
                 (PStatus::Pending, false) => counts.elsewhere += 1,
-                (PStatus::Accepted { .. }, true) => counts.accepted += 1,
+                (PStatus::Accepted { .. }, true) if p.in_use() => counts.accepted += 1,
                 _ => {}
             }
         }
@@ -654,6 +654,7 @@ impl ChatView {
             ProposalKind::Workflow => "Add workflow",
             ProposalKind::SkillEdit => "Replace skill",
             ProposalKind::Note => "Got it",
+            ProposalKind::Retire => "Remove line",
         };
         let evaluating = self.improve.evaluating.contains(&id);
         let eval_ask = self.improve.eval_confirm == Some(id);
@@ -699,6 +700,8 @@ impl ChatView {
                                 this.improve.editing = None;
                                 cx.notify();
                             })))
+                        } else if p.kind == ProposalKind::Retire {
+                            d
                         } else {
                             d.child(ui::button(("imp-edit", id as usize), "Edit", Kind::Ghost).tooltip(ui::tip("Change the text before accepting it")).on_click(cx.listener(move |this, _, w, cx| this.start_edit_proposal(id, w, cx))))
                         }
@@ -723,7 +726,9 @@ impl ChatView {
     /// An accepted proposal: its text, the friction before and after, and Revert.
     pub(super) fn accepted_row(&self, p: &Proposal, cx: &mut Context<Self>) -> Div {
         let id = p.id;
+        let hits = self.improve_ui.data.as_ref().and_then(|d| d.hits.get(&id)).filter(|h| h.after_n > 0);
         let baseline = match &p.status {
+            _ if hits.is_some() => hits.map(|h| format!(" · {}", h.summary())).unwrap_or_default(),
             PStatus::Accepted { baseline: Some(b), at_unix_ms, .. } => match self.friction_after(*at_unix_ms) {
                 Some((a, n)) => format!(" · friction {b:.1} → {a:.1}/session ({n} since)"),
                 None => format!(" · friction before: {b:.1}/session (after: too few sessions yet)"),
@@ -788,6 +793,7 @@ pub(super) fn kind_label(k: ProposalKind) -> &'static str {
         ProposalKind::Workflow => "Workflow",
         ProposalKind::SkillEdit => "Skill edit",
         ProposalKind::Note => "Note",
+        ProposalKind::Retire => "Remove from CLAUDE.md",
     }
 }
 
@@ -807,7 +813,7 @@ mod tests {
     use ccx_workflow::signals::SessionSignals;
 
     fn proposal(id: u64, folder: &std::path::Path, status: PStatus) -> ccx_workflow::inbox::Proposal {
-        ccx_workflow::inbox::Proposal { id, folder: folder.to_path_buf(), session_id: String::new(), created_unix_ms: 0, kind: ProposalKind::Note, text: String::new(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None }
+        ccx_workflow::inbox::Proposal { id, folder: folder.to_path_buf(), session_id: String::new(), created_unix_ms: 0, kind: ProposalKind::Note, text: String::new(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None }
     }
 
     /// The card draws every frame, so its counts are kept; they must still follow the inbox and the folder.

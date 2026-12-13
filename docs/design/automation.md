@@ -115,11 +115,24 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    A git worktree counts as its project throughout: proposals are filed under (and applied to) the main checkout, and
    the Improvements card, trend, friction before and after and `auto_retro` include its worktrees' sessions, also
    after a `.claude/worktrees` folder is removed.
-3. **Inbox** (`improvements.json`): kinds are CLAUDE.md line, permission allow rule, note, workflow file, and skill edit. Each
+3. **Inbox** (`improvements.json`): kinds are CLAUDE.md line, permission allow rule, note, workflow file, skill edit, and
+   removal of a CLAUDE.md line (step 5, filed by ccx, never by a retro). Each
    shows its evidence with Accept, Edit, Reject (with a reason fed to later retros) and Revert. Accepted and rejected proposals expand to show why they were made and their evidence (older rejected ones are counted, not listed). Targets are backed up
    first.
-4. **Measure:** accepted changes show friction per session before and after.
-5. **Skill edits** (`skills`, `skill_eval`): the retro sees the project's own skills (`.claude/skills/*/SKILL.md`, up
+4. **Measure** (`targets`, no tokens): an accepted change is judged by the failure it targets. Each evidence item has a
+   signature (a failed call's error message, else the program that failed; the program of a denied call or huge output;
+   the file type of a huge Read), and the row says "hit in 10 of 20 sessions before, 1 of 20 after", over up to 30
+   sessions on each side of the accept time, without the session the proposal came from. Corrections, interrupts and
+   clashes with other sessions have no signature; a change built only on those shows friction per session as before. A
+   verdict needs 3 sessions before, 5 after and the failure seen before: **helped** at half the rate or less, **worse**
+   at 20 points higher. Signatures lean broad, since one that matched too little would make a working rule look unused.
+   Figures on real sessions are in [findings](../findings/targeted-failures-2026-12-12.md).
+5. **Retiring rules** (`retire_proposals`, on): when the view loads, an accepted CLAUDE.md line that is still in its
+   file gets a **Remove line** proposal if its failure still recurs (at least 3 hits each side, at three quarters of the
+   old rate or more, 10+ sessions since), or looks like a one-off (not seen in 10+ sessions before or 30 since; never for
+   a rule that came from a denied call). A rule whose failure stopped is kept. Accept removes exactly that line, with a
+   backup; Revert puts it back. Rejecting it is final. Both thresholds are untuned guesses.
+6. **Skill edits** (`skills`, `skill_eval`): the retro sees the project's own skills (`.claude/skills/*/SKILL.md`, up
    to 16,000 characters in all) and may propose a complete new SKILL.md for one of them, with a short read-only task
    that shows whether it is better. Only an existing project skill can be edited (never a new or user-level one),
    and the text must keep the front matter (same `name`, a `description`) and stay under 12,000 characters. Accept
@@ -129,15 +142,15 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    tool-less judge run picks the better answer without being told which is new (the order alternates). The result
    (better, same, worse, and each side's turns and cost) shows on the proposal; it informs the reviewer and never
    accepts anything. The worktrees are removed afterwards.
-6. **Weekly spend cap** (`retro_weekly_cap_usd`, default $2, 0 = off): retros (manual and automatic) and skill
+7. **Weekly spend cap** (`retro_weekly_cap_usd`, default $2, 0 = off): retros (manual and automatic) and skill
    evaluations add what the CLI reported to `%APPDATA%\ccx\retro_spend.json`. A run whose worst case (its
    `--max-budget-usd`, three times that for an evaluation) would pass the cap in the last 7 days does not start. The
    cap and the week's spend show in the Self-improvement view.
-7. **Account** (`retro_account`, default the active one): retros and evaluations can run on another stored account
+8. **Account** (`retro_account`, default the active one): retros and evaluations can run on another stored account
    through `cswap run <n> --require-session --share-history --`, the same launch a pinned session uses, so the spend
    comes off that account's limits. Chosen under "Run on account" in the Self-improvement view.
 
-7. **Self-audit** (`audit`, no tokens; "Audit of the loop itself" panel and an "Audit warnings" tile in the view): the
+9. **Self-audit** (`audit`, no tokens; "Audit of the loop itself" panel and an "Audit warnings" tile in the view): the
    loop checks its own record against the files and history, per folder, whenever the view opens or a proposal is
    decided. It reports as warnings: an accepted change after which friction per session rose by 0.5 or more
    (suggesting Revert), an accepted change that is no longer in its file (CLAUDE.md line, allow rule, workflow file,
@@ -146,7 +159,8 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    accepted changes reverted, and retros that cost money with nothing accepted. As notes: changes with no measurable
    effect after two weeks, proposals pending 14+ days, a kind of proposal that is always rejected, spend per accepted
    change. Findings are advice; the audit never changes a file or the inbox. The before/after figure is the same
-   rule as the inbox rows (3 sessions minimum; 0.5 friction per session is the smallest difference counted). These
+   rule as the inbox rows (3 sessions minimum; 0.5 friction per session is the smallest difference counted), except that a verdict from step 4
+   takes its place. These
    thresholds are untuned guesses, not measured. The retro suggestion thresholds were checked against 200 real sessions
    and the inbox's outcomes ([findings](../findings/retro-thresholds-2026-12-09.md)): 4 clashes with other sessions
    (was 3) now suggest one; the rest stayed.

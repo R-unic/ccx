@@ -41,6 +41,9 @@ pub enum ProposalKind {
     SkillEdit,
     /// Advice for the user; nothing to apply.
     Note,
+    /// Removal of an accepted CLAUDE.md line that does nothing. Filed by ccx itself from its own measurements, never
+    /// by a retro.
+    Retire,
 }
 
 /// One proposal as the retro returns it.
@@ -256,6 +259,7 @@ pub fn parse_output(stdout: &str, evidence_count: usize) -> Result<RetroOutput, 
                     d.skill = d.skill.take().map(|s| s.trim().to_owned());
                     d.eval_task.is_some() && d.skill.as_deref().is_some_and(|s| crate::skills::valid_skill_text(s, &d.text).is_ok())
                 }
+                ProposalKind::Retire => false,
                 _ => true,
             };
             (!d.text.is_empty() && ok).then_some(d)

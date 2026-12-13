@@ -45,6 +45,19 @@ pub struct Proposal {
     pub eval_task: Option<String>,
     #[serde(default)]
     pub eval: Option<EvalResult>,
+    /// For [`ProposalKind::Retire`]: the accepted proposal whose line it removes.
+    #[serde(default)]
+    pub removes: Option<u64>,
+    /// The accepted [`ProposalKind::Retire`] that took this proposal's line out again.
+    #[serde(default)]
+    pub retired_by: Option<u64>,
+}
+
+impl Proposal {
+    /// Accepted, and its change still meant to be in force.
+    pub fn in_use(&self) -> bool {
+        matches!(self.status, Status::Accepted { .. }) && self.retired_by.is_none()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -165,6 +178,8 @@ impl Inbox {
                 skill: d.skill,
                 eval_task: d.eval_task,
                 eval: None,
+                removes: None,
+                retired_by: None,
             });
             added += 1;
         }
@@ -176,8 +191,9 @@ impl Inbox {
         let folder = project_of(folder);
         self.items
             .iter()
-            .filter(|p| p.folder == folder)
+            .filter(|p| p.folder == folder && p.kind != ProposalKind::Retire)
             .filter_map(|p| match &p.status {
+                Status::Accepted { .. } if p.retired_by.is_some() => Some((p.text.clone(), "accepted, later removed from CLAUDE.md".into())),
                 Status::Rejected { reason } => Some((p.text.clone(), reason.clone())),
                 Status::Reverted { .. } => Some((p.text.clone(), "accepted, then reverted".into())),
                 _ => None,
@@ -187,7 +203,42 @@ impl Inbox {
 
     pub fn accepted_for(&self, folder: &Path) -> Vec<String> {
         let folder = project_of(folder);
-        self.items.iter().filter(|p| p.folder == folder && matches!(p.status, Status::Accepted { .. })).map(|p| p.text.clone()).collect()
+        self.items.iter().filter(|p| p.folder == folder && p.kind != ProposalKind::Retire && p.in_use()).map(|p| p.text.clone()).collect()
+    }
+
+    /// File a removal for each accepted CLAUDE.md line in `candidates` (proposal id, why) that is still in its file. One
+    /// is never filed twice: a rejected or reverted removal is the answer. Returns how many were added.
+    pub fn propose_retirements(&mut self, candidates: &[(u64, String)]) -> usize {
+        let mut added = 0;
+        for (id, why) in candidates {
+            if self.items.iter().any(|p| p.removes == Some(*id)) {
+                continue;
+            }
+            let Some(p) = self.get(*id).filter(|p| p.kind == ProposalKind::ClaudeMd && p.in_use()) else { continue };
+            let Status::Accepted { target: Some(t), .. } = &p.status else { continue };
+            if !claude_md_has(t, &p.text) {
+                continue;
+            }
+            let next = Proposal {
+                id: (now_ms() * 100).max(self.items.iter().map(|p| p.id + 1).max().unwrap_or(0)),
+                folder: p.folder.clone(),
+                session_id: String::new(),
+                created_unix_ms: now_ms(),
+                kind: ProposalKind::Retire,
+                text: p.text.clone(),
+                why: why.clone(),
+                evidence: p.evidence.clone(),
+                status: Status::Pending,
+                skill: None,
+                eval_task: None,
+                eval: None,
+                removes: Some(*id),
+                retired_by: None,
+            };
+            self.items.push(next);
+            added += 1;
+        }
+        added
     }
 
     /// Change a pending proposal's text before accepting it. The same checks as at accept time apply, so an edit can
@@ -196,6 +247,9 @@ impl Inbox {
         let p = self.items.iter_mut().find(|p| p.id == id).ok_or("no such proposal")?;
         if p.status != Status::Pending {
             return Err("only a pending proposal can be edited".into());
+        }
+        if p.kind == ProposalKind::Retire {
+            return Err("a removal names a line as it was added; Reject it to keep the line".into());
         }
         let text = text.trim();
         if text.is_empty() {
@@ -238,6 +292,9 @@ impl Inbox {
     /// Apply a pending proposal. `text` replaces the proposal's text when the user edited it first.
     /// `baseline` is the folder's friction before the change (from [`mean_friction`]).
     pub fn accept(&mut self, id: u64, text: Option<&str>, backups: &Path, baseline: Option<f32>) -> Result<Option<PathBuf>, String> {
+        if self.get(id).is_some_and(|p| p.kind == ProposalKind::Retire) {
+            return self.accept_retirement(id, backups);
+        }
         let p = self.items.iter_mut().find(|p| p.id == id).ok_or("no such proposal")?;
         if p.status != Status::Pending {
             return Err("this proposal is not pending".into());
@@ -246,7 +303,8 @@ impl Inbox {
             p.text = t.to_owned();
         }
         let (target, backup) = match p.kind {
-            ProposalKind::Note => (None, None),
+            // Handled above.
+            ProposalKind::Note | ProposalKind::Retire => (None, None),
             ProposalKind::ClaudeMd => {
                 let target = p.folder.join("CLAUDE.md");
                 let backup = backup_of(&target, backups, p.id)?;
@@ -292,11 +350,33 @@ impl Inbox {
         Ok(target)
     }
 
+    fn accept_retirement(&mut self, id: u64, backups: &Path) -> Result<Option<PathBuf>, String> {
+        let p = self.get(id).filter(|p| p.status == Status::Pending).ok_or("this proposal is not pending")?;
+        let old = p.removes.and_then(|o| self.get(o)).filter(|o| o.in_use()).ok_or("the line it would remove is no longer in use")?;
+        let (old_id, text) = (old.id, old.text.clone());
+        let Status::Accepted { target: Some(target), .. } = &old.status else { return Err("the line it would remove was never written to a file".into()) };
+        let target = target.clone();
+        let backup = backup_of(&target, backups, id)?;
+        remove_claude_md(&target, &text)?;
+        for p in &mut self.items {
+            if p.id == old_id {
+                p.retired_by = Some(id);
+            } else if p.id == id {
+                p.status = Status::Accepted { at_unix_ms: now_ms(), target: Some(target.clone()), backup: backup.clone(), baseline: None };
+            }
+        }
+        Ok(Some(target))
+    }
+
     /// Undo an accepted proposal: removes exactly what it added. If that text was changed by hand since, refuses and
     /// names the backup instead of guessing.
     pub fn revert(&mut self, id: u64) -> Result<(), String> {
         let p = self.items.iter_mut().find(|p| p.id == id).ok_or("no such proposal")?;
         let Status::Accepted { target, backup, .. } = &p.status else { return Err("only an accepted proposal can be reverted".into()) };
+        if p.retired_by.is_some() {
+            return Err("its line was already removed; revert the removal to bring it back".into());
+        }
+        let removes = p.removes;
         let hint = || backup.as_ref().map(|b| format!(" The file before the change is at {}.", b.display())).unwrap_or_default();
         match (p.kind, target) {
             (ProposalKind::ClaudeMd, Some(t)) => remove_claude_md(t, &p.text).map_err(|e| format!("{e}{}", hint()))?,
@@ -317,11 +397,24 @@ impl Inbox {
                 (Ok(_), _) => return Err(format!("{} was edited since the change, so it was left alone.{}", t.display(), hint())),
                 (Err(e), _) => return Err(format!("could not read {}: {e}", t.display())),
             },
+            (ProposalKind::Retire, Some(t)) => {
+                if !claude_md_has(t, &p.text) {
+                    append_claude_md(t, &p.text)?;
+                }
+            }
             _ => {}
         }
         p.status = Status::Reverted { at_unix_ms: now_ms() };
+        if let Some(old) = self.items.iter_mut().find(|o| Some(o.id) == removes) {
+            old.retired_by = None;
+        }
         Ok(())
     }
+}
+
+/// Whether `path` still holds `text` as whole lines.
+fn claude_md_has(path: &Path, text: &str) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|s| lines_at(&s, &text.trim().replace("\r\n", "\n").replace('\n', newline_of(&s))).is_some())
 }
 
 /// Copy `target` aside before changing it. `None` when it does not exist yet.
@@ -750,6 +843,51 @@ x".into();
         let id = inbox.items[0].id;
         assert_eq!(inbox.accept(id, None, &d.path().join("bk"), None).unwrap(), Some(repo.join("CLAUDE.md")));
         assert_eq!(inbox.accepted_for(&wt), vec!["Use rtk.".to_owned()]);
+    }
+
+    #[test]
+    fn a_line_that_does_nothing_is_offered_for_removal_once_and_can_come_back() {
+        let d = tempfile::tempdir().unwrap();
+        let md = d.path().join("CLAUDE.md");
+        std::fs::write(&md, "# Repo\n\nRules.\n").unwrap();
+        let backups = d.path().join("bk");
+        let mut inbox = Inbox::default();
+        inbox.add_from_retro(d.path(), &signals(), &[], vec![draft(ProposalKind::ClaudeMd, "Use rtk.")]);
+        let id = inbox.items[0].id;
+        assert_eq!(inbox.propose_retirements(&[(id, "w".into())]), 0, "not accepted yet");
+        inbox.accept(id, None, &backups, None).unwrap();
+        let with = std::fs::read_to_string(&md).unwrap();
+        assert_eq!(inbox.propose_retirements(&[(id, "not doing its job".into())]), 1);
+        assert_eq!(inbox.propose_retirements(&[(id, "again".into())]), 0);
+        let r = inbox.items[1].clone();
+        assert_eq!((r.kind, r.removes, r.text.as_str()), (ProposalKind::Retire, Some(id), "Use rtk."));
+        assert!(inbox.edit(r.id, "x").is_err());
+        inbox.accept(r.id, None, &backups, None).unwrap();
+        assert_eq!(std::fs::read_to_string(&md).unwrap(), "# Repo\n\nRules.\n", "the CLAUDE.md got shorter");
+        assert!(!inbox.get(id).unwrap().in_use());
+        assert!(inbox.accepted_for(d.path()).is_empty());
+        assert_eq!(inbox.rejected_for(d.path()).len(), 1);
+        assert!(inbox.revert(id).unwrap_err().contains("revert the removal"));
+        inbox.revert(r.id).unwrap();
+        assert_eq!(std::fs::read_to_string(&md).unwrap(), with);
+        assert!(inbox.get(id).unwrap().in_use());
+        assert_eq!(inbox.propose_retirements(&[(id, "w".into())]), 0, "the answer is kept");
+    }
+
+    #[test]
+    fn a_line_removed_by_hand_or_a_rejected_removal_is_not_offered() {
+        let d = tempfile::tempdir().unwrap();
+        let mut inbox = Inbox::default();
+        inbox.add_from_retro(d.path(), &signals(), &[], vec![draft(ProposalKind::ClaudeMd, "Use rtk."), draft(ProposalKind::ClaudeMd, "Keep builds on the D drive.")]);
+        let (a, b) = (inbox.items[0].id, inbox.items[1].id);
+        inbox.accept(a, None, &d.path().join("bk"), None).unwrap();
+        inbox.accept(b, None, &d.path().join("bk"), None).unwrap();
+        remove_claude_md(&d.path().join("CLAUDE.md"), "Use rtk.").unwrap();
+        assert_eq!(inbox.propose_retirements(&[(a, "w".into()), (b, "w".into())]), 1);
+        let r = inbox.pending().next().unwrap().id;
+        inbox.reject(r, "keep it").unwrap();
+        assert_eq!(inbox.propose_retirements(&[(b, "w".into())]), 0);
+        assert!(inbox.rejected_for(d.path()).is_empty(), "refusing a removal is not rejecting the rule");
     }
 
     #[test]

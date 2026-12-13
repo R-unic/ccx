@@ -14,6 +14,7 @@ use crate::retro::{allow_rule_ok, workflow_proposal, ProposalKind};
 use crate::skill_eval::Verdict;
 use crate::skills::valid_skill_text;
 use crate::spend::SpendLog;
+use crate::targets::{self, Hits};
 
 const DAY_MS: u64 = 24 * 3600 * 1000;
 /// A pending proposal older than this is probably not going to be reviewed.
@@ -102,6 +103,9 @@ pub struct AuditInput<'a> {
     pub now_ms: u64,
     /// Mean friction and session count since an accept time, for an accepted proposal (`None` = too few sessions).
     pub after: &'a dyn Fn(&Proposal) -> Option<(f32, usize)>,
+    /// Sessions that hit what an accepted proposal targets ([`targets::measure`]). Where it gives a verdict, that
+    /// judges the change instead of friction.
+    pub hits: &'a dyn Fn(&Proposal) -> Option<Hits>,
     /// Look at the files accepted proposals changed. Off in tests that do not set files up.
     pub check_files: bool,
 }
@@ -113,6 +117,7 @@ fn kind_name(k: ProposalKind) -> &'static str {
         ProposalKind::Workflow => "workflow",
         ProposalKind::SkillEdit => "skill edit",
         ProposalKind::Note => "note",
+        ProposalKind::Retire => "removal",
     }
 }
 
@@ -129,6 +134,7 @@ fn short(s: &str) -> String {
 fn drift(p: &Proposal, target: &Path) -> Option<String> {
     match p.kind {
         ProposalKind::Note => None,
+        ProposalKind::Retire => std::fs::read_to_string(target).is_ok_and(|s| s.contains(p.text.trim())).then(|| "the removed line is back in CLAUDE.md".into()),
         ProposalKind::ClaudeMd => match std::fs::read_to_string(target) {
             Ok(s) if s.contains(p.text.trim()) => None,
             Ok(_) => Some("its line is no longer in CLAUDE.md".into()),
@@ -180,8 +186,32 @@ pub fn audit(i: &AuditInput) -> Audit {
             Status::Reverted { .. } => st.reverted += 1,
             Status::Accepted { at_unix_ms, target, baseline, .. } => {
                 st.accepted += 1;
+                // Taken out again: nothing left to judge or to find in a file.
+                if p.retired_by.is_some() {
+                    continue;
+                }
                 let title = short(&p.text);
-                match Impact::judge(*baseline, (i.after)(p)) {
+                let hits = (i.hits)(p).filter(|_| p.kind != ProposalKind::Retire).and_then(|h| Some((h, h.verdict()?)));
+                if let Some((h, v)) = hits {
+                    let (severity, said) = match v {
+                        targets::Verdict::Helped => {
+                            st.helped += 1;
+                            (Severity::Good, "helped")
+                        }
+                        targets::Verdict::Hurt => {
+                            st.hurt += 1;
+                            (Severity::Warn, "may have hurt; consider Revert")
+                        }
+                        targets::Verdict::Flat => {
+                            st.flat += 1;
+                            (Severity::Info, "made little difference")
+                        }
+                    };
+                    add(severity, Some(p.id), format!("“{title}” {said}: what it targets was {}.", h.summary()));
+                }
+                // A removal is not a change to judge by friction, and a measured one is judged already.
+                let by_friction = (hits.is_none() && p.kind != ProposalKind::Retire).then(|| Impact::judge(*baseline, (i.after)(p)));
+                match by_friction.unwrap_or(Impact::TooEarly) {
                     Impact::Helped { before, after } => {
                         st.helped += 1;
                         add(Severity::Good, Some(p.id), format!("“{title}” helped: friction per session {before:.1} → {after:.1}."));
@@ -261,7 +291,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn prop(id: u64, kind: K, text: &str, status: Status) -> Proposal {
-        Proposal { id, folder: PathBuf::from("/p"), session_id: format!("s{id}"), created_unix_ms: 0, kind, text: text.into(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None }
+        Proposal { id, folder: PathBuf::from("/p"), session_id: format!("s{id}"), created_unix_ms: 0, kind, text: text.into(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None }
     }
     fn acc(baseline: Option<f32>) -> Status {
         Status::Accepted { at_unix_ms: 0, target: None, backup: None, baseline }
@@ -270,7 +300,7 @@ mod tests {
         let inbox = Inbox { items, ..Inbox::default() };
         let spend = SpendLog::default();
         let f = move |_: &Proposal| after;
-        audit(&AuditInput { inbox: &inbox, folder: None, spend: &spend, now_ms: now, after: &f, check_files: false })
+        audit(&AuditInput { inbox: &inbox, folder: None, spend: &spend, now_ms: now, after: &f, hits: &|_| None, check_files: false })
     }
     fn has(a: &Audit, sev: Severity, needle: &str) -> bool {
         a.findings.iter().any(|f| f.severity == sev && f.text.contains(needle))
@@ -292,6 +322,15 @@ mod tests {
         assert_eq!(a.findings[0].severity, Severity::Warn);
         assert!(has(&a, Severity::Warn, "may have hurt"));
         assert_eq!(a.warnings(), 1);
+    }
+
+    #[test]
+    fn what_a_change_targets_outranks_friction() {
+        let inbox = Inbox { items: vec![prop(1, K::ClaudeMd, "A", acc(Some(1.0)))], ..Inbox::default() };
+        let spend = SpendLog::default();
+        let a = audit(&AuditInput { inbox: &inbox, folder: None, spend: &spend, now_ms: 0, after: &|_| Some((3.0, 4)), hits: &|_| Some(Hits { before: 10, before_n: 20, after: 1, after_n: 20, denied: false }), check_files: false });
+        assert_eq!((a.stats.helped, a.stats.hurt), (1, 0));
+        assert!(has(&a, Severity::Good, "hit in 10 of 20 sessions before, 1 of 20 after"));
     }
 
     #[test]
@@ -345,7 +384,7 @@ mod tests {
         let mut spend = SpendLog::default();
         spend.record(100, 0.6, "retro");
         let f = |_: &Proposal| None;
-        let a = audit(&AuditInput { inbox: &inbox, folder: None, spend: &spend, now_ms: 200, after: &f, check_files: false });
+        let a = audit(&AuditInput { inbox: &inbox, folder: None, spend: &spend, now_ms: 200, after: &f, hits: &|_| None, check_files: false });
         assert!(has(&a, Severity::Warn, "3 retros and $0.60 spent"));
         assert!(has(&a, Severity::Info, "All 3 decided note proposals"));
     }
@@ -369,7 +408,7 @@ mod tests {
             ..Inbox::default()
         };
         let f = |_: &Proposal| None;
-        let a = audit(&AuditInput { inbox: &inbox, folder: None, spend: &SpendLog::default(), now_ms: 0, after: &f, check_files: true });
+        let a = audit(&AuditInput { inbox: &inbox, folder: None, spend: &SpendLog::default(), now_ms: 0, after: &f, hits: &|_| None, check_files: true });
         let flagged: Vec<u64> = a.findings.iter().filter(|f| f.text.contains("no longer matches")).filter_map(|f| f.proposal).collect();
         assert_eq!(flagged, [2, 4, 5]);
     }
@@ -380,7 +419,7 @@ mod tests {
         other.folder = PathBuf::from("/q");
         let inbox = Inbox { items: vec![prop(1, K::Note, "here", Status::Pending), other], ..Inbox::default() };
         let f = |_: &Proposal| None;
-        let a = audit(&AuditInput { inbox: &inbox, folder: Some(Path::new("/p")), spend: &SpendLog::default(), now_ms: 0, after: &f, check_files: false });
+        let a = audit(&AuditInput { inbox: &inbox, folder: Some(Path::new("/p")), spend: &SpendLog::default(), now_ms: 0, after: &f, hits: &|_| None, check_files: false });
         assert_eq!(a.stats.proposals, 1);
     }
 

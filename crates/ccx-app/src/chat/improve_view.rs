@@ -16,6 +16,7 @@ use super::*;
 use ccx_workflow::inbox::{Proposal, Status as PStatus};
 use ccx_workflow::record::{RunRecord, RunStats};
 use ccx_workflow::signals;
+use ccx_workflow::targets::{self, Hits, Seen};
 
 /// Sessions drawn in the trend (newest), and averaged for the headline figures.
 const TREND_SESSIONS: usize = 24;
@@ -42,6 +43,34 @@ pub(super) struct Point {
     pub recoveries: u32,
 }
 
+/// A session's trend point and signatures, kept while its file does not change: measuring accepted changes reads
+/// hundreds of sessions (about 4 s for 228 of them in a release build, measured 2026-12-12), and the view reloads after
+/// every decision.
+fn score(path: &std::path::Path, modified_ms: u64) -> (Point, Seen) {
+    static SCORED: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, (Point, Seen)>>> = std::sync::LazyLock::new(Default::default);
+    if let Some(hit) = SCORED.lock().ok().and_then(|c| c.get(path).filter(|(p, _)| p.modified_ms == modified_ms).cloned()) {
+        return hit;
+    }
+    let g = signals::from_file(path);
+    let point = Point {
+        modified_ms,
+        friction: g.friction(),
+        waste: g.waste(),
+        corrections: g.count(signals::Kind::Correction) + g.count(signals::Kind::Interrupt),
+        denials: g.count(signals::Kind::Denial),
+        tool_errors: g.count(signals::Kind::ToolError) + g.count(signals::Kind::RepeatedFailure),
+        big_outputs: g.count(signals::Kind::BigOutput),
+        rereads: g.count(signals::Kind::RepeatedRead),
+        clashes: g.count(signals::Kind::OtherSession),
+        recoveries: g.count(signals::Kind::FilterRecovery),
+    };
+    let scored = (point, Seen { id: g.session_id, modified_ms, signatures: g.signatures });
+    if let Ok(mut c) = SCORED.lock() {
+        c.insert(path.to_path_buf(), scored.clone());
+    }
+    scored
+}
+
 #[derive(Clone, Default)]
 pub(super) struct ImproveData {
     /// Oldest first.
@@ -49,6 +78,8 @@ pub(super) struct ImproveData {
     pub runs: Vec<(String, RunStats)>,
     /// The loop's audit of itself for this folder (`ccx_workflow::audit`), computed with the sessions.
     pub audit: Option<ccx_workflow::audit::Audit>,
+    /// Accepted proposals (by id) with how often what they target happened before and since.
+    pub hits: HashMap<u64, Hits>,
 }
 
 /// Mean friction over the newest [`AVERAGED`] sessions written after `since_ms` (`sessions` oldest first), with how
@@ -185,30 +216,31 @@ impl ChatView {
                         return ImproveData::default();
                     }
                     let want = ccx_history::project_of(&folder);
-                    let mut sessions: Vec<Point> = ccx_history::LocalBackend::default_dir()
+                    let all: Vec<_> = ccx_history::LocalBackend::default_dir()
                         .map(|d| ccx_history::scan_dir(&d))
                         .unwrap_or_default()
                         .into_iter()
                         .filter(|s| ccx_history::project_of(&s.env.id) == want)
-                        .take(TREND_SESSIONS)
-                        .map(|s| {
-                            let g = signals::from_file(&s.path);
-                            let ms = s.modified.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-                            Point {
-                                modified_ms: ms,
-                                friction: g.friction(),
-                                waste: g.waste(),
-                                corrections: g.count(signals::Kind::Correction) + g.count(signals::Kind::Interrupt),
-                                denials: g.count(signals::Kind::Denial),
-                                tool_errors: g.count(signals::Kind::ToolError) + g.count(signals::Kind::RepeatedFailure),
-                                big_outputs: g.count(signals::Kind::BigOutput),
-                                rereads: g.count(signals::Kind::RepeatedRead),
-                                clashes: g.count(signals::Kind::OtherSession),
-                                recoveries: g.count(signals::Kind::FilterRecovery),
-                            }
-                        })
                         .collect();
+                    let ms_of = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+                    let times: Vec<u64> = all.iter().map(|s| ms_of(s.modified)).collect();
+                    let accepted: Vec<u64> = inbox.items.iter().filter(|p| ccx_history::project_of(&p.folder) == want).filter_map(|p| match p.status {
+                        PStatus::Accepted { at_unix_ms, .. } => Some(at_unix_ms),
+                        _ => None,
+                    }).collect();
+                    // The trend's newest sessions (`scan_dir` lists newest first), and those around each accepted change.
+                    let measured = targets::wanted(&times, &accepted);
+                    let mut seen: Vec<Seen> = Vec::new();
+                    let mut sessions: Vec<Point> = Vec::new();
+                    for (i, s) in all.iter().enumerate().filter(|(i, _)| *i < TREND_SESSIONS || measured.contains(i)) {
+                        let (point, one) = score(&s.path, times[i]);
+                        seen.push(one);
+                        if i < TREND_SESSIONS {
+                            sessions.push(point);
+                        }
+                    }
                     sessions.reverse();
+                    let hits: HashMap<u64, Hits> = inbox.items.iter().filter(|p| ccx_history::project_of(&p.folder) == want).filter_map(|p| Some((p.id, targets::measure(p, &seen)?))).collect();
                     let root = RunRecord::default_root();
                     let runs = names
                         .into_iter()
@@ -225,17 +257,38 @@ impl ChatView {
                         PStatus::Accepted { at_unix_ms, .. } => friction_after_points(&sessions, *at_unix_ms),
                         _ => None,
                     };
-                    let audit = ccx_workflow::audit::audit(&ccx_workflow::audit::AuditInput { inbox: &inbox, folder: Some(&want), spend: &spend, now_ms: ccx_workflow::spend::now_ms(), after: &after, check_files: true });
-                    ImproveData { sessions, runs, audit: Some(audit) }
+                    let audit = ccx_workflow::audit::audit(&ccx_workflow::audit::AuditInput { inbox: &inbox, folder: Some(&want), spend: &spend, now_ms: ccx_workflow::spend::now_ms(), after: &after, hits: &|p| hits.get(&p.id).copied(), check_files: true });
+                    ImproveData { sessions, runs, audit: Some(audit), hits }
                 })
                 .await;
             let _ = this.update(cx, |t, cx| {
                 t.improve_ui.loading = false;
+                t.file_retirements(&data.hits);
                 t.improve_ui.data = Some(data);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Put a removal in the inbox for each accepted CLAUDE.md line that has had its chance and does nothing. Skipped
+    /// while a retro runs, which saves the inbox itself; the next look at the view catches up.
+    pub(super) fn file_retirements(&mut self, hits: &HashMap<u64, Hits>) {
+        if !self.settings.retire_proposals || !self.improve.running.is_empty() {
+            return;
+        }
+        let mut candidates: Vec<(u64, String)> = hits.iter().filter_map(|(id, h)| Some((*id, h.retire_reason()?))).collect();
+        if candidates.is_empty() {
+            return;
+        }
+        candidates.sort_by_key(|c| c.0);
+        // Re-read first: another ccx window may have decided something.
+        if let Some(path) = ccx_workflow::inbox::Inbox::default_path().filter(|_| !cfg!(test)) {
+            self.improve.inbox = ccx_workflow::inbox::Inbox::load(&path);
+        }
+        if self.improve.inbox.propose_retirements(&candidates) > 0 {
+            self.save_inbox();
+        }
     }
 
     fn improve_trend(&self, d: &ImproveData, accepted: &[&Proposal]) -> Div {
@@ -347,7 +400,7 @@ impl ChatView {
         let items = &self.improve.inbox.items;
         let here = |p: &&Proposal| self.improve.is_here(&p.folder, &self.cwd);
         let pending: Vec<&Proposal> = items.iter().filter(here).filter(|p| p.status == PStatus::Pending).collect();
-        let mut accepted: Vec<&Proposal> = items.iter().filter(here).filter(|p| matches!(p.status, PStatus::Accepted { .. })).collect();
+        let mut accepted: Vec<&Proposal> = items.iter().filter(here).filter(|p| p.in_use()).collect();
         accepted.sort_by_key(|p| std::cmp::Reverse(p.created_unix_ms));
         let mut dropped: Vec<&Proposal> = items.iter().filter(here).filter(|p| matches!(p.status, PStatus::Rejected { .. } | PStatus::Reverted { .. })).collect();
         dropped.sort_by_key(|p| std::cmp::Reverse(p.created_unix_ms));
@@ -582,6 +635,31 @@ check = \"cargo clippy\"
         view.read_with(cx, |v, _| assert!(!v.improve_ui.open));
     }
 
+
+    /// A rule for something that never happened again, before or after is offered for removal; accepting it shortens the
+    /// CLAUDE.md and takes the rule out of the list in use. With the setting off nothing is filed.
+    #[gpui::test]
+    fn a_quiet_rule_is_offered_for_removal(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts()));
+        view.update(cx, |v, _| {
+            let d = Draft { kind: ProposalKind::ClaudeMd, text: "Use rtk.".into(), why: "w".into(), evidence: vec![], skill: None, eval_task: None };
+            v.improve.inbox.add_from_retro(dir.path(), &SessionSignals::default(), &[], vec![d]);
+            let id = v.improve.inbox.items[0].id;
+            v.improve.inbox.accept(id, None, &dir.path().join("bk"), None).unwrap();
+            let hits = HashMap::from([(id, Hits { before: 0, before_n: 10, after: 0, after_n: 30, denied: false })]);
+            v.settings.retire_proposals = false;
+            v.file_retirements(&hits);
+            assert_eq!(v.improve.inbox.pending().count(), 0);
+            v.settings.retire_proposals = true;
+            v.file_retirements(&hits);
+            let removal = v.improve.inbox.pending().next().expect("filed").id;
+            v.improve.inbox.accept(removal, None, &dir.path().join("bk"), None).unwrap();
+            assert!(!v.improve.inbox.get(id).unwrap().in_use());
+            assert!(!std::fs::read_to_string(dir.path().join("CLAUDE.md")).unwrap().contains("Use rtk."));
+        });
+    }
 
     fn p(ms: u64, friction: u32, waste: u32) -> Point {
         Point { modified_ms: ms, friction, waste, corrections: 0, denials: 0, tool_errors: 0, big_outputs: 0, rereads: 0, clashes: 0, recoveries: 0 }
