@@ -1,0 +1,11 @@
+# `cargo nextest run --workspace` (docs/handoff.md). Tests from every binary run at once, one process each.
+
+[profile.default]
+# List every failure in one run, at the end too.
+fail-fast = false
+failure-output = "immediate-final"
+
+# Tests that assert on elapsed time: run each with nothing else beside it, or load fails them.
+[[profile.default.overrides]]
+filter = 'test(/_is_fast/)'
+threads-required = "num-test-threads"

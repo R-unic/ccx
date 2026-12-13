@@ -17,7 +17,7 @@ Read [docs/handoff.md](docs/handoff.md) before changing code; never break its "H
 
 ## Commits (mandatory)
 - One logical change per commit (fix, feature step, refactor, doc update); split large diffs by file or hunk.
-- After each finished change run `cargo test --workspace`; if it passes, commit at once without asking. Docs-only changes need no test run. Never commit failing work.
+- After each finished change run `cargo nextest run --workspace` (missing: `cargo install cargo-nextest --locked`); if it passes, commit at once without asking. Docs-only changes need no test run. Never commit failing work.
 - Fresh target dir: `cargo build --workspace` first (app tests need the built mocks).
 - Others may be editing or staging: never `git add -A`; check `git diff <paths>` and `git diff --cached` first.
   - Files hold only your changes: `git add <paths>`, `git commit -- <paths>`.
@@ -61,7 +61,7 @@ When behavior, settings, UI or commands change, update docs in the same turn (se
 - The safety check also blocks `rm -rf` on scratch probe dirs (e.g. `D:/ccx-probe`). Put probe state under a fresh, specific subdir such as `D:/ccx-probe/<task>`, and name any leftover dir in your final message instead of retrying the removal.
 - `crates/ccx-app/src/build_lock.rs` and `guard_bash.rs` are each over 20k characters: Grep for the function or test you need, then Read it with offset/limit. Never Read either file whole.
 - Before editing a file, Read it in this session first (even in a worktree); Edit fails with "File has not been read yet" otherwise.
-- Cargo output filtering: pipe `cargo test --workspace` through `Select-String` only for `^test result|FAILED|panicked|^error`, and on exit 101 re-run just the failing test by name (`cargo test -p <crate> <name>`) instead of repeating the whole workspace run.
+- Test output filtering: pipe `cargo nextest run --workspace` through `Select-String` only for `Summary| FAIL |panicked|^error`, and on a failure re-run just that test by name (`cargo nextest run -p <crate> <name>`) instead of repeating the whole workspace run.
 - Backticks inside a Bash `grep` pattern (e.g. a Markdown fence) break the shell with `unexpected EOF`: use the Grep tool, or put the pattern in single quotes.
 - Keep each file's existing line endings (many docs are CRLF). Never rewrite a whole file via a script or full-file Write; use Edit, and check `git diff --stat <paths>` shows only your lines before committing.
-- Run the workspace tests as `cargo test --workspace --no-fail-fast` the first time, so one run lists every failing crate (yours and other sessions') and needs no second full run to find them.
+- `.config/nextest.toml` turns fail-fast off, so one workspace run lists every failing test (yours and other sessions'). Name a test that asserts on elapsed time `*_is_fast*`, so nextest runs it alone.

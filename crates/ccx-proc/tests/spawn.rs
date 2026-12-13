@@ -87,7 +87,8 @@ fn canonical_path_expands_short_names() {
 fn own_process_has_private_bytes() {
     let (n, bytes) = ccx_proc::tree::tree_usage(std::process::id());
     assert!(n >= 1);
-    assert!(bytes > 1_000_000, "a test process commits more than 1 MB ({bytes})");
+    // Under nextest the process runs this test alone and can commit under 1 MB.
+    assert!(bytes > 100_000, "a test process commits more than 100 KB ({bytes})");
 }
 
 #[test]

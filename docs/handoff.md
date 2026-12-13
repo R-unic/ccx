@@ -43,9 +43,11 @@ Commit rules (commit as you go, conventional commits) are in the repository's `C
 cargo build --release -p ccx-app -p mock-claude
 D:\ccx-target\release\ccx.exe                                      # real CLI
 D:\ccx-target\release\ccx.exe --mock --scenario stream:300 --delay-ms 5   # no tokens
-cargo test --workspace
+cargo nextest run --workspace                                      # install: cargo install cargo-nextest --locked
 cargo test -p ccx-session --test real_claude -- --ignored          # opt-in, spends tokens
 ```
+
+CI runs `cargo test --workspace`, which works too. Nextest runs no doc-tests (the workspace has none).
 
 All flags are listed in [settings.md](settings.md) and at the top of `crates/ccx-app/src/main.rs`.
 

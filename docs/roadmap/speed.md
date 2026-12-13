@@ -31,10 +31,10 @@ against a real long command, so its time saved is unmeasured), and a pre-warmed 
 - **V4.3 (this PC):** the `fnm` error is fixed (guarded), but the profile still adds about 0.3 s per PowerShell start
   (467 ms vs 150 to 175 ms with `-NoProfile`). Next: time the Chocolatey module import and lazy-load it; nothing to build
   in ccx.
-- **V4.4 Test waits (this repository):** run the test binaries at once (`cargo nextest` or a script) and speed up the
-  two slow app tests; fix or relax the history speed tests that fail under load
-  ([figures](../findings/test-wait-2026-12-12.md): 181 s one after another, about 90 s at once). Running only affected
-  crates saves less, since every change needs the app tests.
+- **V4.4 Test waits (this repository):** `cargo nextest` is in use and saves about 15 s of 120 s
+  ([figures](../findings/test-wait-2026-12-12.md)). Left: speed up the two slow app tests (large-image scaling, build
+  lock rewrite), and time both commands while another session builds. Running only affected crates saves less, since
+  every change needs the app tests.
 
 ### 3. Serial round trips
 

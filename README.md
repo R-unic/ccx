@@ -132,7 +132,7 @@ C: is nearly full on the dev machine, so build output goes to D: (set in `.cargo
 cargo build --release -p ccx-app -p mock-claude
 D:\ccx-target\release\ccx.exe                                   # real claude CLI, current folder
 D:\ccx-target\release\ccx.exe --mock --scenario stream:300      # mock, no tokens
-cargo test --workspace
+cargo nextest run --workspace      # or: cargo test --workspace
 ```
 
 Logs go to `%APPDATA%\ccx\logs\ccx.log`; raise detail with `--log debug` or `CCX_LOG=debug`.
