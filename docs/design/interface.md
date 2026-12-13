@@ -20,6 +20,11 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
   one and Fast) show a switch; chips that open a list show a chevron. Below are four example tasks that fill the composer: coding ones in a
   git project, file and document ones elsewhere. The tasks and the composer's placeholder are picked at random from
   larger sets, and stay the same for that session.
+- **No folder** (chat without a project): a button on the start screen and the first entry of the sidebar's folder
+  picker. The session runs in an empty folder ccx owns (`%APPDATA%\ccx\chat`), shown as **No folder** wherever a
+  folder name would be, with its own example questions and no git or worktree features, even if a parent folder is a
+  repository. A short paragraph in the system prompt tells Claude not to explore the folder. The conversations are
+  listed together, like any folder's, and **New session** from one starts another.
 - **Plan review:** a sidebar right of the chat, in the [terminal](terminal.md)'s place and width until answered (its
   headings are one size smaller than in the chat): "Claude's plan: review before it starts", with **Approve** (then asks before edits), **Approve and
   allow edits**, **Approve in Auto mode**, **Change** (tell Claude what to revise; Esc) and **Cancel**.

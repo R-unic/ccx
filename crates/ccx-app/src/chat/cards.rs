@@ -238,7 +238,7 @@ impl ChatView {
     }
 
     pub(super) fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let env = self.cwd.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.cwd.display().to_string());
+        let env = crate::no_folder::label(&self.cwd);
         let busy = self.busy();
         let title = self.title_for(&self.transcript, self.current_session_id());
         div()

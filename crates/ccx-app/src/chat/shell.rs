@@ -301,7 +301,7 @@ impl ChatView {
         crate::discord::Presence {
             title: current.map_or_else(String::new, |r| r.2.clone()),
             status,
-            project: self.cwd.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+            project: crate::no_folder::label(&self.cwd),
             model: model.map_or_else(String::new, crate::cli_defaults::model_name),
             sessions: rows.len(),
             working,

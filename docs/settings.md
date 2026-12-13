@@ -23,6 +23,7 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `index.db`, `usage-series.json` | Search and token-history index; usage samples for the forecast | the app |
 | `guard\blobs\`, `guard\pre\` | File content before and after each edit in a git checkout, for [`ccx commit-mine`](design/sessions.md#commit-only-my-changes). Files over 2 MB are not kept; blobs go after a week, or oldest first past 100 MB | `ccx hook guard` |
 | `guard\edits.jsonl`, `guard\peers.json`, `guard\locks\`, `guard\bash\`, `guard\said\`, `guard\log.jsonl` | Conflict guard and build lock ([sessions](design/sessions.md#conflict-guard)): which session edited which file (pruned to a week past 1 MB), the running sessions' names, build locks, shell calls' time windows (kept 10 min after the call), an empty marker per tool call the guard spoke on (so it speaks once; swept after an hour), and one line per hook run for the cost report | `ccx hook guard`, `ccx hook guard-bash`, `ccx hook build-lock`, the app |
+| `chat\` | Working folder of [No folder](design/interface.md) sessions: empty unless Claude writes a file there | the app, Claude |
 | `turns.jsonl` | One line per turn: time in the model, tools and waiting for you (`turn_timing`) | the app |
 | `dismissed-tips.json`, `updates.json` | Dismissed tips, last update check | the app |
 | `<install dir>\installed.json` | Installed ccx version and install time (decides whether self-update may replace `src\`) | `install.ps1`, the updater |

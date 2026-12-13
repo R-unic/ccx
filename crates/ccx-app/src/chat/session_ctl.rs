@@ -68,6 +68,12 @@ impl ChatView {
         cfg.fast = self.fast;
         cfg.thinking_display = self.settings.thinking_summaries.then(|| "summarized".to_owned());
         cfg.append_system_prompt = crate::customize::system_prompt(self.settings.efficiency, self.settings.terse_output, self.settings.claude_customize, crate::filter_cmd::rtk_hook_present(), &self.settings.system_prompt);
+        if crate::no_folder::is(&self.cwd) {
+            // The CLI cannot start in a folder that was deleted.
+            let _ = std::fs::create_dir_all(&self.cwd);
+            let rest = cfg.append_system_prompt.take().unwrap_or_default();
+            cfg.append_system_prompt = Some(format!("{}\n{rest}", crate::no_folder::PROMPT));
+        }
         cfg.terse = self.settings.terse_output;
         cfg.bash_hook = crate::filter_cmd::hook_command(&self.settings);
         cfg.read_hook = crate::read_dedup::hook_command(&self.settings);

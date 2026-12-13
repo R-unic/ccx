@@ -22,9 +22,7 @@ fn folder_choices(current: &Path, others: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
-fn folder_name(p: &Path) -> String {
-    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string())
-}
+use crate::no_folder::label as folder_name;
 
 /// Button labels: the folder's name, with its parent's in front when two buttons would otherwise read the same.
 fn folder_labels(folders: &[PathBuf]) -> Vec<String> {
@@ -72,11 +70,14 @@ impl ChatView {
     }
 
     fn folder_row(&self, cx: &mut Context<Self>) -> Div {
-        let folders = folder_choices(&self.cwd, &self.recent_folders);
+        let chat = crate::no_folder::is(&self.cwd);
+        // "No folder" has its own button, so it never takes a recent folder's place.
+        let recent: Vec<PathBuf> = self.recent_folders.iter().filter(|p| !crate::no_folder::is(p)).cloned().collect();
+        let folders = folder_choices(&self.cwd, &recent);
         let labels = folder_labels(&folders);
         let buttons = folders.into_iter().zip(labels).enumerate().map(|(i, (path, label))| {
             let current = i == 0;
-            let full = path.display().to_string();
+            let full = crate::no_folder::detail(&path);
             div()
                 .id(("start-folder", i))
                 .flex()
@@ -101,6 +102,17 @@ impl ChatView {
                 })))
         });
         let mut items: Vec<AnyElement> = buttons.map(|b| b.into_any_element()).collect();
+        if !chat {
+            items.push(
+                ui::button("start-no-folder", crate::no_folder::LABEL, ui::Kind::Ghost)
+                    .tooltip(ui::tip("Just chat with Claude, without a project"))
+                    .on_click(cx.listener(|this, _, w, cx| {
+                        this.new_chat(cx);
+                        w.focus(&this.composer.focus_handle(cx));
+                    }))
+                    .into_any_element(),
+            );
+        }
         items.push(ui::button("start-choose", "Choose a folder", ui::Kind::Ghost).on_click(cx.listener(|this, _, _, cx| this.pick_environment(cx))).into_any_element());
         // Explicit rows instead of flex-wrap: a wrapping container reported a one-row height, so the Options header
         // below it overlapped the buttons.
@@ -160,7 +172,8 @@ impl ChatView {
 
     /// Home state before the first message: the mark, the folder question, Options and example tasks.
     pub(super) fn empty_state(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let starters = greeting::starters(self.uid, in_git_repo(&self.cwd));
+        let chat = crate::no_folder::is(&self.cwd);
+        let starters = greeting::starters(self.uid, in_git_repo(&self.cwd), chat);
         let cards = starters.into_iter().enumerate().map(|(i, (glyph, title, prompt))| {
             ui::enter_staggered(
                 div()
@@ -220,14 +233,14 @@ impl ChatView {
                     .items_center()
                     .gap_3()
                     .child(ui::brand_mark(40.))
-                    .child(div().pt_2().text_xl().font_weight(FontWeight::SEMIBOLD).child("Which folder should Claude work in?")),
+                    .child(div().pt_2().text_xl().font_weight(FontWeight::SEMIBOLD).child(if chat { "Chat with Claude, no folder needed" } else { "Which folder should Claude work in?" })),
                 "home-hero",
                 560,
                 14.,
             ))
             .child(self.folder_row(cx))
             .children(self.start_options(cx))
-            .child(div().w_full().max_w(px(600.)).flex().flex_col().gap_2().child(ui::label("Try a task")).child(div().w_full().grid().grid_cols(2).gap_2().children(cards)));
+            .child(div().w_full().max_w(px(600.)).flex().flex_col().gap_2().child(ui::label(if chat { "Try asking" } else { "Try a task" })).child(div().w_full().grid().grid_cols(2).gap_2().children(cards)));
         div().relative().size_full().child(home).child(ui::scrollbar("home", self.scrolls.home.clone()))
     }
 }

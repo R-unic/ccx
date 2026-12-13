@@ -23,6 +23,14 @@ impl ChatView {
         cx.notify();
     }
 
+    /// A new session with no project folder: just a conversation (`no_folder`).
+    pub(super) fn new_chat(&mut self, cx: &mut Context<Self>) {
+        match crate::no_folder::dir() {
+            Some(dir) => self.new_session(dir.to_path_buf(), cx),
+            None => ccx_log::error!("could not create the folder for sessions without a project"),
+        }
+    }
+
     pub(super) fn blank_live(&mut self, cwd: PathBuf) -> LiveSession {
         let uid = self.next_uid;
         self.next_uid += 1;
@@ -109,7 +117,7 @@ impl ChatView {
         self.confirm_close = None;
         self.splice_list();
         self.load_draft(cx);
-        let placeholder = greeting::placeholder(self.uid);
+        let placeholder = greeting::placeholder(self.uid, crate::no_folder::is(&self.cwd));
         self.composer.update(cx, |c, cx| c.set_placeholder(placeholder, cx));
         self.refresh_saved(cx);
         self.load_recent_folders(cx);

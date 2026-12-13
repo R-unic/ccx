@@ -48,7 +48,7 @@ impl ChatView {
                 .child(div().flex().justify_between().child(div().text_color(theme::dim()).child(label.to_owned())).child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{:.0}%", f * 100.0))))
                 .child(ui::bar(f, 6.))
         };
-        let env = self.cwd.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let env = crate::no_folder::label(&self.cwd);
         let ctx = card("Context")
             .children(self.context_fraction().map(|f| {
                 let used = self.transcript.context_tokens;
@@ -84,7 +84,7 @@ impl ChatView {
                         card("Environment")
                             // Wraps rather than truncating: the whole folder path matters here.
                             .child(div().w_full().min_w_0().text_sm().font_weight(FontWeight::SEMIBOLD).child(env))
-                            .child(div().w_full().min_w_0().text_color(theme::dim()).child(self.cwd.display().to_string()))
+                            .child(div().w_full().min_w_0().text_color(theme::dim()).child(crate::no_folder::detail(&self.cwd)))
                             .child(self.env_vars_row(cx))
                             .child(self.remote_row(cx)),
                     )

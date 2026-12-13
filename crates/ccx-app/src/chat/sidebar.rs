@@ -214,11 +214,12 @@ impl ChatView {
         let rows = self.live_rows();
         let elsewhere_ids = self.elsewhere_among(rows.iter().filter(|r| r.1 == LiveStatus::Stopped).filter_map(|r| self.live_session_id(r.0)).collect());
         let waiting = rows.iter().filter(|r| r.1 == LiveStatus::NeedsPermission).count();
-        let env = self.cwd.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.cwd.display().to_string());
+        let env = crate::no_folder::label(&self.cwd);
+        let chat = crate::no_folder::is(&self.cwd);
         let searching = !self.search.read(cx).text().trim().is_empty();
         // Rows for the session list: (session, optional second line). Search hits show the snippet and their folder.
         let mut shown: Vec<(ccx_history::SessionInfo, Option<String>)> = if searching {
-            self.search_hits.iter().map(|h| (h.session.clone(), Some(format!("{} · {}", h.session.env.name(), h.snippet)))).collect()
+            self.search_hits.iter().map(|h| (h.session.clone(), Some(format!("{} · {}", crate::no_folder::label(&h.session.env.id), h.snippet)))).collect()
         } else {
             self.ordered_saved().into_iter().filter(|s| self.state.is_archived(&s.id) == self.show_archived && (!self.drafts_only || self.drafts.get(&s.id).is_some())).map(|s| (s, None)).collect()
         };
@@ -299,7 +300,7 @@ impl ChatView {
                     .when(self.env_menu, |d| d.bg(theme::panel()))
                     .hover(|s| s.bg(theme::hover_bg()))
                     .active(|s| s.opacity(0.7))
-                    .child(div().flex_1().min_w_0().flex().flex_col().child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(ui::ellipsis(env))).child(div().truncate().text_xs().text_color(theme::sidebar_dim()).child(ui::ellipsis(self.cwd.display().to_string()))))
+                    .child(div().flex_1().min_w_0().flex().flex_col().child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(ui::ellipsis(env))).child(div().truncate().text_xs().text_color(theme::sidebar_dim()).child(ui::ellipsis(crate::no_folder::detail(&self.cwd)))))
                     .child(ui::glyph(if self.env_menu { "▴" } else { "▾" }, 12., theme::sidebar_dim()))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_env_menu(cx))),
             )
@@ -311,6 +312,26 @@ impl ChatView {
                     .flex()
                     .flex_col()
                     .gap_1p5()
+                    .child(
+                        div()
+                            .id("env-no-folder")
+                            .w_full()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .px_2()
+                            .py_1p5()
+                            .rounded(ui::radius(8.))
+                            .cursor_pointer()
+                            .bg(if chat { theme::selected_bg() } else { theme::panel() })
+                            .hover(|s| s.bg(theme::selected_bg()))
+                            .active(|s| s.opacity(0.7))
+                            .tooltip(ui::tip("Just chat with Claude, without a project"))
+                            .children(crate::no_folder::dir().and_then(|d| self.folder_status(&d.to_path_buf())).map(|st| ui::dot("env-chat-dot", st.color(), matches!(st, LiveStatus::Working | LiveStatus::NeedsPermission))))
+                            .child(div().text_color(if chat { theme::accent() } else { theme::sidebar_text() }).child(crate::no_folder::LABEL))
+                            .on_click(cx.listener(|this, _, _, cx| this.new_chat(cx))),
+                    )
                     .child(
                         div()
                             .id("env-browse")
@@ -340,10 +361,10 @@ impl ChatView {
                             .flex()
                             .flex_col()
                             .gap_1p5()
-                            .children(self.envs.iter().enumerate().map(|(i, p)| {
+                            .children(self.envs.iter().filter(|p| !crate::no_folder::is(p)).enumerate().map(|(i, p)| {
                         let cur = *p == self.cwd;
                         let pinned = self.state.pinned.contains(p);
-                        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string());
+                        let name = crate::no_folder::label(p);
                         let (p2, p3) = (p.clone(), p.clone());
                         div()
                             .w_full()
@@ -408,8 +429,9 @@ impl ChatView {
                     .children(rows.iter().enumerate().map(|(i, (uid, st, title, folder))| {
                         let uid = *uid;
                         let cur = uid == cur_uid;
-                        let folder_name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| folder.display().to_string());
-                        let shared = rows.iter().filter(|r| r.3 == *folder && r.1 != LiveStatus::Stopped).count() > 1 && *st != LiveStatus::Stopped;
+                        let folder_name = crate::no_folder::label(folder);
+                        // Chats share their scratch folder by design: nothing there to collide over.
+                        let shared = !crate::no_folder::is(folder) && rows.iter().filter(|r| r.3 == *folder && r.1 != LiveStatus::Stopped).count() > 1 && *st != LiveStatus::Stopped;
                         let closing = self.confirm_close == Some(uid);
                         let sid = self.live_session_id(uid);
                         if self.rename_live && sid.is_some() && self.renaming == sid {

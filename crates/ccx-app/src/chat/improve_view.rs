@@ -484,7 +484,7 @@ impl ChatView {
             .child(div().flex().gap_4().items_start().child(div().flex_1().min_w_0().child(in_use)).child(div().flex_1().min_w_0().child(rejected)))
             .child(self.improve_audit(&data))
             .child(self.improve_workflows(&data, cx));
-        let folder = self.cwd.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let folder = crate::no_folder::label(&self.cwd);
         let sessions = data.sessions.len();
         Some(
             div()

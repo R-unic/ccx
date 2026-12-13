@@ -116,7 +116,7 @@ impl ChatView {
             return None;
         }
         let body = self.git_section(cx).unwrap_or_else(|| empty("⎇", theme::dim(), "Not a git repository", "Open a folder that is under git to see its changes here."));
-        let sub = self.cwd.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let sub = crate::no_folder::label(&self.cwd);
         Some(page_frame(cx, "git-page", "Git", sub, body, |t, cx| t.toggle_git_page(cx)))
     }
 
@@ -125,7 +125,7 @@ impl ChatView {
             return None;
         }
         let body = self.workflows_section(&plain, cx).unwrap_or_else(div);
-        let sub = self.cwd.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let sub = crate::no_folder::label(&self.cwd);
         Some(page_frame(cx, "workflows-page", "Workflows", sub, body, |t, cx| t.toggle_workflows_page(cx)))
     }
 

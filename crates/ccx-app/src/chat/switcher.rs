@@ -38,9 +38,7 @@ pub(super) fn matches_query(hay: &str, query: &str) -> bool {
     query.split_whitespace().all(|w| hay.contains(&w.to_lowercase()))
 }
 
-fn folder_name(p: &std::path::Path) -> String {
-    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string())
-}
+use crate::no_folder::label as folder_name;
 
 impl ChatView {
     pub(super) fn toggle_switcher(&mut self, w: &mut Window, cx: &mut Context<Self>) {

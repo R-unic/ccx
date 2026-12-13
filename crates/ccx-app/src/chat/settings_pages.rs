@@ -72,6 +72,7 @@ fn stored_items(dir: &Path, logs: Option<PathBuf>) -> Vec<StoredItem> {
         ("Improvements inbox", dir.join("improvements.json")),
         ("Dismissed tips", dir.join("dismissed-tips.json")),
         ("Update checks", dir.join("updates.json")),
+        ("Files from No folder chats", dir.join("chat")),
     ];
     items.push(("Logs", logs.unwrap_or_else(|| dir.join("logs"))));
     items

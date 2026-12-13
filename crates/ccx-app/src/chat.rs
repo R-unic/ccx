@@ -776,7 +776,8 @@ enum Pop {
 
 /// True when `dir` or a parent has a `.git` entry (a folder, or a file for a worktree). No git process is spawned.
 fn in_git_repo(dir: &std::path::Path) -> bool {
-    dir.ancestors().any(|d| d.join(".git").exists())
+    // The no-folder one is under the user's profile, which may itself be a repository: it is never a project.
+    !crate::no_folder::is(dir) && dir.ancestors().any(|d| d.join(".git").exists())
 }
 
 /// Last-resort session title (no name yet): the first prompt, else "New session".
@@ -925,7 +926,7 @@ impl ChatView {
         Self::index_files_for(&files, opts.cwd.clone());
         let composer = cx.new(|cx| {
             // The first session's uid is 0.
-            let mut c = Composer::new(cx, greeting::placeholder(0));
+            let mut c = Composer::new(cx, greeting::placeholder(0, crate::no_folder::is(&opts.cwd)));
             c.filter_paste = true;
             c
         });

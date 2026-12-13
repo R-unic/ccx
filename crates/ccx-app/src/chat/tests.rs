@@ -356,6 +356,20 @@ fn session_defaults_can_be_changed(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui::test]
+fn no_folder_chats_in_the_scratch_folder(cx: &mut TestAppContext) {
+    let opts = Arc::new(Options { claude: "unused".into(), cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    view.update(cx, |v, cx| {
+        v.new_chat(cx);
+        assert!(crate::no_folder::is(&v.cwd));
+        assert!(!in_git_repo(&v.cwd), "no git or worktree features");
+        // "New session" from a chat starts another chat.
+        v.new_session(v.cwd.clone(), cx);
+        assert!(crate::no_folder::is(&v.cwd));
+    });
+}
+
 #[test]
 fn pruning_never_cuts_off_running_work() {
     let mut t = Transcript::new(None);
