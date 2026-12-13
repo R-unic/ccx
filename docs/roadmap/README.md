@@ -13,6 +13,7 @@
 | [backlog.md](backlog.md) | M12: tasks worked through while you are away, merged on a passing check and reviewed in a batch; M12.0 built, rest planned |
 | [staged-plans.md](staged-plans.md) | M13: an approved plan run as stages, each in a fresh session, planned |
 | [plain-language.md](plain-language.md) | M14: permissions, tool cards, start screen and errors rewritten in plain words for non-developers, no toggle, planned |
+| [self-improvement.md](self-improvement.md) | S-series: what the self-improvement loop still cannot do, planned |
 | [accounts.md](accounts.md) | X8: sessions on different accounts at once, built; real two-account check open |
 | [multi-session.md](multi-session.md) | Shared checkouts: messaging, conflict guard, build lock, committing only your changes, waiting for another session and a build lock for PowerShell built (the middle two not yet run with a real `claude`); isolation and a server registry planned |
 | [../design/telemetry.md](../design/telemetry.md) | T-series: optional, off-by-default telemetry with a first-start prompt, planned |
