@@ -106,12 +106,12 @@ def pair_panel(y, title, rows, unit_max):
 
 
 def against_official():
-    body = pair_panel(66, "Cold start to window (seconds)",
-                      [("ccx", 0.76, "0.76 s", ACCENT), ("Official app", 2.45, "2.45 s", OTHER)], 2.45)
+    body = pair_panel(66, "Launch to first visible window (seconds)",
+                      [("ccx", 0.56, "0.56 s", ACCENT), ("Official app", 0.73, "0.73 s", OTHER)], 0.73)
     body += pair_panel(158, "Private working set, idle (MB)",
-                       [("ccx", 33, "33 MB, 1 process", ACCENT), ("Official app", 762, "762 MB, 10 processes", OTHER)], 762)
+                       [("ccx", 37, "37 MB, 1 process", ACCENT), ("Official app", 717, "717 MB, 10 to 11 processes", OTHER)], 717)
     save("against-official-app.svg", "ccx against the official desktop app (same PC, lower is better)", 274, body,
-         ["2026-12-06. ccx: median of 8 runs, mock CLI, 2,000 rows. Official app 18.35363.2: a single launch.",
+         ["2026-12-12, medians of 8 interleaved launches. ccx: mock CLI, 2,000 rows. Official app 18.35363.2.",
           "Neither figure includes a claude CLI process."])
 
 

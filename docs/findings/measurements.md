@@ -20,7 +20,28 @@ Path hazard: `$env:TEMP` expands to the 8.3 short form (`C:\Users\RILEYP~1\...`)
 spelling, so the same folder appears as two project dirs (`C--Users-Riley-Peel-...` and `C--Users-RILEYP-1-...`).
 The app must canonicalise paths (`dunce::canonicalize` / `GetLongPathNameW`) before using them as environment ids.
 
-## ccx against the official app (M6, 2026-12-06, current)
+## ccx against the official app, repeated (2026-12-12, current)
+
+`powershell -NoProfile -File tools\measure_apps.ps1 -Runs 8 -SettleSeconds 45 -IdleSeconds 30`. No prompt was sent. Each
+run launches one app, times its first visible window from outside, waits 45 s, then reads private working set and CPU over
+the whole process tree for 30 s. The three arms are interleaved. Official app 18.35363.2, launched from its `app-*` folder;
+ccx release build of 2026-12-12 20:00 with `--mock`. System load at launch read 0 to 37 %.
+
+| Median of 8 (min to max) | Official app | ccx, 2,000 rows | ccx, empty |
+|---|---|---|---|
+| First visible window | 0.73 s (0.61 to 1.47) | 0.56 s (0.54 to 0.60) | 0.59 s (0.55 to 4.73) |
+| Private working set, idle | 717 MB (702 to 759) | 37 MB (37 to 39) | 35 MB (34 to 36) |
+| Processes | 10 or 11 | 1 | 3 (with the pre-warmed mock `claude` and `conhost`) |
+| Idle CPU, one core | 31 to 37 % in runs 1 to 4, 1.9 to 2.4 % in runs 5 to 8 | 0.52 % (0.21 to 1.25) | 3.0 % (0.9 to 3.8) |
+
+- **The 2.45 s startup of 2026-12-06 was a single launch and does not repeat.** With a warm file cache the two apps show a
+  window in about the same time. A window is not loaded content: when either app finished drawing was not measured here.
+- Memory is the stable difference, about 19 to 1. It excludes `claude` CLI children, which neither app had running
+  (ccx-empty's is the small mock).
+- The official app's idle CPU fell into two groups and the cause is not known, so no CPU comparison is claimed.
+- The 4.73 s run of empty ccx is one outlier in 8; not explained.
+
+## ccx against the official app (M6, 2026-12-06)
 
 | Metric | ccx | Official app (18.35363.2) | Target |
 |---|---|---|---|
