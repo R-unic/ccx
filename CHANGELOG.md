@@ -2,6 +2,23 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.44.0] - 2026-12-11
+
+### Features
+
+- chat: Show what a /command or @file mention is when hovering it in a sent message (`d3ac722`)
+- commit-mine: Add a partial_commits setting, on by default, to turn partial commits off (`85baac3`)
+
+### Fixes
+
+- commit-mine: Word the shell-edit note so Claude does not read its own edit as unrecorded (`36f05cd`)
+- guard: Stop naming a session whose edits of a file were committed or undone once the file was seen clean (`ed7cfb7`)
+- commit-mine: Take shell edits made earlier in the same Bash call as the commit (`0ef4c7e`)
+
+### Other changes
+
+- guard: Say a guard line once per tool call, not once per matching if rule (`c29e87e`)
+
 ## [0.43.0] - 2026-12-11
 
 ### Features
