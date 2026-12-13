@@ -25,7 +25,7 @@ The headline goal is a measurable difference against plain Claude Code in throug
 | Feature | What it does | Measured result |
 |---|---|---|
 | **Short skill list** | Lists 12 bundled skills by name only; Claude can still use them. A switch also leaves out the claude.ai connectors | **2,607 tokens** off every request (haiku; about 2.6 % of recorded weighted usage, estimated), **5,410** with connectors off |
-| **Output filter** (`ccx-filter`) | Rewrites simple `git`, `cargo`, `dotnet`, pytest, Vitest and Jest Bash calls so ANSI codes, progress lines, passing-test lines, duplicate lines and hints never reach the model | On the recorded real-output fixtures: `git log` **-65 %** bytes, `cargo test` (all pass) **-71 %**, `git status` -24 %, `cargo build` with errors -32 %, `cargo test` with failures -27 %, `git diff` -1 %. Total across the six fixtures: **11,788 to 7,842 bytes (-33 %)**. On small purpose-built projects: `pytest -v` -95 %, `dotnet build` -61 %, `dotnet test` -57 %, Vitest verbose -44 %, Jest with a failure -42 %, `pytest` -40 % |
+| **Output filter** (`ccx-filter`) | Rewrites simple `git`, `cargo`, `dotnet`, pytest, Vitest and Jest Bash calls so ANSI codes, progress lines, passing-test lines, duplicate lines and hints never reach the model | On the recorded real-output fixtures: `cargo test` (all pass) **-97 %** bytes, `git log` **-67 %**, `git status` -59 %, `cargo build` with errors -30 %, `cargo test` with failures -25 %, `git diff` -3 %. On small purpose-built projects: `pytest -v` -95 %, `dotnet build` -60 %, `dotnet test` -57 %, Vitest verbose -44 %, Jest with a failure -42 %, `pytest` -38 %. All 13 fixtures: **42,891 to 14,316 bytes (-67 %)**, or -41 % without the large `pytest -v` run |
 | **Token ledger** (`ccx-usage`) | Per-turn and per-session tokens by category, cache hit rate and exact cost from the stream's own `usage` fields; filter savings as a labelled estimate (bytes / 4) | Uses data the CLI already emits, with no extra calls |
 | **Efficiency guide** | A short guide appended to the system prompt: no re-reads after an off-by-one range, no identical retries, check exit codes | On by default, switchable in Settings > Code |
 | **Image downscaling** | Pasted images are reduced to the API's own full-detail limits before sending | |
@@ -36,11 +36,27 @@ The headline goal is a measurable difference against plain Claude Code in throug
 
 <div align="center">
 
-<img src="docs/img/filter-savings.svg" alt="Bar chart of bytes removed by the output filter per recorded git and cargo fixture" width="720">
+<img src="docs/img/filter-savings.svg" alt="Bar chart of the share of bytes removed by the output filter for each of the 13 recorded fixtures" width="720">
 
 </div>
 
 The filter's savings are labelled estimates, and the fixtures are samples rather than a benchmark of your workload. The ledger shows your real numbers per session.
+
+The short skill list and the connector switch shrink every request of a session:
+
+<div align="center">
+
+<img src="docs/img/starting-context.svg" alt="Bar chart: first request 32,816 tokens without ccx's switches, 30,209 with the short skill list, 27,406 with connectors off too" width="720">
+
+</div>
+
+Large contexts are where the cost is, which is what the context cap, the tips and handoff are for:
+
+<div align="center">
+
+<img src="docs/img/cost-by-context.svg" alt="Grouped bar chart: responses over 200K of context are 49 % of responses and 70 % of weighted cost" width="720">
+
+</div>
 
 ## Output quality
 
@@ -115,6 +131,12 @@ Release build, `--mock` (no tokens), recorded in [`docs/findings/measurements.md
 | Private working set, 2,000 rows, idle | 32.1 MB | < 150 MB (met) |
 | Each extra live session | about 0.5 MB in ccx | |
 | Idle CPU, 2,000 rows | 1.46 % of one core | ~0 % (**missed**, being bisected) |
+
+<div align="center">
+
+<img src="docs/img/against-official-app.svg" alt="Bar charts: cold start 0.76 s for ccx and 2.45 s for the official app; idle memory 33 MB and 762 MB" width="720">
+
+</div>
 
 **Startup against the official app:** on the same PC (Ryzen 5 5600X, Windows 11) the official Claude desktop app (18.35363.2) took 2.45 s to show its main window, against ccx's 0.76 s median. The official figure is a single launch, so read it as indicative. The first run of a freshly built `ccx.exe` is slower (2.4 to 4.6 s recorded) because antivirus scans it. These times cover the window only, not starting the `claude` process for your first message.
 
@@ -192,6 +214,14 @@ Windows 11, the [`claude` CLI](https://docs.claude.com/en/docs/claude-code), opt
 | Resume within the cache TTL (idle exit and `--resume`) | Turn 2 read 22,919 cached tokens and wrote 10,073 |
 
 The saving is 0.6 to 1.5 s per cold first prompt, depending on the machine's start speed. The test folder has no project MCP servers or memory files, so a real project should save more, not less. The timing used 6 haiku turns on the active account and the idle check used none. A pre-warmed process counts toward `max_live`. Keep-warm tips (X9.3) were removed because they fired before the user had done anything wrong. Whether a keep-alive can refresh the cache without adding a turn is still untested.
+
+<div align="center">
+
+<img src="docs/img/prewarm.svg" alt="Grouped bar chart: Enter to first token 2.94 s cold and 1.48 s pre-warmed in the first spike, 1.62 s and 1.00 s in the re-run" width="720">
+
+</div>
+
+The graphs are written by `python tools/readme_graphs.py`.
 
 ### Still open
 

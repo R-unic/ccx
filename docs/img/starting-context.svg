@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 192" width="720" height="192" font-family="Segoe UI,Helvetica,Arial,sans-serif">
+<title>Tokens in the first request of a new session</title>
+<rect width="720" height="192" rx="14" fill="#1d1c1a" stroke="#33302c"/>
+<text x="24" y="34" fill="#d8d3ca" font-size="17" font-weight="600">Tokens in the first request of a new session</text>
+<text x="24" y="70" fill="#d8d3ca" font-size="14">Without ccx's switches</text>
+<path fill="#77726a" d="M210 56h366q4 0 4 4v10q0 4 -4 4h-366z"/>
+<text x="588" y="70" fill="#d8d3ca" font-size="14">32,816</text>
+<text x="24" y="98" fill="#d8d3ca" font-size="14">Short skill list</text>
+<path fill="#e8884a" d="M210 84h336.606q4 0 4 4v10q0 4 -4 4h-336.606z"/>
+<text x="558.606" y="98" fill="#d8d3ca" font-size="14">30,209  (-2,607)</text>
+<text x="24" y="126" fill="#d8d3ca" font-size="14">+ connectors off</text>
+<path fill="#e8884a" d="M210 112h305.002q4 0 4 4v10q0 4 -4 4h-305.002z"/>
+<text x="527.002" y="126" fill="#d8d3ca" font-size="14">27,406  (-5,410)</text>
+<text x="24" y="176" fill="#8f8a80" font-size="12">haiku, CLI 2.1.339, input + cache tokens, built app, one turn each in a new folder (2026-12-08).</text>
+</svg>

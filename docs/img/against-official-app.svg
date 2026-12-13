@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 274" width="720" height="274" font-family="Segoe UI,Helvetica,Arial,sans-serif">
+<title>ccx against the official desktop app (same PC, lower is better)</title>
+<rect width="720" height="274" rx="14" fill="#1d1c1a" stroke="#33302c"/>
+<text x="24" y="34" fill="#d8d3ca" font-size="17" font-weight="600">ccx against the official desktop app (same PC, lower is better)</text>
+<text x="24" y="66" fill="#d8d3ca" font-size="14" font-weight="600">Cold start to window (seconds)</text>
+<text x="24" y="92" fill="#d8d3ca" font-size="14">ccx</text>
+<path fill="#e8884a" d="M170 78h110.776q4 0 4 4v10q0 4 -4 4h-110.776z"/>
+<text x="292.776" y="92" fill="#d8d3ca" font-size="14">0.76 s</text>
+<text x="24" y="118" fill="#d8d3ca" font-size="14">Official app</text>
+<path fill="#77726a" d="M170 104h366q4 0 4 4v10q0 4 -4 4h-366z"/>
+<text x="548" y="118" fill="#d8d3ca" font-size="14">2.45 s</text>
+<text x="24" y="158" fill="#d8d3ca" font-size="14" font-weight="600">Private working set, idle (MB)</text>
+<text x="24" y="184" fill="#d8d3ca" font-size="14">ccx</text>
+<path fill="#e8884a" d="M170 170h12.0236q4 0 4 4v10q0 4 -4 4h-12.0236z"/>
+<text x="194.024" y="184" fill="#d8d3ca" font-size="14">33 MB, 1 process</text>
+<text x="24" y="210" fill="#d8d3ca" font-size="14">Official app</text>
+<path fill="#77726a" d="M170 196h366q4 0 4 4v10q0 4 -4 4h-366z"/>
+<text x="548" y="210" fill="#d8d3ca" font-size="14">762 MB, 10 processes</text>
+<text x="24" y="240" fill="#8f8a80" font-size="12">2026-12-06. ccx: median of 8 runs, mock CLI, 2,000 rows. Official app 18.35363.2: a single launch.</text>
+<text x="24" y="258" fill="#8f8a80" font-size="12">Neither figure includes a claude CLI process.</text>
+</svg>

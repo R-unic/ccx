@@ -1,26 +1,50 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 366" width="720" height="366" font-family="Segoe UI,Helvetica,Arial,sans-serif">
-<rect width="720" height="366" rx="14" fill="#1d1c1a" stroke="#33302c"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 512" width="720" height="512" font-family="Segoe UI,Helvetica,Arial,sans-serif">
+<title>Bytes removed by the output filter (recorded real-output fixtures)</title>
+<rect width="720" height="512" rx="14" fill="#1d1c1a" stroke="#33302c"/>
 <text x="24" y="34" fill="#d8d3ca" font-size="17" font-weight="600">Bytes removed by the output filter (recorded real-output fixtures)</text>
-<text x="24" y="79" fill="#d8d3ca" font-size="14">cargo test (all pass)</text>
-<rect x="200" y="62" width="298" height="22" rx="5" fill="#e8884a"/>
-<text x="506" y="79" fill="#d8d3ca" font-size="14">-71 %</text>
-<text x="24" y="117" fill="#d8d3ca" font-size="14">git log</text>
-<rect x="200" y="100" width="273" height="22" rx="5" fill="#e8884a"/>
-<text x="481" y="117" fill="#d8d3ca" font-size="14">-65 %</text>
-<text x="24" y="155" fill="#d8d3ca" font-size="14">cargo build (errors)</text>
-<rect x="200" y="138" width="134" height="22" rx="5" fill="#e8884a"/>
-<text x="342" y="155" fill="#d8d3ca" font-size="14">-32 %</text>
-<text x="24" y="193" fill="#d8d3ca" font-size="14">cargo test (failures)</text>
-<rect x="200" y="176" width="113" height="22" rx="5" fill="#e8884a"/>
-<text x="321" y="193" fill="#d8d3ca" font-size="14">-27 %</text>
-<text x="24" y="231" fill="#d8d3ca" font-size="14">git status</text>
-<rect x="200" y="214" width="101" height="22" rx="5" fill="#e8884a"/>
-<text x="309" y="231" fill="#d8d3ca" font-size="14">-24 %</text>
-<text x="24" y="269" fill="#d8d3ca" font-size="14">git diff</text>
-<rect x="200" y="252" width="4" height="22" rx="5" fill="#e8884a"/>
-<text x="212" y="269" fill="#d8d3ca" font-size="14">-1 %</text>
-<line x1="24" x2="696" y1="282" y2="282" stroke="#33302c"/>
-<text x="24" y="307" fill="#d8d3ca" font-size="14" font-weight="600">All six fixtures</text>
-<rect x="200" y="290" width="139" height="22" rx="5" fill="#d8d3ca"/>
-<text x="347" y="307" fill="#d8d3ca" font-size="14">-33 %</text>
-<text x="24" y="350" fill="#8f8a80" font-size="12">Total: 11,788 to 7,842 bytes. Samples, not a benchmark of your workload.</text></svg>
+<text x="24" y="70" fill="#d8d3ca" font-size="14">cargo test (all pass)</text>
+<path fill="#e8884a" d="M210 56h373.472q4 0 4 4v10q0 4 -4 4h-373.472z"/>
+<text x="595.472" y="70" fill="#d8d3ca" font-size="14">-97 %</text>
+<text x="24" y="98" fill="#d8d3ca" font-size="14">pytest -v</text>
+<path fill="#e8884a" d="M210 84h367.079q4 0 4 4v10q0 4 -4 4h-367.079z"/>
+<text x="589.079" y="98" fill="#d8d3ca" font-size="14">-95 %</text>
+<text x="24" y="126" fill="#d8d3ca" font-size="14">git log</text>
+<path fill="#e8884a" d="M210 112h256.334q4 0 4 4v10q0 4 -4 4h-256.334z"/>
+<text x="478.334" y="126" fill="#d8d3ca" font-size="14">-67 %</text>
+<text x="24" y="154" fill="#d8d3ca" font-size="14">dotnet build</text>
+<path fill="#e8884a" d="M210 140h230.661q4 0 4 4v10q0 4 -4 4h-230.661z"/>
+<text x="452.661" y="154" fill="#d8d3ca" font-size="14">-60 %</text>
+<text x="24" y="182" fill="#d8d3ca" font-size="14">git status</text>
+<path fill="#e8884a" d="M210 168h224.768q4 0 4 4v10q0 4 -4 4h-224.768z"/>
+<text x="446.768" y="182" fill="#d8d3ca" font-size="14">-59 %</text>
+<text x="24" y="210" fill="#d8d3ca" font-size="14">dotnet test</text>
+<path fill="#e8884a" d="M210 196h216.957q4 0 4 4v10q0 4 -4 4h-216.957z"/>
+<text x="438.957" y="210" fill="#d8d3ca" font-size="14">-57 %</text>
+<text x="24" y="238" fill="#d8d3ca" font-size="14">Vitest (verbose)</text>
+<path fill="#e8884a" d="M210 224h168.353q4 0 4 4v10q0 4 -4 4h-168.353z"/>
+<text x="390.353" y="238" fill="#d8d3ca" font-size="14">-44 %</text>
+<text x="24" y="266" fill="#d8d3ca" font-size="14">Jest (a failure)</text>
+<path fill="#e8884a" d="M210 252h158.783q4 0 4 4v10q0 4 -4 4h-158.783z"/>
+<text x="380.783" y="266" fill="#d8d3ca" font-size="14">-42 %</text>
+<text x="24" y="294" fill="#d8d3ca" font-size="14">pytest</text>
+<path fill="#e8884a" d="M210 280h145.692q4 0 4 4v10q0 4 -4 4h-145.692z"/>
+<text x="367.692" y="294" fill="#d8d3ca" font-size="14">-38 %</text>
+<text x="24" y="322" fill="#d8d3ca" font-size="14">dotnet test (normal log)</text>
+<path fill="#e8884a" d="M210 308h140.692q4 0 4 4v10q0 4 -4 4h-140.692z"/>
+<text x="362.692" y="322" fill="#d8d3ca" font-size="14">-37 %</text>
+<text x="24" y="350" fill="#d8d3ca" font-size="14">cargo build (errors)</text>
+<path fill="#e8884a" d="M210 336h112.542q4 0 4 4v10q0 4 -4 4h-112.542z"/>
+<text x="334.542" y="350" fill="#d8d3ca" font-size="14">-30 %</text>
+<text x="24" y="378" fill="#d8d3ca" font-size="14">cargo test (failures)</text>
+<path fill="#e8884a" d="M210 364h92.5765q4 0 4 4v10q0 4 -4 4h-92.5765z"/>
+<text x="314.576" y="378" fill="#d8d3ca" font-size="14">-25 %</text>
+<text x="24" y="406" fill="#d8d3ca" font-size="14">git diff</text>
+<path fill="#e8884a" d="M210 392h7.03056q4 0 4 4v10q0 4 -4 4h-7.03056z"/>
+<text x="229.031" y="406" fill="#d8d3ca" font-size="14">-3 %</text>
+<line x1="24" x2="696" y1="422" y2="422" stroke="#33302c"/>
+<text x="24" y="446" fill="#d8d3ca" font-size="14" font-weight="600">All 13 fixtures</text>
+<path fill="#d8d3ca" d="M210 432h255.827q4 0 4 4v10q0 4 -4 4h-255.827z"/>
+<text x="477.827" y="446" fill="#d8d3ca" font-size="14">-67 %</text>
+<text x="24" y="478" fill="#8f8a80" font-size="12">Total: 42,891 to 14,316 bytes. Without the large pytest -v run: 22,712 to 13,337 (-41 %).</text>
+<text x="24" y="496" fill="#8f8a80" font-size="12">Samples, not a benchmark of your workload.</text>
+</svg>

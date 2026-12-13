@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 246" width="720" height="246" font-family="Segoe UI,Helvetica,Arial,sans-serif">
+<title>Enter to first token with a pre-warmed claude process</title>
+<rect width="720" height="246" rx="14" fill="#1d1c1a" stroke="#33302c"/>
+<text x="24" y="34" fill="#d8d3ca" font-size="17" font-weight="600">Enter to first token with a pre-warmed claude process</text>
+<rect x="24" y="48" width="12" height="12" rx="3" fill="#77726a"/>
+<text x="42" y="58" fill="#d8d3ca" font-size="13">Cold process</text>
+<rect x="148" y="48" width="12" height="12" rx="3" fill="#e8884a"/>
+<text x="166" y="58" fill="#d8d3ca" font-size="13">Pre-warmed</text>
+<text x="24" y="107" fill="#d8d3ca" font-size="14">First spike</text>
+<path fill="#77726a" d="M130 82h426q4 0 4 4v10q0 4 -4 4h-426z"/>
+<text x="568" y="96" fill="#d8d3ca" font-size="14">2.94 s</text>
+<path fill="#e8884a" d="M130 102h212.463q4 0 4 4v10q0 4 -4 4h-212.463z"/>
+<text x="354.463" y="116" fill="#d8d3ca" font-size="14">1.48 s</text>
+<text x="24" y="163" fill="#d8d3ca" font-size="14">Re-run</text>
+<path fill="#77726a" d="M130 138h232.939q4 0 4 4v10q0 4 -4 4h-232.939z"/>
+<text x="374.939" y="152" fill="#d8d3ca" font-size="14">1.62 s</text>
+<path fill="#e8884a" d="M130 158h142.259q4 0 4 4v10q0 4 -4 4h-142.259z"/>
+<text x="284.259" y="172" fill="#d8d3ca" font-size="14">1.00 s</text>
+<text x="24" y="230" fill="#8f8a80" font-size="12">Median of 3 runs each, haiku, empty temp folder (2026-12-06). Lower is better.</text>
+</svg>
