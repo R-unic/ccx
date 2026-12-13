@@ -2,6 +2,22 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.45.0] - 2026-12-13
+
+### Features
+
+- sessions: Chat without a project folder with No folder sessions (`3bef3c3`)
+- improve: Choose which stored account retros and skill evals run on (`1b36af5`)
+- accounts: Hand a session off to the account with most room when it hits a usage limit and continue there at once (`16dab07`)
+
+### Fixes
+
+- ui: Wrap long proposal text inside its row in the Improvements lists (`fa53216`)
+
+### Other changes
+
+- ui: Show a session's last known branch at once when switching to it (`da0f110`)
+
 ## [0.44.0] - 2026-12-11
 
 ### Features
