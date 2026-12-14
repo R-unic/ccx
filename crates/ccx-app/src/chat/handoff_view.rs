@@ -80,7 +80,8 @@ impl ChatView {
 
         let mut fresh = self.blank_live(cwd);
         (fresh.model, fresh.effort, fresh.ultracode, fresh.fast, fresh.mode) = (model, effort, ultracode, fast, mode);
-        fresh.worktree = worktree;
+        // It continues where `from` worked, even if another session is busy in that folder.
+        (fresh.worktree, fresh.copy_picked) = (worktree, true);
         fresh.offer.chain = chain + 1;
         // Outside the numbers the message box uses, so sending cannot drop the draft of a session the user is writing.
         fresh.outbox.new_slot = u32::MAX - fresh.uid as u32;
