@@ -53,7 +53,10 @@ Measured on 3.7 GB in 1,618 files: first build 91 s in the background, text quer
 ## X4. Token history
 
 Ctrl+Shift+U: tokens per day by category, totals, cache hit rate, by model, folder and session, and the 10 heaviest
-messages, backfilled from history. **No dollar figures:** history has no cost and ccx cannot yet tell a credit-billed
+messages, backfilled from history. Retros and skill evals
+save no history, so each run's token counts (from its result object, per model, failed runs included) go to
+`ledger.jsonl`; they are added to the totals, days and tables (not the heaviest messages) and summed in a
+"Self-improvement runs" panel. Runs made before this was recorded are missing. **No dollar figures:** history has no cost and ccx cannot yet tell a credit-billed
 turn from plan usage, and plan usage is never converted to dollars.
 
 ## X5. Permission rules

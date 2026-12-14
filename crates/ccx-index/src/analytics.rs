@@ -46,6 +46,24 @@ fn totals_from(r: &rusqlite::Row, at: usize) -> rusqlite::Result<Totals> {
     Ok(Totals { input: g(0)?, output: g(1)?, cache_read: g(2)?, cache_write: g(3)?, messages: g(4)? })
 }
 
+/// Usage that no history file holds (ccx's own `claude` runs), added to the totals of one opened [`Index`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtraUsage {
+    pub ts: i64,
+    pub model: String,
+    /// Shown in the "by environment" table.
+    pub env_name: String,
+    /// Shown in the "by session" table.
+    pub session: String,
+    pub totals: Totals,
+}
+
+/// A temporary table: it lives with the connection and never touches the index file.
+pub(super) const EXTRA_SCHEMA: &str = "CREATE TEMP TABLE extra_usage(ts INTEGER, model TEXT, envname TEXT, session TEXT, input INTEGER, output INTEGER, cache_read INTEGER, cache_write INTEGER);";
+
+/// What the totals are summed over: the indexed history and the extra rows.
+const ALL: &str = "(SELECT ts, model, envname, session, input, output, cache_read, cache_write FROM usage UNION ALL SELECT ts, model, envname, session, input, output, cache_read, cache_write FROM extra_usage)";
+
 const SUMS: &str = "sum(input), sum(output), sum(cache_read), sum(cache_write), count(*)";
 
 /// Which column to group by.
@@ -57,13 +75,25 @@ pub enum GroupBy {
 }
 
 impl Index {
+    /// Count `rows` in [`Index::usage_total`], [`Index::usage_by_day`] and [`Index::usage_by`] (not in
+    /// [`Index::top_turns`], whose rows open a message in the history).
+    pub fn add_extra_usage(&self, rows: &[ExtraUsage]) -> Result<()> {
+        let mut st = self.conn.prepare("INSERT INTO extra_usage VALUES(?, ?, ?, ?, ?, ?, ?, ?)")?;
+        for r in rows {
+            let n = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
+            let t = &r.totals;
+            st.execute(rusqlite::params![r.ts, r.model, r.env_name, r.session, n(t.input), n(t.output), n(t.cache_read), n(t.cache_write)])?;
+        }
+        Ok(())
+    }
+
     pub fn usage_total(&self, since: i64) -> Result<Totals> {
-        self.conn.query_row(&format!("SELECT {SUMS} FROM usage WHERE ts >= ?"), [since], |r| totals_from(r, 0))
+        self.conn.query_row(&format!("SELECT {SUMS} FROM {ALL} WHERE ts >= ?"), [since], |r| totals_from(r, 0))
     }
 
     /// Per UTC day since `since`, oldest first, days without usage left out.
     pub fn usage_by_day(&self, since: i64) -> Result<Vec<DayRow>> {
-        let mut st = self.conn.prepare(&format!("SELECT ts / 86400 AS d, {SUMS} FROM usage WHERE ts >= ? GROUP BY d ORDER BY d"))?;
+        let mut st = self.conn.prepare(&format!("SELECT ts / 86400 AS d, {SUMS} FROM {ALL} WHERE ts >= ? GROUP BY d ORDER BY d"))?;
         let rows = st.query_map([since], |r| Ok(DayRow { day: super::day_string(r.get::<_, i64>(0)? * 86_400), totals: totals_from(r, 1)? }))?;
         rows.collect()
     }
@@ -75,7 +105,7 @@ impl Index {
             GroupBy::Env => "envname",
             GroupBy::Session => "session",
         };
-        let sql = format!("SELECT {col}, {SUMS} FROM usage WHERE ts >= ? GROUP BY {col} ORDER BY sum(input + output + cache_read + cache_write) DESC LIMIT {}", limit.max(1));
+        let sql = format!("SELECT {col}, {SUMS} FROM {ALL} WHERE ts >= ? GROUP BY {col} ORDER BY sum(input + output + cache_read + cache_write) DESC LIMIT {}", limit.max(1));
         let mut st = self.conn.prepare(&sql)?;
         let rows = st.query_map([since], |r| Ok((r.get::<_, String>(0)?, totals_from(r, 1)?)))?;
         rows.collect()

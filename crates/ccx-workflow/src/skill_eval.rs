@@ -75,12 +75,20 @@ pub struct EvalRun {
     pub scratch: PathBuf,
     /// Run on this stored account instead of the active one. `None` = the active account.
     pub account: Option<AccountPin>,
+    /// The token ledger each run's usage is added to. `None` = not recorded.
+    pub ledger: Option<PathBuf>,
 }
 
 impl EvalRun {
     /// The most the three runs may cost together.
     pub fn worst_case_usd(&self) -> f64 {
         self.budget_usd * 3.0
+    }
+
+    fn record(&self, stdout: &str) {
+        if let Some(l) = &self.ledger {
+            let _ = ccx_usage::record_run(l, ccx_usage::RUN_SKILL_EVAL, stdout, &self.model);
+        }
     }
 
     fn task_args(&self) -> Vec<String> {
@@ -235,6 +243,7 @@ pub fn evaluate(repo: &Path, skill: &str, old_text: &str, new_text: &str, task: 
     let new_first = seed % 2 == 0;
     let prompt = if new_first { judge_prompt(task, skill, &new_answer, &old_answer) } else { judge_prompt(task, skill, &old_answer, &new_answer) };
     let (stdout, stderr) = run_json(&run.program, run.account.as_ref(), &run.judge_args(), &prompt, &run.scratch, run.timeout, "the judge")?;
+    run.record(&stdout);
     let (winner, reason, judge_cost) = parse_judge(&stdout).map_err(|e| with_stderr_tail(e, &stderr))?;
     Ok(EvalResult {
         at_unix_ms: crate::spend::now_ms(),
@@ -248,6 +257,7 @@ pub fn evaluate(repo: &Path, skill: &str, old_text: &str, new_text: &str, task: 
 
 fn run_task(run: &EvalRun, args: &[String], cwd: &Path, task: &str) -> Result<(String, RunStats), String> {
     let (stdout, stderr) = run_json(&run.program, run.account.as_ref(), args, task, cwd, run.timeout, "the run")?;
+    run.record(&stdout);
     parse_task_output(&stdout).map_err(|e| with_stderr_tail(e, &stderr))
 }
 
@@ -287,7 +297,7 @@ mod tests {
 
     #[test]
     fn refuses_a_pointless_or_invalid_edit_before_spending_anything() {
-        let run = EvalRun { program: "claude".into(), model: "sonnet".into(), budget_usd: 0.3, timeout: Duration::from_secs(1), scratch: std::env::temp_dir(), account: None };
+        let run = EvalRun { program: "claude".into(), model: "sonnet".into(), budget_usd: 0.3, timeout: Duration::from_secs(1), scratch: std::env::temp_dir(), account: None, ledger: None };
         let good = "---\nname: r\ndescription: d\n---\nbody\n";
         assert!(evaluate(Path::new("."), "r", good, good, "t", 1, &run).unwrap_err().contains("same"));
         assert!(evaluate(Path::new("."), "r", good, "no front matter", "t", 1, &run).unwrap_err().contains("front matter"));
@@ -323,7 +333,7 @@ mod tests {
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-q", "-m", "init"]);
         let scratch = d.path().join("scratch");
-        let run = EvalRun { program: mock, model: "sonnet".into(), budget_usd: 0.3, timeout: Duration::from_secs(60), scratch: scratch.clone(), account: None };
+        let run = EvalRun { program: mock, model: "sonnet".into(), budget_usd: 0.3, timeout: Duration::from_secs(60), scratch: scratch.clone(), account: None, ledger: None };
         // Even seed: the new answer is shown first and the mock judge picks "a", so the new skill wins.
         let r = evaluate(&repo, "review", old, new, "Review the repo.", 2, &run).unwrap();
         assert_eq!(r.verdict, Verdict::Better, "{r:?}");

@@ -111,7 +111,8 @@ directory"; seen in 10 recent sessions of one project). Terminal `claude` sessio
 
 ## 4. Token ledger
 
-`ccx-usage` writes `%APPDATA%\ccx\ledger.jsonl` (rotated past 4 MB): `turn` lines from each `result` (input, cache
+`ccx-usage` writes `%APPDATA%\ccx\ledger.jsonl` (rotated past 4 MB): `background` lines for retro and skill eval runs
+([token history](features.md#x4-token-history)), `turn` lines from each `result` (input, cache
 write, cache read, output, cost, duration; real sessions only), `filter` lines from each `ccx filter` run,
 `read_dedup` lines, `skill_list` lines and `terse` lines (bytes of reply text a turn wrote under the terse rules;
 subagent text, tool calls and thinking are not counted). The

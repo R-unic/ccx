@@ -133,6 +133,53 @@ pub enum Entry {
     Terse { ts: u64, session: String, bytes: u64 },
     /// A session gained (`on`) or lost a tag: [`TAG_TERSE`], [`TAG_REMOTE`], [`TAG_RETRO`]. See [`tag_spans`].
     Tag { ts: u64, session: String, tag: String, on: bool },
+    /// What one model used in a `claude` run of ccx's own (`what`: [`RUN_RETRO`] or [`RUN_SKILL_EVAL`]). Those runs
+    /// keep no history, so this is the only record of their tokens. `runs` is 1 on one line per run and 0 on the
+    /// lines of its other models, so runs can be counted.
+    Background { ts: u64, what: String, model: String, runs: u64, usage: TurnUsage },
+}
+
+/// A retro (`ccx_workflow::retro`).
+pub const RUN_RETRO: &str = "retro";
+/// One of the three runs of a skill evaluation (`ccx_workflow::skill_eval`).
+pub const RUN_SKILL_EVAL: &str = "skill_eval";
+
+/// What a finished `claude -p --output-format json` run used, per model, from the result object it prints:
+/// `modelUsage`, else the run's `usage` under `model`. Empty when it used nothing or `stdout` is not such an object.
+/// Failed runs report usage too.
+pub fn run_usage(stdout: &str, model: &str) -> Vec<(String, TurnUsage)> {
+    let Ok(v) = serde_json::from_str::<Value>(stdout.trim()) else { return Vec::new() };
+    let n = |v: &Value, k: &str| v[k].as_u64().unwrap_or(0);
+    let mut out: Vec<(String, TurnUsage)> = v["modelUsage"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, m)| (name.clone(), TurnUsage { input: n(m, "inputTokens"), output: n(m, "outputTokens"), cache_write: n(m, "cacheCreationInputTokens"), cache_read: n(m, "cacheReadInputTokens"), cost_usd: m["costUSD"].as_f64().unwrap_or(0.0), duration_ms: 0 }))
+        .collect();
+    if out.is_empty() {
+        let u = &v["usage"];
+        out.push((model.to_owned(), TurnUsage { input: n(u, "input_tokens"), output: n(u, "output_tokens"), cache_write: n(u, "cache_creation_input_tokens"), cache_read: n(u, "cache_read_input_tokens"), cost_usd: v["total_cost_usd"].as_f64().unwrap_or(0.0), duration_ms: 0 }));
+    }
+    out.retain(|(_, u)| u.prompt_tokens() > 0 || u.output > 0);
+    out
+}
+
+/// Append the usage of one background run (nothing for a run that used no tokens).
+pub fn record_run(path: &Path, what: &str, stdout: &str, model: &str) -> std::io::Result<()> {
+    let ts = now();
+    for (i, (model, usage)) in run_usage(stdout, model).into_iter().enumerate() {
+        append(path, &Entry::Background { ts, what: what.to_owned(), model, runs: u64::from(i == 0), usage })?;
+    }
+    Ok(())
+}
+
+/// The [`Entry::Background`] lines of the ledger and of the file it last rotated out, oldest first, so a rotation
+/// does not drop them from the token history.
+pub fn background_runs(path: &Path) -> Vec<Entry> {
+    let mut v = read(&path.with_extension("1.jsonl"));
+    v.extend(read(path));
+    v.retain(|e| matches!(e, Entry::Background { .. }));
+    v
 }
 
 /// The session ran under the terse-reply rules (from process start; a respawn under other settings turns it off).
@@ -175,6 +222,15 @@ impl Entry {
             Entry::SkillList { ts, session, bytes } => json!({ "kind": "skill_list", "ts": ts, "session": session, "bytes": bytes }),
             Entry::Terse { ts, session, bytes } => json!({ "kind": "terse", "ts": ts, "session": session, "bytes": bytes }),
             Entry::Tag { ts, session, tag, on } => json!({ "kind": "tag", "ts": ts, "session": session, "tag": tag, "on": on }),
+            Entry::Background { ts, what, model, runs, usage } => {
+                let mut v = usage.to_json();
+                v["kind"] = "background".into();
+                v["ts"] = (*ts).into();
+                v["what"] = what.as_str().into();
+                v["model"] = model.as_str().into();
+                v["runs"] = (*runs).into();
+                v
+            }
             Entry::Turn { ts, session, model, usage } => {
                 let mut v = usage.to_json();
                 v["kind"] = "turn".into();
@@ -200,6 +256,7 @@ impl Entry {
                 exit: v["exit"].as_i64().unwrap_or(0) as i32,
             })),
             "turn" => Some(Entry::Turn { ts, session: v["session"].as_str().unwrap_or("").to_owned(), model: v["model"].as_str().unwrap_or("").to_owned(), usage: TurnUsage::from_json(&v) }),
+            "background" => Some(Entry::Background { ts, what: v["what"].as_str()?.to_owned(), model: v["model"].as_str().unwrap_or("").to_owned(), runs: v["runs"].as_u64().unwrap_or(0), usage: TurnUsage::from_json(&v) }),
             "read_dedup" => Some(Entry::ReadDedup { ts, session: v["session"].as_str().unwrap_or("").to_owned(), path: v["path"].as_str()?.to_owned(), bytes: v["bytes"].as_u64().unwrap_or(0) }),
             "skill_list" => Some(Entry::SkillList { ts, session: v["session"].as_str().unwrap_or("").to_owned(), bytes: v["bytes"].as_u64().unwrap_or(0) }),
             "terse" => Some(Entry::Terse { ts, session: v["session"].as_str().unwrap_or("").to_owned(), bytes: v["bytes"].as_u64().unwrap_or(0) }),
@@ -387,6 +444,32 @@ pub fn filter_summary(entries: &[Entry], since: u64) -> FilterSummary {
 /// Unix seconds now.
 pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+#[cfg(test)]
+mod background_tests {
+    use super::*;
+
+    #[test]
+    fn a_runs_usage_is_recorded_per_model_and_survives_a_rotation() {
+        let real = include_str!("../../../fixtures/claude/retro_json_schema.json");
+        let got = run_usage(real, "sonnet");
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].0.as_str(), got[0].1.input, got[0].1.output, got[0].1.cache_write), ("claude-haiku-5-5", 2, 698, 7657));
+        let two = r#"{"modelUsage":{"a":{"inputTokens":1},"b":{"outputTokens":2}}}"#;
+        let old = r#"{"is_error":true,"total_cost_usd":0.5,"usage":{"input_tokens":3,"cache_read_input_tokens":4}}"#;
+        assert_eq!(run_usage(old, "sonnet")[0].1.cache_read, 4, "a failed run without modelUsage still counts");
+        assert!(run_usage("not json", "sonnet").is_empty() && run_usage("{}", "sonnet").is_empty());
+
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("ledger.jsonl");
+        record_run(&p, RUN_RETRO, two, "sonnet").unwrap();
+        std::fs::rename(&p, p.with_extension("1.jsonl")).unwrap();
+        record_run(&p, RUN_SKILL_EVAL, old, "sonnet").unwrap();
+        append(&p, &Entry::SkillList { ts: 1, session: "s".into(), bytes: 1 }).unwrap();
+        let runs: Vec<(String, u64)> = background_runs(&p).into_iter().filter_map(|e| match e { Entry::Background { what, runs, .. } => Some((what, runs)), _ => None }).collect();
+        assert_eq!(runs, [(RUN_RETRO.to_owned(), 1), (RUN_RETRO.to_owned(), 0), (RUN_SKILL_EVAL.to_owned(), 1)]);
+    }
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@ mod query;
 mod scan;
 mod time;
 
-pub use analytics::{DayRow, GroupBy, Totals, TurnRow};
+pub use analytics::{DayRow, ExtraUsage, GroupBy, Totals, TurnRow};
 pub use query::{parse_query, Query};
 pub use scan::{history_files, Options, Progress};
 pub use time::{day_string, parse_ts};
@@ -82,6 +82,7 @@ impl Index {
             conn.execute_batch("DELETE FROM files; DELETE FROM msgs; DELETE FROM meta; DELETE FROM usage; DELETE FROM calls;")?;
             conn.execute_batch(&format!("PRAGMA user_version = {VERSION};"))?;
         }
+        conn.execute_batch(analytics::EXTRA_SCHEMA)?;
         Ok(Index { conn })
     }
 

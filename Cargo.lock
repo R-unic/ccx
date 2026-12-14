@@ -1034,6 +1034,7 @@ dependencies = [
  "ccx-git",
  "ccx-history",
  "ccx-proc",
+ "ccx-usage",
  "serde",
  "serde_json",
  "tempfile",

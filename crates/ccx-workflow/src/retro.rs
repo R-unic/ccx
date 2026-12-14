@@ -345,6 +345,8 @@ pub struct RetroRun {
     pub cwd: PathBuf,
     /// Run on this stored account instead of the active one (through `cswap run`). `None` = the active account.
     pub account: Option<AccountPin>,
+    /// The token ledger the run's usage is added to (`ccx_usage::default_path`). `None` = not recorded.
+    pub ledger: Option<PathBuf>,
 }
 
 /// A stored account a one-shot `claude` run goes through `cswap run` for, leaving the active account alone.
@@ -387,6 +389,9 @@ impl RetroRun {
     /// Run the retro (blocking; call it off the UI thread). The prompt goes on stdin.
     pub fn run(&self, prompt: &str, evidence_count: usize) -> Result<RetroOutput, String> {
         let (stdout, stderr) = run_json(&self.program, self.account.as_ref(), &self.args(), prompt, &self.cwd, self.timeout, "the retro")?;
+        if let Some(l) = &self.ledger {
+            let _ = ccx_usage::record_run(l, ccx_usage::RUN_RETRO, &stdout, &self.model);
+        }
         parse_output(&stdout, evidence_count).map_err(|e| with_stderr_tail(e, &stderr))
     }
 }
@@ -585,7 +590,7 @@ Read the diff.".into() }],
 
     #[test]
     fn args_never_skip_permissions() {
-        let r = RetroRun { program: "claude".into(), model: "sonnet".into(), max_budget_usd: 0.25, timeout: Duration::from_secs(1), cwd: ".".into(), account: None };
+        let r = RetroRun { program: "claude".into(), model: "sonnet".into(), max_budget_usd: 0.25, timeout: Duration::from_secs(1), cwd: ".".into(), account: None, ledger: None };
         let a = r.args();
         assert!(!a.iter().any(|x| x.contains("dangerously") || x.contains("bypass")));
         assert_eq!(a[a.iter().position(|x| x == "--tools").unwrap() + 1], "");

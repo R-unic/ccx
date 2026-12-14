@@ -202,7 +202,7 @@ mod tests {
         std::fs::write(&file, lines.iter().map(|l| l.to_string() + "\n").collect::<String>()).unwrap();
         assert_eq!(session_cwd(&file).unwrap(), repo);
         let inbox = d.path().join("improvements.json");
-        let run = RetroRun { program: mock, model: "haiku".into(), max_budget_usd: 0.1, timeout: Duration::from_secs(30), cwd: d.path().join("retro"), account: None };
+        let run = RetroRun { program: mock, model: "haiku".into(), max_budget_usd: 0.1, timeout: Duration::from_secs(30), cwd: d.path().join("retro"), account: None, ledger: None };
         let r = retro_session(&file, &repo, &inbox, &run).unwrap();
         assert_eq!(r.added, 2, "{r:?}");
         assert_eq!(r.signals.count(crate::signals::Kind::Correction), 1);

@@ -90,6 +90,14 @@ pub(super) fn record_spend(usd: f64, what: &str) {
     }
 }
 
+/// The token ledger retro and skill eval runs add their usage to (not in tests).
+fn usage_ledger() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    ccx_usage::default_path()
+}
+
 /// Whether the inbox on disk records a retro of this session (another ccx window may have run it). Reads a file.
 fn reviewed_on_disk(id: &str) -> bool {
     Inbox::default_path().is_some_and(|p| Inbox::load(&p).was_reviewed(id))
@@ -244,6 +252,7 @@ impl ChatView {
             timeout: RETRO_TIMEOUT,
             cwd: std::env::temp_dir().join("ccx-retro"),
             account: self.accounts.one_shot_pin(self.settings.retro_account),
+            ledger: usage_ledger(),
         };
         let fallback = self.cwd.clone();
         self.improve.running.insert(id.clone());
@@ -398,7 +407,7 @@ impl ChatView {
             ccx_log::info!("auto retro for {id} skipped: {e}");
             return;
         }
-        let run = RetroRun { program: self.opts.claude.clone(), model: RETRO_MODEL.into(), max_budget_usd: RETRO_BUDGET_USD, timeout: RETRO_TIMEOUT, cwd: std::env::temp_dir().join("ccx-retro"), account: self.accounts.one_shot_pin(self.settings.retro_account) };
+        let run = RetroRun { program: self.opts.claude.clone(), model: RETRO_MODEL.into(), max_budget_usd: RETRO_BUDGET_USD, timeout: RETRO_TIMEOUT, cwd: std::env::temp_dir().join("ccx-retro"), account: self.accounts.one_shot_pin(self.settings.retro_account), ledger: usage_ledger() };
         self.improve.auto_last.insert(key, now);
         self.improve.running.insert(id.clone());
         let session = id.clone();
@@ -450,7 +459,7 @@ impl ChatView {
             return cx.notify();
         }
         self.improve.eval_confirm = None;
-        let run = ccx_workflow::skill_eval::EvalRun { program: self.opts.claude.clone(), model: EVAL_MODEL.into(), budget_usd: EVAL_RUN_BUDGET_USD, timeout: EVAL_TIMEOUT, scratch: std::env::temp_dir().join("ccx-skill-eval"), account: self.accounts.one_shot_pin(self.settings.retro_account) };
+        let run = ccx_workflow::skill_eval::EvalRun { program: self.opts.claude.clone(), model: EVAL_MODEL.into(), budget_usd: EVAL_RUN_BUDGET_USD, timeout: EVAL_TIMEOUT, scratch: std::env::temp_dir().join("ccx-skill-eval"), account: self.accounts.one_shot_pin(self.settings.retro_account), ledger: usage_ledger() };
         if let Err(e) = self.spend_gate(run.worst_case_usd()) {
             self.toast(Notice::Error(format!("Evaluation not started: {e}")));
             return cx.notify();

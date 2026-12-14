@@ -167,6 +167,16 @@ fn usage_is_deduplicated_per_api_message_and_aggregated() {
     let top = ix.top_turns(day0, 1).unwrap();
     assert_eq!((top.len(), top[0].totals.output), (1, 30));
     assert_eq!(Totals::default().cache_hit_rate(), None);
+
+    // Runs without history count in the totals, but are not messages that can be opened.
+    let extra = Totals { input: 1, output: 1000, cache_read: 0, cache_write: 5000, messages: 0 };
+    ix.add_extra_usage(&[ExtraUsage { ts: parse_ts("2026-12-06").unwrap(), model: "sonnet".into(), env_name: "own".into(), session: "Retros".into(), totals: extra }]).unwrap();
+    let t = ix.usage_total(day0).unwrap();
+    assert_eq!((t.messages, t.output, t.all()), (3, 1037, 6262));
+    assert_eq!(ix.usage_by_day(day0).unwrap()[1].totals.output, 1007);
+    assert_eq!(ix.usage_by(GroupBy::Session, day0, 5).unwrap()[0].0, "Retros");
+    assert_eq!(ix.usage_by(GroupBy::Env, day0, 5).unwrap()[0].0, "own");
+    assert_eq!(ix.top_turns(day0, 1).unwrap()[0].totals.output, 30);
 }
 
 #[test]

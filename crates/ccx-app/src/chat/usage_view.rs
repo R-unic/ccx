@@ -6,7 +6,7 @@
 
 use super::search_view::fmt_n;
 use super::*;
-use ccx_index::{DayRow, GroupBy, Hit, Index, Totals, TurnRow};
+use ccx_index::{DayRow, ExtraUsage, GroupBy, Hit, Index, Totals, TurnRow};
 
 #[derive(Clone, Default)]
 pub(super) struct UsageData {
@@ -18,6 +18,40 @@ pub(super) struct UsageData {
     pub by_session: Vec<(String, Totals)>,
     pub top: Vec<TurnRow>,
     pub saved: Savings,
+    /// Retro and skill eval runs in the range: (label, runs, tokens). Already part of the totals above.
+    pub own_runs: Vec<(&'static str, u64, Totals)>,
+}
+
+/// The label of a background run's kind in the tables.
+fn run_label(what: &str) -> &'static str {
+    if what == ccx_usage::RUN_SKILL_EVAL {
+        "Skill evals"
+    } else {
+        "Retros"
+    }
+}
+
+/// The ledger's background runs at or after `since`: rows for the index, and the per-kind summary.
+pub(super) fn own_runs(entries: &[ccx_usage::Entry], since: i64) -> (Vec<ExtraUsage>, Vec<(&'static str, u64, Totals)>) {
+    let mut rows = Vec::new();
+    let mut sum: std::collections::BTreeMap<&'static str, (u64, Totals)> = Default::default();
+    for e in entries {
+        let ccx_usage::Entry::Background { ts, what, model, runs, usage } = e else { continue };
+        let ts = i64::try_from(*ts).unwrap_or(i64::MAX);
+        if ts < since {
+            continue;
+        }
+        let label = run_label(what);
+        let totals = Totals { input: usage.input, output: usage.output, cache_read: usage.cache_read, cache_write: usage.cache_write, messages: 0 };
+        let s = sum.entry(label).or_default();
+        s.0 = s.0.saturating_add(*runs);
+        s.1.input = s.1.input.saturating_add(totals.input);
+        s.1.output = s.1.output.saturating_add(totals.output);
+        s.1.cache_read = s.1.cache_read.saturating_add(totals.cache_read);
+        s.1.cache_write = s.1.cache_write.saturating_add(totals.cache_write);
+        rows.push(ExtraUsage { ts, model: model.clone(), env_name: "ccx self-improvement".into(), session: label.into(), totals });
+    }
+    (rows, sum.into_iter().map(|(k, (n, t))| (k, n, t)).collect())
 }
 
 /// What ccx kept out of the context in the range. Bytes and counts are exact (from the ledger file); tokens are
@@ -138,6 +172,9 @@ impl ChatView {
                     let since = now - i64::from(days) * 86_400;
                     let ix = Index::open(&db).map_err(|e| e.to_string())?;
                     let e = |e: ccx_index::Error| e.to_string();
+                    let ledger = if cfg!(test) { None } else { ccx_usage::default_path() };
+                    let (rows, own) = own_runs(&ledger.map(|p| ccx_usage::background_runs(&p)).unwrap_or_default(), since);
+                    ix.add_extra_usage(&rows).map_err(e)?;
                     Ok::<_, String>(UsageData {
                         total: ix.usage_total(since).map_err(e)?,
                         days: fill_days(ix.usage_by_day(since).map_err(e)?, since, now),
@@ -146,6 +183,7 @@ impl ChatView {
                         by_session: ix.usage_by(GroupBy::Session, since, 6).map_err(e)?,
                         top: ix.top_turns(since, 10).map_err(e)?,
                         saved: if cfg!(test) { Savings::default() } else { Savings::load(since) },
+                        own_runs: own,
                     })
                 })
                 .await;
@@ -306,6 +344,17 @@ impl ChatView {
             .child(div().text_xs().text_color(theme::dim()).child("Tags are recorded from now on (see `ccx tags`). A session counts as tagged if it ever had the tag. The two sides did different work, so differences show where to look, not what the tag caused."))
     }
 
+    /// What ccx's own `claude` runs used, when there were any.
+    fn usage_own_runs(d: &UsageData) -> Option<Div> {
+        (!d.own_runs.is_empty()).then(|| {
+            Self::usage_panel("Self-improvement runs")
+                .children(d.own_runs.iter().map(|(label, runs, t)| {
+                    div().flex().justify_between().gap_2().text_xs().child(format!("{label}  ·  {} run{}", fmt_n(*runs), if *runs == 1 { "" } else { "s" })).child(div().flex_none().font_family(ui::MONO).text_color(theme::dim()).child(format!("{} total  ·  {} new  ·  {} out", fmt_n(t.all()), fmt_n(t.input + t.cache_write), fmt_n(t.output))))
+                }))
+                .child(div().text_xs().text_color(theme::dim()).child("Claude runs ccx started itself. They are included in the totals above, and counted from now on: earlier runs kept no token counts."))
+        })
+    }
+
     pub(super) fn usage_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if !self.usage.open {
             return None;
@@ -378,6 +427,7 @@ impl ChatView {
                     )
                     .child(Self::usage_savings(d, crate::filter_cmd::status(&self.settings)))
                     .child(Self::usage_tags(d))
+                    .children(Self::usage_own_runs(d))
                     .child(
                         Self::usage_panel("Tokens per day")
                             .child(div().flex().items_center().justify_end().child(div().flex().gap_3().text_xs().children(colors.iter().filter(|(n, _)| !(hide && *n == "Cache read")).map(|(n, c)| div().flex().items_center().gap_1().child(div().size(px(8.)).rounded(ui::radius(4.)).bg(*c)).child(*n)))))
@@ -468,5 +518,18 @@ impl ChatView {
                     6.,
                 )),
         )
+    }
+}
+
+#[cfg(test)]
+mod own_run_tests {
+    use super::own_runs;
+
+    #[test]
+    fn background_runs_in_range_are_summed_per_kind() {
+        let run = |ts, what: &str, runs, output| ccx_usage::Entry::Background { ts, what: what.into(), model: "m".into(), runs, usage: ccx_usage::TurnUsage { output, ..Default::default() } };
+        let (rows, sum) = own_runs(&[run(5, "retro", 1, 1), run(20, "retro", 1, 2), run(20, "retro", 0, 3), run(30, "skill_eval", 1, 4)], 10);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(sum.iter().map(|(k, n, t)| (*k, *n, t.output)).collect::<Vec<_>>(), [("Retros", 1, 5), ("Skill evals", 1, 4)]);
     }
 }
