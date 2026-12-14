@@ -37,6 +37,7 @@ into `target-shot\` the first time. `shots\` is gitignored.
 | [findings/measurements.md](findings/measurements.md) | Performance, time breakdown, quality events, A/B results |
 | [findings/usage-audit-2026-12-07.md](findings/usage-audit-2026-12-07.md) | Usage per prompt, ccx against plain Claude Code, from transcripts |
 | [findings/usage-audit-2026-12-10.md](findings/usage-audit-2026-12-10.md) | Where usage cuts are still lacking, 12-08 to 12-10 |
+| [findings/usage-audit-2026-12-13.md](findings/usage-audit-2026-12-13.md) | Interference unchanged, worktree sessions flagged less, where live turns go |
 | [findings/improvement-measure-2026-12-11.md](findings/improvement-measure-2026-12-11.md) | Why the self-improvement before/after figure is unreliable |
 | [findings/big-reads-2026-12-10.md](findings/big-reads-2026-12-10.md) | What big whole-file reads cost (M10.5 replay) |
 | [findings/test-wait-2026-12-12.md](findings/test-wait-2026-12-12.md) | Where the wait for `cargo test --workspace` goes |

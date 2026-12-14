@@ -53,7 +53,9 @@ calls other than `git add`, `git commit` and builds. Still open:
 
 ## Step 4: isolation that is easy to take
 
-The only real fix for half-finished edits.
+The only real fix for half-finished edits. The [2026-12-13 audit](../findings/usage-audit-2026-12-13.md#other-sessions-work)
+found interference unchanged with the guard on (12.2 % of weighted tokens) and worktree sessions flagged less (3.1 %
+against 11.0 %, 7 transcripts). Few sessions use the existing worktree option, so ease of use is the thing to build.
 
 - When a second session starts in a folder where another is busy, offer **Start in a worktree** (a click, not a
   default).

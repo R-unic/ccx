@@ -21,8 +21,10 @@
 ## Suggested order
 
 1. **Verify what is already built** and cheap to check: Remote Control from a phone, a self-update from a real release.
-2. **Speed**, the largest measured opportunity: model generation is 52 % of wall time and tools 27 %. The live turn
-   breakdown (V0.3) is recording; read its permission wait before picking the next item.
+2. **Isolation that is easy to take** ([multi-session step 4](multi-session.md#step-4-isolation-that-is-easy-to-take)):
+   other sessions' work is 12 % of weighted tokens, unchanged by the guard
+   ([audit](../findings/usage-audit-2026-12-13.md)). Then speed: live turns are 73 % tools and 23 % model, and approval
+   waits 0.1 %.
 3. **Context size and outcome quality** (M10): 70 % of token cost is in responses with over 200K of context. Run the outcome
    benchmark's (M10.0) baseline, then measure handoff at task boundaries (M10.1).
 4. **Performance:** idle CPU, then the unmeasured switch and fps targets.

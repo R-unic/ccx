@@ -45,17 +45,18 @@ against a real long command, so its time saved is unmeasured), and a pre-warmed 
 
 - **V1.1 check:** louder alerts are built (taskbar flash and tray badge, Settings > Notifications); compare permission wait
   with it on and off, from the live turn figures.
-- **V1.2 Allow-rule suggestions** from calls approved 10 or more times with no denial. Always a click, never automatic,
-  never with shell metacharacters.
-- **V1.3 Batch review** of several permissions at once.
-- **V1.5 Question stalls** count as blocked; answer from the notification if toasts allow (spike S-V3, needs an
+- **V1.2 and V1.3 are not worth building now:** approval waits are 0.1 % of live turn time over 549 turns
+  ([audit](../findings/usage-audit-2026-12-13.md#where-live-turns-go)).
+  - V1.2 Allow-rule suggestions from calls approved 10 or more times with no denial. Always a click, never automatic,
+    never with shell metacharacters.
+  - V1.3 Batch review of several permissions at once.
+- **V1.5 Question stalls** (4 % of live turn time) count as blocked; answer from the notification if toasts allow (spike S-V3, needs an
   AppUserModelID and Start menu shortcut).
 
 ## Measurement gaps
 
 - **Parity with the desktop app after the hook changes** (2026-12-07): re-run `tools/usage_audit/speed.py` once a few
   days of ccx transcripts exist; expect ccx's median `Read` back near the app's 84 ms.
-- **V0.3 has no data yet.** Rank V1.2, V1.3 and V1.5 once `turns.jsonl` holds 200 turns or more.
 - The breakdown is only in `ccx speed-report`, not in the window.
 - The speed report has no section on the Token history page.
 
