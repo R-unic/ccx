@@ -62,7 +62,8 @@ When behavior, settings, UI or commands change, update docs in the same turn (se
 - `crates/ccx-app/src/build_lock.rs` and `guard_bash.rs` are each over 20k characters: Grep for the function or test you need, then Read it with offset/limit. Never Read either file whole.
 - Before editing a file, Read it in this session first (even in a worktree); Edit fails with "File has not been read yet" otherwise.
 - Test output filtering: pipe `cargo nextest run --workspace` through `Select-String` only for `Summary| FAIL |panicked|^error`, and on a failure re-run just that test by name (`cargo nextest run -p <crate> <name>`) instead of repeating the whole workspace run.
-- Backticks inside a Bash `grep` pattern (e.g. a Markdown fence) break the shell with `unexpected EOF`: use the Grep tool, or put the pattern in single quotes.
 - Keep each file's existing line endings (many docs are CRLF). Never rewrite a whole file via a script or full-file Write; use Edit, and check `git diff --stat <paths>` shows only your lines before committing.
 - `.config/nextest.toml` turns fail-fast off, so one workspace run lists every failing test (yours and other sessions'). Name a test that asserts on elapsed time `*_is_fast*`, so nextest runs it alone.
 - `ccx-session` `session_mock` is load-sensitive: if it fails while another session builds or tests, re-run only `cargo test -p ccx-session --test session_mock` once alone before treating it as a regression.
+- After adding a field to `settings::Settings` (or another widely built struct), Grep for `Settings {` and update every full initializer, including the test literal in `crates/ccx-app/src/settings.rs`, before running tests.
+- Before committing, run `rtk proxy git status --short` the first time (not the filtered form), and read diffs with `rtk proxy git diff -- <paths>` a few files at a time, not the whole tree.
