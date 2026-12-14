@@ -2,6 +2,17 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.47.0] - 2026-12-14
+
+### Features
+
+- sessions: Start on a separate copy while another session works in the folder (`c147282`)
+- ui: Turn on a separate copy in one click from the start screen (`fb11bd2`)
+
+### Fixes
+
+- git: Start separate copies from your current commit instead of the last pushed one (`436922c`)
+
 ## [0.46.0] - 2026-12-14
 
 ### Features
