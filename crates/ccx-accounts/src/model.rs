@@ -103,6 +103,22 @@ impl AccountList {
     pub fn get(&self, number: u32) -> Option<&Account> {
         self.accounts.iter().find(|a| a.number == number)
     }
+    /// The account a user named: its slot number (`2`, `#2`), its email, or a part of one email only.
+    pub fn find(&self, spec: &str) -> Result<u32, String> {
+        let want = spec.trim().trim_start_matches('#').to_lowercase();
+        if let Ok(n) = want.parse::<u32>() {
+            return self.get(n).map(|a| a.number).ok_or_else(|| format!("there is no account #{n}"));
+        }
+        if let Some(a) = self.accounts.iter().find(|a| a.email.to_lowercase() == want) {
+            return Ok(a.number);
+        }
+        let mut hits = self.accounts.iter().filter(|a| !want.is_empty() && a.email.to_lowercase().contains(&want));
+        match (hits.next(), hits.next()) {
+            (Some(a), None) => Ok(a.number),
+            (Some(_), Some(_)) => Err(format!("more than one account matches \"{}\"", spec.trim())),
+            _ => Err(format!("no account matches \"{}\"", spec.trim())),
+        }
+    }
 }
 
 fn window(v: &Value) -> Option<UsageWindow> {
@@ -233,5 +249,16 @@ mod tests {
         assert!(!a.stale());
         a.usage_age_secs = Some(STALE_AFTER_SECS + 1.0);
         assert!(a.stale());
+    }
+
+    #[test]
+    fn an_account_is_found_by_number_email_or_a_part_of_one() {
+        let l = parse_list(r#"{"schemaVersion":1,"accounts":[{"number":1,"email":"ann@home.test"},{"number":2,"email":"ann@work.test"}]}"#).unwrap();
+        for (spec, want) in [("2", 2), ("#1", 1), ("Ann@Work.test", 2), ("work", 2), ("@home", 1)] {
+            assert_eq!(l.find(spec), Ok(want), "{spec}");
+        }
+        for spec in ["3", "ann", "bob", "", "#"] {
+            assert!(l.find(spec).is_err(), "{spec:?}");
+        }
     }
 }

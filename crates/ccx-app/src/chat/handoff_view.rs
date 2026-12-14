@@ -4,11 +4,11 @@
 //! Every step waits for the user; nothing is sent in the new session until they send it.
 //!
 //! The exception is a follow-up session the user asked Claude for (`ccx-next`): it is started and sent its task when
-//! the turn ends.
+//! the turn ends. It runs on the account the user named, else on the pin of the session it follows (X8).
 
 use super::*;
 use super::tips_view::tool_what;
-use crate::handoff::{asks_follow_up, Boundary, Stage, AUTO_CHAIN, NOTE_PROMPT};
+use crate::handoff::{asks_follow_up, Boundary, FollowUp, Stage, AUTO_CHAIN, NOTE_PROMPT};
 
 impl ChatView {
     /// A turn of this session (visible or parked) ended. Returns `true` when it was the note turn and the note arrived:
@@ -24,14 +24,14 @@ impl ChatView {
             cx.notify();
             return ready;
         }
-        if let Some(task) = self.offer.next.take().filter(|_| ok) {
+        if let Some(next) = self.offer.next.take().filter(|_| ok) {
             let t = &self.transcript;
-            let asked = t.items.iter().any(|i| matches!(i, Item::User { text } if text != NOTE_PROMPT && asks_follow_up(text)));
+            let asked = t.items.iter().any(|i| matches!(i, Item::User { text } if text != NOTE_PROMPT && asks_follow_up(text, next.account.is_some())));
             let quiet = !self.busy() && t.permissions.is_empty() && t.background.is_empty() && t.limit_hit.is_none();
             if asked && quiet && self.offer.chain < AUTO_CHAIN {
-                self.offer.start = Some(task);
+                self.offer.start = Some(next);
             } else {
-                self.offer.stage = Stage::Suggested(task);
+                self.offer.stage = Stage::Suggested(next);
             }
             cx.notify();
             return false;
@@ -51,16 +51,30 @@ impl ChatView {
 
     /// Start the follow-ups that are due, from the session on screen or a parked one.
     pub(super) fn start_follow_ups(&mut self, cx: &mut Context<Self>) {
-        let mut due: Vec<(u64, String)> = self.parked.iter_mut().filter_map(|p| p.offer.start.take().map(|t| (p.uid, t))).collect();
+        let mut due: Vec<(u64, FollowUp)> = self.parked.iter_mut().filter_map(|p| p.offer.start.take().map(|t| (p.uid, t))).collect();
         due.extend(self.offer.start.take().map(|t| (self.uid, t)));
-        for (from, task) in due {
-            self.start_follow_up(from, task, cx);
+        for (from, next) in due {
+            self.start_follow_up(from, next, cx);
         }
     }
 
-    /// A new session like session `from` (folder, model, effort, mode), sent `task`. It starts in the background; the
+    /// The pin for a follow-up of the session on screen: the account named for it, else this session's own pin. A named
+    /// account that cannot be used is an error, never another account.
+    fn follow_up_pin(&self, account: Option<&str>) -> Result<Option<u32>, String> {
+        let Some(spec) = account else { return Ok(self.session_pin()) };
+        let n = self.accounts.find(spec)?;
+        if self.can_pin() {
+            Ok(Some(n))
+        } else if Some(n) == self.accounts.active_number() {
+            Ok(None)
+        } else {
+            Err(format!("this session cannot run on account #{n} while another one is active"))
+        }
+    }
+
+    /// A new session like session `from` (folder, model, effort, mode), sent the task. It starts in the background; the
     /// window moves to it only when `from` is on screen with an empty message box.
-    fn start_follow_up(&mut self, from: u64, task: String, cx: &mut Context<Self>) {
+    fn start_follow_up(&mut self, from: u64, next: FollowUp, cx: &mut Context<Self>) {
         let watching = from == self.uid && self.composer.read(cx).text().trim().is_empty() && self.attachments.is_empty();
         // A parked `from` is swapped in, so its title and settings are read the usual way.
         let at = self.parked.iter().position(|p| p.uid == from);
@@ -73,10 +87,19 @@ impl ChatView {
         let copy = self.worktree.then(|| self.transcript.init.as_ref().map(|i| PathBuf::from(&i.cwd))).flatten();
         let (copied, cwd) = (copy.is_some(), copy.unwrap_or_else(|| self.cwd.clone()));
         let (model, effort, ultracode, fast, mode, chain, worktree) = (self.model, self.effort, self.ultracode, self.fast, self.mode, self.offer.chain, self.worktree && !copied);
+        let pin = self.follow_up_pin(next.account.as_deref());
         if let (Some(i), Some(mut o)) = (at, origin) {
             swap_live!(self, o);
             self.parked.insert(i, o);
         }
+        let pin = match pin {
+            Ok(pin) => pin,
+            Err(why) => {
+                ccx_log::info!("follow-up from uid={from} not started: its account cannot be used");
+                self.follow_up_note(from, Notice::Error(format!("The follow-up session was not started: {why}.")), Some(next), cx);
+                return;
+            }
+        };
 
         let mut fresh = self.blank_live(cwd);
         (fresh.model, fresh.effort, fresh.ultracode, fresh.fast, fresh.mode) = (model, effort, ultracode, fast, mode);
@@ -86,29 +109,42 @@ impl ChatView {
         // Outside the numbers the message box uses, so sending cannot drop the draft of a session the user is writing.
         fresh.outbox.new_slot = u32::MAX - fresh.uid as u32;
         let uid = fresh.uid;
+        if pin.is_some() {
+            self.accounts.set_pin(uid, pin);
+        }
+        let on = pin.map(|n| format!(" on account #{n}")).unwrap_or_default();
         swap_live!(self, fresh);
-        self.transcript.push_notice(Notice::Info(format!("Follow-up to \"{title}\", with the task Claude wrote there.")));
-        let sent = self.submit(task.clone(), cx);
+        self.transcript.push_notice(Notice::Info(format!("Follow-up to \"{title}\"{on}, with the task Claude wrote there.")));
+        let sent = self.submit(next.task.clone(), cx);
         swap_live!(self, fresh);
 
         if sent {
             self.parked.push(fresh);
         }
-        let note = if sent { Notice::Info("Started a follow-up session with that task.".into()) } else { Notice::Error("The follow-up session could not start.".into()) };
-        if from == self.uid {
-            self.transcript.push_notice(note);
-            if !sent {
-                self.offer.stage = Stage::Suggested(task);
-            }
-        } else if let Some(p) = self.parked.iter_mut().find(|p| p.uid == from) {
-            p.transcript.push_notice(note);
-            if !sent {
-                p.offer.stage = Stage::Suggested(task);
-            }
-        }
-        ccx_log::info!("follow-up from uid={from} to uid={uid} sent={sent}");
+        let (note, retry) = if sent {
+            (Notice::Info(format!("Started a follow-up session{on} with that task.")), None)
+        } else {
+            (Notice::Error("The follow-up session could not start.".into()), Some(next))
+        };
+        self.follow_up_note(from, note, retry, cx);
+        ccx_log::info!("follow-up from uid={from} to uid={uid} sent={sent} pin={pin:?}");
         if sent && watching {
             self.switch_to(uid, cx);
+        }
+    }
+
+    /// Tell session `from`, on screen or parked, how its follow-up went; `retry` puts the card back.
+    fn follow_up_note(&mut self, from: u64, note: Notice, retry: Option<FollowUp>, cx: &mut Context<Self>) {
+        let (transcript, offer) = if from == self.uid {
+            (&mut self.transcript, &mut self.offer)
+        } else if let Some(p) = self.parked.iter_mut().find(|p| p.uid == from) {
+            (&mut p.transcript, &mut p.offer)
+        } else {
+            return;
+        };
+        transcript.push_notice(note);
+        if let Some(next) = retry {
+            offer.stage = Stage::Suggested(next);
         }
         cx.notify();
     }
@@ -190,20 +226,21 @@ impl ChatView {
                 let stop = ui::button("handoff-stop", "Cancel", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| this.interrupt(cx)));
                 ("Writing the handoff note…".to_owned(), vec![stop])
             }
-            Stage::Suggested(task) => {
+            Stage::Suggested(next) => {
                 if self.busy() {
                     return None;
                 }
-                let text = format!("Claude suggests a follow-up session: {}", crate::handoff::excerpt(task.lines().next().unwrap_or_default(), 100));
+                let on = next.account.as_ref().map(|a| format!(" on account {a}")).unwrap_or_default();
+                let text = format!("Claude suggests a follow-up session{on}: {}", crate::handoff::excerpt(next.task.lines().next().unwrap_or_default(), 100));
                 let no = ui::button("handoff-no", "Not now", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| {
                     this.offer.stage = Stage::Idle;
                     cx.notify();
                 }));
                 let go = ui::button("handoff-follow", "Start it", Kind::Primary)
-                    .tooltip(ui::tip_owned(crate::handoff::excerpt(task, 600)))
+                    .tooltip(ui::tip_owned(crate::handoff::excerpt(&next.task, 600)))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        if let Stage::Suggested(task) = std::mem::take(&mut this.offer.stage) {
-                            this.start_follow_up(this.uid, task, cx);
+                        if let Stage::Suggested(next) = std::mem::take(&mut this.offer.stage) {
+                            this.start_follow_up(this.uid, next, cx);
                         }
                     }));
                 (text, vec![no, go])
@@ -227,7 +264,7 @@ impl ChatView {
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    use crate::handoff::{Boundary, Stage};
+    use crate::handoff::{Boundary, FollowUp, Stage};
     use core::prelude::v1::test;
     use gpui::{TestAppContext, VisualTestContext};
 
@@ -321,7 +358,7 @@ mod tests {
             let old = v.uid;
             v.turns = 1;
             end_turn(v, "add the parser", cx);
-            assert_eq!((v.uid, v.offer.stage == Stage::Suggested("write the docs".into())), (old, true));
+            assert_eq!((v.uid, v.offer.stage == Stage::Suggested(FollowUp { task: "write the docs".into(), account: None })), (old, true));
             v.mode = PermissionMode::Plan;
             end_turn(v, "add the parser, then hand off the docs", cx);
             assert_ne!(v.uid, old, "the window follows");
@@ -332,7 +369,7 @@ mod tests {
             let follow = v.uid;
             v.switch_to(old, cx);
             v.composer.update(cx, |c, cx| c.set_text("typing", cx));
-            v.parked.iter_mut().find(|p| p.uid == follow).unwrap().offer.start = Some("more".into());
+            v.parked.iter_mut().find(|p| p.uid == follow).unwrap().offer.start = Some(FollowUp { task: "more".into(), account: None });
             v.start_follow_ups(cx);
             assert_eq!(v.uid, old);
             assert_eq!(v.composer.read(cx).text(), "typing");

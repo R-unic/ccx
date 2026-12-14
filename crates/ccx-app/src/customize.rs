@@ -18,7 +18,7 @@ const RELOAD: &str = "- ccx source: {root} (docs/settings.md). To make source ed
 ";
 
 /// How to ask for a follow-up session (`handoff::next_task` reads the block).
-const NEXT: &str = "- Follow-up session: only when the user asks you to hand off, or to do a task in a new session when you are done, end your final reply with that task between a ````ccx-next line and a ```` line, nothing after it. Make it self-contained (goal, files, constraints, any later hand-off asked for). ccx starts it; don't do that task yourself.
+const NEXT: &str = "- Follow-up session: only when the user asks you to hand off, or to do a task in a new session or on another account when you are done, end your final reply with that task between a ````ccx-next line and a ```` line, nothing after it. If they name an account for it, open with ````ccx-next account=<its number or email, as they said it>. Make it self-contained (goal, files, constraints, any later hand-off asked for). ccx starts it; don't do that task yourself.
 ";
 
 /// Fills the path placeholders of [`THEME`].
@@ -85,7 +85,7 @@ mod tests {
     #[test]
     fn the_follow_up_line_is_short() {
         // Rides along with every API call (cached).
-        assert!(NEXT.len() < 400 && NEXT.contains("````ccx-next"), "{} bytes", NEXT.len());
+        assert!(NEXT.len() < 520 && NEXT.contains("````ccx-next account="), "{} bytes", NEXT.len());
     }
 
     #[test]
