@@ -32,6 +32,7 @@ The headline goal is a measurable difference against plain Claude Code in throug
 | **Idle exit and `--resume`** | An idle `claude` process is stopped after 15 min (Settings > Code: Never to 1 h) and resumed on the next message (never with Remote Control on) | Resume within the cache TTL reads the warm cache (measured on haiku: turn 2 read 22,919 cached tokens) |
 | **Context cap and tips** | Cap the window at 100K to 600K; tips for long messages, context at 80 % or more, large edited files and oversized CLAUDE.md | |
 | **Handoff at task boundaries** (experimental) | When a task ends in a long session, offers a fresh one seeded with a note from the old one; nothing is sent without you. Not yet measured | |
+| **Follow-up sessions** (experimental) | "When you're done, hand off X to a new session": ccx starts it and sends the task when the turn ends | |
 | **Read-dedup hook** | Refuses a repeat read of an unchanged file range | Honest result: across **1,632 recorded sessions** only 0.5 % of reads qualified, about **0.6 % of read tokens**, while its hook adds about 80 ms to every read. Off by default since then |
 
 <div align="center">

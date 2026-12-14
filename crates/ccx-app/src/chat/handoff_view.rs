@@ -2,10 +2,13 @@
 //!
 //! The card above the message box moves through: offered, writing the note (a turn in the old session), note ready.
 //! Every step waits for the user; nothing is sent in the new session until they send it.
+//!
+//! The exception is a follow-up session the user asked Claude for (`ccx-next`): it is started and sent its task when
+//! the turn ends.
 
 use super::*;
 use super::tips_view::tool_what;
-use crate::handoff::{Boundary, Stage, NOTE_PROMPT};
+use crate::handoff::{asks_follow_up, Boundary, Stage, AUTO_CHAIN, NOTE_PROMPT};
 
 impl ChatView {
     /// A turn of this session (visible or parked) ended. Returns `true` when it was the note turn and the note arrived:
@@ -21,6 +24,18 @@ impl ChatView {
             cx.notify();
             return ready;
         }
+        if let Some(task) = self.offer.next.take().filter(|_| ok) {
+            let t = &self.transcript;
+            let asked = t.items.iter().any(|i| matches!(i, Item::User { text } if text != NOTE_PROMPT && asks_follow_up(text)));
+            let quiet = !self.busy() && t.permissions.is_empty() && t.background.is_empty() && t.limit_hit.is_none();
+            if asked && quiet && self.offer.chain < AUTO_CHAIN {
+                self.offer.start = Some(task);
+            } else {
+                self.offer.stage = Stage::Suggested(task);
+            }
+            cx.notify();
+            return false;
+        }
         let t = &self.transcript;
         let quiet = ok && self.outbox.items.is_empty() && !self.busy() && t.permissions.is_empty() && t.background.is_empty() && t.limit_hit.is_none();
         let tokens = t.context_tokens;
@@ -32,6 +47,69 @@ impl ChatView {
             }
         }
         false
+    }
+
+    /// Start the follow-ups that are due, from the session on screen or a parked one.
+    pub(super) fn start_follow_ups(&mut self, cx: &mut Context<Self>) {
+        let mut due: Vec<(u64, String)> = self.parked.iter_mut().filter_map(|p| p.offer.start.take().map(|t| (p.uid, t))).collect();
+        due.extend(self.offer.start.take().map(|t| (self.uid, t)));
+        for (from, task) in due {
+            self.start_follow_up(from, task, cx);
+        }
+    }
+
+    /// A new session like session `from` (folder, model, effort, mode), sent `task`. It starts in the background; the
+    /// window moves to it only when `from` is on screen with an empty message box.
+    fn start_follow_up(&mut self, from: u64, task: String, cx: &mut Context<Self>) {
+        let watching = from == self.uid && self.composer.read(cx).text().trim().is_empty() && self.attachments.is_empty();
+        // A parked `from` is swapped in, so its title and settings are read the usual way.
+        let at = self.parked.iter().position(|p| p.uid == from);
+        let mut origin = at.map(|i| self.parked.remove(i));
+        if let Some(o) = &mut origin {
+            swap_live!(self, *o);
+        }
+        let title = self.title_for(&self.transcript, self.current_session_id());
+        // A separate copy's work is in its worktree: the follow-up continues there, not in a second copy.
+        let copy = self.worktree.then(|| self.transcript.init.as_ref().map(|i| PathBuf::from(&i.cwd))).flatten();
+        let (copied, cwd) = (copy.is_some(), copy.unwrap_or_else(|| self.cwd.clone()));
+        let (model, effort, ultracode, fast, mode, chain, worktree) = (self.model, self.effort, self.ultracode, self.fast, self.mode, self.offer.chain, self.worktree && !copied);
+        if let (Some(i), Some(mut o)) = (at, origin) {
+            swap_live!(self, o);
+            self.parked.insert(i, o);
+        }
+
+        let mut fresh = self.blank_live(cwd);
+        (fresh.model, fresh.effort, fresh.ultracode, fresh.fast, fresh.mode) = (model, effort, ultracode, fast, mode);
+        fresh.worktree = worktree;
+        fresh.offer.chain = chain + 1;
+        // Outside the numbers the message box uses, so sending cannot drop the draft of a session the user is writing.
+        fresh.outbox.new_slot = u32::MAX - fresh.uid as u32;
+        let uid = fresh.uid;
+        swap_live!(self, fresh);
+        self.transcript.push_notice(Notice::Info(format!("Follow-up to \"{title}\", with the task Claude wrote there.")));
+        let sent = self.submit(task.clone(), cx);
+        swap_live!(self, fresh);
+
+        if sent {
+            self.parked.push(fresh);
+        }
+        let note = if sent { Notice::Info("Started a follow-up session with that task.".into()) } else { Notice::Error("The follow-up session could not start.".into()) };
+        if from == self.uid {
+            self.transcript.push_notice(note);
+            if !sent {
+                self.offer.stage = Stage::Suggested(task);
+            }
+        } else if let Some(p) = self.parked.iter_mut().find(|p| p.uid == from) {
+            p.transcript.push_notice(note);
+            if !sent {
+                p.offer.stage = Stage::Suggested(task);
+            }
+        }
+        ccx_log::info!("follow-up from uid={from} to uid={uid} sent={sent}");
+        if sent && watching {
+            self.switch_to(uid, cx);
+        }
+        cx.notify();
     }
 
     /// Ask this session for the note.
@@ -110,6 +188,24 @@ impl ChatView {
             Stage::Writing(_) => {
                 let stop = ui::button("handoff-stop", "Cancel", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| this.interrupt(cx)));
                 ("Writing the handoff note…".to_owned(), vec![stop])
+            }
+            Stage::Suggested(task) => {
+                if self.busy() {
+                    return None;
+                }
+                let text = format!("Claude suggests a follow-up session: {}", crate::handoff::excerpt(task.lines().next().unwrap_or_default(), 100));
+                let no = ui::button("handoff-no", "Not now", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| {
+                    this.offer.stage = Stage::Idle;
+                    cx.notify();
+                }));
+                let go = ui::button("handoff-follow", "Start it", Kind::Primary)
+                    .tooltip(ui::tip_owned(crate::handoff::excerpt(task, 600)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Stage::Suggested(task) = std::mem::take(&mut this.offer.stage) {
+                            this.start_follow_up(this.uid, task, cx);
+                        }
+                    }));
+                (text, vec![no, go])
             }
             Stage::Ready(_) => {
                 let drop = ui::button("handoff-drop", "Discard", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| {
@@ -205,6 +301,46 @@ mod tests {
             assert!(text.contains("## Task\nadd the parser") && !text.contains("Note from the previous session"), "{text}");
             let parked = v.parked.iter().find(|p| p.uid == old.0).expect("old session parked");
             assert_eq!(parked.turns, old.1, "nothing was sent to the old session");
+        });
+    }
+
+    fn end_turn(v: &mut ChatView, asked: &str, cx: &mut Context<ChatView>) {
+        v.transcript.push_user(asked);
+        v.offer.observe_reply(Some("Done.\n\n````ccx-next\nwrite the docs\n````"));
+        v.offer_turn_ended(Some(true), cx);
+        v.start_follow_ups(cx);
+    }
+
+    /// Asked for by the user, the follow-up starts and is sent; otherwise it is only suggested.
+    #[gpui::test]
+    fn a_follow_up_the_user_asked_for_starts_itself(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts()));
+        view.update(cx, |v, cx| {
+            let old = v.uid;
+            v.turns = 1;
+            end_turn(v, "add the parser", cx);
+            assert_eq!((v.uid, v.offer.stage == Stage::Suggested("write the docs".into())), (old, true));
+            v.mode = PermissionMode::Plan;
+            end_turn(v, "add the parser, then hand off the docs", cx);
+            assert_ne!(v.uid, old, "the window follows");
+            assert_eq!((v.turns, v.offer.chain, v.mode), (1, 1, PermissionMode::Plan));
+            assert!(v.transcript.items.iter().any(|i| matches!(i, Item::User { text } if text == "write the docs")));
+
+            // From a session that is not on screen: it starts without moving the window or touching the draft.
+            let follow = v.uid;
+            v.switch_to(old, cx);
+            v.composer.update(cx, |c, cx| c.set_text("typing", cx));
+            v.parked.iter_mut().find(|p| p.uid == follow).unwrap().offer.start = Some("more".into());
+            v.start_follow_ups(cx);
+            assert_eq!(v.uid, old);
+            assert_eq!(v.composer.read(cx).text(), "typing");
+            assert!(v.parked.iter().any(|p| p.offer.chain == 2 && p.turns == 1));
+
+            v.composer.update(cx, |c, cx| c.set_text("", cx));
+            v.offer.chain = crate::handoff::AUTO_CHAIN;
+            end_turn(v, "hand off again", cx);
+            assert_eq!((v.uid, matches!(v.offer.stage, Stage::Suggested(_))), (old, true), "a long chain waits");
         });
     }
 

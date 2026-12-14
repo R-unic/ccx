@@ -405,7 +405,7 @@ impl ChatView {
             ("Theme file", "theme.json in the data folder sets any colour and applies live. Claude can write it: ask \"make my theme pink\".", file_ctl.into_any_element()),
             ("Undo theme change", "Every change to theme.json, by Claude or by you, keeps the previous file (last 50).", undo_ctl.into_any_element()),
             ("Theme bank", "Saved copies of theme.json (themes folder). Click one to apply it (● = in use), ⧉ copies it to share, Import file or Paste adds one without applying it.", saved_ctl.into_any_element()),
-            ("Claude can restyle ccx", "Tells Claude where theme.json is and how to ask ccx to rebuild itself (\"hot reload ccx\"). Costs about 250 cached tokens per request. New sessions.", customize_ctl.into_any_element()),
+            ("Claude can restyle ccx", "Tells Claude where theme.json is and how to ask ccx to rebuild itself (\"hot reload ccx\") and start a follow-up session. Costs about 350 cached tokens per request. New sessions.", customize_ctl.into_any_element()),
             ("Zoom", "Scales the whole interface. Ctrl+= / Ctrl+- / Ctrl+0.", zoom_ctl.into_any_element()),
             ("Interface text size", "In px (14 is the default). Scales spacing set in rems too.", ui_font_ctl.into_any_element()),
             ("Code text size", "Text inside code blocks, in px.", code_font_ctl.into_any_element()),

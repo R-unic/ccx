@@ -160,6 +160,14 @@ wrapper adds about 1.2 s to a launch and 28 MB.
   the cache-write rate (one measured case: 145K tokens written for a 476-token note,
   [usage audit](../findings/usage-audit-2026-12-07.md)). Not yet compared with `/compact` or with carrying on (needs
   M10.0).
+- **Follow-up sessions, experimental** (`handoff.rs`, `chat/handoff_view.rs`): tell Claude "when you're done, hand
+  off X to a new session". Claude ends its reply with the task in a `ccx-next` block, and ccx opens a new session with
+  the same folder (or separate copy), model, effort and permission mode and sends it. It starts by itself only when one
+  of your messages in that session mentions a hand-off or a new, fresh, next, another or follow-up session, the turn
+  ended cleanly with no background tasks or pending permissions, and fewer than 5 follow-ups led there; otherwise a
+  card offers **Start it**. The window moves to the new session only if you are on the old one with an empty message
+  box. The instruction is part of the "Claude can restyle ccx" system-prompt text, so that switch turns it off too.
+  Tested with the mock only, not yet with a real `claude`.
 - **X9.6 Rewind nudge:** the failed-call tip offers "Rewind and add note".
 
 ## X10. Accounts at a glance

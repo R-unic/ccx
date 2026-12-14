@@ -17,6 +17,10 @@ You run inside the ccx desktop client (not the terminal CLI). Only \"ccx\" (\"my
 const RELOAD: &str = "- ccx source: {root} (docs/settings.md). To make source edits live (\"hot reload ccx\"), create the empty file {reload} (PowerShell: ni -Force '{reload}'); ccx rebuilds after your turn and reports compile errors.
 ";
 
+/// How to ask for a follow-up session (`handoff::next_task` reads the block).
+const NEXT: &str = "- Follow-up session: only when the user asks you to hand off, or to do a task in a new session when you are done, end your final reply with that task between a ````ccx-next line and a ```` line, nothing after it. Make it self-contained (goal, files, constraints, any later hand-off asked for). ccx starts it; don't do that task yourself.
+";
+
 /// Fills the path placeholders of [`THEME`].
 fn theme_text(theme: &Path, settings: &Path) -> String {
     THEME.replace("{theme}", &theme.display().to_string()).replace("{settings}", &settings.display().to_string())
@@ -49,6 +53,7 @@ pub fn system_prompt(efficiency: bool, terse: bool, customize: bool, rtk: bool, 
             if let (Some(root), Some(r)) = (crate::hot::workspace_root(), reload) {
                 s.push_str(&RELOAD.replace("{root}", &root.display().to_string()).replace("{reload}", &r.display().to_string()));
             }
+            s.push_str(NEXT);
             parts.push(s);
         }
     }
@@ -75,6 +80,12 @@ mod tests {
         // Rides along with every API call (cached): keep it near 250 tokens.
         assert!(s.len() < 1100, "{} bytes", s.len());
         assert!(s.contains("theme.json") && s.contains(r"ccx\reload") && !s.contains("{theme}") && !s.contains("{root}") && !s.contains("{reload}") && !s.contains("{settings}") && s.contains("inside ccx") && s.contains("settings.json"));
+    }
+
+    #[test]
+    fn the_follow_up_line_is_short() {
+        // Rides along with every API call (cached).
+        assert!(NEXT.len() < 400 && NEXT.contains("````ccx-next"), "{} bytes", NEXT.len());
     }
 
     #[test]

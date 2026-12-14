@@ -5,6 +5,9 @@
 //! it in the message box before anything is sent; a handoff is never automatic.
 //!
 //! M10.1 offers one when a task ends in a long session, and adds a note the old session writes when the user accepts.
+//!
+//! Claude can also ask for a follow-up session: a `ccx-next` block ending its reply ([`next_task`]). It starts by
+//! itself only when one of the user's messages asked for that ([`asks_follow_up`]); otherwise it is a card.
 
 use crate::task_list::Checklist;
 use ccx_session::{Item, ToolStatus};
@@ -24,6 +27,40 @@ const NOTE_CHARS: usize = 4_000;
 
 /// Sent to the old session when the user accepts: what the records in the seed cannot say.
 pub const NOTE_PROMPT: &str = "I am moving this work to a fresh session. Write the handoff note for it, under 200 words, without using tools. Cover: decisions made and why; approaches tried and rejected; constraints and preferences I gave you; the next step. Reply with the note only.";
+
+/// Follow-up sessions that may start one another before the next one waits for the user.
+pub const AUTO_CHAIN: u32 = 5;
+
+/// The task in a `ccx-next` fenced block that ends `reply`. A block with anything after it is an example, not a request.
+pub fn next_task(reply: &str) -> Option<String> {
+    let mut fence = 0; // length of the open fence, 0 outside a block
+    let mut body: Option<Vec<&str>> = None; // lines of the open `ccx-next` block
+    let mut last = None; // the block that closed on the latest line
+    for line in reply.trim_end().lines() {
+        let t = line.trim();
+        let ticks = t.len() - t.trim_start_matches('`').len();
+        last = None;
+        if fence == 0 {
+            if ticks >= 3 {
+                fence = ticks;
+                body = (t[ticks..].trim() == "ccx-next").then(Vec::new);
+            }
+        } else if ticks >= fence && ticks == t.len() {
+            fence = 0;
+            last = body.take();
+        } else if let Some(b) = &mut body {
+            b.push(line);
+        }
+    }
+    let task = last?.join("\n").trim().to_owned();
+    (!task.is_empty()).then_some(task)
+}
+
+/// Does this message of the user's ask for work in another session?
+pub fn asks_follow_up(message: &str) -> bool {
+    let m = message.to_lowercase();
+    ["new session", "fresh session", "next session", "another session", "follow-up session", "hand off", "handoff", "hand-off"].iter().any(|p| m.contains(p))
+}
 
 /// What marked the end of a task.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -114,6 +151,8 @@ pub enum Stage {
     /// The note turn is running; holds the reply once its `result` arrived.
     Writing(Option<String>),
     Ready(String),
+    /// Claude asked for a follow-up session that may not start by itself; holds its task.
+    Suggested(String),
 }
 
 /// Per-session state of the offer.
@@ -122,6 +161,12 @@ pub struct Offer {
     pub stage: Stage,
     /// Context size when the user last said "Not now" (0: never).
     declined: u64,
+    /// The follow-up task in the latest reply, until the turn's end is handled.
+    pub next: Option<String>,
+    /// A follow-up to start now.
+    pub start: Option<String>,
+    /// How many follow-ups in a row led to this session.
+    pub chain: u32,
 }
 
 impl Offer {
@@ -147,6 +192,8 @@ impl Offer {
     pub fn observe_reply(&mut self, text: Option<&str>) {
         if let Stage::Writing(reply) = &mut self.stage {
             *reply = text.map(str::to_owned);
+        } else {
+            self.next = text.and_then(next_task);
         }
     }
 
@@ -278,6 +325,17 @@ mod tests {
         assert_eq!(boundary(&t.items), Some(Boundary::TasksDone));
         t.push_user("thanks");
         assert_eq!(boundary(&t.items), None, "the list was already done before this turn");
+    }
+
+    #[test]
+    fn a_follow_up_block_must_end_the_reply() {
+        let task = "Fix the parser.\n```rust\nfn a() {}\n```";
+        assert_eq!(next_task(&format!("Done.\n\n````ccx-next\n{task}\n````\n")).as_deref(), Some(task));
+        assert_eq!(next_task("```ccx-next\nDocs\n```").as_deref(), Some("Docs"));
+        for no in ["```ccx-next\nx\n```\nThat is the format.", "```ccx-next\nx", "```ccx-next\n\n```", "````md\n```ccx-next\nx\n```\n````", "```ccx-next\nx\n```\ntext\n```sh\nls\n```", "Done."] {
+            assert_eq!(next_task(no), None, "{no:?}");
+        }
+        assert!(asks_follow_up("Then Hand Off the docs") && asks_follow_up("do it in a new session") && !asks_follow_up("add a session list"));
     }
 
     #[test]

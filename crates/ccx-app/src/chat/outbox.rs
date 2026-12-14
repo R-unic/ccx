@@ -175,6 +175,7 @@ impl ChatView {
             parked.append(&mut self.parked);
             self.parked = parked;
         }
+        self.start_follow_ups(cx);
     }
 
     /// X8.2: when a held queue's time has come, release it and send its first message.
