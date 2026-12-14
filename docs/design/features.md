@@ -166,7 +166,11 @@ wrapper adds about 1.2 s to a launch and 28 MB.
   of your messages in that session mentions a hand-off or a new, fresh, next, another or follow-up session, the turn
   ended cleanly with no background tasks or pending permissions, and fewer than 5 follow-ups led there; otherwise a
   card offers **Start it**. The window moves to the new session only if you are on the old one with an empty message
-  box. The instruction is part of the "Claude can restyle ccx" system-prompt text, so that switch turns it off too.
+  box. Name an account ("hand the docs off to account 2": its number, email or a part of one email only) and the new
+  session is pinned to it (X8, through `cswap run`; the active account is not switched). With none named it keeps the
+  old session's pin. A named account that does not exist, is ambiguous or cannot be pinned there starts nothing: a
+  notice says why and the card stays. The instruction is part of the "Claude can restyle ccx" system-prompt text, so
+  that switch turns it off too.
   Tested with the mock only, not yet with a real `claude`.
 - **X9.6 Rewind nudge:** the failed-call tip offers "Rewind and add note".
 
