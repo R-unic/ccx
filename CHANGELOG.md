@@ -2,6 +2,22 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.46.0] - 2026-12-14
+
+### Features
+
+- ui: Show permission card shortcuts as keycaps (`606dd4c`)
+- improve: Judge accepted changes by the failure they target and offer to remove rules that do nothing (`a7907ab`)
+
+### Fixes
+
+- ui: Fit large images to the window and allow zooming and panning them (`32e36ca`)
+
+### Other changes
+
+- prompt: Tell sessions not to dump several whole files in one call (`737f96b`)
+- prompt: Tell sessions that rtk grep needs -r for a folder (`bafa066`)
+
 ## [0.45.0] - 2026-12-13
 
 ### Features
