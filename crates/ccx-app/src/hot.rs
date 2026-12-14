@@ -413,6 +413,8 @@ pub struct LiveState {
     pub run: Option<(u32, bool)>,
     /// X8: the session's pin as chosen (`Some(None)` = follows the active account; `None` = never chosen).
     pub pin: Option<Option<u32>>,
+    /// Its task list was pinned above the composer.
+    pub list_pinned: bool,
     pub transcript: Carried,
 }
 

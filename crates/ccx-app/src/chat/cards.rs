@@ -102,7 +102,10 @@ impl ChatView {
     pub(super) fn sync_task_lists(&mut self) {
         let was = self.pinned_list().map(|n| self.task_lists[n].at);
         let mut lists = crate::task_list::Checklist::all(&self.transcript.items);
-        let idle = !self.busy() && !self.turn_active && !super::has_running_work(&self.transcript) && crate::task_list::Checklist::ends_with_reply(&self.transcript.items);
+        if self.turn_active || self.busy() {
+            self.keep_list_pinned = false;
+        }
+        let idle = !self.keep_list_pinned && !self.busy() && !self.turn_active &&!super::has_running_work(&self.transcript) && crate::task_list::Checklist::ends_with_reply(&self.transcript.items);
         if let Some(l) = lists.last_mut() {
             l.settled = idle;
         }
