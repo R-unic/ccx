@@ -360,7 +360,7 @@ impl Render for ChatView {
             .children(context)
             .children(self.settings_modal(cx))
             .children(self.bg_output_view(cx))
-            .children(self.lightbox_view(cx))
+            .children(self.lightbox_view(window, cx))
             .children(self.usage_overlay(cx))
             .children(self.improve_overlay(cx))
             .children(self.git_page(cx))

@@ -150,7 +150,7 @@ impl ChatView {
                                 .tooltip(ui::tip("Open full size"))
                                 .child(img(s.image.clone()).size_full().object_fit(ObjectFit::Contain))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.lightbox = Some(super::images::Lightbox { image: image.clone(), w, h });
+                                    this.lightbox = Some(super::images::Lightbox::new(image.clone(), w, h));
                                     cx.notify();
                                 })),
                         );

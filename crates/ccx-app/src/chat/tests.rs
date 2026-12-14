@@ -855,7 +855,7 @@ fn tool_result_images_are_shown(cx: &mut TestAppContext) {
     view.update(cx, |v, cx| {
         let t = v.transcript.items.iter().find_map(|i| if let Item::Tool(t) = i { Some(t) } else { None }).unwrap();
         let s = v.images.get(&t.id, &t.images);
-        v.lightbox = Some(images::Lightbox { image: s[0].image.clone(), w, h });
+        v.lightbox = Some(images::Lightbox::new(s[0].image.clone(), w, h));
         cx.notify();
     });
     cx.run_until_parked();

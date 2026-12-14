@@ -1,5 +1,5 @@
 //! Images that tools hand back to Claude (Read on a PNG, screenshots from MCP tools): thumbnails under the tool row,
-//! as the official app shows them, and a full-size lightbox on click.
+//! as the official app shows them, and a lightbox on click: fitted to the window, zoomable and pannable.
 //!
 //! The parser keeps the decoded bytes on the tool result (`ccx_proto::ResultImage`, shared, capped per result). Here
 //! they become `gpui::Image`s once per tool call and are cached: building one hashes the bytes, so it must not happen
@@ -18,9 +18,105 @@ pub(super) struct Shown {
 
 /// Image open in the lightbox.
 pub(super) struct Lightbox {
-    pub image: Arc<Image>,
-    pub w: u32,
-    pub h: u32,
+    image: Arc<Image>,
+    w: u32,
+    h: u32,
+    /// Shown size over actual size; `None` fits the window (and follows its size).
+    scale: Option<f32>,
+    /// Offset of the image's centre from the stage's centre (window px).
+    pan: (f32, f32),
+    drag: Option<Drag>,
+}
+
+/// A left press on the image: a pan once it moves, otherwise a click.
+struct Drag {
+    from: (f32, f32),
+    pan: (f32, f32),
+    moved: bool,
+}
+
+/// The area the image is shown in (window px).
+#[derive(Clone, Copy)]
+struct Stage {
+    cx: f32,
+    cy: f32,
+    w: f32,
+    h: f32,
+}
+
+/// Deepest zoom, over actual size.
+const MAX_SCALE: f32 = 8.;
+/// Space around the stage and below it for the caption (logical px before zoom).
+const MARGIN: f32 = 32.;
+const CAPTION: f32 = 40.;
+
+fn stage(window: &Window) -> Stage {
+    let v = window.viewport_size();
+    let (vw, vh, m) = (f32::from(v.width), f32::from(v.height), MARGIN * ui::zoom());
+    let (w, h) = ((vw - 2. * m).max(1.), (vh - 2. * m - CAPTION * ui::zoom()).max(1.));
+    Stage { cx: vw / 2., cy: m + h / 2., w, h }
+}
+
+/// Scale that shows the whole `nat`-sized image; never upscales.
+fn fit_scale(nat: (f32, f32), stage: Stage) -> f32 {
+    (stage.w / nat.0).min(stage.h / nat.1).min(1.)
+}
+
+/// Keeps a `shown`-sized image covering the stage, centred on any axis where it is smaller.
+fn clamp_pan(pan: (f32, f32), shown: (f32, f32), stage: Stage) -> (f32, f32) {
+    let (x, y) = (((shown.0 - stage.w) / 2.).max(0.), ((shown.1 - stage.h) / 2.).max(0.));
+    (pan.0.clamp(-x, x), pan.1.clamp(-y, y))
+}
+
+impl Lightbox {
+    pub(super) fn new(image: Arc<Image>, w: u32, h: u32) -> Self {
+        Lightbox { image, w, h, scale: None, pan: (0., 0.), drag: None }
+    }
+
+    /// Actual size in window px: one image pixel per logical pixel.
+    fn natural(&self) -> (f32, f32) {
+        (self.w as f32 * ui::zoom(), self.h as f32 * ui::zoom())
+    }
+
+    /// Current scale, shown size and pan, all valid for `stage`.
+    fn layout(&self, stage: Stage) -> (f32, (f32, f32), (f32, f32)) {
+        let nat = self.natural();
+        let fit = fit_scale(nat, stage);
+        let s = self.scale.map_or(fit, |s| s.clamp(fit, MAX_SCALE));
+        let shown = (nat.0 * s, nat.1 * s);
+        (s, shown, clamp_pan(self.pan, shown, stage))
+    }
+
+    /// Sets the scale, keeping the image point under `at` (window px) where it is.
+    fn zoom_to(&mut self, scale: f32, at: (f32, f32), stage: Stage) {
+        let (old, _, pan) = self.layout(stage);
+        let fit = fit_scale(self.natural(), stage);
+        let new = scale.clamp(fit, MAX_SCALE);
+        let k = new / old;
+        let (x, y) = (at.0 - stage.cx, at.1 - stage.cy);
+        self.scale = (new > fit).then_some(new);
+        self.pan = (x - (x - pan.0) * k, y - (y - pan.1) * k);
+        self.pan = self.layout(stage).2;
+    }
+
+    fn pan_by(&mut self, dx: f32, dy: f32, stage: Stage) {
+        let (_, shown, pan) = self.layout(stage);
+        self.pan = clamp_pan((pan.0 + dx, pan.1 + dy), shown, stage);
+    }
+
+    /// A click on the image switches between fitted and actual size (twice that for images that already fit).
+    fn toggle(&mut self, at: (f32, f32), stage: Stage) {
+        let target = match self.scale {
+            Some(_) => 0.,
+            None if fit_scale(self.natural(), stage) < 1. => 1.,
+            None => 2.,
+        };
+        self.zoom_to(target, at, stage);
+    }
+}
+
+fn xy(p: Point<Pixels>) -> (f32, f32) {
+    (f32::from(p.x), f32::from(p.y))
 }
 
 /// Tool id -> its images. Bounded: dropped wholesale past [`CACHE_CAP`] tool calls (rebuilt on demand).
@@ -103,7 +199,7 @@ impl ChatView {
                         .tooltip(ui::tip("Open full size"))
                         .child(img(s.image.clone()).size_full().object_fit(ObjectFit::Contain))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.lightbox = Some(Lightbox { image: image.clone(), w, h });
+                            this.lightbox = Some(Lightbox::new(image.clone(), w, h));
                             cx.notify();
                         })),
                 );
@@ -113,53 +209,107 @@ impl ChatView {
         (n > 0).then(|| strip.into_any_element())
     }
 
-    /// Full-size view of one image over a dimmed window. A click anywhere or Esc closes it.
-    pub(super) fn lightbox_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    /// One image over a dimmed window, fitted to it. Ctrl+scroll zooms, scroll or drag pans, a click on the image
+    /// toggles actual size; a click outside it or Esc closes.
+    pub(super) fn lightbox_view(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let lb = self.lightbox.as_ref()?;
+        let st = stage(window);
+        let (scale, (w, h), pan) = lb.layout(st);
         let scrim = if theme::mode() == theme::Mode::Dark { hsla(0., 0., 0., 0.78) } else { hsla(0., 0., 0., 0.6) };
+        let picture = div()
+            .id("lightbox-image")
+            .absolute()
+            .left(gpui::px((st.w - w) / 2. + pan.0))
+            .top(gpui::px((st.h - h) / 2. + pan.1))
+            .w(gpui::px(w))
+            .h(gpui::px(h))
+            .cursor_pointer()
+            .child(img(lb.image.clone()).size_full().object_fit(ObjectFit::Contain))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                let st = stage(window);
+                if let Some(lb) = this.lightbox.as_mut() {
+                    lb.drag = Some(Drag { from: xy(e.position), pan: lb.layout(st).2, moved: false });
+                }
+            }));
         Some(
             div()
                 .id("lightbox-scrim")
                 .absolute()
                 .inset_0()
                 .occlude()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .p_10()
                 .bg(scrim)
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
                     this.lightbox = None;
                     cx.notify();
                 }))
-                .child(ui::enter(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .max_w(px(lb.w as f32))
-                        .max_h(px(lb.h as f32))
-                        .child(img(lb.image.clone()).size_full().object_fit(ObjectFit::Contain)),
-                    "lightbox-in",
-                    200,
-                    6.,
-                ))
+                .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
+                    let st = stage(window);
+                    let Some(lb) = this.lightbox.as_mut() else { return };
+                    if e.pressed_button != Some(MouseButton::Left) {
+                        lb.drag = None;
+                        return;
+                    }
+                    let Some(d) = lb.drag.as_mut() else { return };
+                    let (x, y) = xy(e.position);
+                    let (dx, dy) = (x - d.from.0, y - d.from.1);
+                    d.moved |= dx.abs() + dy.abs() > 4.;
+                    if d.moved {
+                        let pan = (d.pan.0 + dx, d.pan.1 + dy);
+                        let shown = lb.layout(st).1;
+                        lb.pan = clamp_pan(pan, shown, st);
+                        cx.notify();
+                    }
+                }))
+                .on_mouse_up(MouseButton::Left, cx.listener(|this, e: &MouseUpEvent, window, cx| {
+                    let st = stage(window);
+                    let Some(lb) = this.lightbox.as_mut() else { return };
+                    if lb.drag.take().is_some_and(|d| !d.moved) {
+                        lb.toggle(xy(e.position), st);
+                        cx.notify();
+                    }
+                }))
+                .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, cx| {
+                    cx.stop_propagation();
+                    let st = stage(window);
+                    let Some(lb) = this.lightbox.as_mut() else { return };
+                    let (mut dx, mut dy) = xy(e.delta.pixel_delta(gpui::px(40.)));
+                    if e.modifiers.control {
+                        let scale = lb.layout(st).0;
+                        lb.zoom_to(scale * (dy / 360.).exp2(), xy(e.position), st);
+                    } else {
+                        if e.modifiers.shift && dx == 0. {
+                            (dx, dy) = (dy, 0.);
+                        }
+                        lb.pan_by(dx, dy, st);
+                    }
+                    cx.notify();
+                }))
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_3()
-                        .py_1()
-                        .rounded_full()
-                        .bg(hsla(0., 0., 0., 0.55))
-                        .text_xs()
-                        .text_color(hsla(0., 0., 1., 0.85))
-                        .child(format!("{} × {}", lb.w, lb.h))
-                        .child(div().opacity(0.6).child("·  click or Esc to close")),
+                        .absolute()
+                        .left(gpui::px(st.cx - st.w / 2.))
+                        .top(gpui::px(st.cy - st.h / 2.))
+                        .w(gpui::px(st.w))
+                        .h(gpui::px(st.h))
+                        .child(ui::enter(div().size_full().relative().overflow_hidden().child(picture), "lightbox-in", 200, 6.)),
+                )
+                .child(
+                    div().absolute().left_0().right_0().bottom(px(MARGIN / 2.)).flex().justify_center().child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_3()
+                            .py_1()
+                            .rounded_full()
+                            .bg(hsla(0., 0., 0., 0.55))
+                            .text_xs()
+                            .text_color(hsla(0., 0., 1., 0.85))
+                            .child(format!("{} × {}  ·  {:.0}%", lb.w, lb.h, scale * 100.))
+                            .child(div().opacity(0.6).child("·  Ctrl+scroll to zoom  ·  scroll or drag to move  ·  Esc to close")),
+                    ),
                 ),
         )
     }
@@ -167,8 +317,36 @@ impl ChatView {
 
 #[cfg(test)]
 mod tests {
-    use super::thumb_size;
+    use super::{fit_scale, thumb_size, Lightbox, Stage, MAX_SCALE};
     use core::prelude::v1::test;
+    use gpui::{Image, ImageFormat};
+    use std::sync::Arc;
+
+    const STAGE: Stage = Stage { cx: 500., cy: 400., w: 800., h: 600. };
+
+    fn lightbox(w: u32, h: u32) -> Lightbox {
+        Lightbox::new(Arc::new(Image::from_bytes(ImageFormat::Png, Vec::new())), w, h)
+    }
+
+    #[test]
+    fn large_images_start_fitted_and_small_ones_at_actual_size() {
+        assert_eq!(lightbox(1600, 4800).layout(STAGE).1, (200., 600.));
+        assert_eq!(fit_scale((100., 100.), STAGE), 1.);
+    }
+
+    #[test]
+    fn zoom_keeps_the_point_under_the_cursor_and_pan_stays_on_the_image() {
+        let mut lb = lightbox(1600, 4800);
+        // Click the top of the fitted image: actual size, scrolled to the top.
+        lb.toggle((500., 100.), STAGE);
+        assert_eq!(lb.layout(STAGE), (1., (1600., 4800.), (0., 2100.)));
+        lb.pan_by(0., -10_000., STAGE);
+        assert_eq!(lb.layout(STAGE).2, (0., -2100.));
+        lb.zoom_to(100., (500., 400.), STAGE);
+        assert_eq!(lb.layout(STAGE).0, MAX_SCALE);
+        lb.zoom_to(0., (500., 400.), STAGE);
+        assert_eq!((lb.scale, lb.layout(STAGE).2), (None, (0., 0.)));
+    }
 
     #[test]
     fn thumbnails_fit_the_box_and_never_grow() {
