@@ -130,7 +130,8 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
 5. **Retiring rules** (`retire_proposals`, on): when the view loads, an accepted CLAUDE.md line that is still in its
    file gets a **Remove line** proposal if its failure still recurs (at least 3 hits each side, at three quarters of the
    old rate or more, 10+ sessions since), or looks like a one-off (not seen in 10+ sessions before or 30 since; never for
-   a rule that came from a denied call). A rule whose failure stopped is kept. Accept removes exactly that line, with a
+   a rule that came from a denied call, or whose evidence includes something no signature can follow: a clash, something
+   typed, a command that only printed output). A rule whose failure stopped is kept. Accept removes exactly that line, with a
    backup; Revert puts it back. Rejecting it is final. Both thresholds are untuned guesses.
 6. **Skill edits** (`skills`, `skill_eval`): the retro sees the project's own skills (`.claude/skills/*/SKILL.md`, up
    to 16,000 characters in all) and may propose a complete new SKILL.md for one of them, with a short read-only task

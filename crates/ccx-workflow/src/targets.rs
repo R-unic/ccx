@@ -154,6 +154,9 @@ pub struct Hits {
     pub after_n: u32,
     /// The change came from a call the user denied: one instance of that matters, so it is never called a one-off.
     pub denied: bool,
+    /// Part of what the change targets leaves no trace the signatures can follow (a clash, something the user typed, a
+    /// command that only printed output), so "not seen" proves nothing and it is never called a one-off.
+    pub blind: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,7 +198,7 @@ impl Hits {
     /// Why a rule that has been in force this long should be considered for removal, if it should.
     pub fn retire_reason(&self) -> Option<String> {
         // Seen before and gone since is a rule that works, and is kept.
-        if !self.denied && self.before == 0 && self.before_n >= QUIET_BEFORE && self.after == 0 && self.after_n >= QUIET {
+        if !self.denied && !self.blind && self.before == 0&& self.before_n >= QUIET_BEFORE && self.after == 0 && self.after_n >= QUIET {
             return Some(format!("The failure it targets was not seen in {} sessions before it was added or {} since, so it looks like a one-off. The line is sent with every request.", self.before_n, self.after_n));
         }
         let (b, a) = self.rates();
@@ -234,7 +237,9 @@ pub fn measure(p: &Proposal, sessions: &[Seen]) -> Option<Hits> {
         (side.iter().filter(|s| want.iter().any(|w| s.signatures.contains(w))).count() as u32, side.len() as u32)
     };
     let ((before, before_n), (after, after_n)) = (count(false), count(true));
-    Some(Hits { before, before_n, after, after_n, denied: p.evidence.iter().any(|e| e.kind == Kind::Denial) })
+    // A failure signature ending in `|` has no message: it is only the program, not what went wrong.
+    let blind = p.evidence.iter().any(|e| signature(e.kind, &e.excerpt, &e.context).is_none_or(|s| s.ends_with('|')));
+    Some(Hits { before, before_n, after, after_n, denied: p.evidence.iter().any(|e| e.kind == Kind::Denial), blind })
 }
 
 #[cfg(test)]
@@ -315,7 +320,7 @@ mod tests {
         s.extend((0..6).map(|i| seen(&format!("a{i}"), 200 + i, i == 0)));
         s.push(seen("source", 20, true));
         let h = measure(&proposal(100), &s).unwrap();
-        assert_eq!(h, Hits { before: 3, before_n: 6, after: 1, after_n: 6, denied: false });
+        assert_eq!(h, Hits { before: 3, before_n: 6, after: 1, after_n: 6, denied: false, blind: false });
         assert_eq!(h.verdict(), Some(Verdict::Helped));
         assert_eq!(h.summary(), "hit in 3 of 6 sessions before, 1 of 6 after");
         let mut pending = proposal(100);
@@ -324,6 +329,18 @@ mod tests {
         let mut typed = proposal(100);
         typed.evidence[0].kind = Kind::Correction;
         assert_eq!(measure(&typed, &s), None);
+    }
+
+    #[test]
+    fn evidence_the_signatures_cannot_follow_marks_the_measure_blind() {
+        let with = |kind, excerpt: &str| {
+            let mut p = proposal(100);
+            p.evidence.push(Evidence { kind, excerpt: excerpt.into(), context: "Bash git show".into() });
+            measure(&p, &[]).unwrap().blind
+        };
+        assert!(with(Kind::OtherSession, "the other session's diff showed 500 lines of noise"));
+        assert!(with(Kind::ToolError, "Exit code 1 7a8be99 docs: a subject"), "only output, no message");
+        assert!(!with(Kind::ToolError, "Exit code 128 fatal: bad object"));
     }
 
     #[test]
@@ -338,7 +355,7 @@ mod tests {
 
     #[test]
     fn verdicts_and_retirement_need_enough_sessions() {
-        let h = |before, before_n, after, after_n| Hits { before, before_n, after, after_n, denied: false };
+        let h = |before, before_n, after, after_n| Hits { before, before_n, after, after_n, denied: false, blind: false };
         assert_eq!(h(5, 10, 0, 4).verdict(), None, "too few since");
         assert_eq!(h(0, 10, 0, 20).verdict(), None, "never seen before");
         assert_eq!(h(5, 10, 5, 10).verdict(), Some(Verdict::Flat));
@@ -350,6 +367,7 @@ mod tests {
         assert!(h(5, 10, 0, 30).retire_reason().is_none(), "it stopped: the rule works");
         assert!(h(2, 30, 2, 30).retire_reason().is_none(), "too few to call recurring");
         assert!(Hits { denied: true, ..h(0, 30, 0, 30) }.retire_reason().is_none());
+        assert!(Hits { blind: true, ..h(0, 30, 0, 30) }.retire_reason().is_none());
         assert!(h(0, 9, 0, 30).retire_reason().is_none(), "too little history before");
         assert!(h(0, 10, 0, 29).retire_reason().is_none());
         assert!(h(0, 10, 0, 30).retire_reason().unwrap().contains("one-off"));
