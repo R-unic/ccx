@@ -9,10 +9,14 @@
 //! [`line_rects`] is shared with the composer: it paints one rectangle per visual row of a wrapped line, which avoids
 //! the wrap-boundary ambiguity of `position_for_index` (the first character of a wrapped row reports the end of the row
 //! above).
+//!
+//! A piece may carry links: they get the hand pointer, a dotted underline while hovered, a click that opens them and
+//! the preview card of [`crate::link_preview`].
 
+use crate::link_preview;
 use crate::theme;
 use gpui::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -33,6 +37,15 @@ struct Sel {
 
 thread_local! {
     static SEL: RefCell<Sel> = RefCell::new(Sel::default());
+    /// The link (piece, index) a left click went down on.
+    static PRESSED: Cell<Option<(Key, usize)>> = const { Cell::new(None) };
+}
+
+type Links = Vec<(Range<usize>, SharedString)>;
+
+fn link_at(layout: &TextLayout, links: &[(Range<usize>, SharedString)], p: Point<Pixels>) -> Option<usize> {
+    let ix = layout.index_for_position(p).ok()?;
+    links.iter().position(|(r, _)| r.contains(&ix))
 }
 
 fn ordered(s: &Sel) -> Option<(Point2, Point2)> {
@@ -147,17 +160,113 @@ pub struct Selectable {
     text: SharedString,
     layout: TextLayout,
     child: AnyElement,
+    links: Links,
 }
 
 /// Plain selectable styled text.
 pub fn text(key: Key, styled: StyledText, text: SharedString) -> Selectable {
     let layout = styled.layout().clone();
-    Selectable { key, text, layout, child: styled.into_any_element() }
+    Selectable { key, text, layout, child: styled.into_any_element(), links: Vec::new() }
 }
 
-/// Selectable text whose `child` draws `styled_layout` (e.g. an `InteractiveText` for links).
+/// Selectable text whose `child` draws `styled_layout` (e.g. an `InteractiveText` for tooltips).
 pub fn with_child(key: Key, styled_layout: TextLayout, text: SharedString, child: AnyElement) -> Selectable {
-    Selectable { key, text, layout: styled_layout, child }
+    Selectable { key, text, layout: styled_layout, child, links: Vec::new() }
+}
+
+impl Selectable {
+    /// Byte ranges of the text that are links, with their addresses.
+    pub fn links(mut self, links: Vec<(Range<usize>, SharedString)>) -> Self {
+        self.links = links;
+        self
+    }
+
+    /// One rectangle per visual row of bytes `r`.
+    fn rects(&self, r: &Range<usize>, bounds: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
+        let lh = self.layout.line_height();
+        let mut out = Vec::new();
+        let mut st = 0;
+        for line in self.text.split('\n') {
+            let end = st + line.len();
+            if end + 1 > r.start && st < r.end {
+                if let (Some(l), Some(o)) = (self.layout.line_layout_for_index(st), self.layout.position_for_index(st)) {
+                    let s = r.start.max(st) - st;
+                    let e = r.end.min(end) - st;
+                    out.extend(line_rects(&l, lh, s, e, r.end > end, bounds.right() - o.x).into_iter().map(|rect| Bounds::new(o + rect.origin, rect.size)));
+                }
+            }
+            if st >= r.end {
+                break;
+            }
+            st = end + 1;
+        }
+        out
+    }
+
+    /// Cursor, underline, click and preview card for the links.
+    fn paint_links(&self, bounds: Bounds<Pixels>, hitbox: &Hitbox, window: &mut Window, cx: &mut App) {
+        let mouse = window.mouse_position();
+        let over = if hitbox.is_hovered(window) { link_at(&self.layout, &self.links, mouse) } else { None };
+        if link_preview::hover(self.key, over.map(|i| (i, &self.links[i].1)), mouse, cx) {
+            cx.defer(|cx| cx.refresh_windows());
+        }
+        if let Some(i) = over {
+            window.set_cursor_style(CursorStyle::PointingHand, hitbox);
+            // gpui has no dotted underline, so the dots are painted here, just under the baseline.
+            let font = window.text_style().font_size.to_pixels(window.rem_size());
+            let drop = self.layout.line_height() / 2. + font * 0.55;
+            for rect in self.rects(&self.links[i].0, bounds) {
+                let mut x = rect.left();
+                while x < rect.right() {
+                    let dot = size(px(1.5).min(rect.right() - x), px(1.5));
+                    window.paint_quad(fill(Bounds::new(point(x, rect.top() + drop), dot), theme::link()));
+                    x += px(3.5);
+                }
+            }
+        }
+
+        let (key, links, layout, hb) = (self.key, self.links.clone(), self.layout.clone(), hitbox.clone());
+        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            let now = if hb.is_hovered(window) && !e.dragging() { link_at(&layout, &links, e.position) } else { None };
+            let gone = link_preview::hover(key, now.map(|i| (i, &links[i].1)), e.position, cx);
+            // `over` is what the last frame drew: repaint when the underline moves.
+            if gone || now != over {
+                window.refresh();
+            }
+        });
+        let (links, layout, hb) = (self.links.clone(), self.layout.clone(), hitbox.clone());
+        window.on_mouse_event(move |e: &MouseDownEvent, phase, window, _| {
+            if phase != DispatchPhase::Bubble || !hb.is_hovered(window) {
+                return;
+            }
+            if link_preview::dismiss() {
+                window.refresh();
+            }
+            if e.button == MouseButton::Left {
+                PRESSED.set(link_at(&layout, &links, e.position).map(|i| (key, i)));
+            }
+        });
+        let (links, layout, hb) = (self.links.clone(), self.layout.clone(), hitbox.clone());
+        window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
+            if phase != DispatchPhase::Bubble || e.button != MouseButton::Left || !hb.is_hovered(window) {
+                return;
+            }
+            if let Some(i) = link_at(&layout, &links, e.position) {
+                if PRESSED.get() == Some((key, i)) {
+                    PRESSED.set(None);
+                    cx.open_url(&links[i].1);
+                }
+            }
+        });
+        window.on_mouse_event(|_: &MouseExitEvent, phase, window, _| {
+            if phase == DispatchPhase::Bubble && link_preview::dismiss() {
+                window.refresh();
+            }
+        });
+    }
 }
 
 impl IntoElement for Selectable {
@@ -190,6 +299,9 @@ impl Element for Selectable {
 
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Hitbox {
         self.child.prepaint(window, cx);
+        if let Some(card) = link_preview::card_for(self.key).filter(|_| !self.links.is_empty()) {
+            window.set_tooltip(card);
+        }
         window.insert_hitbox(bounds, HitboxBehavior::Normal)
     }
 
@@ -199,26 +311,15 @@ impl Element for Selectable {
         // Painted over the text (the selection colour is translucent) so run backgrounds, such as inline code, can't hide it.
         if let Some(r) = range_for(self.key, len) {
             SEL.with(|s| s.borrow_mut().texts.insert(self.key, self.text.clone()));
-            let lh = self.layout.line_height();
-            let mut st = 0;
-            for line in self.text.split('\n') {
-                let end = st + line.len();
-                if end + 1 > r.start && st < r.end {
-                    if let (Some(l), Some(o)) = (self.layout.line_layout_for_index(st), self.layout.position_for_index(st)) {
-                        let s = r.start.max(st) - st;
-                        let e = r.end.min(end) - st;
-                        for rect in line_rects(&l, lh, s, e, r.end > end, bounds.right() - o.x) {
-                            window.paint_quad(fill(Bounds::new(o + rect.origin, rect.size), theme::selection()));
-                        }
-                    }
-                }
-                if st >= r.end {
-                    break;
-                }
-                st = end + 1;
+            for rect in self.rects(&r, bounds) {
+                window.paint_quad(fill(rect, theme::selection()));
             }
         }
         window.set_cursor_style(CursorStyle::IBeam, hitbox);
+        // After the I-beam: the later request wins over a link.
+        if !self.links.is_empty() {
+            self.paint_links(bounds, hitbox, window, cx);
+        }
 
         let (key, text, hb) = (self.key, self.text.clone(), hitbox.clone());
         let layout = self.layout.clone();

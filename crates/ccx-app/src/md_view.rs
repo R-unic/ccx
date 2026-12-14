@@ -43,7 +43,7 @@ pub fn render_one(b: &Block, id: usize) -> AnyElement {
 /// `render_one` for a side panel: headings are one size down, so they don't fill a narrow column.
 pub fn render_narrow(b: &Block, id: usize) -> AnyElement {
     match b {
-        Block::Heading { level, text } => heading(level.saturating_add(1), text, id, &mut Pieces { row: id, n: &mut 0 }),
+        Block::Heading { level, text } => heading(level.saturating_add(1), text, &mut Pieces { row: id, n: &mut 0 }),
         _ => render_one(b, id),
     }
 }
@@ -79,7 +79,6 @@ fn styled(i: &Inline) -> StyledText {
         }
         if s.link.is_some() {
             h.color = Some(theme::link());
-            h.underline = Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false });
         }
         (r.clone(), h)
     });
@@ -93,31 +92,25 @@ fn safe_url(u: &str) -> bool {
 }
 
 /// Styled, selectable text; links inside it are clickable.
-fn inline_el(i: &Inline, id: usize, p: &mut Pieces) -> AnyElement {
+fn inline_el(i: &Inline, p: &mut Pieces) -> AnyElement {
     let key = p.next();
     let text = SharedString::from(i.text.clone());
-    let links: Vec<(std::ops::Range<usize>, String)> =
-        i.runs.iter().filter_map(|(r, s)| s.link.as_ref().filter(|u| safe_url(u)).map(|u| (r.clone(), u.to_string()))).collect();
-    let st = styled(i);
-    if links.is_empty() {
-        return select::text(key, st, text).into_any_element();
+    // One link may be several runs (`[**bold** rest](url)`): neighbours with the same address are joined.
+    let mut links: Vec<(std::ops::Range<usize>, SharedString)> = Vec::new();
+    for (r, s) in &i.runs {
+        let Some(url) = s.link.as_ref().filter(|u| safe_url(u)) else { continue };
+        match links.last_mut() {
+            Some((last, u)) if last.end == r.start && u.as_ref() == &**url => last.end = r.end,
+            _ => links.push((r.clone(), url.to_string().into())),
+        }
     }
-    let layout = st.layout().clone();
-    let ranges = links.iter().map(|(r, _)| r.clone()).collect();
-    let child = InteractiveText::new(("link", id), st)
-        .on_click(ranges, move |ix, _, cx| {
-            if let Some((_, url)) = links.get(ix) {
-                cx.open_url(url);
-            }
-        })
-        .into_any_element();
-    select::with_child(key, layout, text, child).into_any_element()
+    select::text(key, styled(i), text).links(links).into_any_element()
 }
 
 fn render_block(b: &Block, id: usize, p: &mut Pieces) -> AnyElement {
     match b {
-        Block::Heading { level, text } => heading(*level, text, id, p),
-        Block::Paragraph(i) => div().w_full().child(inline_el(i, id, p)).into_any_element(),
+        Block::Heading { level, text } => heading(*level, text, p),
+        Block::Paragraph(i) => div().w_full().child(inline_el(i, p)).into_any_element(),
         Block::Code(c) => code_block(c, id, p),
         Block::List { start, items } => div()
             .w_full()
@@ -150,7 +143,7 @@ fn render_block(b: &Block, id: usize, p: &mut Pieces) -> AnyElement {
         Block::Rule => div().w_full().h(px(1.)).my_3().bg(theme::divider()).into_any_element(),
         Block::Table { head, rows } => {
             let mut cell = |i: &Inline, header: bool| {
-                let t = select::text(p.next(), styled(i), SharedString::from(i.text.clone()));
+                let t = inline_el(i, p);
                 let d = div().flex_1().min_w_0().px_2().py_1().border_r_1().border_b_1().border_color(theme::border()).child(t);
                 if header { d.font_weight(FontWeight::BOLD).bg(theme::panel()) } else { d }
             };
@@ -169,8 +162,8 @@ fn render_block(b: &Block, id: usize, p: &mut Pieces) -> AnyElement {
     }
 }
 
-fn heading(level: u8, text: &Inline, id: usize, p: &mut Pieces) -> AnyElement {
-    let d = div().w_full().pt_3().pb_0p5().font_weight(FontWeight::BOLD).text_color(theme::heading()).child(inline_el(text, id, p));
+fn heading(level: u8, text: &Inline, p: &mut Pieces) -> AnyElement {
+    let d = div().w_full().pt_3().pb_0p5().font_weight(FontWeight::BOLD).text_color(theme::heading()).child(inline_el(text, p));
     match level {
         1 => d.text_2xl(),
         2 => d.text_xl(),

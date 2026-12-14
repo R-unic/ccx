@@ -270,12 +270,18 @@ impl ChatView {
                 vec![format!("Analytics: {}", on_off(i.analytics_disabled)), format!("Product feedback: {}", on_off(i.product_feedback_disabled))]
             }
         };
+        let previews = ui::toggle("set-link-previews", self.settings.link_previews).on_click(cx.listener(|t, _, _, cx| {
+            t.settings.link_previews = !t.settings.link_previews;
+            t.settings.save();
+            cx.notify();
+        }));
         vec![
-            ("Stored by ccx", "Everything ccx writes, all under %APPDATA%\\ccx on this computer. Nothing is sent anywhere by ccx itself.", list.into_any_element()),
+            ("Stored by ccx", "Everything ccx writes, all under %APPDATA%\\ccx on this computer. Nothing in it is sent anywhere by ccx.", list.into_any_element()),
             ("Data folder", "Opens %APPDATA%\\ccx in Explorer.", open.into_any_element()),
             ("Old logs", "Rotated log files. The current ccx.log stays. They go to the Recycle Bin, so they can be restored.", clear.into_any_element()),
             ("Credentials", "ccx never stores credentials and never opens ~/.claude.json. Account switching goes through cswap.", Self::info(vec!["None stored".into()])),
             ("Claude Code telemetry", "As the current session reports it. Claude Code decides this, not ccx: change it in Claude Code's own settings.", Self::info(telemetry)),
+            ("Link previews", "Resting the pointer on a link in a reply requests that page from this PC to show its title, description and picture. The site sees the request, including anything in the address. No cookies are sent, and local network addresses are never requested.", previews.into_any_element()),
         ]
     }
 

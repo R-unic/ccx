@@ -5,7 +5,7 @@ What you can configure in ccx and where it lives. Source of truth for the keys i
 
 ## Where things live
 
-Everything ccx writes is under `%APPDATA%\ccx` (Settings > Privacy lists it with sizes; nothing is sent anywhere by ccx
+Everything ccx writes is under `%APPDATA%\ccx` (Settings > Privacy lists it with sizes; ccx uploads none of it
 itself, and credentials are never stored: account switching goes through `cswap`).
 
 | Path | What | Written by |
@@ -95,6 +95,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `density` | `compact`, `normal`, `roomy` | `normal` | Appearance | Spacing scale |
 | `corner_radius` | 0, 50, 100, 150, 200 (percent) | 100 | Appearance | Roundness of cards and buttons |
 | `animations` | bool | true | Appearance | Spinners and glow; off removes motion |
+| `link_previews` | bool | true | Privacy | Resting on a link in a reply for 0.6 s requests that page (`curl.exe`, no cookies, never a local or private network address) and shows its embed data in a bubble. Off: nothing is requested and no bubble shows |
 | `read_dedup` | bool | false | Code | Refuse a repeat read of an unchanged file range ([X9.1](design/features.md#x9-cache-and-context-savings)). Off by default: its hook adds about 80 ms to every Read |
 | `conflict_guard` | bool | true | Code | Tell a session about another session's uncommitted edits before it edits the same file, and refuse once a `git add`/`git commit` of files only another session changed ([sessions](design/sessions.md#conflict-guard)), and keep edited files' content so [`ccx commit-mine`](design/sessions.md#commit-only-my-changes) can split a shared file. New sessions |
 | `partial_commits` | bool | true | Code | `ccx commit-mine` commits the files it can and lists those it leaves out (another session's, shared lines, ...) and named paths with no changes ([sessions](design/sessions.md#commit-only-my-changes)). Off: any of those commits nothing. At once |
@@ -130,7 +131,7 @@ Each result card is headed with its page. Clicking a page clears the search.
 | Window | Close and minimise to tray, Discord presence, new session from Remote Control |
 | Usage | Plan limits (5 h and weekly), context window fill, last turn cost, messages sent, live sessions |
 | Notifications | Turn-finished notification, test button |
-| Privacy | What is stored and its size, open data folder, clear old logs, telemetry as reported by Claude Code |
+| Privacy | What is stored and its size, open data folder, clear old logs, telemetry as reported by Claude Code, link previews |
 | Plugins | Plugins, skills, agents, tools, slash commands, output style from `system/init`; MCP servers with Disconnect / Connect (saved by Claude Code for the folder) |
 | Permissions | Rule list across user, project and local scope, shadowed and redundant badges, hygiene warnings, add, delete, move, "Test a call" (X5) |
 | Extensions | CLAUDE.md files, skills, hooks and project MCP servers with load-cost estimates, editors and "Apply and restart session" (X6) |

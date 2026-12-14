@@ -54,6 +54,7 @@ pub(super) fn section_start(page: SettingsPage, label: &str) -> Option<&'static 
         (Plugins, "Tools") => "Tools and output",
         (Privacy, "Stored by ccx") => "On this computer",
         (Privacy, "Credentials") => "Credentials and telemetry",
+        (Privacy, "Link previews") => "Network",
         (Help, "Keyboard shortcuts") => "Using ccx",
         (Help, "Editing settings.json") => "Configuration",
         (Help, "Documentation") => "More",

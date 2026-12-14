@@ -145,7 +145,7 @@ The real memory cost of a busy session is the `claude` process itself, which is 
 
 ## Privacy
 
-Everything ccx writes lives under `%APPDATA%\ccx` and Settings > Privacy lists it with sizes. ccx sends nothing anywhere itself, and credentials are never stored: account switching goes through `cswap`.
+Everything ccx writes lives under `%APPDATA%\ccx` and Settings > Privacy lists it with sizes. ccx uploads none of it, and credentials are never stored: account switching goes through `cswap`. Links in replies open on click; resting the pointer on one shows a preview, which requests that page from your PC (Settings > Privacy turns this off).
 
 ## Run
 

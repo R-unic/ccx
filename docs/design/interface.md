@@ -77,6 +77,15 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
   size-capped. Changes made by Bash commands are not tracked, and a file changed by something else is not silently
   overwritten.
 
+## Links
+
+Links in replies (headings, paragraphs, lists, quotes, tables) are coloured; the one under the pointer gets the hand
+cursor and a dotted underline, and a click opens it (`http`, `https`, `mailto` only). Resting 0.6 s on a web link shows
+a bubble with the page's site, title, description and picture (Open Graph, then Twitter and plain HTML tags), or its
+address when the page gives none. The page is requested by the hidden `curl.exe` that ships with Windows: no cookies,
+size and time limits, redirects checked one by one, never a local or private network address. The `link_previews`
+setting (Settings > Privacy) turns the bubble and the request off. Code: `select.rs`, `link_preview.rs`.
+
 ## Brand mark
 
 An original mark with no Anthropic names, logos or sunburst shapes. Files and regeneration are described in
