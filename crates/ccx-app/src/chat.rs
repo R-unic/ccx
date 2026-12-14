@@ -500,6 +500,8 @@ pub struct ChatView {
     live_from: usize,
     /// "Copied" feedback on a user message: (item index, when).
     copied: Option<(usize, Instant)>,
+    /// Calls whose "Run in background" was just clicked: the button shows as pending until the result lands.
+    bg_asked: HashSet<String>,
     /// Id of the session shown now (`LiveSession::uid`); the per-session fields above belong to it.
     uid: u64,
     next_uid: u64,
@@ -1247,6 +1249,7 @@ impl ChatView {
             keep_list_pinned: false,
             live_from,
             copied: None,
+            bg_asked: HashSet::new(),
             settings_open: false,
             dropdown_open: None,
             pressed_outside: false,

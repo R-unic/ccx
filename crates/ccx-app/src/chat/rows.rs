@@ -592,28 +592,47 @@ impl ChatView {
     }
 
     /// V4.2: move a long-running Bash call to the background. The CLI answers the call at once, so the turn goes on.
-    fn background_tool(&mut self, tool_use_id: &str, cx: &mut Context<Self>) {
+    pub(super) fn background_tool(&mut self, tool_use_id: &str, cx: &mut Context<Self>) {
         if !self.session.as_ref().is_some_and(|s| s.is_alive()) {
             return cx.notify();
         }
         // A build can sit in the build-lock hook behind another session's build, and the CLI cannot detach a call
-        // that has not started: let the hook run it now, then detach once it is running (twice, in case the first
-        // request came before the command started).
-        if self.holds_build_lock(tool_use_id) && !cfg!(test) && self.settings.build_lock {
+        // that has not started: let the hook run it now.
+        let may_wait = self.settings.build_lock && self.holds_build_lock(tool_use_id);
+        if may_wait && !cfg!(test) {
             if let Some(dir) = crate::guard::Store::default_dir() {
                 crate::build_lock::stop_waiting(&dir, tool_use_id);
             }
-            let id = tool_use_id.to_owned();
-            cx.spawn(async move |this, cx| {
-                for _ in 0..2 {
-                    cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
-                    let _ = this.update(cx, |this, _| this.session.as_ref().map(|s| s.background_tool(&id)));
-                }
-            })
-            .detach();
-        } else if let Some(s) = self.session.as_ref() {
-            let _ = s.background_tool(tool_use_id);
         }
+        // Ask at once: most builds are not waiting and detach right away.
+        if let Some(Err(e)) = self.session.as_ref().map(|s| s.background_tool(tool_use_id)) {
+            self.toast(Notice::Error(format!("Could not move the command to the background: {e}")));
+            return cx.notify();
+        }
+        self.bg_asked.insert(tool_use_id.to_owned());
+        let id = tool_use_id.to_owned();
+        cx.spawn(async move |this, cx| {
+            // One that was waiting starts a moment later, so ask again until its result lands.
+            let mut waited = 0;
+            for at in if may_wait { &BG_RETRY_MS[..] } else { &[] } {
+                cx.background_executor().timer(Duration::from_millis(at - waited)).await;
+                waited = *at;
+                let again = this.update(cx, |this, _| {
+                    let running = this.transcript.items.iter().rev().any(|i| matches!(i, Item::Tool(t) if t.id == id && t.status == ToolStatus::Running));
+                    running && this.session.as_ref().is_some_and(|s| s.background_tool(&id).is_ok())
+                });
+                if !again.unwrap_or(false) {
+                    break;
+                }
+            }
+            // Still running after this: the request was refused or lost, so offer the button again.
+            cx.background_executor().timer(BG_PENDING).await;
+            let _ = this.update(cx, |this, cx| {
+                this.bg_asked.remove(&id);
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -715,15 +734,16 @@ impl ChatView {
         let offer = t.expanded && bg_offer(&t.name, t.status, t.started.elapsed(), self.settings.bg_hint) && self.tools_in_flight();
         let bg_button = offer.then(|| {
             let id = t.id.clone();
+            let asked = self.bg_asked.contains(&id);
+            let button = ui::button(("tool-bg", item_ix), if asked { "Moving to background…" } else { "Run in background" }, ui::Kind::Secondary)
+                .px_2()
+                .py(px(1.))
+                .rounded(ui::radius(6.))
+                .text_xs()
+                .when(asked, |b| b.cursor_default().opacity(0.6))
+                .when(!asked, |b| b.on_click(cx.listener(move |this, _, _, cx| this.background_tool(&id, cx))));
             // A flex row keeps the button at its content width instead of stretching across the card.
-            div().pl(px(30.)).flex().child(
-                ui::button(("tool-bg", item_ix), "Run in background", ui::Kind::Secondary)
-                    .px_2()
-                    .py(px(1.))
-                    .rounded(ui::radius(6.))
-                    .text_xs()
-                    .on_click(cx.listener(move |this, _, _, cx| this.background_tool(&id, cx))),
-            )
+            div().pl(px(30.)).flex().child(button)
         });
         // Auto mode's classifier refused the call: offer the narrowest allow rule right on the row, so the user decides
         // instead of Claude being told to stop and explain.
@@ -925,6 +945,10 @@ fn mention_runs(text: &str) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
 
 /// V4.2: a Bash or PowerShell call that has been running this long gets a "Run in background" button when expanded.
 const BG_OFFER_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
+/// Times after the click at which a build is asked to detach again (the build-lock hook polls every 500 ms).
+const BG_RETRY_MS: [u64; 4] = [300, 800, 1500, 3000];
+/// How long the button stays pending before it is offered again.
+const BG_PENDING: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub(super) fn bg_offer(name: &str, status: ToolStatus, elapsed: std::time::Duration, enabled: bool) -> bool {
     enabled && status == ToolStatus::Running && matches!(name, "Bash" | "PowerShell") && elapsed >= BG_OFFER_AFTER

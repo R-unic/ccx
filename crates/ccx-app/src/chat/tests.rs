@@ -1312,3 +1312,16 @@ fn a_settings_restart_waits_for_background_tasks(cx: &mut TestAppContext) {
         assert!(v.session.is_none() && v.restart_pending.is_empty());
     });
 }
+
+/// A click on "Run in background" shows as pending at once, and the request goes out without waiting.
+#[gpui::test]
+fn run_in_background_is_pending_at_once_and_ends_the_call(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("slow_bash", Some("run it"))));
+    let running = |v: &ChatView| v.transcript.items.iter().find_map(|i| match i { Item::Tool(t) if t.status == ToolStatus::Running && t.input.is_some() => Some(t.id.clone()), _ => None });
+    wait_for(&view, cx, "a running command", |v| running(v).is_some());
+    let id = view.read_with(cx, |v, _| running(v).unwrap());
+    view.update(cx, |v, cx| v.background_tool(&id, cx));
+    assert!(view.read_with(cx, |v, _| v.bg_asked.contains(&id)), "the button is pending before any reply");
+    wait_for(&view, cx, "the command's result", |v| running(v).is_none());
+}
