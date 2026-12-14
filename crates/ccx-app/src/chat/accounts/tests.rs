@@ -559,6 +559,47 @@ fn a_pinned_session_runs_through_cswap_and_stops_before_a_switch_to_its_account(
     });
 }
 
+/// A follow-up runs on the account named for it, or on the pin of the session it follows; an account that does not
+/// exist starts nothing.
+#[gpui::test]
+fn a_follow_up_runs_on_the_named_account_and_never_on_another(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = mock_view(cx);
+    let dir = tempfile::tempdir().unwrap();
+    view.update(cx, |v, cx| {
+        v.accounts = AccountsState::with_cswap(Some(mock_cswap(dir.path())), waker());
+        wait(&mut v.accounts, |a| a.list.is_some());
+        let active = v.accounts.active_number().unwrap();
+        let other = v.accounts.list.as_ref().unwrap().accounts.iter().find(|a| a.number != active).unwrap().number;
+        let end_turn = |v: &mut ChatView, account: String, cx: &mut Context<ChatView>| {
+            v.transcript.push_user("add the parser, then hand off the docs to that account");
+            v.offer.observe_reply(Some(&format!("Done.\n\n````ccx-next account={account}\nwrite the docs\n````")));
+            v.offer_turn_ended(Some(true), cx);
+            v.start_follow_ups(cx);
+        };
+
+        let old = v.uid;
+        v.turns = 1;
+        end_turn(v, "99".into(), cx);
+        assert_eq!(v.uid, old);
+        assert!(v.parked.is_empty(), "nothing started on another account");
+        assert!(matches!(&v.offer.stage, crate::handoff::Stage::Suggested(f) if f.account.as_deref() == Some("99")), "the card stays");
+
+        end_turn(v, other.to_string(), cx);
+        assert_ne!(v.uid, old);
+        assert_eq!(v.accounts.pin(v.uid), Some(other));
+        assert_eq!(v.session.as_ref().and_then(|s| s.config.pin.as_ref()).map(|p| p.account), Some(other), "spawned through cswap run");
+        assert_eq!(v.accounts.pin(old), None, "the old session is left alone");
+
+        // With no account named, the follow-up of a pinned session keeps the pin.
+        let pinned = v.uid;
+        v.parked.retain(|p| p.uid != old);
+        v.offer.start = Some(crate::handoff::FollowUp { task: "more".into(), account: None });
+        v.start_follow_ups(cx);
+        assert_ne!(v.uid, pinned);
+        assert_eq!(v.accounts.pin(v.uid), Some(other));
+    });
+}
+
 #[gpui::test]
 fn a_pinned_session_is_advised_about_its_own_account(cx: &mut gpui::TestAppContext) {
     let (view, cx) = mock_view(cx);

@@ -608,6 +608,11 @@ impl AccountsState {
         self.list.as_ref()?.get(self.session_number(uid)?)
     }
 
+    /// The number of the account a user named (`AccountList::find`).
+    pub(super) fn find(&self, spec: &str) -> Result<u32, String> {
+        self.list.as_ref().ok_or("cswap's account list is not available")?.find(spec)
+    }
+
     /// Stored accounts as (number, email, is the active one), in cswap's order.
     pub(super) fn choices(&self) -> Vec<(u32, String, bool)> {
         self.list.as_ref().map(|l| l.accounts.iter().map(|a| (a.number, a.email.clone(), a.active)).collect()).unwrap_or_default()

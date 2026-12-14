@@ -31,10 +31,27 @@ pub const NOTE_PROMPT: &str = "I am moving this work to a fresh session. Write t
 /// Follow-up sessions that may start one another before the next one waits for the user.
 pub const AUTO_CHAIN: u32 = 5;
 
+/// A follow-up session Claude asked for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FollowUp {
+    pub task: String,
+    /// The account the user named for it, as written on the fence line.
+    pub account: Option<String>,
+}
+
+/// What follows `ccx-next` on a fence line: nothing, or `account=<number or email>`. `None`: another kind of block.
+fn follow_up_account(info: &str) -> Option<Option<String>> {
+    let rest = info.strip_prefix("ccx-next").filter(|r| r.is_empty() || r.starts_with(char::is_whitespace))?.trim();
+    // Anything else there is kept as the account, so that a misspelt one is reported instead of ignored.
+    let name = rest.strip_prefix("account").map_or(rest, |r| r.trim_start_matches([' ', '=', ':'])).trim_matches(['"', '\'', ' ']);
+    Some((!rest.is_empty()).then(|| name.to_owned()))
+}
+
 /// The task in a `ccx-next` fenced block that ends `reply`. A block with anything after it is an example, not a request.
-pub fn next_task(reply: &str) -> Option<String> {
+pub fn next_task(reply: &str) -> Option<FollowUp> {
     let mut fence = 0; // length of the open fence, 0 outside a block
     let mut body: Option<Vec<&str>> = None; // lines of the open `ccx-next` block
+    let mut account = None; // named by the open block
     let mut last = None; // the block that closed on the latest line
     for line in reply.trim_end().lines() {
         let t = line.trim();
@@ -43,7 +60,9 @@ pub fn next_task(reply: &str) -> Option<String> {
         if fence == 0 {
             if ticks >= 3 {
                 fence = ticks;
-                body = (t[ticks..].trim() == "ccx-next").then(Vec::new);
+                let next = follow_up_account(t[ticks..].trim());
+                body = next.is_some().then(Vec::new);
+                account = next.flatten();
             }
         } else if ticks >= fence && ticks == t.len() {
             fence = 0;
@@ -53,13 +72,14 @@ pub fn next_task(reply: &str) -> Option<String> {
         }
     }
     let task = last?.join("\n").trim().to_owned();
-    (!task.is_empty()).then_some(task)
+    (!task.is_empty()).then_some(FollowUp { task, account })
 }
 
-/// Does this message of the user's ask for work in another session?
-pub fn asks_follow_up(message: &str) -> bool {
+/// Does this message of the user's ask for work in another session? `on_account`: the follow-up names an account, so
+/// a message about an account asks for it too ("then do the docs on account 2").
+pub fn asks_follow_up(message: &str, on_account: bool) -> bool {
     let m = message.to_lowercase();
-    ["new session", "fresh session", "next session", "another session", "follow-up session", "hand off", "handoff", "hand-off"].iter().any(|p| m.contains(p))
+    ["new session", "fresh session", "next session", "another session", "follow-up session", "hand off", "hand it off", "hand this off", "hand that off", "handoff", "hand-off"].iter().any(|p| m.contains(p)) || (on_account && m.contains("account"))
 }
 
 /// What marked the end of a task.
@@ -151,8 +171,8 @@ pub enum Stage {
     /// The note turn is running; holds the reply once its `result` arrived.
     Writing(Option<String>),
     Ready(String),
-    /// Claude asked for a follow-up session that may not start by itself; holds its task.
-    Suggested(String),
+    /// Claude asked for a follow-up session that may not start by itself, or could not.
+    Suggested(FollowUp),
 }
 
 /// Per-session state of the offer.
@@ -161,10 +181,10 @@ pub struct Offer {
     pub stage: Stage,
     /// Context size when the user last said "Not now" (0: never).
     declined: u64,
-    /// The follow-up task in the latest reply, until the turn's end is handled.
-    pub next: Option<String>,
+    /// The follow-up in the latest reply, until the turn's end is handled.
+    pub next: Option<FollowUp>,
     /// A follow-up to start now.
-    pub start: Option<String>,
+    pub start: Option<FollowUp>,
     /// How many follow-ups in a row led to this session.
     pub chain: u32,
 }
@@ -330,12 +350,18 @@ mod tests {
     #[test]
     fn a_follow_up_block_must_end_the_reply() {
         let task = "Fix the parser.\n```rust\nfn a() {}\n```";
-        assert_eq!(next_task(&format!("Done.\n\n````ccx-next\n{task}\n````\n")).as_deref(), Some(task));
-        assert_eq!(next_task("```ccx-next\nDocs\n```").as_deref(), Some("Docs"));
+        let plain = |task: &str| Some(FollowUp { task: task.into(), account: None });
+        assert_eq!(next_task(&format!("Done.\n\n````ccx-next\n{task}\n````\n")), plain(task));
+        assert_eq!(next_task("```ccx-next\nDocs\n```"), plain("Docs"));
+        for (info, account) in [("account=2", "2"), ("account = \"work\"", "work"), ("account:#3", "#3"), ("account 2", "2"), ("a@example.com", "a@example.com")] {
+            assert_eq!(next_task(&format!("```ccx-next {info}\nDocs\n```")).and_then(|f| f.account).as_deref(), Some(account), "{info}");
+        }
+        assert_eq!(next_task("```ccx-nextish\nDocs\n```"), None);
         for no in ["```ccx-next\nx\n```\nThat is the format.", "```ccx-next\nx", "```ccx-next\n\n```", "````md\n```ccx-next\nx\n```\n````", "```ccx-next\nx\n```\ntext\n```sh\nls\n```", "Done."] {
             assert_eq!(next_task(no), None, "{no:?}");
         }
-        assert!(asks_follow_up("Then Hand Off the docs") && asks_follow_up("do it in a new session") && !asks_follow_up("add a session list"));
+        assert!(asks_follow_up("Then Hand Off the docs", false) && asks_follow_up("do it in a new session", false) && asks_follow_up("then hand it off", false) && !asks_follow_up("add a session list", false));
+        assert!(asks_follow_up("do the docs on account 2", true) && !asks_follow_up("do the docs on account 2", false));
     }
 
     #[test]
