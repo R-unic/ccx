@@ -89,6 +89,7 @@ impl ChatView {
         self.preparing |= busy;
         self.pump_apply();
         self.preparing = preparing;
+        self.sync_task_lists();
         let state = hot::LiveState {
             front,
             cwd: self.cwd.clone(),
@@ -106,6 +107,7 @@ impl ChatView {
             old_account: None,
             run: self.accounts.running(self.uid).map(|r| (r.account, r.isolated)),
             pin: self.accounts.has_pin_entry(self.uid).then(|| self.accounts.pin(self.uid)),
+            list_pinned: self.pinned_list().is_some(),
             transcript: self.transcript.carry(),
         };
         Some(Moving { uid: self.uid, state, process })
@@ -150,6 +152,7 @@ impl ChatView {
             live.turn_active = state.turn_active;
             live.turn_started = state.turn_age.and_then(|ms| Instant::now().checked_sub(Duration::from_millis(ms)));
             live.unread = state.unread;
+            live.keep_list_pinned = state.list_pinned;
             live.outbox.new_slot = state.new_slot;
             live.outbox.prewarm_seen = true;
             match Session::adopt(process, live.queue.clone()) {
@@ -261,6 +264,43 @@ mod tests {
         });
         wait(&new, cx2, "turn in the new view", |v| idle_after(v, 2));
         new.read_with(cx2, |v, _| assert_eq!(v.session.as_ref().unwrap().pid(), pid));
+    }
+
+    /// A list held above the composer by rows history does not keep (the edit card, a notice) stays there in the new
+    /// build until the next turn.
+    #[gpui::test]
+    fn a_pinned_task_list_stays_pinned_in_the_new_build(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (old, cx1) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts()));
+        old.update(cx1, |v, cx| {
+            v.submit("one".into(), cx);
+        });
+        wait(&old, cx1, "turn in the old view", |v| idle_after(v, 1));
+        let tasks = |v: &mut ChatView| {
+            v.transcript.push_history_tool("t1", "TaskCreate", serde_json::json!({ "subject": "a" }), Some("Task #1 created successfully: a".into()), false);
+            v.transcript.push_history_text("done");
+        };
+        let moving = old.update(cx1, |v, _| {
+            tasks(v);
+            v.transcript.push_notice(Notice::Info("held".into()));
+            v.splice_list();
+            assert!(v.pinned_list().is_some());
+            v.detach_sessions()
+        });
+        let sessions: Vec<_> = moving.into_iter().map(|m| (m.state, m.process)).collect();
+        assert!(sessions[0].0.list_pinned);
+
+        let (new, cx2) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts()));
+        new.update(cx2, |v, cx| {
+            assert!(v.adopt_sessions(sessions, cx));
+            // Stands in for the history file, which the mock does not write: it ends with the reply.
+            tasks(v);
+            v.splice_list();
+            assert!(v.pinned_list().is_some(), "still above the composer");
+            v.submit("two".into(), cx);
+        });
+        wait(&new, cx2, "turn in the new view", |v| idle_after(v, 2));
+        new.read_with(cx2, |v, _| assert!(!v.keep_list_pinned));
     }
 
     /// A rebuild no longer waits for a running turn: it is handed over mid-turn and ends in the new build.

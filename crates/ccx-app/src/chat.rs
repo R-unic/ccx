@@ -493,6 +493,9 @@ pub struct ChatView {
     task_lists: Vec<crate::task_list::Checklist>,
     /// Task cards (by item index) the user collapsed to their summary line.
     tasks_collapsed: HashSet<usize>,
+    /// The build that handed this session over still had its list pinned: it stays there until the next turn. History
+    /// lacks the rows (edit card, notices) that held it, so it would otherwise read as settled.
+    keep_list_pinned: bool,
     /// Items from this index on arrived live and get an entrance animation (history and synthetic rows do not).
     live_from: usize,
     /// "Copied" feedback on a user message: (item index, when).
@@ -601,6 +604,7 @@ struct LiveSession {
     runs_open: HashSet<usize>,
     task_lists: Vec<crate::task_list::Checklist>,
     tasks_collapsed: HashSet<usize>,
+    keep_list_pinned: bool,
     live_from: usize,
     copied: Option<(usize, Instant)>,
     previews: HashMap<String, Option<Rc<EditPreview>>>,
@@ -624,7 +628,7 @@ struct LiveSession {
 /// Exchange every per-session field of `$a` and `$b` (same names on both).
 macro_rules! swap_live {
     ($a:expr, $b:expr) => {
-        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, fast, mode, worktree, copy_picked, copy_for_busy, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer, term, mcp_off, mcp_off_sent)
+        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, fast, mode, worktree, copy_picked, copy_for_busy, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, keep_list_pinned, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer, term, mcp_off, mcp_off_sent)
     };
     (@ $a:expr, $b:expr; $($f:ident),*) => { $( std::mem::swap(&mut $a.$f, &mut $b.$f); )* };
 }
@@ -1240,6 +1244,7 @@ impl ChatView {
             runs_open: HashSet::new(),
             task_lists: Vec::new(),
             tasks_collapsed: HashSet::new(),
+            keep_list_pinned: false,
             live_from,
             copied: None,
             settings_open: false,
