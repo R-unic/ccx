@@ -45,11 +45,8 @@ against a real long command, so its time saved is unmeasured), and a pre-warmed 
 
 - **V1.1 check:** louder alerts are built (taskbar flash and tray badge, Settings > Notifications); compare permission wait
   with it on and off, from the live turn figures.
-- **V1.2 and V1.3 are not worth building now:** approval waits are 0.1 % of live turn time over 549 turns
-  ([audit](../findings/usage-audit-2026-12-13.md#where-live-turns-go)).
-  - V1.2 Allow-rule suggestions from calls approved 10 or more times with no denial. Always a click, never automatic,
-    never with shell metacharacters.
-  - V1.3 Batch review of several permissions at once.
+- **V1.2 (allow-rule suggestions) and V1.3 (batch review) were dropped:** approval waits are 0.1 % of live turn time
+  over 549 turns ([audit](../findings/usage-audit-2026-12-13.md#where-live-turns-go)).
 - **V1.5 Question stalls** (4 % of live turn time) count as blocked; answer from the notification if toasts allow (spike S-V3, needs an
   AppUserModelID and Start menu shortcut).
 
