@@ -40,6 +40,7 @@ impl ChatView {
     }
 
     pub(super) fn ensure_session(&mut self) -> bool {
+        self.avoid_busy_folder();
         if self.session.as_ref().is_some_and(|s| s.is_alive()) {
             return true;
         }
@@ -145,6 +146,8 @@ impl ChatView {
     /// session; skipped when it is not a plain new chat (resume, worktree, text already there) or the cap is reached
     /// (a guess never stops another session).
     pub(super) fn prewarm(&mut self) {
+        // Every frame, so the toggle shows as soon as another session here starts working, and before a process is warmed.
+        self.avoid_busy_folder();
         if std::mem::replace(&mut self.outbox.prewarm_seen, true) {
             return;
         }
@@ -452,6 +455,7 @@ impl ChatView {
             for _ in 0..more {
                 let cwd = self.cwd.clone();
                 self.new_session(cwd, cx);
+                self.copy_picked = true; // measured in the folder itself
                 self.submit(p.clone(), cx);
             }
         }

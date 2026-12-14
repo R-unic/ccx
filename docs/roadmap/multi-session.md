@@ -1,4 +1,4 @@
-# Session messaging and shared checkouts (steps 0 to 3, 6, 7a and 9 built; 4, 5, 7b and 8 planned)
+# Session messaging and shared checkouts (steps 0 to 3, 6, 7a and 9 built, 4 in part; 5, 7b and 8 planned)
 
 **Gain:** fewer turns lost to "another session has …": waiting on a locked build, debugging someone else's half-finished
 edit, untangling a commit, or leaving finished work uncommitted. Parallel sessions can also be seen talking to each
@@ -24,7 +24,8 @@ Most mentions are from one Java project, not from ccx, so nothing below may be s
 - Step 0 (spike) and step 1 (messaging in ccx) are built: see [design](../design/sessions.md#messages-between-sessions)
   and [findings](../findings/cli-protocol.md#messages-between-sessions-cli-21337-2026-12-07). Not yet checked: whether
   idle exit removes a session from `ListAgents` at once.
-- Two sessions in one folder get a warning. The worktree toggle is the only isolation.
+- Two sessions in one folder get a warning. Isolation is the worktree toggle, turned on for a new session while the
+  folder is busy ([design](../design/sessions.md#separate-copy-for-a-busy-folder)).
 - The conflict guard and the build lock (steps 2 and 3 below) are built.
 - `.cargo/config.toml` here sets an absolute `target-dir`, so even worktrees of ccx share one build output.
 
@@ -57,8 +58,9 @@ The only real fix for half-finished edits. The [2026-12-13 audit](../findings/us
 found interference unchanged with the guard on (12.2 % of weighted tokens) and worktree sessions flagged less (3.1 %
 against 11.0 %, 7 transcripts). Few sessions use the existing worktree option, so ease of use is the thing to build.
 
-- When a second session starts in a folder where another is busy, offer **Start in a worktree** (a click, not a
-  default).
+- **Built (2026-12-13):** a new session turns the separate copy on while another works in the folder
+  ([design](../design/sessions.md#separate-copy-for-a-busy-folder)). Not measured: rerun
+  `tools/usage_audit/interference.py` after two weeks and compare with 12.2 %.
 - On finishing, offer **Merge and remove** in the git panel; conflicts stop and are shown.
 - Give each worktree its own build output where the project pins a shared one (here: set `CARGO_TARGET_DIR`). Record
   the disk and cold-build cost before keeping this.
@@ -177,5 +179,5 @@ session's remaining locks at the end of its turn. Still open:
 
 ## Order and measurement
 
-4 next. Step 8 only if its count comes to justify it, and 5 with X8. Each step has an off switch and logs its runs to
+The rest of step 4 (merging, build output) as they are felt. Step 8 only if its count comes to justify it, and 5 with X8. Each step has an off switch and logs its runs to
 `guard\log.jsonl`. Steps 2 and 3 are measured as described above (6, 7a and 9 are already in).

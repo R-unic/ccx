@@ -390,6 +390,10 @@ pub struct ChatView {
     /// "Separate copy" toggle: this session runs in its own git worktree (`claude --worktree`). A new session starts
     /// with the last choice (`Settings::worktree_default`); only offered in a git repository, before the first message.
     worktree: bool,
+    /// The user flipped the toggle in this session, so ccx no longer turns it on for them.
+    copy_picked: bool,
+    /// ccx turned it on because another session was working in this folder.
+    copy_for_busy: bool,
     model: Option<&'static str>,
     effort: Option<&'static str>,
     ultracode: bool,
@@ -570,6 +574,8 @@ struct LiveSession {
     mode: PermissionMode,
     /// See the field of the same name on `ChatView`.
     worktree: bool,
+    copy_picked: bool,
+    copy_for_busy: bool,
     turn_started: Option<Instant>,
     resume: Option<String>,
     snap: Vec<(usize, usize)>,
@@ -618,7 +624,7 @@ struct LiveSession {
 /// Exchange every per-session field of `$a` and `$b` (same names on both).
 macro_rules! swap_live {
     ($a:expr, $b:expr) => {
-        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, fast, mode, worktree, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer, term, mcp_off, mcp_off_sent)
+        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, fast, mode, worktree, copy_picked, copy_for_busy, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer, term, mcp_off, mcp_off_sent)
     };
     (@ $a:expr, $b:expr; $($f:ident),*) => { $( std::mem::swap(&mut $a.$f, &mut $b.$f); )* };
 }
@@ -1181,6 +1187,8 @@ impl ChatView {
             accounts: AccountsState::new(waker.clone()),
             branches: Default::default(),
             worktree: false,
+            copy_picked: false,
+            copy_for_busy: false,
             waker,
             model: defaults::model_id(opts.model.as_deref()),
             effort: None,

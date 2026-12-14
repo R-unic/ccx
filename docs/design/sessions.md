@@ -33,6 +33,16 @@ phone can only reach a running process.
 **Sleep.** While ccx runs, window shown or in the tray, it asks Windows not to sleep the PC
 (`ES_SYSTEM_REQUIRED`); the display may still turn off. Sleep chosen by hand (Start menu, power button) still happens.
 
+### Separate copy for a busy folder
+
+While another live session is mid-turn (working or awaiting approval) in the same folder's own checkout, a new session
+that has sent nothing turns **Work on a separate copy** on (`auto_separate_copy`, on by default). It never turns it
+off by itself, and a click on the switch ends the automatic choice for that session. A warm process started for the
+shared folder is dropped. Sessions on their own copy, background tasks between turns, workflow runs and sessions
+outside ccx do not count. The copy starts at the current commit, so another session's uncommitted changes are not in it.
+With **Merge separate copies** on, its commits come back after each turn; otherwise use the Git card. Its cost, a cold
+build where the project does not share a build output, is not measured.
+
 ## Messages between sessions
 
 Claude Code sessions on this PC can message each other (`SendMessage`, `ListAgents`). The CLI carries the messages;

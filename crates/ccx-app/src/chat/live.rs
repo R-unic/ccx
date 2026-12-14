@@ -50,6 +50,8 @@ impl ChatView {
             fast: self.fast,
             mode: self.default_mode(),
             worktree: self.settings.worktree_default(),
+            copy_picked: false,
+            copy_for_busy: false,
             turn_started: None,
             resume: None,
             snap: Vec::new(),

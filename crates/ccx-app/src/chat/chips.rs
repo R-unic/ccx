@@ -221,15 +221,50 @@ impl ChatView {
 
     pub(super) fn toggle_worktree(&mut self, cx: &mut Context<Self>) {
         self.worktree = !self.worktree;
+        self.copy_picked = true;
+        self.copy_for_busy = false;
         if self.settings.remember_worktree {
             self.settings.worktree = self.worktree;
             self.settings.save();
         }
-        // A warm process was started for the other choice: drop it, and warm again when the worktree is off.
-        self.stop_session();
-        self.outbox.prewarm_seen = false;
+        self.drop_warm_process();
         ccx_log::info!("worktree toggle -> {}", self.worktree);
         cx.notify();
+    }
+
+    /// A warm process was started for the other worktree choice: drop it, and warm again when the worktree is off.
+    fn drop_warm_process(&mut self) {
+        self.stop_session();
+        self.outbox.prewarm_seen = false;
+    }
+
+    /// Another session is mid-turn in this folder's own checkout.
+    fn folder_busy(&self) -> bool {
+        self.parked.iter().any(|p| {
+            matches!(p.status(), LiveStatus::Working | LiveStatus::NeedsPermission)
+                && !(p.worktree || is_session_worktree(&p.cwd) || p.transcript.init.as_ref().is_some_and(|i| is_session_worktree(Path::new(&i.cwd))))
+                && (p.cwd == self.cwd || ccx_history::canonical(&p.cwd) == ccx_history::canonical(&self.cwd))
+        })
+    }
+
+    /// Turns the separate copy on for a new session while another works in this folder, so the two do not edit and
+    /// commit in one checkout. It never turns it off again: a switch must not flip back while you type.
+    pub(super) fn avoid_busy_folder(&mut self) {
+        let eligible = self.settings.auto_separate_copy
+            && !self.worktree
+            && !self.copy_picked
+            && self.worktree_choosable()
+            // A phone is already talking to this process.
+            && !(self.session.is_some() && self.transcript.remote.wanted)
+            // A workflow says for itself whether it wants a worktree.
+            && !self.workflows.cfgs.contains_key(&self.uid);
+        if !eligible || !self.folder_busy() || !in_git_repo(&self.cwd) {
+            return;
+        }
+        self.worktree = true;
+        self.copy_for_busy = true;
+        self.drop_warm_process();
+        ccx_log::info!("separate copy on: another session is working in this folder");
     }
 
     /// The open model / effort / mode popover, shown just above the composer.
@@ -470,6 +505,55 @@ mod tests {
             v.toggle_worktree(cx);
             v.toggle_worktree(cx);
             assert!(v.settings.worktree, "and the stored choice is left alone");
+        });
+    }
+
+    /// A second session stacked on a working one gets its own copy, unless the user says otherwise.
+    #[gpui::test]
+    fn a_busy_folder_turns_the_separate_copy_on(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let exe = crate::test_mock::exe("mock-claude");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let cwd = ccx_history::canonical(dir.path());
+        let opts = Arc::new(Options { claude: exe, cwd: cwd.clone(), env: vec![("MOCK_CLAUDE_SCENARIO".into(), "perm_allow".into())], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+        view.update(cx, |v, cx| {
+            v.settings.prewarm = true;
+            v.settings.worktree = false;
+            v.worktree = false;
+            v.new_session(cwd.clone(), cx);
+            v.avoid_busy_folder();
+            assert!(!v.worktree, "nothing else is working here");
+            assert!(v.submit("go".into(), cx));
+            let busy = v.uid;
+            v.new_session(cwd.clone(), cx);
+            v.prewarm();
+            assert!(v.worktree && v.session.is_none(), "on before anything is warmed");
+
+            // The other session starts working after this one was warmed.
+            v.new_session(cwd.clone(), cx);
+            v.settings.auto_separate_copy = false;
+            v.outbox.prewarm_seen = false;
+            v.prewarm();
+            assert!(v.session.is_some(), "a warm process in the shared folder");
+            v.settings.auto_separate_copy = true;
+            v.avoid_busy_folder();
+            assert!(v.worktree && v.copy_for_busy, "on while the first session works");
+            assert!(v.session.is_none(), "the warm process was for the shared folder");
+            v.toggle_worktree(cx);
+            v.avoid_busy_folder();
+            assert!(!v.worktree && !v.copy_for_busy, "switched off by hand, it stays off");
+
+            v.new_session(cwd.clone(), cx);
+            v.settings.auto_separate_copy = false;
+            v.avoid_busy_folder();
+            assert!(!v.worktree, "the setting turns it off");
+            v.settings.auto_separate_copy = true;
+
+            v.parked.iter_mut().find(|p| p.uid == busy).unwrap().worktree = true;
+            v.avoid_busy_folder();
+            assert!(!v.worktree, "a session on its own copy is not in the way");
         });
     }
 }
