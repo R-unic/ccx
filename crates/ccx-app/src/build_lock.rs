@@ -624,12 +624,14 @@ fn holder(payload: &Value, now: u64) -> Option<(PathBuf, Holder, bool)> {
     let i = &payload["tool_input"];
     let cmd = i["command"].as_str()?;
     let cwd = PathBuf::from(payload["cwd"].as_str()?);
-    let dir = lock_dir(&builds(tool(payload), cmd, &cwd))?;
+    let bs = builds(tool(payload), cmd, &cwd);
+    let dir = lock_dir(&bs)?;
     let sid = payload["session_id"].as_str().filter(|s| !s.is_empty())?.to_owned();
     let id = payload["tool_use_id"].as_str().map(str::to_owned).unwrap_or_else(|| format!("cmd:{}", guard::fingerprint(cmd)));
     let timeout = i["timeout"].as_u64().unwrap_or(BASH_DEFAULT_MS).min(BASH_MAX_MS);
     let bg = i["run_in_background"].as_bool() == Some(true);
-    let short: String = cmd.trim().chars().take(80).collect();
+    // Others are told this: the build itself, not the start of a chain that may open with a `cd` or a script.
+    let short: String = bs.first()?.words.join(" ").chars().take(80).collect();
     Some((dir, Holder { sid, id, cmd: short, since: now, until: now + timeout / 1000 + EXPIRY_MARGIN, told: Vec::new() }, !bg))
 }
 
@@ -686,7 +688,7 @@ pub fn acquire(store_dir: &Path, payload: &Value, max_wait: Duration, mut sleep:
             let advice = advice(&bs);
             if let Some(advice) = advice.filter(|_| lock.tell(&me, &others[0].id)) {
                 let w = who(&others, &Store::new(store_dir).peers());
-                return ("advised", Some(refusal(format!("{MARKER} Not run: {w} has been building in this checkout for {} s. {advice}", (waited + ran_before).as_secs()))));
+                return ("advised", Some(refusal(format!("{MARKER} Not run: {w} has been building in this checkout for {} s. Nothing in this call ran, file edits included. {advice}", (waited + ran_before).as_secs()))));
             }
         }
         first.get_or_insert(others);
@@ -1085,6 +1087,21 @@ target-dir = \"out\"
         // Taking the .NET offer skips the lock; naming the shared artifacts dir does not.
         assert_eq!(run("H", "h1", "dotnet test x --artifacts-path bin/ccx-side", 0).0, "held");
         assert_eq!(run("I", "i1", "dotnet build --artifacts-path=artifacts", 0).0, "gave_up");
+    }
+
+    #[test]
+    fn a_refusal_quotes_the_build_and_says_nothing_ran() {
+        let (s, repo) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (d, r) = (s.path(), repo.path());
+        warm(r);
+        let chain = "cd . && cat > edit.py <<'E'\nprint(1)\nE\nrtk cargo test --workspace";
+        acquire(d, &call("A", "a1", "PreToolUse", r, chain), MAX_WAIT, |_| {}, || 1_000);
+        let (outcome, out) = acquire(d, &call("B", "b1", "PreToolUse", r, "cargo test -p x $(echo)"), MAX_WAIT, |_| {}, || 1_100);
+        assert_eq!(outcome, "advised");
+        let out = out.unwrap();
+        let t = out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
+        assert!(t.contains("`cargo test --workspace` has been building") && !t.contains("edit.py"), "{t}");
+        assert!(t.contains("Nothing in this call ran, file edits included."), "{t}");
     }
 
     /// The time the holder had already run counts toward the 30 s, so a build that is old is not waited on again.

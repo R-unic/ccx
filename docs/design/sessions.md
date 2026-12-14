@@ -238,12 +238,13 @@ default timeout is taken to be the Bash tool's.
 
 - **PreToolUse** waits, polling twice a second, while another session holds the lock of the command's checkout (its
   git root after any `cd`). It then takes the lock. After 10 minutes it runs anyway. A wait of a second or more is
-  reported to Claude in one line, with the other session's name and command, so the delay is not mistaken for a slow
-  build.
+  reported to Claude in one line, with the other session's name and build command (the build itself, not the rest of its
+  chain), so the delay is not mistaken for a slow build.
 - **A long-blocked build is moved or handed back.** Once the other session's build has run 30 s, counting the time
   it had already run when this call arrived plus the time spent waiting (so a build found 40 s old is acted on at
   once, not after another 30 s), a locked build is either **rewritten** into separate output (next item) or
-  **refused** with the other session's command and what to do instead. A refusal comes once per session for each
+  **refused** with the other session's build command, a note that nothing in the call ran (file edits included) and
+  what to do instead. A refusal comes once per session for each
   blocking build: the same command sent again waits. Whether this beats waiting is not measured. The guard log
   before this rule (2026-12-09): 94 contended calls, 62 waited (median 69 s, longest 413 s) and 32 were handed back
   after a fixed 30 s.
