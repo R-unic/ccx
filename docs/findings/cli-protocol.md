@@ -143,6 +143,9 @@ latest earlier turn; rewinding to before the first message starts a brand-new se
   `cwd` is that folder. The repo has to have a commit. The main repo then shows `.claude/` as untracked (not ignored for you).
 - `--resume <id>` finds the session from the main repo folder and from the worktree folder, and the resumed `init.cwd` is the
   worktree, so ccx keeps using the environment folder as its cwd. `--worktree` is only passed for a fresh session.
+- Base commit (CLI 2.1.346, 2026-12-13): by default the worktree starts at `origin/HEAD`, so commits not pushed are
+  missing from it. `--settings '{"worktree":{"baseRef":"head"}}'` starts it at the local `HEAD`. Checked in a throwaway
+  repo with one unpushed commit, an empty `CLAUDE_CONFIG_DIR` and no message sent (no account, no tokens). ccx passes it.
 - Merge and Remove are in the Git card, see [../design/features.md](../design/features.md) (X2).
 
 ## UserPromptSubmit hook (new session from Remote Control)

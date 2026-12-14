@@ -32,8 +32,9 @@ Claude command. The queue itself is W1.
   Optional one-line `commit_trailer`.
 - **Draft with Claude:** one `claude -p` run on haiku with no tools, fed the diff (capped at 12 KB). The text is shown
   for editing.
-- Worktree sessions use `claude --worktree`. Merge and Remove refuse on uncommitted or unmerged work unless you choose
-  "Remove anyway".
+- Worktree sessions use `claude --worktree`, with `worktree.baseRef` set to `head` in ccx's inline settings, so the
+  copy starts at the current commit (the CLI's default is the remote's default branch). Merge and Remove refuse on
+  uncommitted or unmerged work unless you choose "Remove anyway".
 - **Merge separate copies** (`auto_merge_worktree`, off by default): after a successful turn, a worktree under
   `.claude/worktrees` with commits and nothing uncommitted is merged into the main checkout's current branch. ccx does
   it because the CLI keeps a worktree session's git inside its worktree. A trial merge (`git merge-tree`) finds

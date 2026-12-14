@@ -241,6 +241,10 @@ impl SessionConfig {
         if self.no_connectors {
             s.insert("disableClaudeAiConnectors".into(), true.into());
         }
+        // The CLI's default starts a worktree at the remote's default branch, which lacks commits not pushed yet.
+        if self.worktree && self.resume.is_none() {
+            s.insert("worktree".into(), serde_json::json!({ "baseRef": "head" }));
+        }
         let mut hooks = serde_json::Map::new();
         let mut pre = Vec::new();
         if let Some(cmd) = bash_hook {
@@ -964,6 +968,9 @@ mod tests {
         assert!(!has(&c));
         c.worktree = true;
         assert!(has(&c));
+        let a: Vec<String> = c.args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        let v: serde_json::Value = serde_json::from_str(&a[a.iter().position(|x| x == "--settings").unwrap() + 1]).unwrap();
+        assert_eq!(v["worktree"]["baseRef"], "head", "the copy has the commits not pushed yet");
         c.resume = Some("sid".into());
         assert!(!has(&c), "a resumed session must not create another worktree");
     }
