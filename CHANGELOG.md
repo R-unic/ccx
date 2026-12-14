@@ -2,6 +2,20 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.48.0] - 2026-12-14
+
+### Features
+
+- handoff: Name the account a follow-up session runs on (`36a90e1`)
+- usage: Count retro and skill eval tokens in token history (`686bebb`)
+- handoff: Let Claude start a follow-up session when you ask it to (`8297d5d`)
+
+### Fixes
+
+- retro: Do not call a rule a one-off when its failure cannot be measured (`07cbd79`)
+- lock: Name the build holding the lock and say the refused call ran nothing (`69bdd24`)
+- handoff: Keep a follow-up session where the work it continues is (`1894624`)
+
 ## [0.47.0] - 2026-12-14
 
 ### Features
