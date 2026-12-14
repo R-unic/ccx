@@ -302,8 +302,6 @@ pub struct ChatView {
     envs: Vec<PathBuf>,
     /// Pinned and recently used folders offered on the start screen (filled off-thread).
     recent_folders: Vec<PathBuf>,
-    /// The start screen's Options section is unfolded.
-    start_options_open: bool,
     /// Saved CLI sessions of the current environment, newest first (read-only history, filled off-thread).
     saved: Vec<ccx_history::SessionInfo>,
     /// The folder `saved` lists, and whether that list has been read yet (else the sidebar says it is loading).
@@ -1252,7 +1250,6 @@ impl ChatView {
             envs_loading: false,
             envs: Vec::new(),
             recent_folders: Vec::new(),
-            start_options_open: false,
             saved: Vec::new(),
             saved_for: PathBuf::new(),
             saved_loaded: false,

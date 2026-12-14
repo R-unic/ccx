@@ -6,7 +6,7 @@ use std::path::Path;
 /// Folders offered as buttons, the current one included.
 const FOLDERS_SHOWN: usize = 4;
 const SEPARATE_COPY: &str = "Work on a separate copy";
-const SEPARATE_COPY_WHY: &str = "Claude's changes stay in a copy of this project, apart from your files, until you merge them.";
+const SEPARATE_COPY_WHY: &str = "Keeps Claude's changes apart from your files until merged.";
 
 /// The folder buttons: the current folder, then the others in their given order (pinned, then recent).
 fn folder_choices(current: &Path, others: &[PathBuf]) -> Vec<PathBuf> {
@@ -124,38 +124,22 @@ impl ChatView {
         rows
     }
 
-    /// Choices most people can leave alone, folded under "Options". Only git projects have one so far.
-    fn start_options(&self, cx: &mut Context<Self>) -> Option<Div> {
+    /// The separate copy switch, one click away. Only a git project has it.
+    fn start_options(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         if !in_git_repo(&self.cwd) || !self.worktree_choosable() {
             return None;
         }
-        // A choice that is on stays visible.
-        let open = self.start_options_open || self.worktree;
-        let header = div()
-            .id("start-options")
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .rounded(ui::radius(6.))
-            .text_xs()
-            .text_color(theme::dim())
-            .cursor_pointer()
-            .hover(|s| s.bg(theme::hover_bg()))
-            .child(if open { "▾ Options" } else { "▸ Options" })
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.start_options_open = !this.start_options_open;
-                cx.notify();
-            }));
-        let separate_copy = open.then(|| {
+        Some(
             div()
                 .id("start-separate-copy")
+                .flex_none()
                 .w_full()
                 .max_w(px(420.))
                 .flex()
                 .items_center()
                 .gap_3()
-                .p_3()
+                .px_3()
+                .py_2()
                 .rounded(ui::radius(10.))
                 .bg(theme::panel())
                 .border_1()
@@ -165,9 +149,8 @@ impl ChatView {
                 .tooltip(ui::tip("Uses a git worktree (.claude/worktrees). Applies when the first message is sent."))
                 .child(div().flex_1().min_w_0().flex().flex_col().child(SEPARATE_COPY).child(div().text_xs().text_color(theme::dim()).child(SEPARATE_COPY_WHY)))
                 .child(switch(self.worktree))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_worktree(cx)))
-        });
-        Some(div().flex_none().w_full().flex().flex_col().items_center().gap_2().child(header).children(separate_copy))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_worktree(cx))),
+        )
     }
 
     /// Home state before the first message: the mark, the folder question, Options and example tasks.

@@ -12,8 +12,8 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
   within a date group.
 - **Top bar:** session title, folder chip, branch chip.
 - **Start screen** (before the first message): "Which folder should Claude work in?", with the current folder, up to
-  three pinned or recent ones and **Choose a folder** (a folder's full path is its tooltip). In a git project,
-  **Options** holds **Work on a separate copy** (a git worktree); the composer shows a chip for it only while it is on,
+  three pinned or recent ones and **Choose a folder** (a folder's full path is its tooltip). In a git project, a
+  **Work on a separate copy** switch (a git worktree) sits under the folders; the composer shows a chip for it only while it is on,
   or once a notice has replaced the start screen. After the first message the chip stays, greyed out, while the session
   works in a worktree under `.claude/worktrees`, including one that was resumed or taken over by a reload. New sessions start with the last choice (Settings > Code,
   **Remember separate copy**, turns that off); resumed ones are not affected. Composer chips that flip a setting (this

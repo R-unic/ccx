@@ -189,7 +189,7 @@ impl ChatView {
         Some(self.toggle_chip("chip-fast", "⚡", label, on, true).tooltip(ui::tip(tip)).on_click(cx.listener(|this, _, _, cx| this.toggle_fast(cx))))
     }
 
-    /// The "Separate copy" (git worktree) chip. The start screen's Options holds the choice, so before the first
+    /// The "Separate copy" (git worktree) chip. The start screen holds the switch, so before the first
     /// message the chip shows only while it is on, or once the chat has left the start screen (a notice is showing).
     /// After that it stays, greyed out, for as long as the session works in a worktree.
     pub(super) fn worktree_chip(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -406,7 +406,7 @@ mod tests {
             v.prewarm();
             assert!(v.session.is_some());
             assert!(v.worktree_choosable());
-            assert!(v.worktree_chip(cx).is_none(), "off, the choice lives under the start screen's Options");
+            assert!(v.worktree_chip(cx).is_none(), "off, the switch lives on the start screen");
             v.toggle_worktree(cx);
             // The killed process still reports its exit from its reader thread: that must not reach the chat.
             std::thread::sleep(Duration::from_secs(1));
