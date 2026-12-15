@@ -218,6 +218,7 @@ id is `APP_ID` in `discord.rs`, or set `CCX_DISCORD_APP_ID` when building.
 | Ctrl+` | Show or hide the side terminal (with it focused, Esc, Ctrl+B, Ctrl+C, Ctrl+L, Ctrl+N, Ctrl+J, Ctrl+K and Shift+Tab go to the shell) |
 | Ctrl+Shift+C, Ctrl+C with text selected | Copy the terminal selection (Ctrl+C with nothing selected interrupts the program) |
 | Ctrl+V, Shift+Insert | Paste into the terminal |
+| Ctrl+C with an image open full size | Copy the image (also: right click it or a thumbnail, or their Copy button) |
 | Shift+PageUp / PageDown, Shift+Home / End | Scroll the terminal's scrollback (a full-screen program such as `less` gets the keys itself) |
 | Ctrl+Shift+L | Dark / light |
 | Ctrl+L | Focus the composer |

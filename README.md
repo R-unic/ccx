@@ -81,7 +81,7 @@ Savings are only worth having if the model still sees what it needs.
 |---|---|
 | **Chat** | Streaming transcript, collapsible Thought rows, permission cards, a plan review sidebar |
 | **Input** | `/` command menu, `@` file mentions (gitignore-aware), `AskUserQuestion` modal |
-| **Results** | Tool-result images with a lightbox: fit to window, zoom and pan |
+| **Results** | Tool-result images with a lightbox: fit to window, zoom and pan; copy to the clipboard |
 | **Queue and drafts** | Queue messages while a turn runs; drafts survive restarts |
 
 ### Run many sessions

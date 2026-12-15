@@ -859,6 +859,16 @@ fn tool_result_images_are_shown(cx: &mut TestAppContext) {
         cx.notify();
     });
     cx.run_until_parked();
+    // Ctrl+C with the image open puts that image on the clipboard.
+    let composer = view.read_with(cx, |v, _| v.composer.clone());
+    cx.update(|window, cx| window.focus(&composer.focus_handle(cx)));
+    cx.dispatch_action(crate::composer::Copy);
+    let copied = cx.update(|_, cx| cx.read_from_clipboard()).expect("something on the clipboard");
+    assert!(matches!(copied.entries().first(), Some(ClipboardEntry::Image(i)) if i.format == ImageFormat::Png));
+    view.read_with(cx, |v, _| {
+        assert!(v.lightbox.is_some(), "copying leaves the image open");
+        assert!(v.toasts.list.iter().any(|t| matches!(&t.notice, Notice::Info(m) if m.starts_with("Image copied"))));
+    });
     cx.dispatch_action(Interrupt);
     view.read_with(cx, |v, _| assert!(v.lightbox.is_none(), "Esc closes the full-size view first"));
 }

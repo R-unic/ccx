@@ -41,8 +41,12 @@ async-channel = "2"
 unicode-segmentation = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
+[target.'cfg(windows)'.dependencies]
+# Copying images: GPUI puts only "PNG" on the Windows clipboard, arboard adds the standard bitmap.
+arboard = "3"
+
 [dev-dependencies]
-gpui = { version = "0.2.2", features = ["test-support"] }
+gpui ={ version = "0.2.2", features = ["test-support"] }
 tempfile = "3"
 
 [target.'cfg(windows)'.build-dependencies]

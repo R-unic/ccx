@@ -132,28 +132,7 @@ impl ChatView {
                 let thumbs = self.user_images.get(&item_ix).cloned().map(|set| {
                     let mut strip = div().flex().flex_wrap().justify_start().gap_2().max_w(relative(0.85));
                     for (n, s) in set.iter().enumerate() {
-                        let (tw, th) = super::images::user_thumb_size(s.w, s.h);
-                        let (image, w, h) = (s.image.clone(), s.w, s.h);
-                        strip = strip.child(
-                            div()
-                                .id(ElementId::Name(format!("user-thumb-{item_ix}-{n}").into()))
-                                .w(px(tw))
-                                .h(px(th))
-                                .flex_none()
-                                .rounded(ui::radius(8.))
-                                .overflow_hidden()
-                                .border_1()
-                                .border_color(theme::border())
-                                .bg(theme::code_bg())
-                                .cursor_pointer()
-                                .hover(|st| st.border_color(theme::accent()))
-                                .tooltip(ui::tip("Open full size"))
-                                .child(img(s.image.clone()).size_full().object_fit(ObjectFit::Contain))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.lightbox = Some(super::images::Lightbox::new(image.clone(), w, h));
-                                    cx.notify();
-                                })),
-                        );
+                        strip = strip.child(self.thumbnail(format!("user-thumb-{item_ix}-{n}"), s, super::images::user_thumb_size(s.w, s.h), cx));
                     }
                     strip
                 });

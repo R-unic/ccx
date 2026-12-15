@@ -73,6 +73,10 @@ impl Lightbox {
         Lightbox { image, w, h, scale: None, pan: (0., 0.), drag: None }
     }
 
+    pub(super) fn image(&self) -> Arc<Image> {
+        self.image.clone()
+    }
+
     /// Actual size in window px: one image pixel per logical pixel.
     fn natural(&self) -> (f32, f32) {
         (self.w as f32 * ui::zoom(), self.h as f32 * ui::zoom())
@@ -171,7 +175,89 @@ pub(super) fn user_thumb_size(w: u32, h: u32) -> (f32, f32) {
     ((w as f32 * s).max(1.0), (h as f32 * s).max(1.0))
 }
 
+/// Puts `image` on the clipboard. GPUI writes only the registered "PNG"/"JFIF" formats on Windows, which many apps
+/// cannot paste; arboard adds the standard bitmap too.
+#[cfg(all(windows, not(test)))]
+fn write_bitmap(image: &Image) -> Result<(), String> {
+    let rgba = ::image::load_from_memory(image.bytes()).map_err(|e| e.to_string())?.into_rgba8();
+    let (width, height) = (rgba.width() as usize, rgba.height() as usize);
+    let data = arboard::ImageData { width, height, bytes: rgba.into_raw().into() };
+    arboard::Clipboard::new().and_then(|mut c| c.set_image(data)).map_err(|e| e.to_string())
+}
+
 impl ChatView {
+    /// Copies an image to the clipboard and says so in a toast.
+    pub(super) fn copy_image(&mut self, image: Arc<Image>, cx: &mut Context<Self>) {
+        // Decoding a large screenshot takes a while, so it happens on a worker.
+        #[cfg(all(windows, not(test)))]
+        {
+            let write = cx.background_executor().spawn(async move { write_bitmap(&image) });
+            cx.spawn(async move |this, cx| {
+                let done = write.await;
+                let _ = this.update(cx, |this, cx| this.copied_image(done, cx));
+            })
+            .detach();
+        }
+        // Tests use GPUI's in-memory clipboard, never the real one.
+        #[cfg(not(all(windows, not(test))))]
+        {
+            cx.write_to_clipboard(ClipboardItem::new_image(&image));
+            self.copied_image(Ok(()), cx);
+        }
+    }
+
+    fn copied_image(&mut self, done: Result<(), String>, cx: &mut Context<Self>) {
+        self.toast(match done {
+            Ok(()) => Notice::Info("Image copied to the clipboard".into()),
+            Err(e) => Notice::Error(format!("Could not copy the image: {e}")),
+        });
+        cx.notify();
+    }
+
+    /// A clickable thumbnail `size` big: a click opens it full size, its corner button or a right click copies it.
+    pub(super) fn thumbnail(&self, id: String, s: &Shown, size: (f32, f32), cx: &mut Context<Self>) -> Stateful<Div> {
+        let (image, w, h) = (s.image.clone(), s.w, s.h);
+        let (copy, right_copy) = (image.clone(), image.clone());
+        let group = SharedString::from(id.clone());
+        div()
+            .id(ElementId::Name(id.into()))
+            .group(group.clone())
+            .relative()
+            .w(px(size.0))
+            .h(px(size.1))
+            .flex_none()
+            .rounded(ui::radius(8.))
+            .overflow_hidden()
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::code_bg())
+            .cursor_pointer()
+            .hover(|st| st.border_color(theme::accent()))
+            .active(|st| st.opacity(0.85))
+            .tooltip(ui::tip("Open full size"))
+            .child(img(s.image.clone()).size_full().object_fit(ObjectFit::Contain))
+            .child(
+                div().absolute().top_1().right_1().invisible().group_hover(group, |st| st.visible()).child(
+                    ui::icon_button("copy-image", "⧉", false)
+                        .size(px(22.))
+                        .bg(theme::surface())
+                        .tooltip(ui::tip("Copy image"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.copy_image(copy.clone(), cx);
+                        })),
+                ),
+            )
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.copy_image(right_copy.clone(), cx);
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.lightbox = Some(Lightbox::new(image.clone(), w, h));
+                cx.notify();
+            }))
+    }
+
     /// Thumbnails for the images of `tools`, in order; `None` when there are none. `key` keeps element ids unique.
     pub(super) fn image_strip<'a>(&self, key: usize, tools: impl IntoIterator<Item = &'a ToolItem>, indent: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let all: Vec<Rc<Vec<Shown>>> = tools.into_iter().filter(|t| !t.images.is_empty()).map(|t| self.images.get(&t.id, &t.images)).collect();
@@ -179,30 +265,7 @@ impl ChatView {
         let mut n = 0usize;
         for set in &all {
             for s in set.iter() {
-                let (tw, th) = thumb_size(s.w, s.h);
-                let (image, w, h) = (s.image.clone(), s.w, s.h);
-                strip = strip.child(
-                    div()
-                        .id(ElementId::Name(format!("thumb-{key}-{n}").into()))
-                        .relative()
-                        .w(px(tw))
-                        .h(px(th))
-                        .flex_none()
-                        .rounded(ui::radius(8.))
-                        .overflow_hidden()
-                        .border_1()
-                        .border_color(theme::border())
-                        .bg(theme::code_bg())
-                        .cursor_pointer()
-                        .hover(|st| st.border_color(theme::accent()))
-                        .active(|st| st.opacity(0.85))
-                        .tooltip(ui::tip("Open full size"))
-                        .child(img(s.image.clone()).size_full().object_fit(ObjectFit::Contain))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.lightbox = Some(Lightbox::new(image.clone(), w, h));
-                            cx.notify();
-                        })),
-                );
+                strip = strip.child(self.thumbnail(format!("thumb-{key}-{n}"), s, thumb_size(s.w, s.h), cx));
                 n += 1;
             }
         }
@@ -210,7 +273,7 @@ impl ChatView {
     }
 
     /// One image over a dimmed window, fitted to it. Ctrl+scroll zooms, scroll or drag pans, a click on the image
-    /// toggles actual size; a click outside it or Esc closes.
+    /// toggles actual size; a click outside it or Esc closes. Ctrl+C, a right click on it or the caption's button copies.
     pub(super) fn lightbox_view(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let lb = self.lightbox.as_ref()?;
         let st = stage(window);
@@ -225,6 +288,12 @@ impl ChatView {
             .h(gpui::px(h))
             .cursor_pointer()
             .child(img(lb.image.clone()).size_full().object_fit(ObjectFit::Contain))
+            .on_mouse_down(MouseButton::Right, cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                if let Some(image) = this.lightbox.as_ref().map(|lb| lb.image.clone()) {
+                    this.copy_image(image, cx);
+                }
+            }))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
                 let st = stage(window);
@@ -308,7 +377,24 @@ impl ChatView {
                             .text_xs()
                             .text_color(hsla(0., 0., 1., 0.85))
                             .child(format!("{} × {}  ·  {:.0}%", lb.w, lb.h, scale * 100.))
-                            .child(div().opacity(0.6).child("·  Ctrl+scroll to zoom  ·  scroll or drag to move  ·  Esc to close")),
+                            .child(div().opacity(0.6).child("·  Ctrl+scroll to zoom  ·  scroll or drag to move  ·  Esc to close"))
+                            // The wrapper keeps the press from reaching the scrim, which would close the lightbox.
+                            .child(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
+                                div()
+                                    .id("lightbox-copy")
+                                    .px_2()
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .bg(hsla(0., 0., 1., 0.14))
+                                    .hover(|s| s.bg(hsla(0., 0., 1., 0.28)))
+                                    .active(|s| s.opacity(0.7))
+                                    .tooltip(ui::tip("Copy image (Ctrl+C)"))
+                                    .child("Copy")
+                                    .on_click(cx.listener({
+                                        let image = lb.image.clone();
+                                        move |this, _, _, cx| this.copy_image(image.clone(), cx)
+                                    })),
+                            )),
                     ),
                 ),
         )

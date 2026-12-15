@@ -263,6 +263,13 @@ impl Render for ChatView {
                     cx.notify();
                 }
             }))
+            // With an image open full size, Ctrl+C copies it, ahead of any text selected behind it.
+            .capture_action(cx.listener(|this, _: &crate::composer::Copy, _, cx| {
+                if let Some(image) = this.lightbox.as_ref().map(|lb| lb.image()) {
+                    cx.stop_propagation();
+                    this.copy_image(image, cx);
+                }
+            }))
             .on_action(cx.listener(|_, _: &crate::composer::Copy, _, cx| {
                 if let Some(t) = select::selected_text() {
                     cx.write_to_clipboard(ClipboardItem::new_string(t));
