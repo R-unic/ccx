@@ -151,7 +151,8 @@ wrapper adds about 1.2 s to a launch and 28 MB.
 - **X9.3 Keep-warm:** removed. The tip fired before the user had done anything wrong, and tips are for user error only.
 - **X9.4 Hand off, experimental** (`handoff.rs`): starts a new session whose message box holds a seed built from the
   first and latest requests, open todos, files touched and the last failure. It is never sent automatically and the
-  original stays. Much cheaper than `/compact` to make, but the outcome is not compared.
+  original stays. Handing off a session that itself began from a seed carries the original task over, not the old seed
+  as text. Much cheaper than `/compact` to make, but the outcome is not compared.
 - **M10.1 Offer at task boundaries, experimental:** when a turn ends a task (it ran `git commit` with no open task-list
   items, or it finished the list) and the context is 200K or more (3/4 of a smaller window, such as 150K under a 200K
   cap), a card above the message box offers a handoff. Accepting asks the old session for a note under 200 words

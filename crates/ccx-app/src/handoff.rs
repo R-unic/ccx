@@ -255,14 +255,36 @@ pub fn excerpt(s: &str, max: usize) -> String {
     format!("{}… [cut, {} more characters]", cut.trim_end(), s.chars().count() - max)
 }
 
+/// How every seed starts.
+const OPENING: &str = "I am continuing earlier work from a previous session. This summary was built from that session's own records; read the files fresh rather than trusting it.\n";
+
+/// The `## name` section of a seed, up to whatever [`seed`] may put after it.
+fn section<'a>(note: &'a str, name: &str) -> Option<&'a str> {
+    let body = note.split_once(&format!("\n## {name}\n"))?.1;
+    let ends = ["\n## Latest request\n", "\n## Note from the previous session\n", "\n## Open todos\n", "\n## Files touched\n", "\n## Last failure\n", "\n(Previous session id: ", "\nContinue from here."];
+    Some(body[..ends.iter().filter_map(|e| body.find(e)).min().unwrap_or(body.len())].trim())
+}
+
+/// A session that was itself started from a seed has the whole note as its first message: take the `name` section out
+/// of it, however deeply notes are nested, so that a chain of handoffs does not quote itself.
+fn unwrap<'a>(mut message: &'a str, name: &str) -> &'a str {
+    while message.trim_start().starts_with(OPENING.trim_end()) {
+        message = section(message, name).unwrap_or_default();
+    }
+    message.trim()
+}
+
 pub fn seed(i: &Input) -> String {
-    let mut out = String::from("I am continuing earlier work from a previous session. This summary was built from that session's own records; read the files fresh rather than trusting it.\n");
+    let task = unwrap(i.task, "Task");
+    // The latest message is still the old note when nothing was said since: keep the request it carried.
+    let latest = unwrap(i.latest, "Latest request");
+    let mut out = String::from(OPENING);
     out.push_str("\n## Task\n");
-    out.push_str(&excerpt(i.task, EXCERPT_CHARS));
+    out.push_str(&excerpt(task, EXCERPT_CHARS));
     out.push('\n');
-    if !i.latest.trim().is_empty() && i.latest.trim() != i.task.trim() {
+    if !latest.is_empty() && latest != task {
         out.push_str("\n## Latest request\n");
-        out.push_str(&excerpt(i.latest, EXCERPT_CHARS));
+        out.push_str(&excerpt(latest, EXCERPT_CHARS));
         out.push('\n');
     }
     if let Some(n) = i.note {
@@ -392,6 +414,18 @@ mod tests {
         assert!(note_is_cheap(Some(Duration::from_secs(59 * 60))));
         assert!(!note_is_cheap(Some(crate::tips::CACHE_TTL)));
         assert!(!note_is_cheap(Some(Duration::from_secs(5 * 3600))));
+    }
+
+    #[test]
+    fn a_handoff_of_a_handoff_does_not_quote_the_old_note() {
+        let input = |task, latest| Input { task, latest, note: None, files: &[], todos: &[], failure: None, original: Some("abc") };
+        let first = seed(&input("Add a parser", "add the tests"));
+        assert_eq!(seed(&input(&first, &first)), first, "nothing said since: the request is kept");
+        let later = seed(&input(&first, "now the docs"));
+        assert!(later.contains("## Task\nAdd a parser\n\n## Latest request\nnow the docs\n") && later.matches("## Task").count() == 1, "{later}");
+        // Notes already nested by an earlier build are unwrapped too.
+        let nested = format!("{OPENING}\n## Task\n{first}\n\nContinue from here.");
+        assert_eq!(seed(&input(&nested, "add the tests")), first);
     }
 
     #[test]
