@@ -40,7 +40,8 @@ impl Environment {
     }
 }
 
-/// Folders not worth offering as environments: temp folders (probes, scratchpads, test runs) and git worktrees
+/// Folders not worth offering as environments: temp folders (probes, scratchpads, test runs), probe folders under a
+/// `ccx-probe` directory, the Claude desktop app's own folders under `AppData\Roaming\Claude`, and git worktrees
 /// (`claude --worktree` sessions under `.claude\worktrees`, or any folder whose `.git` is a file pointing elsewhere).
 pub fn is_ephemeral(p: &Path) -> bool {
     let norm = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
@@ -51,7 +52,9 @@ pub fn is_ephemeral(p: &Path) -> bool {
     }
     let parts: Vec<&str> = s.split('\\').collect();
     let has = |a: &str, b: &str| parts.windows(2).any(|w| w[0] == a && w[1] == b);
-    if has("local", "temp") || has(".claude", "worktrees") || parts.iter().any(|c| *c == "scratchpad" || c.starts_with("scratchpad-")) {
+    let generated = |c: &&str| *c == "ccx-probe" || *c == "scratchpad" || c.starts_with("scratchpad-");
+    let desktop_app = parts.windows(3).any(|w| w == ["appdata", "roaming", "claude"]);
+    if has("local", "temp") || has(".claude", "worktrees") || desktop_app || parts.iter().any(generated) {
         return true;
     }
     // A linked git worktree has a `.git` file ("gitdir: ...") instead of a folder.

@@ -160,6 +160,8 @@ fn temp_folders_and_worktrees_are_not_environments() {
     assert!(is_ephemeral(&tmp));
     assert!(is_ephemeral(std::path::Path::new(r"C:\Users\x\AppData\Local\Temp\claude-s-1\scratchpad\repo")));
     assert!(is_ephemeral(std::path::Path::new(r"C:\code\app\.claude\worktrees\jolly-leaping-hare")));
+    assert!(is_ephemeral(std::path::Path::new(r"D:\ccx-probe\m11\c\roles\work")));
+    assert!(is_ephemeral(std::path::Path::new(r"C:\Users\x\AppData\Roaming\Claude\scratch-workspaces\a\b")));
     assert!(!is_ephemeral(std::path::Path::new(r"C:\Users\x\dev\rust\ccx")));
     // A linked worktree elsewhere: `.git` is a file.
     let wt = tempfile::tempdir_in(std::env::current_dir().unwrap()).ok();
