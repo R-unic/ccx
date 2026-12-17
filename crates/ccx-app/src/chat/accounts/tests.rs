@@ -135,6 +135,35 @@ fn lists_then_switches_and_flags_the_change() {
 }
 
 #[test]
+fn an_expired_login_is_shown_and_signing_in_again_clears_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state: serde_json::Value = serde_json::from_str(include_str!("../../../../../fixtures/cswap/list.json")).unwrap();
+    for a in state["accounts"].as_array_mut().unwrap() {
+        a["loginExpiresAt"] = "2099-01-01T00:00:00Z".into();
+    }
+    state["accounts"][2]["usageStatus"] = "relogin_required".into();
+    std::fs::write(dir.path().join("state.json"), state.to_string()).unwrap();
+    let mut a = AccountsState::with_cswap(Some(mock_cswap(dir.path())), waker());
+    wait(&mut a, |a| a.list.is_some());
+    assert!(a.login_expired(3) && !a.login_expired(1) && !a.login_expired(2));
+    a.start_login(Some(3));
+    wait(&mut a, |a| !a.logging_in && !a.loading && !a.login_expired(3));
+    assert!(a.last_switch.as_deref().is_some_and(|s| s.contains("#3")));
+    let calls = std::fs::read_to_string(dir.path().join("calls.jsonl")).unwrap();
+    assert!(calls.lines().any(|l| l == r#"["login","3"]"#), "{calls}");
+
+    // A turn refused by the API marks the session's account even while cswap still says ok, and a re-list keeps it.
+    a.set_running(7, Some(Run { account: 2, isolated: true }));
+    assert_eq!(a.turn_login(7, true), Some(2), "told once");
+    wait(&mut a, |a| !a.loading);
+    assert!(a.login_expired(2));
+    assert_eq!(a.turn_login(7, true), None);
+    wait(&mut a, |a| !a.loading);
+    assert_eq!(a.turn_login(7, false), None);
+    assert!(!a.login_expired(2), "a turn that works clears it");
+}
+
+#[test]
 fn a_failed_switch_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let mut c = mock_cswap(dir.path());

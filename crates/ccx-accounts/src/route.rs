@@ -62,9 +62,9 @@ impl Standing {
     }
 }
 
-/// `None` for stale data, an expired plan, or no figures at all.
+/// `None` for stale data, an expired plan or login, or no figures at all.
 pub fn standing(a: &Account, now: u64) -> Option<Standing> {
-    if a.stale() || a.plan_expired {
+    if a.stale() || a.plan_expired || a.login_expired(now) {
         return None;
     }
     [Window::FiveHour, Window::SevenDay]

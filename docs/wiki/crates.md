@@ -334,7 +334,7 @@ A stand-in for `claude -p --input-format stream-json --output-format stream-json
 
 `tools/mock-cswap`
 
-A stand-in for `cswap` (list/status/switch/remove/auto/run). Touches no real account; every call is recorded.
+A stand-in for `cswap` (list/status/switch/remove/login/auto/run). Touches no real account; every call is recorded.
 
 ## wiki
 

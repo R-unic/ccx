@@ -29,7 +29,9 @@ impl ChatView {
         let pinned = a.pin(self.uid);
         let failed = a.pin_failed.contains_key(&self.uid);
         let on = self.pop == Some(Pop::Account);
+        let expired = a.login_expired(acc.number);
         let (label, color, tip) = match (a.switching, old) {
+            (None, false) if expired => (format!("#{} login expired", acc.number), theme::danger(), format!("The login of account #{} ({}) has expired  ·  click to sign in again", acc.number, acc.email)),
             (_, _) if failed => (format!("#{} pinned", acc.number), theme::danger(), format!("This session's launch on account #{} failed; open to choose \"Follow active\"", acc.number)),
             (Some(n), _) if pinned.is_none() => (format!("#{} → #{n}…", acc.number), theme::accent(), "Switching account".to_owned()),
             (_, true) => (
@@ -47,7 +49,7 @@ impl ChatView {
             }
             cx.notify();
         }));
-        Some(if old { chip.text_color(theme::warn()) } else { chip })
+        Some(if expired && !old { chip.text_color(theme::danger()) } else if old { chip.text_color(theme::warn()) } else { chip })
     }
 
     /// The account popover above the composer: the accounts with their usage; a click on another one asks to switch.
@@ -70,13 +72,16 @@ impl ChatView {
                 (l(acc.five_hour.as_ref()), l(acc.seven_day.as_ref()))
             };
             let usage = usage_short(five, week);
+            let expired = a.login_expired(n);
             let tint = usage.as_ref().map_or(theme::dim(), |(_, w)| if *w >= 90.0 { theme::danger() } else if *w >= 75.0 { theme::warn() } else { theme::dim() });
+            let tint = if expired { theme::danger() } else { tint };
             let mut sub = acc.plan.clone();
             if let Some((u, _)) = &usage {
                 sub = if sub.is_empty() { u.clone() } else { format!("{sub} · {u}") };
             }
-            if acc.stale() {
-                sub = format!("{sub}{}stale", if sub.is_empty() { "" } else { " · " });
+            // An expired login explains old figures, so it replaces "stale".
+            if let Some(word) = expired.then_some("login expired").or_else(|| acc.stale().then_some("stale")) {
+                sub = format!("{sub}{}{word}", if sub.is_empty() { "" } else { " · " });
             }
             let is_best = a.best().is_some_and(|b| b.number == n) && list.accounts.len() > 1;
             let tag = match (acc.active, mine == Some(n)) {
@@ -126,7 +131,8 @@ impl ChatView {
                         })),
                 )
                 // X8: "This session" pins only this session here; "Everything" switches the active account.
-                .children((can_pin && pinned != Some(n) && !(acc.active && pinned.is_none())).then(|| {
+                .children(expired.then(|| self.sign_in_again(("acc-pop-relogin", n as usize), n, cx).text_xs()))
+                .children((can_pin && !expired && pinned != Some(n) && !(acc.active && pinned.is_none())).then(|| {
                     ui::button(("acc-pop-pin", n as usize), "This session", Kind::Ghost).text_xs().tooltip(ui::tip("Run only this session on this account (through `cswap run`). The active account and other sessions stay; this session restarts on its next message with a cold prompt cache.")).on_click(cx.listener(move |this, _, _, cx| {
                         // The row itself opens the switch confirmation; this button must not also trigger it.
                         cx.stop_propagation();
@@ -157,7 +163,7 @@ impl ChatView {
                 if this.accounts.logging_in {
                     this.accounts.cancel_login();
                 } else {
-                    this.accounts.start_login();
+                    this.accounts.start_login(None);
                 }
                 cx.notify();
             }));

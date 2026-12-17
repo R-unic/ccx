@@ -145,6 +145,15 @@ fn a_wrap_up_stops_nothing_once_the_window_has_reset() {
 }
 
 #[test]
+fn a_dead_login_is_read_from_the_cli_text_or_a_401() {
+    let r = TurnResult { is_error: true, result: Some("Failed to authenticate: OAuth session expired and could not be refreshed".into()), ..Default::default() };
+    assert!(auth_failure(&r));
+    assert!(!auth_failure(&TurnResult { is_error: false, ..r.clone() }), "a reply that quotes the words is not one");
+    assert!(auth_failure(&TurnResult { is_error: true, error_detail: Some("api_error_status=401".into()), ..Default::default() }));
+    assert!(!auth_failure(&TurnResult { is_error: true, result: Some("API Error: 500".into()), ..Default::default() }));
+}
+
+#[test]
 fn limit_text_alone_is_enough_and_other_errors_are_not_limits() {
     let r = |text: &str| TurnResult { is_error: true, result: Some(text.into()), ..Default::default() };
     let none = HashMap::new();

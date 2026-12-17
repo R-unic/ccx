@@ -568,6 +568,17 @@ impl ChatView {
             self.outbox_observe(&ev);
             self.release_finished_builds(&ev);
             self.transcript.apply(&ev);
+            // After the transcript, so the advice lands below the CLI's own error.
+            if let SessionEvent::Proto(p) = &ev {
+                if let Event::Result(r) = &p.event {
+                    let failed = ccx_session::transcript::auth_failure(r);
+                    if failed || !r.is_error {
+                        if let Some(n) = self.accounts.turn_login(self.uid, failed) {
+                            self.transcript.push_notice(Notice::Info(format!("The login of account #{n} has expired. Choose \"Sign in again\" in the account menu below, then send your message again.")));
+                        }
+                    }
+                }
+            }
             if let SessionEvent::Exited { code } = &ev {
                 self.pinned_exit(*code);
             }

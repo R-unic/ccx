@@ -85,6 +85,12 @@ fn title_case(s: &str) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
+/// Did this turn fail because the login no longer works? CLI 2.1.317 and 2.1.351 record "Failed to authenticate: OAuth
+/// session expired and could not be refreshed".
+pub fn auth_failure(r: &TurnResult) -> bool {
+    r.is_error && (r.result.as_deref().is_some_and(|t| t.trim_start().starts_with("Failed to authenticate")) || r.error_detail.as_deref().is_some_and(|d| d.contains("api_error_status=401")))
+}
+
 /// Did this turn fail on a usage limit? Verified against CLI 2.1.336: the failure text is the CLI's own
 /// "You've hit your <limit> · resets <time>" line (older builds: "… usage limit reached …"), and the stream carries a
 /// `rate_limit_event` whose window has status `rejected` and a `resetsAt`.
