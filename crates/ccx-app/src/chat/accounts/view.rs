@@ -252,7 +252,7 @@ impl ChatView {
                             if this.accounts.logging_in {
                                 this.accounts.cancel_login();
                             } else {
-                                this.accounts.start_login();
+                                this.accounts.start_login(None);
                             }
                             cx.notify();
                         })),
@@ -260,6 +260,19 @@ impl ChatView {
                 .children(a.last_switch.as_ref().map(|s| div().flex_1().min_w_0().text_xs().text_color(theme::dim()).child(s.clone()))),
         );
         Some(page.child(self.auto_row(cx)))
+    }
+
+    /// Runs `cswap login <n>` for an account whose login expired (the popover row and the Accounts card).
+    pub(super) fn sign_in_again(&self, id: (&'static str, usize), n: u32, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let label = if self.accounts.logging_in { "Signing in…" } else { "Sign in again" };
+        ui::button(id, label, Kind::Secondary)
+            .tooltip(ui::tip("Runs `cswap login` for this account and opens the sign-in page in your browser. The active account stays."))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                // The row under it opens the switch confirmation; this button must not also trigger that.
+                cx.stop_propagation();
+                this.accounts.start_login(Some(n));
+                cx.notify();
+            }))
     }
 
     fn account_row(&self, acc: &Account, cx: &mut Context<Self>) -> impl IntoElement {
@@ -310,13 +323,21 @@ impl ChatView {
         let stale = acc.stale() && !(acc.active && !self.accounts.live.is_empty()); // live session figures replace a stale cache
         let best = self.accounts.best().is_some_and(|b| b.number == n && self.accounts.account_count() > 1);
         let forecast = (!acc.stale()).then(|| self.accounts.forecast_line(acc)).flatten();
+        let expired = acc.login_expired(epoch(now));
         let mut notes = Vec::new();
         if lapsed {
             let what = if acc.plan_expired { "expired".to_string() } else { acc.subscription.replace('_', " ") };
             notes.push(format!("subscription {what}"));
         }
-        if stale {
+        if expired {
+            notes.push("login expired: sign in again to use this account".to_owned());
+            notes.extend(acc.usage_age_secs.map(|s| format!("usage as of {}", age_label(s))));
+        } else if stale {
             notes.push(format!("stale{}", acc.usage_age_secs.map(|s| format!(" ({})", age_label(s))).unwrap_or_default()));
+            // Not a dead login: Claude Code renews the access token on the account's next use.
+            if acc.usage_status == "token_expired" {
+                notes.push("access token expired, renewed on next use".to_owned());
+            }
             notes.extend(acc.usage_error.clone());
         }
         let initial: String = acc.email.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_default();
@@ -348,6 +369,8 @@ impl ChatView {
                     .child(div().truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(format!("#{n}{}{}", if acc.plan.is_empty() { "" } else { " · " }, acc.plan)))),
             )
             .children(best.then(|| pages::chip("Best next", theme::accent())))
+            .children(expired.then(|| pages::chip("Login expired", theme::danger())))
+            .children(expired.then(|| self.sign_in_again(("acc-relogin", n as usize), n, cx)))
             .child(if acc.active {
                 pages::chip("Active", theme::ok()).into_any_element()
             } else {
@@ -374,7 +397,7 @@ impl ChatView {
             .when(acc.active, |d| d.border_color(theme::accent().opacity(0.6)))
             .child(head)
             .children((!meters.is_empty()).then(|| div().flex().gap_5().children(meters)))
-            .children((!notes.is_empty()).then(|| div().text_xs().text_color(theme::warn()).child(notes.join(" · "))))
+            .children((!notes.is_empty()).then(|| div().text_xs().text_color(if expired { theme::danger() } else { theme::warn() }).child(notes.join(" · "))))
             .children(forecast.map(|f| div().text_xs().text_color(theme::dim()).child(f)))
     }
 
@@ -431,6 +454,9 @@ impl ChatView {
         let (text, yes): (String, Box<dyn Fn(&mut ChatView)>) = match c {
             Confirm::Switch(n) => {
                 let mut text = switch_text(n, self.live_session_count(), self.live_context_tokens(), self.unfinished_count());
+                if self.accounts.login_expired(n) {
+                    text = format!("The login of account #{n} has expired: sign in to it again first, or its turns will fail.\n\n{text}");
+                }
                 let pinned = self.pinned_titles(n);
                 if !pinned.is_empty() {
                     text = format!("{text}\n\n{}", pinned_stop_text(n, &pinned));

@@ -184,6 +184,13 @@ Per-account bars, a best-account marker with its reason, `route_rules` (folder, 
 only ever asks, never changes the model), a burn forecast (5-hour: pace of the last 45 minutes; weekly: average since the week began), "does queued work
 fit", and reset and threshold notices. Stale figures are never shown as zero. Logic is in `ccx-accounts::route`.
 
+An expired login is told apart from stale figures (`Account::login_expired`): cswap says `relogin_required` or
+`no_credentials`, `loginExpiresAt` has passed, or a turn on the account failed to authenticate (the CLI's "Failed to
+authenticate: …" result, or a 401). The composer chip, the account popover and the Accounts card say so and offer **Sign
+in again** (`cswap login <n>`), the switch confirmation warns, and the account is never offered as the best one. A
+refused turn's mark lasts until a turn works, a sign-in, or a changed `loginExpiresAt`. cswap's `token_expired` is not an
+expired login: that access token is renewed by itself.
+
 ## Also
 
 Voice dictation (`ccx-dictate`, Ctrl+Shift+D), Discord Rich Presence (see [../settings.md](../settings.md)), and hot

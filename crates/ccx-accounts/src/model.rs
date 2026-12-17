@@ -74,6 +74,8 @@ pub struct Account {
     /// `http-429` etc.
     pub usage_error: Option<String>,
     pub login_expires_at: Option<String>,
+    /// Set by the app, never by cswap: a turn on this account failed to authenticate and nothing has proven it since.
+    pub login_rejected: bool,
     /// `plan.subscriptionStatus` (`active`, `canceled`, ...). cswap reports no renewal or end date.
     pub subscription: String,
     /// `plan.expired`.
@@ -83,6 +85,14 @@ pub struct Account {
 impl Account {
     pub fn stale(&self) -> bool {
         self.last_known || self.usage_status != "ok" || self.usage_age_secs.is_some_and(|a| a > STALE_AFTER_SECS)
+    }
+    /// Only signing in again makes this account work: cswap found its refresh token dead (`relogin_required`) or
+    /// missing (`no_credentials`), the login's own end date has passed, or the CLI refused it. `token_expired` is not
+    /// one of these: that access token is renewed by itself.
+    pub fn login_expired(&self, now: u64) -> bool {
+        self.login_rejected
+            || matches!(self.usage_status.as_str(), "relogin_required" | "no_credentials")
+            || self.login_expires_at.as_deref().and_then(rfc3339_epoch).is_some_and(|end| now >= end)
     }
     /// Highest of the two windows, for sorting and the "near limit" colour.
     pub fn worst_pct(&self) -> Option<f64> {
@@ -151,6 +161,7 @@ fn account(v: &Value, active_hint: Option<u32>) -> Option<Account> {
         last_known: last_known && usage.is_some(),
         usage_error: s("usageError"),
         login_expires_at: s("loginExpiresAt"),
+        login_rejected: false,
         subscription: v.pointer("/plan/subscriptionStatus").and_then(Value::as_str).unwrap_or("").to_string(),
         plan_expired: v.pointer("/plan/expired").and_then(Value::as_bool).unwrap_or(false),
     })
@@ -249,6 +260,22 @@ mod tests {
         assert!(!a.stale());
         a.usage_age_secs = Some(STALE_AFTER_SECS + 1.0);
         assert!(a.stale());
+    }
+
+    #[test]
+    fn a_dead_login_is_told_apart_from_a_token_that_renews_itself() {
+        let acc = |status: &str, end: &str| parse_list(&format!(r#"{{"schemaVersion":1,"accounts":[{{"number":1,"usageStatus":"{status}","loginExpiresAt":"{end}"}}]}}"#)).unwrap().accounts.remove(0);
+        let now = rfc3339_epoch("2026-12-17T00:00:00Z").unwrap();
+        for status in ["relogin_required", "no_credentials"] {
+            assert!(acc(status, "2027-01-01T00:00:00Z").login_expired(now), "{status}");
+        }
+        for status in ["ok", "token_expired", "unavailable", "api_key"] {
+            assert!(!acc(status, "2027-01-01T00:00:00Z").login_expired(now), "{status}");
+        }
+        assert!(acc("ok", "2026-12-16T23:59:59Z").login_expired(now), "past its end date");
+        let mut rejected = acc("ok", "2027-01-01T00:00:00Z");
+        rejected.login_rejected = true;
+        assert!(rejected.login_expired(now));
     }
 
     #[test]

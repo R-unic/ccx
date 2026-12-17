@@ -109,13 +109,16 @@ impl Cswap {
         parse_status(&o.stdout)
     }
 
-    /// `cswap login`: signs in to another account (browser flow) and adds it; the active account stays. Waits up to
+    /// `cswap login`: signs in to another account (browser flow) and adds it; the active account stays. With
+    /// `number` (`cswap login <n>`) it signs in again as that stored account, whose login expired. Waits up to
     /// ten minutes for the user to finish signing in. Setting `cancel` kills the login (and its tree) and returns
     /// `Err("cancelled")`. The first `https://` URL it prints is opened in the default browser, because the child has
     /// no window of its own to do that from.
-    pub fn login(&self, cancel: &AtomicBool) -> Result<(), String> {
-        ccx_log::info!("cswap login");
-        let mut child = spawn_hidden(&self.spec(&["login"])).map_err(|e| format!("cswap login: {e}"))?;
+    pub fn login(&self, number: Option<u32>, cancel: &AtomicBool) -> Result<(), String> {
+        ccx_log::info!("cswap login {number:?}");
+        let number = number.map(|n| n.to_string());
+        let args: Vec<&str> = std::iter::once("login").chain(number.as_deref()).collect();
+        let mut child = spawn_hidden(&self.spec(&args)).map_err(|e| format!("cswap login: {e}"))?;
         drop(child.stdin.take());
         let opened = Arc::new(AtomicBool::new(false));
         let tail = Arc::new(Mutex::new(String::new()));

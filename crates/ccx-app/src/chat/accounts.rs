@@ -16,7 +16,7 @@ enum Msg {
     List(Result<AccountList, String>),
     Switched(u32, Result<(), String>),
     Removed(u32, Result<(), String>),
-    LoggedIn(Result<(), String>),
+    LoggedIn(Option<u32>, Result<(), String>),
 }
 
 /// What the confirmation box under the account list is asking.
@@ -149,6 +149,9 @@ pub struct AccountsState {
     removing: Option<u32>,
     /// A `cswap login` (adding another account) is running.
     logging_in: bool,
+    /// Accounts whose last turn failed to authenticate (`Account::login_rejected`): cswap can report `ok` for a while
+    /// after the CLI has been refused. Cleared by a turn that works or a new sign-in.
+    rejected: HashSet<u32>,
     /// Set to abandon the running `cswap login`.
     login_cancel: Arc<AtomicBool>,
     last_switch: Option<String>,
@@ -214,6 +217,7 @@ impl AccountsState {
             queued_switch: None,
             removing: None,
             logging_in: false,
+            rejected: HashSet::new(),
             login_cancel: Arc::new(AtomicBool::new(false)),
             last_switch: None,
             auto: None,
@@ -306,8 +310,9 @@ impl AccountsState {
         self.notes.push(format!("Switching to account #{n} once running turns and background tasks finish."));
     }
 
-    /// Sign in to another account (`cswap login`); the active account is unchanged.
-    fn start_login(&mut self) {
+    /// Sign in to another account (`cswap login`), or again as account `n` whose login expired (`cswap login n`); the
+    /// active account is unchanged.
+    fn start_login(&mut self, n: Option<u32>) {
         let Some(c) = self.cswap.clone() else { return };
         if self.logging_in {
             return;
@@ -319,7 +324,7 @@ impl AccountsState {
         std::thread::Builder::new()
             .name("ccx-cswap-login".into())
             .spawn(move || {
-                let _ = tx.send(Msg::LoggedIn(c.login(&cancel)));
+                let _ = tx.send(Msg::LoggedIn(n, c.login(n, &cancel)));
                 w.wake();
             })
             .ok();
@@ -361,7 +366,15 @@ impl AccountsState {
         while let Ok(m) = self.rx.try_recv() {
             changed = true;
             match m {
-                Msg::List(Ok(l)) => {
+                Msg::List(Ok(mut l)) => {
+                    for a in &mut l.accounts {
+                        // A changed end date means someone signed in again (perhaps in a terminal).
+                        let before = self.list.as_ref().and_then(|p| p.get(a.number));
+                        if before.is_some_and(|b| b.login_expires_at != a.login_expires_at) {
+                            self.rejected.remove(&a.number);
+                        }
+                        a.login_rejected = self.rejected.contains(&a.number);
+                    }
                     self.loading = false;
                     self.error = None;
                     self.fetched = Some(Instant::now());
@@ -385,11 +398,17 @@ impl AccountsState {
                     ccx_log::warn!("accounts: list failed: {e}");
                     self.error = Some(e);
                 }
-                Msg::LoggedIn(r) => {
+                Msg::LoggedIn(n, r) => {
                     self.logging_in = false;
                     match r {
                         Ok(()) => {
-                            self.last_switch = Some(format!("Added an account at {}", clock()));
+                            match n {
+                                Some(n) => {
+                                    self.set_rejected(n, false);
+                                    self.last_switch = Some(format!("Signed in to #{n} again at {}", clock()));
+                                }
+                                None => self.last_switch = Some(format!("Added an account at {}", clock())),
+                            }
                             self.refresh_force();
                         }
                         Err(e) if e == "cancelled" => self.last_switch = Some(format!("Sign-in cancelled at {}", clock())),
@@ -477,6 +496,35 @@ impl AccountsState {
         if self.fetched.is_none_or(|t| t.elapsed() >= max_age) {
             self.refresh();
         }
+    }
+
+    /// A turn of session `uid` ended: `failed_auth` marks its account's login as refused, a success clears that.
+    /// Returns the account's number when its login newly stopped working.
+    pub(super) fn turn_login(&mut self, uid: u64, failed_auth: bool) -> Option<u32> {
+        let n = self.session_number(uid)?;
+        let was = self.rejected.contains(&n);
+        self.set_rejected(n, failed_auth);
+        if !failed_auth {
+            return None;
+        }
+        self.refresh_force(); // cswap may have found out by now
+        (!was).then_some(n)
+    }
+
+    fn set_rejected(&mut self, n: u32, rejected: bool) {
+        if rejected {
+            self.rejected.insert(n);
+        } else {
+            self.rejected.remove(&n);
+        }
+        if let Some(a) = self.list.as_mut().and_then(|l| l.accounts.iter_mut().find(|a| a.number == n)) {
+            a.login_rejected = rejected;
+        }
+    }
+
+    /// Account `n` cannot be used until someone signs in to it again.
+    pub(super) fn login_expired(&self, n: u32) -> bool {
+        self.list.as_ref().and_then(|l| l.get(n)).is_some_and(|a| a.login_expired(epoch(SystemTime::now())))
     }
 
     /// A `rate_limit_event` from the process of session `uid`, filed under the account that process runs on.

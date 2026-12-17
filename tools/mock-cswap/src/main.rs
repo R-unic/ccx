@@ -1,4 +1,4 @@
-//! A stand-in for `cswap` (list/status/switch/remove/auto/run). Touches no real account; every call is recorded.
+//! A stand-in for `cswap` (list/status/switch/remove/login/auto/run). Touches no real account; every call is recorded.
 //!
 //! Environment:
 //! * `MOCK_CSWAP_STATE`     JSON file holding the fake accounts (copied from `fixtures/cswap/list.json` on first use).
@@ -111,6 +111,19 @@ fn main() {
             }
             save_state(&s);
             println!("Removed Account-{n}");
+        }
+        // Signing in again as a stored account makes its login good; a bare `login` adds nothing here.
+        "login" => {
+            let mut s = load_state();
+            if let Some(n) = args.get(1).and_then(|s| s.parse::<u64>().ok()) {
+                let Some(a) = s["accounts"].as_array_mut().and_then(|a| a.iter_mut().find(|a| a["number"] == n)) else {
+                    eprintln!("mock-cswap: no account {n}");
+                    std::process::exit(1);
+                };
+                a["usageStatus"] = json!("ok");
+                save_state(&s);
+            }
+            println!("Signed in");
         }
         "auto" if json_flag => auto(&args),
         "run" => run(&args),
