@@ -400,6 +400,20 @@ pub mod out {
         json!({"id": id, "method": "account/rateLimits/read", "params": null}).to_string()
     }
 
+    /// One page of saved threads, newest first. `cwd` keeps only threads started in exactly that folder.
+    pub fn thread_list(id: u64, cwd: Option<&str>, limit: u32) -> String {
+        let mut p = json!({"limit": limit});
+        if let Some(c) = cwd {
+            p["cwd"] = c.into();
+        }
+        json!({"id": id, "method": "thread/list", "params": p}).to_string()
+    }
+
+    /// A thread with its turns and items.
+    pub fn thread_read(id: u64, thread: &str) -> String {
+        json!({"id": id, "method": "thread/read", "params": {"threadId": thread, "includeTurns": true}}).to_string()
+    }
+
     /// The decision to send for an allow or a deny, from the request's `availableDecisions`. Deny prefers `decline`
     /// (the turn goes on and the model sees the refusal), then `cancel`.
     pub fn decision(allow: bool, for_session: bool, available: &[Value]) -> Value {
@@ -419,6 +433,89 @@ pub mod out {
         let id: Value = request_id.parse::<u64>().map_or_else(|_| json!(request_id), |n| json!(n));
         json!({"id": id, "result": {"decision": decision}}).to_string()
     }
+}
+
+/// One saved thread as `thread/list` reports it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ThreadSummary {
+    pub id: String,
+    /// The user's name for it, when set.
+    pub name: Option<String>,
+    /// Usually the first user message.
+    pub preview: String,
+    pub cwd: String,
+    /// Unix seconds.
+    pub updated_at: i64,
+    pub model: Option<String>,
+}
+
+impl ThreadSummary {
+    /// The name, else the preview, else the id.
+    pub fn title(&self) -> String {
+        let t = self.name.as_deref().filter(|n| !n.trim().is_empty()).unwrap_or(&self.preview);
+        let t = t.lines().next().unwrap_or("").trim();
+        if t.is_empty() { self.id.clone() } else { t.to_owned() }
+    }
+}
+
+fn summary(t: &Value) -> Option<ThreadSummary> {
+    Some(ThreadSummary {
+        id: t["id"].as_str()?.to_owned(),
+        name: t["name"].as_str().map(str::to_owned),
+        preview: s(&t["preview"]),
+        cwd: s(&t["cwd"]),
+        updated_at: t["updatedAt"].as_i64().or_else(|| t["createdAt"].as_i64()).unwrap_or(0),
+        model: t["model"].as_str().map(str::to_owned),
+    })
+}
+
+/// The threads of a `thread/list` result and the cursor of the next page. Sub-agent threads (those with a parent) are left out.
+pub fn parse_thread_list(result: &Value) -> (Vec<ThreadSummary>, Option<String>) {
+    let list = result["data"].as_array().map(|a| a.iter().filter(|t| t["parentThreadId"].is_null()).filter_map(summary).collect()).unwrap_or_default();
+    (list, result["nextCursor"].as_str().map(str::to_owned))
+}
+
+/// One saved item of a thread, in the order it happened.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ThreadEntry {
+    User(String),
+    Assistant(String),
+    Thinking(String),
+    Tool { id: String, name: String, input: Value, result: Option<String>, is_error: bool },
+}
+
+/// The items of a `thread/read` result (with turns) as flat entries. Item kinds ccx has no row for are skipped.
+pub fn thread_entries(result: &Value) -> Vec<ThreadEntry> {
+    let mut out = Vec::new();
+    for item in result["thread"]["turns"].as_array().into_iter().flatten().flat_map(|t| t["items"].as_array().into_iter().flatten()) {
+        match item["type"].as_str().unwrap_or("") {
+            "userMessage" => {
+                let text: Vec<&str> = item["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect();
+                if !text.is_empty() {
+                    out.push(ThreadEntry::User(text.join("\n")));
+                }
+            }
+            "agentMessage" => {
+                if let Some(t) = item["text"].as_str().filter(|t| !t.is_empty()) {
+                    out.push(ThreadEntry::Assistant(t.to_owned()));
+                }
+            }
+            "reasoning" => {
+                let parts: Vec<&str> = item["summary"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                if !parts.is_empty() {
+                    out.push(ThreadEntry::Thinking(parts.join("\n\n")));
+                }
+            }
+            kind @ ("commandExecution" | "fileChange" | "mcpToolCall" | "webSearch") => {
+                let (name, input) = tool_call(kind, item);
+                let (is_error, text) = tool_result(item);
+                let done = matches!(item["status"].as_str(), Some("completed" | "failed" | "declined"));
+                out.push(ThreadEntry::Tool { id: s(&item["id"]), name, input, result: done.then_some(text), is_error });
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -551,6 +648,50 @@ mod tests {
         assert_eq!(v(out::turn_start(6, "t", "hi")),json!({"id": 6, "method": "turn/start", "params": {"threadId": "t", "input": [{"type": "text", "text": "hi"}]}}));
         assert_eq!(out::initialized(), r#"{"method":"initialized"}"#);
         assert_eq!(v(out::approval_response("abc", json!("cancel"))), json!({"id": "abc", "result": {"decision": "cancel"}}));
+    }
+
+    #[test]
+    fn a_recorded_thread_read_becomes_entries() {
+        let rec = FIXTURE.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|r| r["msg"]["result"]["thread"]["turns"].as_array().is_some_and(|t| !t.is_empty())).expect("a thread/read with turns");
+        let entries = thread_entries(&rec["msg"]["result"]);
+        assert_eq!(entries.first(), Some(&ThreadEntry::User("Reply with exactly the word: pong".into())));
+        assert!(entries.contains(&ThreadEntry::Assistant("pong".into())));
+    }
+
+    #[test]
+    fn thread_entries_cover_tools_and_skip_unknown_items() {
+        let r = json!({"thread": {"turns": [{"items": [
+            {"type": "userMessage", "content": [{"type": "text", "text": "a"}, {"type": "image", "url": "x"}]},
+            {"type": "reasoning", "summary": ["thinking", "more"], "content": []},
+            {"type": "commandExecution", "id": "c1", "command": "ls", "status": "completed", "exitCode": 0, "aggregatedOutput": "out"},
+            {"type": "commandExecution", "id": "c2", "command": "rm", "status": "failed", "exitCode": 1, "aggregatedOutput": "no"},
+            {"type": "commandExecution", "id": "c3", "command": "sleep", "status": "inProgress"},
+            {"type": "somethingNew"}
+        ]}]}});
+        let e = thread_entries(&r);
+        assert_eq!(e.len(), 5);
+        assert_eq!(e[0], ThreadEntry::User("a".into()));
+        assert_eq!(e[1], ThreadEntry::Thinking("thinking\n\nmore".into()));
+        assert!(matches!(&e[2], ThreadEntry::Tool { name, result: Some(r), is_error: false, .. } if name == "Bash" && r == "out"));
+        assert!(matches!(&e[3], ThreadEntry::Tool { is_error: true, .. }));
+        assert!(matches!(&e[4], ThreadEntry::Tool { result: None, .. }));
+    }
+
+    #[test]
+    fn a_thread_list_keeps_top_level_threads_and_the_cursor() {
+        let r = json!({"data": [
+            {"id": "a", "name": null, "preview": "first\nsecond", "cwd": "C:\\p", "updatedAt": 5, "createdAt": 1, "model": "m", "parentThreadId": null},
+            {"id": "b", "name": "Named", "preview": "x", "cwd": "C:\\p", "createdAt": 2, "parentThreadId": "a"},
+            {"id": "c", "name": " ", "preview": "", "cwd": "C:\\q", "updatedAt": 7}
+        ], "nextCursor": "n"});
+        let (list, next) = parse_thread_list(&r);
+        assert_eq!(next.as_deref(), Some("n"));
+        assert_eq!(list.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["a", "c"]);
+        assert_eq!((list[0].title().as_str(), list[0].updated_at), ("first", 5));
+        assert_eq!(list[1].title(), "c");
+        let v = |s: String| serde_json::from_str::<Value>(&s).unwrap();
+        assert_eq!(v(out::thread_list(3, Some("C:\\p"), 20))["params"], json!({"limit": 20, "cwd": "C:\\p"}));
+        assert_eq!(v(out::thread_read(4, "a"))["params"], json!({"threadId": "a", "includeTurns": true}));
     }
 
     #[test]
