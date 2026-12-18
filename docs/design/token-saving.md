@@ -98,6 +98,18 @@ any other part through an allow rule. That includes `cd`: the real CLI asks even
 `cd`-prefixed chain is filtered only with an allow rule such as `Bash(cd:*)`. A deny or ask rule that could match any
 part, or the whole line, leaves it alone. So the `allow` never covers a part that would have asked.
 
+**Bulk-output guard** (`bulk_output.rs`, on with `output_filter`, works with or without rtk). Retros found `cat` of
+several files and scripts that print a session transcript putting 20-27k characters into the context, in 5 and 3
+recent sessions ([findings](../findings/retro-review-2026-12-18.md)). A `PreToolUse` hook on Bash, started only for
+commands matching `*cat *`, `*.jsonl*` or `*projects*`, measures the files named on disk and refuses the call once
+when `cat` (also `rtk proxy cat`, after `cd`) of them adds up to more than 20,000 bytes with nothing after it that cuts
+the output (`head`, `tail`, `cut`, `wc`, a redirect or heredoc), or when a reader (`cat`, `python`, `jq`, `node`) names
+a `.jsonl` file over that size (a glob of them counts as over) with no cut (`head`, `tail`, `cut`, `wc`, `[:`). The
+refusal says to search first and read ranges or cap the output, and that running the same command again goes through;
+the refusal is remembered per session and set of files, so a reworded retry runs. Sizes it cannot read, and paths
+with `$` or backticks, mean the call runs. `CCX_NO_BULK_GUARD=1` bypasses it. Not measured yet: how often it fires
+and what it keeps out of the context; it costs one turn when the full output was wanted.
+
 **Settings.** `output_filter` (on) and `filter_over_rtk` (off). When the global `rtk` hook is installed, ccx leaves
 Bash to it, because two rewriting hooks would race.
 
