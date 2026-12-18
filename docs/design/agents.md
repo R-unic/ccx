@@ -103,6 +103,22 @@ run on the mock.
 - **Not wired yet.** The saved-session list does not record an agent (recent rows get no mark), and the transcript
   wording, history and the rest are steps 4 to 9 of [roadmap/agents.md](../roadmap/agents.md).
 
+## Saved ChatGPT threads (built 2026-12-18, checked against the mock only)
+
+- **Listing.** `ccx_session::codex_history::list_threads` starts a short-lived hidden `codex app-server`, runs `initialize`
+  and one `thread/list` (filtered to the folder, newest first, sub-agent threads left out) and ends the process; it runs on
+  the same worker thread as the Claude history scan. It runs only when ChatGPT is the chosen agent or a recorded session
+  used it, so a Claude-only user never starts `codex` for it. Nothing reads `~/.codex`.
+- **Rows.** Each thread becomes a `SessionInfo` whose `path` is `codex-thread:<id>` (no file), merged into the folder's
+  list by recency, archived last, and recorded as a `codex` session in `state.json` so it gets the agent mark. Archive,
+  pin-less ordering and rename work as for any row.
+- **Opening.** `thread/read` (with turns) on a worker thread fills the transcript: user text, assistant text, reasoning
+  summaries and tool cards (`ccx_proto::codex::thread_entries`). The session is a Codex one whatever agent new sessions
+  use, and the next message resumes the thread. Opening a saved Claude session likewise forces Claude.
+- **Not done.** Search does not index Codex threads, `thread/list` is not paged beyond 30, the live process does not update
+  an open thread that another app writes, and no real `codex` run has exercised `thread/list` (the list shape follows the
+  generated schema; `thread/read` follows `fixtures/codex/session.jsonl`).
+
 ## Instruction-file counterparts (built 2026-12-18)
 Before a Codex session starts, `ccx_session::instructions::ensure_counterparts` looks at the session folder and at `~/.codex`:
 where `CLAUDE.md` (or `.claude/CLAUDE.md`, `~/.claude/CLAUDE.md`) exists and there is no `AGENTS.md` or `AGENTS.override.md`, it

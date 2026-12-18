@@ -35,7 +35,7 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    a unit test for the glyph and name pick, a GPUI test that a Codex live row renders the Codex mark, and a mock-scenario
    screenshot. (Built: the recent-row record is `State::set_agent_key`, written once a live session reports its id; the
    mark shows under the same `show_agent_marks` rule. Not yet done: the screenshot.)
-4. **History.** List, search and reopen Codex threads through `thread/list` and `thread/read`, not by reading
+4. **History (list and reopen built 2026-12-18, mock only: [design](../design/agents.md#saved-chatgpt-threads-built-2026-12-18-checked-against-the-mock-only); still open: search, paging, a live `thread/list` run).** List, search and reopen Codex threads through `thread/list` and `thread/read`, not by reading
    `~/.codex` files, and feed the search index.
 5. **Retros and workflows.** `ccx-workflow` builds its retro and workflow prompts with Claude wording and runs
    `claude`: make the prompt text and the runner agent-aware, and read signals from either history.
