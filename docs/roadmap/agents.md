@@ -21,6 +21,15 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    requests. Spawn through `ccx-proc` (hidden, Job Object, `.cmd` shims).
 3. **Agent picker.** Settings > Code row and a per-session choice in the new-session flow; sidebar rows and the
    transcript show the agent's name and a generic avatar. Disable what `Capabilities` says is missing.
+   **Sidebar agent icon (planned, blocked on data that does not exist yet):** a small generic mark (no vendor logos) on
+   each session row, tooltip `Agent::name()`, dim colour (text colour on the current row), hidden while only one agent
+   has been used (`agents_used`). Live rows (`sidebar.rs`, "live" rows) and recent rows both get it. Needs first: (a)
+   the agent recorded per session when it starts (today only the global `settings.agent` exists; `live_rows()` carries
+   none, so add a `live_agent(uid)` helper beside `live_session_id` rather than widening the tuple); (b) for recent
+   rows, the agent stored per saved session, either an `agent` field on `ccx_history::SessionInfo` or a ccx-side map
+   keyed by session id (older sessions default to Claude), which step 4 provides once Codex threads are listed. Test:
+   a unit test for the glyph and name pick, a GPUI test that a Codex live row renders the Codex mark, and a mock-scenario
+   screenshot.
 4. **History.** List, search and reopen Codex threads through `thread/list` and `thread/read`, not by reading
    `~/.codex` files, and feed the search index.
 5. **Retros and workflows.** `ccx-workflow` builds its retro and workflow prompts with Claude wording and runs
