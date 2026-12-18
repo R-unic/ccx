@@ -523,9 +523,11 @@ mod tests {
 
     #[test]
     fn outgoing_lines_have_the_recorded_shape() {
-        assert_eq!(out::turn_start(6, "t", "hi"), r#"{"id":6,"method":"turn/start","params":{"input":[{"text":"hi","type":"text"}],"threadId":"t"}}"#);
+        // Compared as values: key order depends on whether another crate turns on serde_json's `preserve_order`.
+        let v = |s: String| serde_json::from_str::<Value>(&s).unwrap();
+        assert_eq!(v(out::turn_start(6, "t", "hi")), json!({"id": 6, "method": "turn/start", "params": {"threadId": "t", "input": [{"type": "text", "text": "hi"}]}}));
         assert_eq!(out::initialized(), r#"{"method":"initialized"}"#);
-        assert_eq!(out::approval_response("abc", json!("cancel")), r#"{"id":"abc","result":{"decision":"cancel"}}"#);
+        assert_eq!(v(out::approval_response("abc", json!("cancel"))), json!({"id": "abc", "result": {"decision": "cancel"}}));
     }
 
     #[test]
