@@ -35,9 +35,9 @@ pub(super) fn set_mode_update(mode: PermissionMode) -> Value {
 /// Modes the user can continue in after approving, the most careful first: it is the primary button (never
 /// skip-permissions, hard rule 5).
 pub(super) const APPROVE_MODES: [(PermissionMode, &str, &str); 3] = [
-    (PermissionMode::Default, "Approve", "Claude starts, and asks before it changes a file (ask before edits mode)"),
-    (PermissionMode::AcceptEdits, "Approve and allow edits", "Claude starts and changes files without asking (accept edits mode)"),
-    (PermissionMode::Auto, "Approve in Auto mode", "Claude starts in Auto mode"),
+    (PermissionMode::Default, "Approve", "Starts, and asks before it changes a file (ask before edits mode)"),
+    (PermissionMode::AcceptEdits, "Approve and allow edits", "Starts and changes files without asking (accept edits mode)"),
+    (PermissionMode::Auto, "Approve in Auto mode", "Starts in Auto mode"),
 ];
 
 /// The plan under review: the first pending permission.
@@ -151,12 +151,12 @@ impl ChatView {
                     .child(div().flex_1())
                     .child(
                         ui::button("plan-change", "Change", Kind::Secondary)
-                            .tooltip(ui::tip("Tell Claude what to change  ·  Esc"))
+                            .tooltip(ui::tip_owned(format!("Tell {} what to change  ·  Esc", self.agent.name())))
                             .on_click(cx.listener(|this, _, w, cx| this.plan_escape(w, cx))),
                     )
                     .child(
                         ui::button("plan-cancel", "Cancel", Kind::Ghost)
-                            .tooltip(ui::tip("Turn this plan down. Claude stops and waits for you."))
+                            .tooltip(ui::tip_owned(format!("Turn this plan down. {} stops and waits for you.", self.agent.name())))
                             .on_click(cx.listener(|this, _, w, cx| this.plan_cancel(w, cx))),
                     ),
             )
@@ -202,7 +202,7 @@ impl ChatView {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .child(div().font_weight(FontWeight::SEMIBOLD).child("Claude's plan: review before it starts"))
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{}'s plan: review before it starts", self.agent.name())))
                                 .child(div().text_xs().text_color(theme::dim()).truncate().child("Nothing changes until you approve.")),
                         )
                         .children((more > 0).then(|| div().flex_none().px_2().rounded_full().bg(theme::surface()).text_xs().text_color(theme::dim()).child(format!("+{more} more waiting")))),

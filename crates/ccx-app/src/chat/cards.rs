@@ -415,7 +415,7 @@ impl ChatView {
         }
         buttons = buttons
             .child(ui::button("perm-deny", "Don't allow", Kind::Danger).child(ui::kbd("Alt+N")).on_click(cx.listener(|this, _, w, cx| this.perm_deny(w, cx))))
-            .child(ui::button("perm-deny-msg", if self.deny_open { "Cancel" } else { "Tell Claude what to do instead" }, Kind::Ghost).child(ui::kbd("Alt+M")).on_click(cx.listener(|this, _, w, cx| this.perm_deny_message(w, cx))));
+            .child(ui::button("perm-deny-msg", if self.deny_open { "Cancel".to_owned() } else { format!("Tell {} what to do instead", self.agent.name()) }, Kind::Ghost).child(ui::kbd("Alt+M")).on_click(cx.listener(|this, _, w, cx| this.perm_deny_message(w, cx))));
         Some(bottom_card(
             self.settings.width.px(),
             ElementId::Name(format!("perm-in-{}", p.request_id).into()),

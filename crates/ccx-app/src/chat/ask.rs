@@ -348,7 +348,7 @@ impl ChatView {
             .pt_3()
             .border_t_1()
             .border_color(theme::border())
-            .child(ui::button("ask-decline", "Decline", Kind::Ghost).tooltip(ui::tip("Tell Claude you won't answer  ·  Esc")).on_click(cx.listener(|this, _, w, cx| this.ask_decline(w, cx))))
+            .child(ui::button("ask-decline", "Decline", Kind::Ghost).tooltip(ui::tip_owned(format!("Tell {} you won't answer  ·  Esc", self.agent.name()))).on_click(cx.listener(|this, _, w, cx| this.ask_decline(w, cx))))
             .child(div().flex_1())
             .children((a.tab > 0).then(|| {
                 let back = a.tab - 1;
@@ -384,8 +384,8 @@ impl ChatView {
                                     .flex_1()
                                     .flex()
                                     .flex_col()
-                                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Claude has a question"))
-                                    .child(div().text_xs().text_color(theme::dim()).child(if n > 1 { format!("Question {} of {n}", a.tab + 1) } else { "Your answer goes straight back to Claude".into() })),
+                                    .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{} has a question", self.agent.name())))
+                                    .child(div().text_xs().text_color(theme::dim()).child(if n > 1 { format!("Question {} of {n}", a.tab + 1) } else { format!("Your answer goes straight back to {}", self.agent.name()) })),
                             ),
                     )
                     .children(tabs)
