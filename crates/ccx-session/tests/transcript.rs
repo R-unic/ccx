@@ -19,6 +19,33 @@ fn run(events: &[SessionEvent]) -> (Transcript, Vec<Splice>) {
     (t, splices)
 }
 
+#[test]
+fn message_rows_carry_their_token_counts() {
+    let lines = [
+        r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1","model":"x","usage":{"input_tokens":3,"cache_read_input_tokens":1000,"output_tokens":1}}}}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_stop","index":0}}"#,
+        r#"{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":20}}}"#,
+        r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"m2","model":"x","usage":{"input_tokens":3,"cache_read_input_tokens":1100,"output_tokens":1}}}}"#,
+    ];
+    let mut t = Transcript::new(None);
+    t.push_user("hello there");
+    assert_eq!(t.tokens.get(&0), Some(&3), "estimated from its length until a reply measures it");
+    for l in lines {
+        t.begin_frame();
+        t.apply(&SessionEvent::Proto(parse_line(l).unwrap().unwrap()));
+        t.end_frame();
+    }
+    assert_eq!(t.tokens.get(&1), Some(&20), "the reply's output tokens");
+    assert_eq!(t.tokens.get(&0), Some(&3), "no earlier prompt to measure the first message against");
+    t.push_user("and now?");
+    t.begin_frame();
+    t.apply(&SessionEvent::Proto(parse_line(lines[5]).unwrap().unwrap()));
+    t.end_frame();
+    assert_eq!(t.tokens.get(&2), Some(&80), "prompt grew 1003 -> 1103, minus the reply's 20");
+}
+
 fn texts(t: &Transcript) -> Vec<String> {
     t.items
         .iter()

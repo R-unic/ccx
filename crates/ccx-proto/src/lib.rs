@@ -42,7 +42,8 @@ pub enum Event {
     ThinkingDelta { index: usize, text: String },
     InputJsonDelta { index: usize, partial: String },
     BlockStop { index: usize },
-    MessageDelta { stop_reason: Option<String> },
+    /// `output_tokens` is the message's running total (0 when the line carries no usage).
+    MessageDelta { stop_reason: Option<String>, output_tokens: u64 },
     MessageStop,
     /// The complete assistant message. Duplicates the stream, kept so a resumed or non-streaming run still works.
     Assistant(AssistantMessage),
@@ -427,7 +428,7 @@ fn parse_stream_event(e: &Value) -> Event {
             }
         }
         "content_block_stop" => Event::BlockStop { index },
-        "message_delta" => Event::MessageDelta { stop_reason: e["delta"]["stop_reason"].as_str().map(str::to_owned) },
+        "message_delta" => Event::MessageDelta { stop_reason: e["delta"]["stop_reason"].as_str().map(str::to_owned), output_tokens: e["usage"]["output_tokens"].as_u64().unwrap_or(0) },
         "message_stop" => Event::MessageStop,
         other => Event::Other { kind: format!("stream/{other}") },
     }
