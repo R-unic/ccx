@@ -33,6 +33,11 @@ pub const RTK: &str = "# rtk
 An rtk hook rewrites Bash commands. Write the rtk form yourself so the checked command is the one that runs: `rtk read <file>` (not cat/head/tail), `rtk grep` (`-r` for a folder), `rtk ls`, `rtk git ...`; for full unfiltered output, `rtk proxy <cmd>`.
 ";
 
+/// Added when "Merge separate copies" is on, so Claude does not tell the user a worktree was left unmerged.
+pub const AUTO_MERGE: &str = "# Worktree merge
+ccx merges a session worktree's commits into the main checkout itself after each turn. Commit your work there; don't merge into master, and don't say it is unmerged.
+";
+
 /// The text appended to Claude's system prompt, or `None` when every part is off. `rtk`: the global rtk hook is on.
 pub fn system_prompt(efficiency: bool, terse: bool, customize: bool, rtk: bool, custom: &str) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
@@ -99,6 +104,11 @@ mod tests {
         assert_eq!(system_prompt(false, false, false, false, "  Be brief. ").as_deref(), Some("Be brief."));
         assert!(system_prompt(true, false, false, false, "Be brief.").unwrap().ends_with("Be brief."));
         assert!(system_prompt(false, false, false, false, "  \n").is_none());
+    }
+
+    #[test]
+    fn the_merge_note_is_short() {
+        assert!(AUTO_MERGE.contains("merges") && AUTO_MERGE.len() < 260, "{} bytes", AUTO_MERGE.len());
     }
 
     #[test]
