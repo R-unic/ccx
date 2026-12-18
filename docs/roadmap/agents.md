@@ -54,7 +54,7 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    whether Codex's hook configuration can carry them (`hooks/list`, `hook/started`); otherwise do them from approval
    interception, or mark them Claude-only.
 8. **Usage and accounts (started 2026-12-18: a ChatGPT session is no longer filed under the active Claude account, so its
-   rate-limit windows cannot overwrite that account's meter; no usage meter for ChatGPT yet).** Map `account/rateLimits/read` and `thread/tokenUsage/updated` to the usage meter and
+   rate-limit windows cannot overwrite that account's meter; the plan-usage chip and Context card now read a ChatGPT session's own `primary`/`secondary` windows as 5h/7d, checked on injected windows only; still open: the ledger, a periodic `account/rateLimits/read`, a live check).** Map `account/rateLimits/read` and `thread/tokenUsage/updated` to the usage meter and
    ledger. `cswap` stays Claude-only; Codex accounts are ccx-owned `CODEX_HOME` profiles, planned in
    [agent-accounts-and-messaging.md](agent-accounts-and-messaging.md#a-accounts-behind-a-trait).
 9. **Reword the rest (started 2026-12-18: the permission, question and plan cards, the tray notifications, the "always allow" and permission-mode notices and the follow-up notice use the session's
