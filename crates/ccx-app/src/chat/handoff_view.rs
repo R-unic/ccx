@@ -231,7 +231,7 @@ impl ChatView {
                     return None;
                 }
                 let on = next.account.as_ref().map(|a| format!(" on account {a}")).unwrap_or_default();
-                let text = format!("Claude suggests a follow-up session{on}: {}", crate::handoff::excerpt(next.task.lines().next().unwrap_or_default(), 100));
+                let text = format!("{} suggests a follow-up session{on}: {}", self.agent.name(),crate::handoff::excerpt(next.task.lines().next().unwrap_or_default(), 100));
                 let no = ui::button("handoff-no", "Not now", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| {
                     this.offer.stage = Stage::Idle;
                     cx.notify();

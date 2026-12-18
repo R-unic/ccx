@@ -131,7 +131,7 @@ impl ChatView {
                     self.transcript.push_notice(Notice::Warn(format!("Not merged: {branch} still conflicts with {base} in {}.", files.join(", "))));
                     return;
                 }
-                self.transcript.push_notice(Notice::Warn(format!("{branch} conflicts with {base}. Asking Claude to resolve it.")));
+                self.transcript.push_notice(Notice::Warn(format!("{branch} conflicts with {base}. Asking {} to resolve it.", self.agent.name())));
                 self.outbox.items.insert(0, Queued { text: conflict_prompt(&branch, &base, &files), attachments: Vec::new() });
                 // A paused queue stays paused, and a running turn finishes first.
                 if self.outbox.paused.is_none() {

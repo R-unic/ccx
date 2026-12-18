@@ -354,7 +354,7 @@ impl ChatView {
                             .bg(if chat { theme::selected_bg() } else { theme::panel() })
                             .hover(|s| s.bg(theme::selected_bg()))
                             .active(|s| s.opacity(0.7))
-                            .tooltip(ui::tip("Just chat with Claude, without a project"))
+                            .tooltip(ui::tip_owned(format!("Just chat with {}, without a project", self.settings.agent.name())))
                             .children(crate::no_folder::dir().and_then(|d| self.folder_status(&d.to_path_buf())).map(|st| ui::dot("env-chat-dot", st.color(), matches!(st, LiveStatus::Working | LiveStatus::NeedsPermission))))
                             .child(div().text_color(if chat { theme::accent() } else { theme::sidebar_text() }).child(crate::no_folder::LABEL))
                             .on_click(cx.listener(|this, _, _, cx| this.new_chat(cx))),

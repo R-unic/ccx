@@ -415,7 +415,7 @@ impl ChatView {
     /// the icon could not be created).
     pub(super) fn test_notification(&self) -> bool {
         let Some(tray) = &self.shell.tray else { return false };
-        tray.notify("Notifications work", "ccx shows these when Claude needs a permission or, if switched on, finishes a turn.");
+        tray.notify("Notifications work", &format!("ccx shows these when {} needs a permission or, if switched on, finishes a turn.", self.agent.name()));
         true
     }
 

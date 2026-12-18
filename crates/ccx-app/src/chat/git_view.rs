@@ -428,7 +428,7 @@ impl ChatView {
             .child(pages::chip(s.entries.len().to_string(), theme::dim()))
             .child(div().flex_1())
             .child(ui::button("git-sel-all", if self.git_all_selected() { "Deselect all" } else { "Select all" }, ui::Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.git_toggle_all(cx))))
-            .child(ui::button("git-sel-edited", "Select Claude's edits", ui::Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.git_select_edited(cx))))
+            .child(ui::button("git-sel-edited", format!("Select {}'s edits", self.agent.name()), ui::Kind::Ghost).text_xs().on_click(cx.listener(|t, _, _, cx| t.git_select_edited(cx))))
             .child(ui::button("git-commit", match picked {
                 0 => "Commit".to_owned(),
                 1 => "Commit 1 file".to_owned(),
@@ -466,7 +466,7 @@ impl ChatView {
                 .child(div().flex_none().w(px(24.)).flex().justify_center().rounded(ui::radius(4.)).bg(tint.opacity(0.14)).font_family(ui::MONO).text_xs().text_color(tint).child(code))
                 .child(div().min_w_0().truncate().child(ui::ellipsis(file.to_owned())))
                 .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(dir.to_owned())))
-                .children(mine.then(|| pages::chip("Claude", theme::accent())))
+                .children(mine.then(|| pages::chip(self.agent.name(), theme::accent())))
         });
         pages::card()
             .child(head)

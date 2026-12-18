@@ -106,7 +106,7 @@ impl ChatView {
         if !chat {
             items.push(
                 ui::button("start-no-folder", crate::no_folder::LABEL, ui::Kind::Ghost)
-                    .tooltip(ui::tip("Just chat with Claude, without a project"))
+                    .tooltip(ui::tip_owned(format!("Just chat with {}, without a project", self.settings.agent.name())))
                     .on_click(cx.listener(|this, _, w, cx| {
                         this.new_chat(cx);
                         w.focus(&this.composer.focus_handle(cx));
@@ -217,7 +217,7 @@ impl ChatView {
                     .items_center()
                     .gap_3()
                     .child(ui::brand_mark(40.))
-                    .child(div().pt_2().text_xl().font_weight(FontWeight::SEMIBOLD).child(if chat { "Chat with Claude, no folder needed" } else { "Which folder should Claude work in?" })),
+                    .child(div().pt_2().text_xl().font_weight(FontWeight::SEMIBOLD).child(if chat { format!("Chat with {}, no folder needed", self.settings.agent.name()) } else { format!("Which folder should {} work in?", self.settings.agent.name()) })),
                 "home-hero",
                 560,
                 14.,
