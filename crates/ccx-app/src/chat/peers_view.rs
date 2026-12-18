@@ -134,6 +134,10 @@ impl ChatView {
 
     /// The person's answer. The card stays until the CLI confirms, which it does at once.
     pub(super) fn answer_held(&mut self, hold_id: &str, deliver: bool, cx: &mut Context<Self>) {
+        if hold_id.starts_with(super::peers_broker::HOLD_PREFIX) {
+            self.answer_broker_hold(hold_id, deliver, cx);
+            return;
+        }
         if let Some(s) = &self.session {
             if let Err(e) = s.decide_held(hold_id, deliver) {
                 self.transcript.push_notice(Notice::Error(format!("Could not send the decision: {e}")));
@@ -150,7 +154,7 @@ impl ChatView {
         let drop_id = h.hold_id.clone();
         let mut buttons = div().flex().flex_wrap().items_center().gap_2();
         if h.can_deliver {
-            buttons = buttons.child(ui::button("held-deliver", "Deliver to Claude", ui::Kind::Primary).on_click(cx.listener(move |this, _, w, cx| {
+            buttons = buttons.child(ui::button("held-deliver", format!("Deliver to {}", self.agent.name()), ui::Kind::Primary).on_click(cx.listener(move |this, _, w, cx| {
                 this.answer_held(&id, true, cx);
                 w.focus(&this.composer.focus_handle(cx));
             })));

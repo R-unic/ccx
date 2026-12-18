@@ -542,6 +542,10 @@ pub struct ChatView {
     rc_new: crate::new_session::Host,
     /// Listener for Claude's terminal tools, started when the first session that gets them spawns (`terminal_mcp.rs`).
     term_mcp: Option<crate::term_mcp::Server>,
+    /// Listener for the peers tools (messages between sessions), started when the first session that gets them spawns.
+    peers_mcp: Option<crate::peers_mcp::Server>,
+    /// Who may message whom and what waits for whom (`peers_broker.rs`).
+    broker: ccx_session::broker::Broker,
     /// Numbers the tool calls waiting on a terminal, so each one's timer finds its own.
     term_call_seq: u64,
     /// Unsent drafts and queues of every session, mirrored to `%APPDATA%/ccx/drafts.json`.
@@ -665,6 +669,7 @@ mod prompt_lib;
 mod live;
 mod terminal;
 mod terminal_mcp;
+mod peers_broker;
 mod handover;
 mod history;
 mod hot_reload;
@@ -1339,6 +1344,8 @@ impl ChatView {
             terminal_open: false,
             rc_new: Default::default(),
             term_mcp: None,
+            peers_mcp: None,
+            broker: ccx_session::broker::Broker::new(true),
             term_call_seq: 0,
             drafts: if cfg!(test) { Default::default() } else { ccx_history::Drafts::default_path().map(|p| ccx_history::Drafts::load(&p)).unwrap_or_default() },
             drafts_flush_pending: false,

@@ -125,7 +125,7 @@ impl ChatView {
             cfg.short_skills = crate::lean::config_dir(&env).map(|d| crate::lean::short_skills(&d, &self.cwd)).unwrap_or_default();
         }
         cfg.no_connectors = !self.settings.claude_connectors;
-        cfg.mcp_config = self.term_mcp_config(self.uid);
+        cfg.mcp_config = self.mcp_config_for(self.uid, cfg.agent);
         cfg.env = env.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
         if cfg.prompt_hook.is_some() {
             cfg.env.push((crate::new_session::PREFIX_ENV.into(), self.settings.rc_prefix.clone().into()));
@@ -497,6 +497,7 @@ impl ChatView {
         self.workflows_tick(cx);
         self.pump_new_sessions(cx);
         self.pump_term_calls(cx);
+        self.pump_peer_calls(cx);
         self.shell_tick();
         self.limit_tick(cx);
         if std::mem::take(&mut self.saved_new) {
