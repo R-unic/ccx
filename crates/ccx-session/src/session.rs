@@ -591,11 +591,9 @@ impl Session {
         if let Some(why) = config.agent.unavailable() {
             return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, why));
         }
-        if config.agent == crate::agent::Agent::Codex {
-            if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
-                for p in crate::instructions::ensure_counterparts(Path::new(&home), &config.cwd, config.agent) {
-                    ccx_log::info!("made {} from the other agent's instructions", p.display());
-                }
+        if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+            for p in crate::instructions::ensure_counterparts(Path::new(&home), &config.cwd, config.agent) {
+                ccx_log::info!("made {} from the other agent's instructions", p.display());
             }
         }
         let child = match spawn_hidden(&config.spec()) {
