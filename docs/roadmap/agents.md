@@ -9,7 +9,9 @@ Built so far: the `Agent` type, the `agent` setting, settings wording and the pr
 
 ## Steps
 
-1. **Live spike with `codex app-server` (not done).** Record real JSON-RPC output as scrubbed fixtures under
+1. **Live spike with `codex app-server` (partly done 2026-12-18:
+   [findings](../findings/m15-spikes-2026-12-18.md), `fixtures/codex/session.jsonl`; file-change approval, steer and
+   hooks still open).** Record real JSON-RPC output as scrubbed fixtures under
    `fixtures/codex/`: `initialize`, `thread/start`, `turn/start` with a text reply, a command needing approval
    (`item/commandExecution/requestApproval`), a file change, `turn/interrupt`, `thread/resume`, rate limits. A few short
    turns on the ChatGPT login; state the turn count and wait for the owner's OK first. Never open `~/.codex/auth.json`.
@@ -54,7 +56,8 @@ Two routes; pick by spike, not by guess:
 
 Steps:
 
-1. **Spike (not done).** Check the installed Ollama version and that its Anthropic-compatible route exists; list models
+1. **Spike (done 2026-12-18, route A blocked for the two installed tool models by their chat template:
+   [findings](../findings/m15-spikes-2026-12-18.md)).** Check the installed Ollama version and that its Anthropic-compatible route exists; list models
    from `GET /api/tags` (local, no auth). Run 2-3 short turns through route A with a tool-capable model and record
    scrubbed fixtures under `fixtures/ollama/`. Never run the account-bound `claude` login path for this: use an isolated
    config dir so stored accounts are untouched. State the model, turns and expected time and wait for the owner's OK.
