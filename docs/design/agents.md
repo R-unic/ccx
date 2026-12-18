@@ -61,6 +61,14 @@ yet: see [roadmap/agents.md](../roadmap/agents.md). What the protocol offers is 
 - **Not done.** Spawning `codex app-server`, the handshake and id bookkeeping in `Session`, and file-change shapes (no fixture
   has one yet: `first_path` is a best guess until the file-change spike).
 
+## Instruction-file counterparts (built 2026-12-18)
+Before a Codex session starts, `ccx_session::instructions::ensure_counterparts` looks at the session folder and at `~/.codex`:
+where `CLAUDE.md` (or `.claude/CLAUDE.md`, `~/.claude/CLAUDE.md`) exists and there is no `AGENTS.md` or `AGENTS.override.md`, it
+writes `AGENTS.md` from it, with `@path` import lines inlined (Codex does not follow imports) and a header comment saying where
+it came from. It never touches an existing file, and the user-level copy is made only when `~/.codex` already exists. The
+reverse (a Claude session in a folder with only `AGENTS.md` gets a `CLAUDE.md` containing `@AGENTS.md`) is implemented and
+tested but not called yet.
+
 ## Rules for later work
 
 - Replies are attributed to `agent.name()`, never to ccx (hard rule 10 in [handoff.md](../handoff.md)).
