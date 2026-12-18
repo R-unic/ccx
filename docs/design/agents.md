@@ -42,6 +42,25 @@ yet: see [roadmap/agents.md](../roadmap/agents.md). What the protocol offers is 
   signed in (`claude auth status`, `codex login status`; only the yes/no is read), and a Sign in button that runs the CLI's own
   `claude auth login` / `codex login` hidden and opens the printed URL. More accounts are added later through cswap.
 
+## Codex protocol layer (built 2026-12-18)
+
+`ccx_proto::codex` is pure (no process, no I/O) and tested by replaying `fixtures/codex/session.jsonl`.
+
+- **In.** `Translator::feed(line)` turns one `codex app-server` line into the same `Parsed` events the Claude stream makes, so the
+  existing `Transcript` reducer can take them unchanged: `agentMessage` streams as a text block, `reasoning` as thinking,
+  `commandExecution` as a `Bash` tool (input at start, output and exit code as the result), `fileChange` as `Edit`,
+  `mcpToolCall` as `mcp__<server>__<tool>`, approval server requests as `can_use_tool` control requests (the raw
+  `availableDecisions` ride in `permission_suggestions`), `turn/completed` as a `result` (`success`, `interrupted`, `error_*`)
+  and `account/rateLimits/updated` as a rate-limit event with `primary`/`secondary` windows. Responses to our requests come
+  back as `Inbound::response` with their id.
+- **Tokens.** A turn's usage is the change in `tokenUsage.total` since `turn/started`. Codex counts cached tokens inside
+  `inputTokens`; the result splits them out (`cache_read_tokens`) like Claude's, so the ledger reads both alike.
+- **Out.** `codex::out` builds `initialize`, `initialized`, `thread/start`, `thread/resume`, `turn/start`, `turn/steer`,
+  `turn/interrupt`, `account/rateLimits/read` and approval replies (`decision`: allow is `accept`/`acceptForSession`, deny
+  prefers `decline` then `cancel`, from what the request offers).
+- **Not done.** Spawning `codex app-server`, the handshake and id bookkeeping in `Session`, and file-change shapes (no fixture
+  has one yet: `first_path` is a best guess until the file-change spike).
+
 ## Rules for later work
 
 - Replies are attributed to `agent.name()`, never to ccx (hard rule 10 in [handoff.md](../handoff.md)).
