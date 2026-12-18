@@ -49,18 +49,20 @@ impl ChatView {
                 .child(ui::bar(f, 6.))
         };
         let env = crate::no_folder::label(&self.cwd);
+        // A local model has no plan limits, cost or context meter worth showing: only the model row stays.
+        let local = self.is_local_model();
         let ctx = card("Context")
-            .children(self.context_fraction().map(|f| {
+            .children(self.context_fraction().filter(|_| !local).map(|f| {
                 let used = self.transcript.context_tokens;
                 div().flex().flex_col().gap_1().child(bar("Context window", f)).child(div().text_color(theme::dim()).child(format!("{} of {} tokens", human(used), human(self.context_window()))))
             }))
-            .children(self.context_breakdown())
+            .children(if local { None } else { self.context_breakdown() })
             // The active account's 5-hour and weekly limits, side by side, updated live from any running session.
-            .child(self.plan_usage())
+            .children((!local).then(|| self.plan_usage()))
             .child(row("Model", format!("{} · {}", self.transcript.init.as_ref().map_or("not started".into(), |i| crate::cli_defaults::model_name(&i.model)), self.effective_effort().0.map_or("default".into(), |e| effort_name(&e)))))
-            .children(self.transcript.last_result.as_ref().map(|r| row("Last turn", format!("${:.3} · {:.1}s", r.total_cost_usd, r.duration_ms as f64 / 1000.0))))
+            .children(self.transcript.last_result.as_ref().filter(|_| !local).map(|r| row("Last turn", format!("${:.3} · {:.1}s", r.total_cost_usd, r.duration_ms as f64 / 1000.0))))
             // Token ledger: session tokens, cache hits, cost, output-filter savings (`ledger_view.rs`).
-            .children(self.ledger_rows());
+            .children(if local { Vec::new() } else { self.ledger_rows() });
         let panel = div()
             .id("context-panel")
             .size_full()

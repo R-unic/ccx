@@ -553,6 +553,11 @@ impl ChatView {
         })
     }
 
+    /// The chosen model runs locally through Ollama, so plan limits, cost and usage tips do not apply.
+    pub(super) fn is_local_model(&self) -> bool {
+        self.model.and_then(crate::local_models::local_name).is_some()
+    }
+
     /// Context window size: what the CLI reported at the end of a turn (`modelUsage.contextWindow`, often 1M), else
     /// the last size any session reported, else a guess from the model id. A hard-coded 200K made 293K look "over".
     pub(super) fn context_window(&self) -> u64 {

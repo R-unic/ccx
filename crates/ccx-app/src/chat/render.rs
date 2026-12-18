@@ -93,10 +93,12 @@ impl Render for ChatView {
                 if ready { el.opacity(1. - 0.12 * d) } else { el.text_color(theme::text().opacity(0.4 + 0.6 * d)).border_color(theme::accent().opacity(0.6 * d)) }
             })
         };
-        let ctx_frac = self.context_fraction();
-        let plan = self.plan_usage_short();
+        // A local model has no plan limits, cost or usage tips, so none of that is shown.
+        let local = self.is_local_model();
+        let ctx_frac = if local { None } else { self.context_fraction() };
+        let plan = if local { None } else { self.plan_usage_short() };
         self.refresh_tips();
-        let tips = self.current_tips(cx);
+        let tips = if local { Vec::new() } else { self.current_tips(cx) };
         let tip_count = tips.len();
         // The notification for tips waiting in the context panel.
         let tip_badge = (tip_count > 0).then(|| {
