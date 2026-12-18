@@ -129,6 +129,33 @@ it came from. It never touches an existing file, and the user-level copy is made
 reverse runs before Claude sessions: a folder with only `AGENTS.md` gets a `CLAUDE.md` containing `@AGENTS.md`, and
 `~/.claude/CLAUDE.md` is made as an import of `~/.codex/AGENTS.md` when `~/.claude` exists and has none.
 
+## Messages between sessions of any agent (built 2026-12-18)
+
+Claude's own `SendMessage` reaches only Claude sessions, and Codex has none. ccx adds a broker so any two live sessions can
+message each other (`ccx_session::broker`, wired in `chat/peers_broker.rs`; tool server in `peers_mcp.rs`).
+
+- **Tools.** `ccx.exe mcp peers` is a hidden stdio MCP server (`ccx-peers`) with `list_sessions` and
+  `send_message(to, text, notify_when_idle?)`. It holds no state: each call goes over loopback TCP to the running ccx with
+  the secret `<app token>.<session uid>`, so a call is attributed to the session whose process made it. Both tools go through the
+  agent's normal permission card. The tool definitions are 703 characters (about 175 tokens, estimated), paid on every request of
+  a session that has them.
+- **Who gets them.** With `session_messaging` on: every ChatGPT session, and a Claude session only when ChatGPT is the chosen agent
+  or a ChatGPT session is live (a Claude-only user pays nothing, and Claude keeps its own `SendMessage` for Claude to Claude).
+  Claude gets them in its inline `--mcp-config`, merged with the terminal tools; Codex as `-c mcp_servers.ccx-peers={...}`
+  overrides on `codex app-server`, so the user's `config.toml` is never written. Checked live with `mcpServerStatus/list`: Codex
+  lists the server and both tools (no model turn).
+- **Delivery.** The broker's registry is rebuilt from the live sessions every frame. An idle target gets the message at once; a busy
+  one, or one waiting on a permission card, gets it queued and receives all queued messages as one turn when it goes idle. The
+  turn's text is `[from <name> (<agent>)] <text>`, shown as a "message from another session" row, never as a user row. A message
+  between sessions with different permission modes is held: the same card as the CLI's own holds, with Deliver (names the target's
+  agent) or Drop, and nothing is sent without the click. The tool answers `delivered`, `queued behind a running turn`, `held for the
+  user` or `refused: <why>` so the sender does not poll.
+- **Idle subscriptions.** `notify_when_idle` makes the broker send the waiter a notice turn ("<name> is idle now") when the target
+  next goes idle, once; it is queued if the waiter is busy then. Closing either session drops the subscription.
+- **Not done.** Claude to Claude still uses the CLI's own mechanism, and the "Waiting for" row and idle-exit rules read only that,
+  so a Codex waiter is not kept alive by its subscription. The conflict guard and build lock stay Claude-only (they are hooks), so
+  their wording keeps naming `SendMessage`. A live run of a Codex model calling `send_message` has not been done.
+
 ## Rules for later work
 
 - Replies are attributed to `agent.name()`, never to ccx (hard rule 10 in [handoff.md](../handoff.md)).

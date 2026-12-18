@@ -121,7 +121,10 @@ already holds every fact the CLI used to carry: who is live, which are busy, whe
 ### B0. In-process broker (no driver needed)
 
 **Core built 2026-12-18:** `ccx_session::broker` is the pure state machine (registry, `send`, queue, hold with `release` and
-`drop_held`, idle subscriptions, `remove`, `list_for`; 9 unit tests). Not wired into `ChatView` yet.
+`drop_held`, idle subscriptions, `remove`, `list_for`; 9 unit tests). **Wired 2026-12-18** with B1 to B3 (tool server, delivery
+into either agent, held cards, idle notices as turns; [design](../design/agents.md#messages-between-sessions-of-any-agent-built-2026-12-18));
+still open: a live run of a Codex model calling the tools (needs the owner's OK), keeping a Codex waiter alive by its
+subscription (B4), and a "Cross-agent messages" switch (B5, only if the tool cost proves worth one).
 
 `ccx-app` module `broker` (pure core in a small crate or `ccx-session` so it is testable without GPUI):
 
