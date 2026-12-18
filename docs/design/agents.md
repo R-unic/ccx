@@ -17,7 +17,12 @@ ChatGPT account, shown as "ChatGPT") has a driver in `Session` but no way to pic
   driver, so an agent can never be spawned with another agent's flags (`args()` is `app-server` for Codex).
 - **Setting `agent`** (`"claude"` or `"codex"`, default `claude`): the agent new sessions use. It decides what is
   spawned, so a hand or Claude edit while ccx runs is refused like `env` (see `refuse_gated`) and it is read at startup.
-  There is no switch in Settings until a second agent can run.
+  Settings > Code > "Coding agent" sets it (`ChatView::set_agent`). Each session (`LiveSession::agent`) takes the agent
+  active when it is created and keeps it; a blank session on screen follows a change (its warmed-up process is dropped).
+  Codex sessions run `codex` from PATH (the mock stands in under `--mock`), ignore the Claude model list and effort,
+  and show the Remote Control switch dimmed (`Capabilities::remote_control`). Sidebar live rows carry a generic mark
+  (diamond Claude, triangle ChatGPT; tooltip `Agent::name()`) once the first-run picks name both agents or a live row
+  is not Claude's (`show_agent_marks`).
 - **Wording.** Settings text that is about the agent in general uses the tokens `{agent}`, `{product}` and `{cli}`,
   expanded by `ccx_session::agent::expand` for the active agent when a row, heading or search is rendered
   (`settings_view.rs`). Text about a thing only Claude has stays literal: `CLAUDE.md`, `~/.claude/...`, the claude.ai
@@ -89,8 +94,8 @@ run on the mock.
 - **Dropped for Codex.** The Claude control lines (context usage, MCP status, model switches, held-message calls,
   Remote Control) are not written; a cswap pin is ignored; `detach` returns `None`, so a
   rebuild restarts a Codex session instead of handing its process over.
-- **Not wired yet.** Nothing in the app sets `agent` on a session: the picker, program lookup (`codex` on PATH), the transcript
-  wording and history are steps 3 to 9 of [roadmap/agents.md](../roadmap/agents.md).
+- **Not wired yet.** The saved-session list does not record an agent (recent rows get no mark), and the transcript
+  wording, history and the rest are steps 4 to 9 of [roadmap/agents.md](../roadmap/agents.md).
 
 ## Instruction-file counterparts (built 2026-12-18)
 Before a Codex session starts, `ccx_session::instructions::ensure_counterparts` looks at the session folder and at `~/.codex`:

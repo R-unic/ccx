@@ -19,9 +19,12 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    reader for Claude, a JSON-RPC client for Codex that maps items to the same `Transcript` rows (assistant text,
    reasoning, command and file-change tool cards, plan, diff, token usage). Permission cards map to the approval
    requests. Spawn through `ccx-proc` (hidden, Job Object, `.cmd` shims).
-3. **Agent picker.** Settings > Code row and a per-session choice in the new-session flow; sidebar rows and the
+3. **Agent picker (built 2026-12-18 for live rows: Settings > Code > Coding agent, a per-session `agent`, the sidebar mark
+   on live rows, Remote Control disabled for Codex; open: a per-session choice in the new-session flow itself, the agent
+   stored per saved session for recent rows, the transcript avatar, and disabling the other missing capabilities; Codex
+   ignores the Claude model list until it has its own).** Settings > Code row and a per-session choice in the new-session flow; sidebar rows and the
    transcript show the agent's name and a generic avatar. Disable what `Capabilities` says is missing.
-   **Sidebar agent icon (planned, blocked on data that does not exist yet):** a small generic mark (no vendor logos) on
+   **Sidebar agent icon (live rows built; recent rows blocked on data that does not exist yet):** a small generic mark (no vendor logos) on
    each session row, tooltip `Agent::name()`, dim colour (text colour on the current row), hidden while only one agent
    has been used (`agents_used`). Live rows (`sidebar.rs`, "live" rows) and recent rows both get it. Needs first: (a)
    the agent recorded per session when it starts (today only the global `settings.agent` exists; `live_rows()` carries

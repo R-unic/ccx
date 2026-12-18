@@ -66,7 +66,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `commit_trailer` | one line, up to 200 characters | empty | settings.json only | Trailer line added to commits made from the Git page (for example `Co-Authored-By: Name <mail>`); shown in the confirmation |
 | `onboarded` | bool | `false` for a new install | settings.json | The first-run card (which agents you use, sign in) was answered or skipped. A file from before it counts as answered |
 | `agents_used` | list of `claude`, `codex`, `local` | `[]` | settings.json | What the first-run card recorded |
-| `agent` | `claude` or `codex` | `claude` | settings.json only | The coding agent new sessions drive ([design](design/agents.md)). Read at startup; an edit while ccx runs is refused. `codex` (ChatGPT) cannot start a session yet |
+| `agent` | `claude` or `codex` | `claude` | Settings > Code > Coding agent | The coding agent new sessions drive ([design](design/agents.md)). Each session keeps the agent it started with; an edit of the file while ccx runs is refused. Codex (ChatGPT) runs `codex app-server`; hooks, accounts, rewind and Remote Control stay Claude only |
 | `rc_new_session` | bool | false | Window | A Remote Control prompt starting with `rc_prefix` opens a new session (M7). Its hook runs only in sessions with Remote Control on |
 | `rc_prefix` | non-blank string | `ccx new ` | settings.json only | The prefix above. `CCX_NEW_PREFIX` also exists |
 | `notify_done` | bool | false | Notifications | Notify when a turn ends while you are elsewhere. Permission requests always notify |
