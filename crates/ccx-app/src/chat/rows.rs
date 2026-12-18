@@ -203,12 +203,14 @@ impl ChatView {
                         let g = format!("reply-{item_ix}");
                         div()
                             .group(g.clone())
+                            .relative()
                             .w_full()
                             .px_1()
                             .text_color(theme::chat_text())
                             .when(nested, |d| d.text_color(theme::dim()))
                             .child(render_one(b, ix))
-                            .children(tokens.map(|n| token_tip(n, false).invisible().group_hover(g, |s| s.visible())))
+                            // Overlaid, so the hidden line reserves no padding under the reply.
+                            .children(tokens.map(|n| token_tip(n, false).absolute().left_1().bottom(px(-14.)).bg(theme::bg()).invisible().group_hover(g, |s| s.visible())))
                             .into_any_element()
                     }
                     None => div().into_any_element(),
