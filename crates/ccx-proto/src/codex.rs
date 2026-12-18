@@ -327,7 +327,14 @@ fn rate_limit(r: &Value) -> RateLimit {
     let window = |kind: &str, w: &Value| {
         w["usedPercent"].as_f64().map(|used| RateLimit {
             status: if used >= 100.0 { "rejected".into() } else { "allowed".into() },
-            kind: kind.to_owned(),
+            // Named by length, like Claude's: 300 min is `five_hour`, a week `seven_day`, any other `<minutes>m`
+            // (a free plan reports one 30-day window, 43200 min). Without a length the slot name stays.
+            kind: match w["windowDurationMins"].as_u64() {
+                Some(300) => "five_hour".to_owned(),
+                Some(10_080) => "seven_day".to_owned(),
+                Some(m) => format!("{m}m"),
+                None => kind.to_owned(),
+            },
             utilization: Some(used / 100.0),
             resets_at: w["resetsAt"].as_u64(),
             ..Default::default()
@@ -606,7 +613,7 @@ mod tests {
     fn rate_limits_map_to_windows() {
         let (events, _) = replay(1);
         let r = evs(&events).into_iter().find_map(|e| if let Event::RateLimit(r) = e { Some(r.clone()) } else { None }).unwrap();
-        assert_eq!(r.kind, "primary");
+        assert_eq!(r.kind, "43200m", "named by its length, not its slot");
         assert_eq!(r.utilization, Some(0.01));
         assert_eq!(r.resets_at, Some(1_799_314_941));
         assert_eq!(r.windows.len(), 1);

@@ -641,11 +641,11 @@ fn chatgpt_session_meter_reads_its_own_windows(cx: &mut TestAppContext) {
     view.update(cx, |v, cx| v.set_agent(ccx_session::Agent::Codex, cx));
     view.update(cx, |v, _| {
         assert_eq!(v.plan_usage_short(), None);
-        for (k, u) in [("primary", 0.25), ("secondary", 0.5)] {
+        for (k, u) in [("43200m", 0.5), ("five_hour", 0.25)] {
             v.transcript.rate_limits.insert(k.into(), ccx_proto::RateLimit { kind: k.into(), utilization: Some(u), resets_at: Some(u64::MAX / 2), ..Default::default() });
         }
         let (text, worst) = v.plan_usage_short().unwrap();
-        assert_eq!(text, "5h 25% · 7d 50%");
+        assert_eq!(text, "5h 25% · 30d 50%", "windows are named by their length, shortest first");
         assert!((worst - 50.0).abs() < 1e-9);
     });
 }

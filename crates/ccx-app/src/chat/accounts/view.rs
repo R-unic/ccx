@@ -109,12 +109,12 @@ impl ChatView {
     /// its live countdown, plus where the figures came from and how old they are.
     pub(in crate::chat) fn plan_usage(&self) -> Div {
         let now = SystemTime::now();
-        let (five, week) = (self.usage_limit(FIVE_HOUR), self.usage_limit(SEVEN_DAY));
+        let wins = self.usage_windows();
         let own = self.agent.capabilities().cswap_accounts;
-        if five.is_none() && week.is_none() {
+        if wins.iter().all(|w| w.2.is_none()) {
             return div().text_xs().text_color(theme::dim()).child("Plan usage appears after the first reply.");
         }
-        let col = |label: &'static str, l: Option<Limit>, used: Option<(f64, Option<u64>)>| {
+        let col = |label: String, l: Option<Limit>, used: Option<(f64, Option<u64>)>| {
             let (pct, mut sub) = match l {
                 None => (None, "no data yet".to_string()),
                 Some(l) if l.has_reset(now) => (Some(0.0), "reset".to_string()),
@@ -151,8 +151,9 @@ impl ChatView {
                 .child(sub.split('\n').fold(div().min_w_0().flex().flex_col().text_color(theme::dim()), |d, line| d.child(div().min_w_0().child(line.to_string()))))
         };
         // Age of the older of the two figures shown; "live" when both came from a session in the last minute or so.
-        let oldest = [five, week].into_iter().flatten().map(|l| now.duration_since(l.seen).map_or(0.0, |d| d.as_secs_f64())).fold(0.0, f64::max);
-        let all_live = [five, week].into_iter().flatten().all(|l| l.live);
+        let shown: Vec<Limit> = wins.iter().filter_map(|w| w.2).collect();
+        let oldest = shown.iter().map(|l| now.duration_since(l.seen).map_or(0.0, |d| d.as_secs_f64())).fold(0.0, f64::max);
+        let all_live = shown.iter().all(|l| l.live);
         let source = match (all_live, oldest) {
             (true, s) if s < 90.0 => "live".to_string(),
             (_, s) => format!("updated {}", age_label(s)),
@@ -170,28 +171,50 @@ impl ChatView {
                     .child(div().text_color(theme::dim()).child("Plan usage"))
                     .child(div().min_w_0().truncate().text_color(if oldest > ccx_accounts::STALE_AFTER_SECS { theme::warn() } else { theme::dim() }).child(ui::ellipsis(format!("{who}{source}")))),
             )
-            .child(div().flex().gap_3().child(col("5-hour", five, own.then(|| self.accounts.session_used(self.uid, FIVE_HOUR)).flatten())).child(col("Weekly", week, own.then(|| self.accounts.session_used(self.uid, SEVEN_DAY)).flatten())))
+            .child(div().flex().gap_3().children(wins.into_iter().map(|(long, _, l, kind)| col(long, l, kind.filter(|_| own).and_then(|k| self.accounts.session_used(self.uid, k))))))
     }
 
-    /// The session's figure for the 5-hour or weekly window. Claude: the account's best figure. Other agents: the
-    /// windows the agent itself reported on this session (ChatGPT's `primary` and `secondary`), never an account's.
-    pub(in crate::chat) fn usage_limit(&self, kind: &str) -> Option<Limit> {
+    /// The (at most two) plan windows to show, as `(card label, chip label, figure, cswap kind)`. Claude: the
+    /// account's 5-hour and weekly figures. Other agents: the windows the agent itself reported on this session,
+    /// shortest first and named by their length (a free ChatGPT plan has one 30-day window), never an account's.
+    pub(in crate::chat) fn usage_windows(&self) -> Vec<(String, String, Option<Limit>, Option<&'static str>)> {
         if self.agent.capabilities().cswap_accounts {
-            return self.accounts.limit(self.uid, kind);
+            return vec![
+                ("5-hour".into(), "5h".into(), self.accounts.limit(self.uid, FIVE_HOUR), Some(FIVE_HOUR)),
+                ("Weekly".into(), "7d".into(), self.accounts.limit(self.uid, SEVEN_DAY), Some(SEVEN_DAY)),
+            ];
         }
-        let key = if kind == FIVE_HOUR { "primary" } else { "secondary" };
-        let w = self.transcript.rate_limits.get(key)?;
-        Some(Limit { pct: (w.utilization? * 100.0).clamp(0.0, 100.0), resets_at: w.resets_at, seen: SystemTime::now(), live: true })
+        let mins = |kind: &str| match kind {
+            FIVE_HOUR => 300,
+            SEVEN_DAY => 10_080,
+            k => k.strip_suffix('m').and_then(|m| m.parse().ok()).unwrap_or(u64::MAX),
+        };
+        let mut ws: Vec<_> = self.transcript.rate_limits.values().filter(|w| w.utilization.is_some()).collect();
+        ws.sort_by_key(|w| mins(&w.kind));
+        ws.into_iter()
+            .take(2)
+            .map(|w| {
+                let m = mins(&w.kind);
+                let (long, short) = match m {
+                    300 => ("5-hour".to_owned(), "5h".to_owned()),
+                    10_080 => ("Weekly".to_owned(), "7d".to_owned()),
+                    u64::MAX => (w.kind.clone(), w.kind.clone()),
+                    m if m % 1440 == 0 => (format!("{}-day", m / 1440), format!("{}d", m / 1440)),
+                    m if m % 60 == 0 => (format!("{}-hour", m / 60), format!("{}h", m / 60)),
+                    m => (format!("{m}-minute"), format!("{m}m")),
+                };
+                let l = Limit { pct: (w.utilization.unwrap_or(0.0) * 100.0).clamp(0.0, 100.0), resets_at: w.resets_at, seen: SystemTime::now(), live: true };
+                (long, short, Some(l), None)
+            })
+            .collect()
     }
 
     /// Compact "5h 12% · 7d 95%" for the status-row chip; `None` without data.
     pub(in crate::chat) fn plan_usage_short(&self) -> Option<(String, f64)> {
         let now = SystemTime::now();
-        let pct = |l: Option<Limit>| l.map(|l| if l.has_reset(now) { 0.0 } else { l.pct });
-        let (f, w) = (pct(self.usage_limit(FIVE_HOUR)), pct(self.usage_limit(SEVEN_DAY)));
-        let worst = f.into_iter().chain(w).reduce(f64::max)?;
-        let part = |k: &str, p: Option<f64>| p.map(|p| format!("{k} {p:.0}%"));
-        Some((part("5h", f).into_iter().chain(part("7d", w)).collect::<Vec<_>>().join(" · "), worst))
+        let parts: Vec<(String, f64)> = self.usage_windows().into_iter().filter_map(|(_, short, l, _)| l.map(|l| (short, if l.has_reset(now) { 0.0 } else { l.pct }))).collect();
+        let worst = parts.iter().map(|p| p.1).reduce(f64::max)?;
+        Some((parts.iter().map(|(k, p)| format!("{k} {p:.0}%")).collect::<Vec<_>>().join(" · "), worst))
     }
 
     /// Body of the Accounts page: one card per account, then adding one and auto-switch.
