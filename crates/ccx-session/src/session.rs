@@ -157,10 +157,29 @@ impl SessionConfig {
         }
     }
 
+    /// `-c mcp_servers.<name>={...}` overrides for Codex from the same inline JSON Claude gets as `--mcp-config`, so the
+    /// user's own `config.toml` is never written. Each server is a stdio command with its arguments and environment.
+    fn codex_mcp_overrides(&self) -> Vec<OsString> {
+        let Some(v) = self.mcp_config.as_ref().and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok()) else { return Vec::new() };
+        let Some(servers) = v["mcpServers"].as_object() else { return Vec::new() };
+        let q = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into());
+        let mut out = Vec::new();
+        for (name, srv) in servers {
+            let (Some(cmd), true) = (srv["command"].as_str(), name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')) else { continue };
+            let args: Vec<String> = srv["args"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).map(q).collect()).unwrap_or_default();
+            let env: Vec<String> = srv["env"].as_object().map(|e| e.iter().filter_map(|(k, v)| v.as_str().map(|v| format!("{} = {}", q(k), q(v)))).collect()).unwrap_or_default();
+            out.push("-c".into());
+            out.push(format!("mcp_servers.{name}={{ command = {}, args = [{}], env = {{ {} }} }}", q(cmd), args.join(", "), env.join(", ")).into());
+        }
+        out
+    }
+
     /// The exact argument list. There is no code path that adds `--dangerously-skip-permissions`.
     pub fn args(&self) -> Vec<OsString> {
         if self.agent == crate::agent::Agent::Codex {
-            return vec!["app-server".into()];
+            let mut a: Vec<OsString> = vec!["app-server".into()];
+            a.extend(self.codex_mcp_overrides());
+            return a;
         }
         let mut a: Vec<OsString> = [
             "-p",
@@ -1187,6 +1206,18 @@ mod tests {
         let off = c.args();
         assert!(!off.iter().any(|a| a == "--name" || a == "--replay-user-messages"));
         assert_eq!(off[off.iter().position(|a| a == "--settings").unwrap() + 1], r#"{"crossSessionInbound":"refuse"}"#);
+    }
+
+    #[test]
+    fn codex_gets_the_mcp_servers_as_config_overrides_and_nothing_else_changes() {
+        let mut c = SessionConfig::new("codex", "C:/x");
+        c.agent = crate::agent::Agent::Codex;
+        assert_eq!(c.args(), ["app-server"]);
+        c.mcp_config = Some(r#"{"mcpServers":{"ccx-peers":{"type":"stdio","command":"C:\\a b\\ccx.exe","args":["mcp","peers"],"env":{"CCX_MCP_PORT":"4242","CCX_MCP_SECRET":"t.1"}},"bad name":{"command":"x"}}}"#.into());
+        let a = c.args();
+        assert_eq!(a.len(), 3);
+        assert_eq!((a[0].to_str(), a[1].to_str()), (Some("app-server"), Some("-c")));
+        assert_eq!(a[2].to_str().unwrap(), r#"mcp_servers.ccx-peers={ command = "C:\\a b\\ccx.exe", args = ["mcp", "peers"], env = { "CCX_MCP_PORT" = "4242", "CCX_MCP_SECRET" = "t.1" } }"#);
     }
 
     #[test]
