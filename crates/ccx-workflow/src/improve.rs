@@ -109,7 +109,7 @@ pub fn retro_session(session_file: &Path, folder: &Path, inbox_path: &Path, run:
     let rejected = before.rejected_for(folder);
     let accepted = before.accepted_for(folder);
     let skills = crate::skills::project_skills(folder);
-    let p = prompt(&RetroInput { folder, signals: &sig, repeated: &repeated, claude_md: claude_md.as_deref(), rejected: &rejected, accepted: &accepted, skills: &skills });
+    let p = prompt(&RetroInput { folder, signals: &sig, repeated: &repeated, claude_md: claude_md.as_deref(), rejected: &rejected, accepted: &accepted, skills: &skills, product: None });
     let evidence_count = sig.evidence.len() + repeated.len();
     let mut out = run.run(&p, evidence_count)?;
     if let Some(md) = claude_md.as_deref() {

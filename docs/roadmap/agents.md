@@ -37,7 +37,9 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    mark shows under the same `show_agent_marks` rule. Not yet done: the screenshot.)
 4. **History (list and reopen built 2026-12-18, mock only: [design](../design/agents.md#saved-chatgpt-threads-built-2026-12-18-checked-against-the-mock-only); still open: search, paging, a live `thread/list` run).** List, search and reopen Codex threads through `thread/list` and `thread/read`, not by reading
    `~/.codex` files, and feed the search index.
-5. **Retros and workflows.** `ccx-workflow` builds its retro and workflow prompts with Claude wording and runs
+5. **Retros and workflows (started 2026-12-18: the retro prompt names the reviewed session's product through
+   `RetroInput.product`, default Claude Code, no caller passes Codex yet; still open: reading Codex threads as signals,
+   and a Codex runner, e.g. `codex exec --output-schema`, unverified).** `ccx-workflow` builds its retro and workflow prompts with Claude wording and runs
    `claude`: make the prompt text and the runner agent-aware, and read signals from either history.
 6. **Messaging between sessions** (plan: [agent-accounts-and-messaging.md](agent-accounts-and-messaging.md#b-messaging-broker)). Codex has no `SendMessage`. Build a ccx-side broker: a session's outgoing
    message becomes a user turn (or a steer, `turn/steer`) in the target session, with the same sender rows, held-message

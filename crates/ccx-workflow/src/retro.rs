@@ -77,6 +77,8 @@ pub struct RetroInput<'a> {
     pub accepted: &'a [String],
     /// The project's own skills (`.claude/skills/*/SKILL.md`), which a `skill_edit` proposal may rewrite.
     pub skills: &'a [crate::skills::Skill],
+    /// The product the reviewed session ran on (`Agent::product()`: "Claude Code", "Codex"); `None` = Claude Code.
+    pub product: Option<&'a str>,
 }
 
 /// How the prompt labels a kind of evidence.
@@ -98,8 +100,9 @@ fn kind_words(k: Kind) -> &'static str {
 pub fn prompt(i: &RetroInput) -> String {
     let s = i.signals;
     let mut p = String::new();
+    p.push_str(&format!("You are reviewing one {} session to make the next sessions in this folder go better. ", i.product.unwrap_or("Claude Code")));
     p.push_str(
-        "You are reviewing one Claude Code session to make the next sessions in this folder go better. \
+        "\
 Below is evidence of friction, extracted automatically. Propose at most 5 small, concrete changes. Rules:\n\
 - Every proposal must cite the evidence numbers it is based on. No evidence, no proposal.\n\
 - kind \"claude_md\": `text` is the exact Markdown to append to the project's CLAUDE.md (one to three short lines, imperative, specific to this project). Never repeat what CLAUDE.md already says.\n\
@@ -538,7 +541,10 @@ Read the diff first.";
         assert!(cut.chars().count() < CLAUDE_MD_CHARS + 100);
         let s = from_history("x", &[]);
         let rejected: Vec<(String, String)> = (0..60).map(|n| (format!("rule {n}\nname = \"{}\"", "w".repeat(5_000)), String::new())).collect();
-        let p = prompt(&RetroInput { folder: Path::new("C:/repo"), signals: &s, repeated: &[], claude_md: Some(&md), rejected: &rejected, accepted: &[], skills: &[] });
+        let p = prompt(&RetroInput { folder: Path::new("C:/repo"), signals: &s, repeated: &[], claude_md: Some(&md), rejected: &rejected, accepted: &[], skills: &[], product: None });
+        assert!(p.starts_with("You are reviewing one Claude Code session"));
+        let codex = prompt(&RetroInput { folder: Path::new("C:/repo"), signals: &s, repeated: &[], claude_md: None, rejected: &[], accepted: &[], skills: &[], product: Some("Codex") });
+        assert!(codex.starts_with("You are reviewing one Codex session to make"), "{codex}");
         assert!(p.contains("- rule 59\n") && !p.contains("- rule 19\n") && !p.contains("www"), "{} chars", p.len());
     }
 
@@ -568,6 +574,7 @@ name: review
 description: d
 ---
 Read the diff.".into() }],
+            product: None,
         });
         assert!(p.contains("<skill name=\"review\">") && p.contains("Read the diff."), "{p}");
         assert!(p.contains("skill_edit"));
