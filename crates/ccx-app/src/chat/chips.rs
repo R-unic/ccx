@@ -28,6 +28,54 @@ fn is_session_worktree(dir: &Path) -> bool {
 }
 
 impl ChatView {
+    /// Keep `local_probe` fresh while the model list is open: probe on a worker thread (a probe can block for
+    /// seconds), start `ollama serve` once if it is installed but down, and repeat until the list closes.
+    fn poll_local_models(&mut self, cx: &mut Context<Self>) {
+        if self.local_polling {
+            return;
+        }
+        self.local_polling = true;
+        cx.spawn(async move |this, cx| {
+            let mut started = false;
+            loop {
+                let (p, s) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let mut p = crate::local_models::probe();
+                        let mut s = false;
+                        if p == crate::local_models::Probe::NotRunning && !started {
+                            s = crate::local_models::start_server();
+                        }
+                        if s {
+                            // Give the server a moment so the list fills in on this pass.
+                            std::thread::sleep(Duration::from_millis(1200));
+                            p = crate::local_models::probe();
+                        }
+                        (p, s)
+                    })
+                    .await;
+                started |= s;
+                let open = this
+                    .update(cx, |t, cx| {
+                        let open = t.pop == Some(Pop::Model);
+                        if !open {
+                            t.local_polling = false;
+                        } else if t.local_probe.as_ref() != Some(&p) {
+                            t.local_probe = Some(p);
+                            cx.notify();
+                        }
+                        open
+                    })
+                    .unwrap_or(false);
+                if !open {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+            }
+        })
+        .detach();
+    }
+
     /// A toolbar pill that opens a popover; `on` highlights it while its popover is open.
     pub(super) fn chip(&self, id: &'static str, glyph: &'static str, glyph_color: Hsla, label: String, on: bool, enabled: bool) -> Stateful<Div> {
         self.pill(id, glyph, glyph_color, label, on, enabled).children((!self.chips_compact.get()).then(|| ui::glyph(if on { "▴" } else { "▾" }, 12., theme::dim())))
@@ -121,9 +169,9 @@ impl ChatView {
                     return;
                 }
                 this.pop = if this.pop == Some(p) { None } else { Some(p) };
-                // Asked when the list is opened, never in the background.
+                // Asked off the UI thread while the list is open, and refreshed until it closes.
                 if this.pop == Some(Pop::Model) {
-                    this.local_probe = Some(crate::local_models::probe());
+                    this.poll_local_models(cx);
                 }
                 cx.notify();
             }
@@ -304,8 +352,9 @@ impl ChatView {
                 rows.push(("◈", theme::dim(), "ChatGPT (Codex)".to_owned(), Some("Not available yet: the Codex driver is still being built".to_owned()), false, None));
                 rows.push(head("Local", Some("Run on this computer through Ollama: no account, no usage cost")));
                 match &self.local_probe {
-                    None => {}
-                    Some(crate::local_models::Probe::NotRunning) => rows.push(("◈", theme::dim(), "Ollama is not running".to_owned(), Some("Start it with `ollama serve`, then open this list again".to_owned()), false, None)),
+                    None => rows.push(("◈", theme::dim(), "Looking for Ollama…".to_owned(), None, false, None)),
+                    Some(crate::local_models::Probe::NotRunning) if crate::local_models::installed() => rows.push(("◈", theme::dim(), "Starting Ollama…".to_owned(), Some("The list fills in when it is up".to_owned()), false, None)),
+                    Some(crate::local_models::Probe::NotRunning) => rows.push(("◈", theme::dim(), "Ollama is not installed".to_owned(), Some("Install it from ollama.com; models appear here on their own".to_owned()), false, None)),
                     Some(crate::local_models::Probe::Installed(list)) if list.is_empty() => rows.push(("◈", theme::dim(), "No models installed".to_owned(), Some("Install one with `ollama pull <model>`".to_owned()), false, None)),
                     Some(crate::local_models::Probe::Installed(list)) => {
                         for lm in list {

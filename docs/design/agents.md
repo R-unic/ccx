@@ -27,8 +27,9 @@ ChatGPT account, shown as "ChatGPT") has a driver in `Session` but no way to pic
 
 - **Picker.** The composer's model list is grouped: *Claude* (the fixed list), *GPT* (one disabled row: the Codex driver does
   not exist yet) and *Local*. *Local* lists only what Ollama has installed (`GET /api/tags`, embedding models left out). It is
-  asked when the list opens, never in the background (`local_models.rs`); a closed port shows "Ollama is not running" with the
-  start command, an empty install shows how to pull one.
+  asked on a worker thread (the window never waits on it) while the list is open, every 2 s until it closes
+  (`local_models.rs`, `chips.rs`). If nothing answers and `ollama` is installed, ccx starts a hidden `ollama serve` once
+  (local address only; it keeps running after ccx exits). Not installed shows that; an empty install shows how to pull one.
 - **Id.** A local pick is stored as `ollama:<name>` in `model` (settings and per-session). `--model` gets the bare name.
 - **Spawn.** Route A of [roadmap/agents.md](../roadmap/agents.md): the same `claude` driver with `ANTHROPIC_BASE_URL` (Ollama's
   address, `OLLAMA_HOST` honoured), `ANTHROPIC_AUTH_TOKEN=ollama` and `CLAUDE_CONFIG_DIR=%APPDATA%\ccx\ollama-config`, set last
@@ -64,8 +65,10 @@ ChatGPT account, shown as "ChatGPT") has a driver in `Session` but no way to pic
 ## Codex driver in `Session` (built 2026-12-18)
 
 `SessionConfig::agent = Codex` makes `Session::start` spawn `<program> app-server` (hidden, Job Object, same as Claude) and run
-the protocol layer on the reader thread. Tested end to end against `mock-claude app-server` (`session_mock.rs`, `codex_*`); not
-yet run against the real `codex`.
+the protocol layer on the reader thread. Tested end to end against `mock-claude app-server` (`session_mock.rs`, `codex_*`) and, once on
+2026-12-18, against the real `codex` 0.179.0 on the ChatGPT login: two turns on `gpt-6-luna`, the second in a new process
+through `thread/resume`, answered correctly (`tests/real_codex.rs`, opt-in). Approvals, interrupt and file changes have only
+run on the mock.
 
 - **Handshake.** `initialize` is written at start; its answer triggers `initialized` and `thread/start` (or `thread/resume` when
   `resume` holds a thread id). A text sent earlier waits in a queue and goes out as a `turn/start` when the thread answers. A
