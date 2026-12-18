@@ -81,6 +81,24 @@ pub fn spawn_env() -> Vec<(String, String)> {
     env
 }
 
+/// Is the `ollama` program on this computer?
+pub fn installed() -> bool {
+    ccx_proc::resolve_program("ollama").is_some()
+}
+
+/// Start `ollama serve` hidden and leave it running on its own (it outlives ccx, like the tray app does). Only for
+/// a server on this computer. Returns whether a process was started.
+pub fn start_server() -> bool {
+    let a = addr();
+    if !(a.starts_with("127.0.0.1") || a.starts_with("localhost") || a.starts_with("0.0.0.0")) {
+        return false;
+    }
+    let Some(exe) = ccx_proc::resolve_program("ollama") else { return false };
+    let mut c = ccx_proc::SpawnSpec::new(exe).arg("serve").command();
+    c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    c.spawn().is_ok()
+}
+
 /// Ask Ollama what is installed. Blocks for at most about a second; a closed port answers at once.
 pub fn probe() -> Probe {
     let Some(body) = get(&addr(), "/api/tags") else { return Probe::NotRunning };
