@@ -284,7 +284,14 @@ impl ChatView {
                 .spawn(async move {
                     if reviewed_codex {
                         let entries = ccx_session::codex_history::read_thread(&codex_program, &thread).map_err(|e| format!("could not read the ChatGPT thread: {e}"))?;
-                        return ccx_workflow::improve::retro_thread(&thread, &entries, &fallback, &inbox_path, &*run).map(|r| (r, Inbox::load(&inbox_path)));
+                        // The thread's own folder (so its proposals are filed under the right project), else the one on screen.
+                        let folder = ccx_session::codex_history::list_threads(&codex_program, None, 200)
+                            .ok()
+                            .and_then(|l| l.into_iter().find(|t| t.id == thread))
+                            .map(|t| PathBuf::from(t.cwd))
+                            .filter(|p| p.is_dir())
+                            .unwrap_or(fallback);
+                        return ccx_workflow::improve::retro_thread(&thread, &entries, &folder, &inbox_path, &*run).map(|r| (r, Inbox::load(&inbox_path)));
                     }
                     let file = file.ok_or("no history file")?;
                     let folder = ccx_workflow::improve::session_cwd(&file).unwrap_or(fallback);

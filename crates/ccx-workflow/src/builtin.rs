@@ -78,7 +78,7 @@ pub fn templates_for(folder: &Path) -> Vec<(String, String)> {
             "fix-build".into(),
             format!(
                 r#"name = "fix-build"
-description = "{kind}: build the project; while it fails, have Claude fix it. Learns from earlier runs."
+description = "{kind}: build the project; while it fails, have the agent fix it. Learns from earlier runs."
 env = "."
 allowed_tools = [{tools}]
 trigger = {{ manual = true }}
@@ -167,7 +167,7 @@ max_iterations = 2
             "rebuild-and-fix".into(),
             format!(
                 r#"name = "rebuild-and-fix"
-description = "ccx's own source: build it; if that fails, have Claude fix the errors and build again, then restart into the new build. No turn is spent when the build already passes."
+description = "ccx's own source: build it; if that fails, have the agent fix the errors and build again, then restart into the new build. No turn is spent when the build already passes."
 env = "."
 allowed_tools = [{tools}]
 trigger = {{ manual = true }}

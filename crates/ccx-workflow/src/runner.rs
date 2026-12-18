@@ -313,7 +313,7 @@ impl Runner {
     }
 }
 
-/// The turn that sends a failing check back to Claude.
+/// The turn that sends a failing check back to the job's agent.
 pub fn fix_prompt(command: &str, status: &str, tail: &str, round: u8, max: u8) -> String {
     format!(
         "The check `{command}` failed ({status}). Fix the cause (change nothing unrelated), then stop: the check runs again when you finish (round {round} of {max}).\n\n```\n{tail}\n```"
