@@ -23,6 +23,12 @@ ChatGPT account, shown as "ChatGPT") has a driver in `Session` but no way to pic
   and show the Remote Control switch dimmed (`Capabilities::remote_control`). Sidebar live rows carry a generic mark
   (diamond Claude, triangle ChatGPT; tooltip `Agent::name()`) once the first-run picks name both agents or a live row
   is not Claude's (`show_agent_marks`).
+- **Picking in the session.** The model list's "ChatGPT (Codex)" row sets the agent like the setting does (same rules: a
+  blank session follows, a started one keeps its own); picking a Claude or local model while ChatGPT is the default goes
+  back to Claude. Reply bylines read `Agent::name()` with a generic glyph (sparkle Claude, triangle ChatGPT). The agent of
+  a live session is saved in `state.json` (`agents`, session id -> key, only non-Claude; none means Claude), so recent rows
+  get the same mark. Capability gates in use: `cswap_accounts` hides the account chip, `resume_at` hides Edit and Rewind
+  and makes them no-ops, `remote_control` dims the Remote Control switch.
 - **Wording.** Settings text that is about the agent in general uses the tokens `{agent}`, `{product}` and `{cli}`,
   expanded by `ccx_session::agent::expand` for the active agent when a row, heading or search is rendered
   (`settings_view.rs`). Text about a thing only Claude has stays literal: `CLAUDE.md`, `~/.claude/...`, the claude.ai

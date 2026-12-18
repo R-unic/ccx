@@ -19,10 +19,11 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    reader for Claude, a JSON-RPC client for Codex that maps items to the same `Transcript` rows (assistant text,
    reasoning, command and file-change tool cards, plan, diff, token usage). Permission cards map to the approval
    requests. Spawn through `ccx-proc` (hidden, Job Object, `.cmd` shims).
-3. **Agent picker (built 2026-12-18 for live rows: Settings > Code > Coding agent, a per-session `agent`, the sidebar mark
-   on live rows, Remote Control disabled for Codex; open: a per-session choice in the new-session flow itself, the agent
-   stored per saved session for recent rows, the transcript avatar, and disabling the other missing capabilities; Codex
-   ignores the Claude model list until it has its own).** Settings > Code row and a per-session choice in the new-session flow; sidebar rows and the
+3. **Agent picker (built 2026-12-18: Settings > Code > Coding agent, the ChatGPT row in the composer's model list, a
+   per-session `agent`, the agent's name and glyph on reply bylines, sidebar marks on live and recent rows (recent rows
+   from `state.json` `agents`), and the account chip, Edit, Rewind and Remote Control disabled for Codex; still open:
+   Codex ignores the Claude model list until it has its own, and the per-capability gates for hooks-based features wait
+   for step 7).** Settings > Code row and a per-session choice in the new-session flow; sidebar rows and the
    transcript show the agent's name and a generic avatar. Disable what `Capabilities` says is missing.
    **Sidebar agent icon (live rows built; recent rows blocked on data that does not exist yet):** a small generic mark (no vendor logos) on
    each session row, tooltip `Agent::name()`, dim colour (text colour on the current row), hidden while only one agent
@@ -32,7 +33,8 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    rows, the agent stored per saved session, either an `agent` field on `ccx_history::SessionInfo` or a ccx-side map
    keyed by session id (older sessions default to Claude), which step 4 provides once Codex threads are listed. Test:
    a unit test for the glyph and name pick, a GPUI test that a Codex live row renders the Codex mark, and a mock-scenario
-   screenshot.
+   screenshot. (Built: the recent-row record is `State::set_agent_key`, written once a live session reports its id; the
+   mark shows under the same `show_agent_marks` rule. Not yet done: the screenshot.)
 4. **History.** List, search and reopen Codex threads through `thread/list` and `thread/read`, not by reading
    `~/.codex` files, and feed the search index.
 5. **Retros and workflows.** `ccx-workflow` builds its retro and workflow prompts with Claude wording and runs
