@@ -149,6 +149,8 @@ pub struct AccountsState {
     removing: Option<u32>,
     /// A `cswap login` (adding another account) is running.
     logging_in: bool,
+    /// A switch to this account was asked for while its login had expired: the confirmation opens once the sign-in works.
+    switch_after_login: Option<u32>,
     /// Accounts whose last turn failed to authenticate (`Account::login_rejected`): cswap can report `ok` for a while
     /// after the CLI has been refused. Cleared by a turn that works or a new sign-in.
     rejected: HashSet<u32>,
@@ -217,6 +219,7 @@ impl AccountsState {
             queued_switch: None,
             removing: None,
             logging_in: false,
+            switch_after_login: None,
             rejected: HashSet::new(),
             login_cancel: Arc::new(AtomicBool::new(false)),
             last_switch: None,
@@ -310,6 +313,20 @@ impl AccountsState {
         self.notes.push(format!("Switching to account #{n} once running turns and background tasks finish."));
     }
 
+    /// The user asked to switch to `n`: opens the confirmation, except that an account whose login expired is signed in
+    /// to first (the confirmation follows a successful sign-in), because switching to it would only fail its turns.
+    fn request_switch(&mut self, n: u32) {
+        if self.login_expired(n) && self.cswap.is_some() {
+            if self.logging_in {
+                return;
+            }
+            self.switch_after_login = Some(n);
+            self.start_login(Some(n));
+        } else {
+            self.confirm = Some(Confirm::Switch(n));
+        }
+    }
+
     /// Sign in to another account (`cswap login`), or again as account `n` whose login expired (`cswap login n`); the
     /// active account is unchanged.
     fn start_login(&mut self, n: Option<u32>) {
@@ -400,12 +417,16 @@ impl AccountsState {
                 }
                 Msg::LoggedIn(n, r) => {
                     self.logging_in = false;
+                    let after = self.switch_after_login.take();
                     match r {
                         Ok(()) => {
                             match n {
                                 Some(n) => {
                                     self.set_rejected(n, false);
                                     self.last_switch = Some(format!("Signed in to #{n} again at {}", clock()));
+                                    if after == Some(n) {
+                                        self.confirm = Some(Confirm::Switch(n));
+                                    }
                                 }
                                 None => self.last_switch = Some(format!("Added an account at {}", clock())),
                             }

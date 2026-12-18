@@ -135,6 +135,26 @@ fn lists_then_switches_and_flags_the_change() {
 }
 
 #[test]
+fn switching_to_an_expired_account_signs_in_first_and_then_asks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state: serde_json::Value = serde_json::from_str(include_str!("../../../../../fixtures/cswap/list.json")).unwrap();
+    for a in state["accounts"].as_array_mut().unwrap() {
+        a["loginExpiresAt"] = "2099-01-01T00:00:00Z".into();
+    }
+    state["accounts"][2]["usageStatus"] = "relogin_required".into();
+    std::fs::write(dir.path().join("state.json"), state.to_string()).unwrap();
+    let mut a = AccountsState::with_cswap(Some(mock_cswap(dir.path())), waker());
+    wait(&mut a, |a| a.list.is_some());
+    a.request_switch(2);
+    assert!(a.confirm == Some(Confirm::Switch(2)), "a valid login goes straight to the confirmation");
+    a.confirm = None;
+    a.request_switch(3);
+    assert!(a.logging_in && a.confirm.is_none(), "an expired login signs in first");
+    wait(&mut a, |a| !a.logging_in && !a.loading && !a.login_expired(3));
+    assert!(a.confirm == Some(Confirm::Switch(3)));
+}
+
+#[test]
 fn an_expired_login_is_shown_and_signing_in_again_clears_it() {
     let dir = tempfile::tempdir().unwrap();
     let mut state: serde_json::Value = serde_json::from_str(include_str!("../../../../../fixtures/cswap/list.json")).unwrap();

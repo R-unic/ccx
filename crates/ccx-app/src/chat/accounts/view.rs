@@ -376,7 +376,7 @@ impl ChatView {
             } else {
                 ui::button(("acc-switch", n as usize), "Switch", Kind::Secondary)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.accounts.confirm = Some(Confirm::Switch(n));
+                        this.accounts.request_switch(n);
                         cx.notify();
                     }))
                     .into_any_element()

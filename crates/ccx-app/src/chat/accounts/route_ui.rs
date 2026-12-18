@@ -210,7 +210,7 @@ impl ChatView {
             row = row.child(ui::button("route-switch", format!("Switch everything to #{n}"), Kind::Ghost).on_click(cx.listener(move |this, _, _, cx| {
                 // Opens the account popover with the confirmation box already asking; nothing switches until it is confirmed.
                 this.pop = Some(Pop::Account);
-                this.accounts.confirm = Some(Confirm::Switch(n));
+                this.accounts.request_switch(n);
                 cx.notify();
             })));
         }

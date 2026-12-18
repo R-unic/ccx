@@ -107,7 +107,7 @@ impl ChatView {
                 .when(pending, |d| d.border_1().border_color(theme::warn().opacity(0.6)))
                 .when(!acc.active && a.switching.is_none(), |d| {
                     d.cursor_pointer().hover(|s| s.bg(theme::accent_bg())).active(|s| s.opacity(0.7)).on_click(cx.listener(move |this, _, _, cx| {
-                        this.accounts.confirm = Some(Confirm::Switch(n));
+                        this.accounts.request_switch(n);
                         cx.notify();
                     }))
                 })
@@ -143,7 +143,7 @@ impl ChatView {
                 .children((!acc.active && a.switching.is_none()).then(|| {
                     ui::button(("acc-pop-switch", n as usize), if can_pin { "Everything" } else { "Switch" }, Kind::Ghost).text_xs().tooltip(ui::tip("Switch the active account to this one for every terminal and every session that is not pinned (asks first)")).on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.accounts.confirm = Some(Confirm::Switch(n));
+                        this.accounts.request_switch(n);
                         cx.notify();
                     }))
                 }))
