@@ -50,7 +50,9 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    [design](../design/agents.md#messages-between-sessions-of-any-agent-built-2026-12-18))** (plan: [agent-accounts-and-messaging.md](agent-accounts-and-messaging.md#b-messaging-broker)). Codex has no `SendMessage`. Build a ccx-side broker: a session's outgoing
    message becomes a user turn (or a steer, `turn/steer`) in the target session, with the same sender rows, held-message
    cards and idle subscriptions as today. Mixed Claude and Codex rooms then work too.
-7. **Guards.** The conflict guard, build lock, output filter and read dedup are hooks in Claude's inline settings. Check
+7. **Guards (spiked 2026-12-18, no turn: a host can register hooks per process with `-c hooks.<Event>=[...]`, shown as
+   `sessionFlags`, but `untrusted`; [findings](../findings/codex-hooks-2026-12-18.md); next: one live turn to learn
+   whether they run and what they get on stdin, needs the owner's OK).** The conflict guard, build lock, output filter and read dedup are hooks in Claude's inline settings. Check
    whether Codex's hook configuration can carry them (`hooks/list`, `hook/started`); otherwise do them from approval
    interception, or mark them Claude-only.
 8. **Usage and accounts (started 2026-12-18: a ChatGPT session is no longer filed under the active Claude account, so its
@@ -58,7 +60,9 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    ledger. `cswap` stays Claude-only; Codex accounts are ccx-owned `CODEX_HOME` profiles, planned in
    [agent-accounts-and-messaging.md](agent-accounts-and-messaging.md#a-accounts-behind-a-trait).
 9. **Reword the rest (started 2026-12-18: the permission, question and plan cards, the tray notifications, the "always allow" and permission-mode notices and the follow-up notice use the session's
-   agent name).** Transcript rows, chips, tips, tray text, workflows and retro screens still say "Claude" in
+   agent name; also the start screen, the no-folder tooltips, the merge-conflict notice, the handoff suggestion, the
+   notification test and the git panel's "edits" button and chip; left Claude-only on purpose: held messages, rewind,
+   limit wrap-up, hot reload).** Transcript rows, chips, tips, tray text, workflows and retro screens still say "Claude" in
    places; convert them to `{agent}`/`agent.name()`. Update README and the screenshots.
 
 ## Local models through Ollama (planned, unverified)
