@@ -2,6 +2,26 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.50.0] - 2026-12-18
+
+### Features
+
+- settings: Word settings text for the active agent instead of Claude (`5424d14`)
+- settings: Add the agent setting, gated like env (`95ebc0b`)
+- session: Add the Agent type and refuse agents without a driver (`aca0d3c`)
+- guard: Refuse once a Bash call that prints a big cat bundle or a whole transcript into the context (`c47bdfd`)
+- tools: Syntax highlighting and kept indents for code in tool cards (`937cfee`)
+- accounts: Show when an account's login has expired and offer to sign in again (`be80580`)
+
+### Fixes
+
+- sidebar: Show a worktree session under its main folder, not as a folder of its own (`3474c0c`)
+- history: Keep thinking text when a saved session is reopened (`0d9c3c4`)
+- history: List a folder's worktree sessions in its session list (`2af857d`)
+- accounts: Sign in first when switching to an account whose login expired (`c2a42c9`)
+- worktree: Tell Claude that ccx merges session worktrees when auto-merge is on (`04736cc`)
+- history: Keep probe and Claude desktop app folders out of the folder lists (`fad92d3`)
+
 ## [0.49.0] - 2026-12-16
 
 ### Features
