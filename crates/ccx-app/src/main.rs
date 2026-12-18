@@ -46,6 +46,7 @@ mod stall;
 mod selfupdate;
 mod settings;
 mod task_list;
+mod peers_mcp;
 mod term_mcp;
 mod term_msg;
 mod term_view;

@@ -29,7 +29,7 @@ pub const MAX_LINES: usize = 500;
 pub const DEFAULT_TIMEOUT: u64 = 30;
 pub const MAX_TIMEOUT: u64 = 300;
 /// A request line (the command or keys plus the framing) never needs more than this.
-const MAX_REQUEST: u64 = 1 << 20;
+pub(crate) const MAX_REQUEST: u64 = 1 << 20;
 
 /// What a tool call asks of the terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,15 +103,20 @@ fn tools() -> Value {
 
 /// The answer to one MCP request line, or `None` for a notification. `call` performs a tool.
 pub fn respond(line: &str, call: &dyn Fn(&str, &Value) -> Result<String, String>) -> Option<String> {
+    respond_as(SERVER, &tools(), line, call)
+}
+
+/// [`respond`] for any server name and tool list (the peers server in `peers_mcp.rs` shares the framing).
+pub fn respond_as(server: &str, tools: &Value, line: &str, call: &dyn Fn(&str, &Value) -> Result<String, String>) -> Option<String> {
     let req: Value = serde_json::from_str(line).ok()?;
     let id = req.get("id").cloned()?;
     let result = match req["method"].as_str().unwrap_or_default() {
         "initialize" => {
             let version = req["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18");
-            json!({ "protocolVersion": version, "capabilities": { "tools": {} }, "serverInfo": { "name": SERVER, "version": env!("CARGO_PKG_VERSION") } })
+            json!({ "protocolVersion": version, "capabilities": { "tools": {} }, "serverInfo": { "name": server, "version": env!("CARGO_PKG_VERSION") } })
         }
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": tools() }),
+        "tools/list" => json!({ "tools": tools }),
         "tools/call" => {
             let name = req["params"]["name"].as_str().unwrap_or_default();
             let (text, is_error) = match call(name, &req["params"]["arguments"]) {
@@ -194,7 +199,7 @@ pub fn config_json(exe: &str, port: u16, secret: &str) -> String {
     json!({ "mcpServers": { SERVER: { "type": "stdio", "command": exe, "args": ["mcp"], "env": { PORT_ENV: port.to_string(), SECRET_ENV: secret } } } }).to_string()
 }
 
-fn random_token() -> String {
+pub(crate) fn random_token() -> String {
     use std::hash::{BuildHasher, Hasher};
     let h = |salt: u64| {
         let mut h = std::collections::hash_map::RandomState::new().build_hasher();
@@ -223,7 +228,7 @@ pub fn serve(wake: impl Fn() + Send + Sync + 'static) -> std::io::Result<Server>
 }
 
 /// `<token>.<uid>` to the uid, `None` for a wrong token.
-fn session_of(secret: &str, token: &str) -> Option<u64> {
+pub(crate) fn session_of(secret: &str, token: &str) -> Option<u64> {
     let (t, uid) = secret.rsplit_once('.')?;
     // Same length and every byte compared: the token is not guessable by timing on loopback, but costs nothing to keep so.
     let same = t.len() == token.len() && t.bytes().zip(token.bytes()).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0;

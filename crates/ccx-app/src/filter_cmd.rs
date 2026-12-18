@@ -28,7 +28,7 @@ pub fn dispatch() -> Option<i32> {
             Some(run_filter(rest))
         }
         "commit-mine" => Some(crate::commit_mine::run(a.collect())),
-        "mcp" => Some(crate::term_mcp::run_stdio()),
+        "mcp" => Some(if a.next().as_deref() == Some("peers") { crate::peers_mcp::run_stdio() } else { crate::term_mcp::run_stdio() }),
         "tags" => Some(crate::tags_cmd::run(a.collect())),
         "quality-report" => {
             let dir = a.next().map(PathBuf::from).or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".claude").join("projects")));
