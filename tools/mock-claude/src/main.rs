@@ -766,7 +766,7 @@ async fn health() -> &'static str { \"ok\" }
         }
         self.emit(&json!({"type":"assistant","message":{"id":"msg_mock","model":self.model,"role":"assistant","content":[{"type":"text","text":full}]},"parent_tool_use_id":null,"session_id":sid}).to_string());
         self.emit(&ev(json!({"type":"content_block_stop","index":0})));
-        self.emit(&ev(json!({"type":"message_delta","delta":{"stop_reason":"end_turn"}})));
+        self.emit(&ev(json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":37}})));
         self.emit(&ev(json!({"type":"message_stop"})));
         self.emit(&json!({"type":"result","subtype":"success","is_error":false,"session_id":sid,"total_cost_usd":0.0,"duration_ms":1,"num_turns":1,"result":"ok","usage":{"input_tokens":1,"output_tokens":n}}).to_string());
     }

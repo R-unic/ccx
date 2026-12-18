@@ -142,6 +142,14 @@ pub struct Transcript {
     pub items: Vec<Item>,
     /// When each row in `items` was created (same indices).
     pub times: Vec<SystemTime>,
+    /// Tokens a message row used, by row index: a reply's output tokens (thinking and tool calls of the same API call
+    /// included), on its last text row; a sent message's share of the prompt (an estimate until the next reply starts).
+    pub tokens: HashMap<usize, u64>,
+    /// The sent message waiting for the next reply to measure its tokens.
+    pending_user: Option<usize>,
+    /// Last text row of the API message streaming now, and that message's output tokens so far.
+    msg_text: Option<usize>,
+    last_output: u64,
     pub init: Option<InitInfo>,
     pub permissions: Vec<PendingPermission>,
     /// Messages from other sessions the CLI parked until the person decides. The model has not seen them.
@@ -233,6 +241,10 @@ impl Transcript {
         Self {
             items: Vec::new(),
             times: Vec::new(),
+            tokens: HashMap::new(),
+            pending_user: None,
+            msg_text: None,
+            last_output: 0,
             init: None,
             permissions: Vec::new(),
             held: Vec::new(),
@@ -317,7 +329,9 @@ impl Transcript {
     pub fn push_user(&mut self, text: &str) {
         self.limit_hit = None;
         self.outside_prompt = false;
-        self.push(Item::User { text: text.to_owned() });
+        let ix = self.push(Item::User { text: text.to_owned() });
+        self.tokens.insert(ix, (text.chars().count() as u64).div_ceil(4));
+        self.pending_user = Some(ix);
     }
 
     /// Drop every row from `len` on (conversation rewind). The list is re-synced by the next `end_frame`.
@@ -329,6 +343,9 @@ impl Transcript {
         self.close_open_blocks();
         self.items.truncate(len);
         self.times.truncate(len);
+        self.tokens.retain(|ix, _| *ix < len);
+        self.pending_user = self.pending_user.filter(|ix| *ix < len);
+        self.msg_text = None;
         self.tools.retain(|_, ix| *ix < len);
         self.interrupted = false;
         self.permissions.clear();
@@ -471,6 +488,15 @@ impl Transcript {
             }
             Event::MessageStart { message_id, context_tokens, .. } => {
                 self.outside_prompt = false;
+                self.msg_text = None;
+                // What the prompt grew by, past the last reply, is what the message just sent added.
+                if let Some(ix) = self.pending_user.take() {
+                    let grew = context_tokens.saturating_sub(self.context_tokens.saturating_add(self.last_output));
+                    if self.context_tokens > 0 && grew > 0 {
+                        self.tokens.insert(ix, grew);
+                    }
+                }
+                self.last_output = 0;
                 if *context_tokens > 0 {
                     self.context_tokens = *context_tokens;
                     self.baseline_context = if self.baseline_context == 0 { *context_tokens } else { self.baseline_context.min(*context_tokens) };
@@ -483,7 +509,9 @@ impl Transcript {
                 let r = match block {
                     BlockStart::Text => {
                         self.last_reply.clear();
-                        BlockRef::Text(self.push(Item::Text { md: IncrementalMd::new(self.highlighter.clone()), streaming: true, nested: false }))
+                        let ix = self.push(Item::Text { md: IncrementalMd::new(self.highlighter.clone()), streaming: true, nested: false });
+                        self.msg_text = Some(ix);
+                        BlockRef::Text(ix)
                     }
                     BlockStart::Thinking => BlockRef::Thinking(self.push(Item::Thinking { text: String::new() })),
                     BlockStart::ToolUse { id, name } => BlockRef::Tool(self.push_tool(id, name, None, false)),
@@ -491,6 +519,12 @@ impl Transcript {
                 };
                 if let Some(old) = self.blocks.insert(*index, r) {
                     self.close_block(old);
+                }
+            }
+            Event::MessageDelta { output_tokens, .. } if *output_tokens > 0 => {
+                self.last_output = *output_tokens;
+                if let Some(ix) = self.msg_text {
+                    self.tokens.insert(ix, *output_tokens);
                 }
             }
             Event::TextDelta { index, text } => {

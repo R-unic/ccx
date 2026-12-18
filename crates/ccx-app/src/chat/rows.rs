@@ -144,6 +144,7 @@ impl ChatView {
                     .invisible()
                     .group_hover(g.clone(), |s| s.visible())
                     .when(copied, |d| d.visible())
+                    .children(self.transcript.tokens.get(&item_ix).map(|n| token_tip(*n, true)))
                     .child(action(("copy-msg", item_ix), if copied { "✓ Copied" } else { "⧉ Copy" }, if copied { theme::ok() } else { theme::dim() }).when(copied, |d| d.text_color(theme::ok())).on_click(cx.listener(move |this, _, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(t_copy.clone()));
                         this.copied = Some((item_ix, Instant::now()));
@@ -191,12 +192,25 @@ impl ChatView {
                     .into_any_element()
             }
             Item::Peer { name, text } => self.peer_row(ix, item_ix, name, text, cx),
-            Item::Text { md, nested, .. } => {
+            Item::Text { md, nested, streaming } => {
                 let nested = *nested;
                 let c = md.committed().len();
                 let block = if block_ix < c { Some(&*md.committed()[block_ix]) } else { md.tail().get(block_ix - c) };
+                let last = block_ix + 1 == c + md.tail().len();
+                let tokens = self.transcript.tokens.get(&item_ix).copied().filter(|_| last && !nested && !*streaming);
                 match block {
-                    Some(b) => div().w_full().px_1().text_color(theme::chat_text()).when(nested, |d| d.text_color(theme::dim())).child(render_one(b, ix)).into_any_element(),
+                    Some(b) => {
+                        let g = format!("reply-{item_ix}");
+                        div()
+                            .group(g.clone())
+                            .w_full()
+                            .px_1()
+                            .text_color(theme::chat_text())
+                            .when(nested, |d| d.text_color(theme::dim()))
+                            .child(render_one(b, ix))
+                            .children(tokens.map(|n| token_tip(n, false).invisible().group_hover(g, |s| s.visible())))
+                            .into_any_element()
+                    }
                     None => div().into_any_element(),
                 }
             }
@@ -847,6 +861,12 @@ impl ChatView {
             )
             .into_any_element()
     }
+}
+
+/// The small "N tokens" line under a message. `approx` marks a sent message, whose share of the prompt is measured from
+/// how much the prompt grew (or estimated from its length until then).
+fn token_tip(n: u64, approx: bool) -> Div {
+    div().flex_none().px_1().text_xs().text_color(theme::dim()).child(format!("{}{} token{}", if approx { "~" } else { "" }, n, if n == 1 { "" } else { "s" }))
 }
 
 /// The small header over a message: an avatar (a gradient sparkle for Claude, an accent-ringed initial for the
