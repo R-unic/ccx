@@ -1,6 +1,8 @@
-//! One live `claude` process (`Session`) and the pure reducer that turns its events into transcript rows.
+//! One live agent process (`Session`, `claude` today) and the pure reducer that turns its events into transcript rows.
 
+pub mod agent;
 pub mod session;
+pub use agent::{Agent, Capabilities};
 pub mod timing;
 pub mod transcript;
 

@@ -65,6 +65,8 @@ impl PermissionMode {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct SessionConfig {
+    /// Which coding agent `program` is. Only `Agent::Claude` has a driver so far; `Session::start` refuses the others.
+    pub agent: crate::agent::Agent,
     pub program: PathBuf,
     pub cwd: PathBuf,
     pub model: Option<String>,
@@ -142,7 +144,7 @@ impl Default for SessionConfig {
 
 impl SessionConfig {
     pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
-        Self { program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false, pin: None, mcp_config: None, terse: false }
+        Self { agent: crate::agent::Agent::Claude, program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false, pin: None, mcp_config: None, terse: false }
     }
 
     /// The exact argument list. There is no code path that adds `--dangerously-skip-permissions`.
@@ -586,6 +588,9 @@ fn on_stderr_line(sh: &Shared, pid: u32, buf: &[u8]) {
 
 impl Session {
     pub fn start(config: SessionConfig, queue: Arc<EventQueue>) -> std::io::Result<Session> {
+        if let Some(why) = config.agent.unavailable() {
+            return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, why));
+        }
         let child = match spawn_hidden(&config.spec()) {
             Ok(c) => c,
             Err(e) => {

@@ -55,6 +55,7 @@ _No crate doc comment._
 | `assets` | Embedded SVG icons, served to gpui's `svg().path("icons/<name>.svg")`. |
 | `attach` | Attachments for the next message. Images go to the CLI as base64 image blocks (verified against the real CLI by `real_image_block_is_understood`); any other file is referenced by absolute path in the text so Claude reads it with its own Read tool (no bytes through our pipe, and the normal permission rules still apply). |
 | `build_lock` | Build lock (docs/design/sessions.md#build-lock): one build or test at a time per checkout, across sessions. |
+| `bulk_output` | Bulk-output guard: `ccx hook bulk-output` runs before a `Bash` call that would pour a big file into the context, `cat a b c` of several files or a script that prints a session transcript (`.jsonl`) whole, and refuses it once with a pointer to searching first and reading ranges. Retros found these calls returning 20-27k characters each time, recurring across sessions (docs/findings/retro-review-2026-12-18.md). |
 | `chat` | The single-session chat view: header pickers, virtualized transcript, permission bar, composer, status line. |
 | `cli_defaults` | What the `claude` CLI picks for model and effort when ccx passes no `--model` / `--effort`, so the composer chips can say "Default · Opus 5.5" instead of an ambiguous "Default". |
 | `commit_mine` | `ccx commit-mine -m <message> -- <paths>`: commit only this session's changes in a checkout that other sessions are editing too (docs/design/sessions.md#commit-only-my-changes). |
@@ -243,10 +244,11 @@ Types and parser for the `claude` stream-json protocol (see docs/findings/cli-pr
 
 `crates/ccx-session`
 
-One live `claude` process (`Session`) and the pure reducer that turns its events into transcript rows.
+One live agent process (`Session`, `claude` today) and the pure reducer that turns its events into transcript rows.
 
 | Module | Purpose |
 |---|---|
+| `agent` | Which coding agent a session drives (`Agent`), what each one can do (`Capabilities`) and the wording for it. |
 | `session` | `Session`: owns one `claude` child, a reader thread that parses its stdout, and the stdin writer. |
 | `timing` | Live turn breakdown (V0.3): where one turn's time goes, from send to result. Transcripts cannot say this, because they have no record of a permission request or of the first token. |
 | `transcript` | Pure reducer: [`SessionEvent`]s in, transcript rows out. No threads, no UI types. |
