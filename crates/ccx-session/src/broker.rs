@@ -37,11 +37,16 @@ pub struct Message {
     pub from_name: String,
     pub from_agent: Agent,
     pub text: String,
+    /// An idle subscription's notice, not something the sender wrote.
+    pub idle: bool,
 }
 
 impl Message {
     /// The user-turn text for an agent that has no inbound channel: attributed, never the user's own words.
     pub fn framed(&self) -> String {
+        if self.idle {
+            return format!("[ccx notice] {} ({}) is idle now: it has finished its turn.", self.from_name, self.from_agent.name());
+        }
         format!("[from {} ({})] {}", self.from_name, self.from_agent.name(), self.text)
     }
 }
@@ -74,8 +79,6 @@ impl Outcome {
 pub enum Action {
     /// Start a turn in `to` carrying these messages (one turn for all of them).
     Deliver { to: String, messages: Vec<Message> },
-    /// Tell `to` that `about` went idle (an idle subscription fired).
-    NotifyIdle { to: String, about: String, about_name: String },
 }
 
 /// A message waiting for the person's decision.
@@ -173,7 +176,7 @@ impl Broker {
         if target.state == State::Parked {
             return refuse("that session is not running");
         }
-        let message = Message { from_id: sender.id.clone(), from_name: sender.name.clone(), from_agent: sender.agent, text: text.to_owned() };
+        let message = Message { from_id: sender.id.clone(), from_name: sender.name.clone(), from_agent: sender.agent, text: text.to_owned(), idle: false };
         if sender.context != target.context {
             let id = self.next_held;
             self.next_held += 1;
@@ -239,10 +242,22 @@ impl Broker {
             self.set_peer_state(id, State::Busy);
             return vec![Action::Deliver { to: id.to_owned(), messages }];
         }
-        let about_name = self.peers.iter().find(|p| p.id == id).map(|p| p.name.clone()).unwrap_or_default();
-        let fired: Vec<String> = self.subs.iter().filter(|(_, t)| t == id).map(|(w, _)| w.clone()).collect();
+        let (about_name, about_agent) = self.peers.iter().find(|p| p.id == id).map(|p| (p.name.clone(), p.agent)).unwrap_or_default();
+        let waiters: Vec<String> = self.subs.iter().filter(|(_, t)| t == id).map(|(w, _)| w.clone()).collect();
         self.subs.retain(|(_, t)| t != id);
-        fired.into_iter().map(|to| Action::NotifyIdle { to, about: id.to_owned(), about_name: about_name.clone() }).collect()
+        let mut actions = Vec::new();
+        for w in waiters {
+            let notice = Message { from_id: id.to_owned(), from_name: about_name.clone(), from_agent: about_agent, text: String::new(), idle: true };
+            match self.peers.iter().find(|p| p.id == w).map(|p| p.state) {
+                Some(State::Idle) => {
+                    self.set_peer_state(&w, State::Busy);
+                    actions.push(Action::Deliver { to: w, messages: vec![notice] });
+                }
+                Some(State::Busy | State::WaitingPermission) => self.queued.push((w, notice)),
+                _ => {}
+            }
+        }
+        actions
     }
 
     /// The `list_sessions` tool: every live session but the asker, with its state.
@@ -340,9 +355,14 @@ mod tests {
     fn idle_subscription_fires_once_when_the_target_goes_idle() {
         let mut b = two(State::Idle, State::Idle);
         assert_eq!(b.send("a", "b", "work", true).0, Outcome::Delivered);
-        assert!(b.set_state("a", State::Busy).is_empty());
-        let acts = b.set_state("b", State::Idle);
-        assert_eq!(acts, vec![Action::NotifyIdle { to: "a".into(), about: "b".into(), about_name: "name-b".into() }]);
+        // The waiter is still in its own turn: the notice waits for it.
+        b.set_state("a", State::Busy);
+        assert!(b.set_state("b", State::Idle).is_empty());
+        assert_eq!(b.queued_for("a"), 1);
+        let acts = b.set_state("a", State::Idle);
+        let [Action::Deliver { to, messages }] = &acts[..] else { panic!("{acts:?}") };
+        assert_eq!((to.as_str(), messages.len(), messages[0].idle, messages[0].from_name.as_str()), ("a", 1, true, "name-b"));
+        assert!(messages[0].framed().contains("is idle now"));
         assert!(b.set_state("b", State::Busy).is_empty());
         assert!(b.set_state("b", State::Idle).is_empty(), "a subscription fires once");
     }
@@ -359,7 +379,7 @@ mod tests {
         let acts = b.set_state("b", State::Idle);
         assert!(matches!(&acts[..], [Action::Deliver { messages, .. }] if messages.len() == 2), "{acts:?}");
         let acts = b.set_state("b", State::Idle);
-        let mut to: Vec<_> = acts.iter().map(|a| match a { Action::NotifyIdle { to, .. } => to.clone(), _ => String::new() }).collect();
+        let mut to: Vec<_> = acts.iter().map(|a| match a { Action::Deliver { to, .. } => to.clone() }).collect();
         to.sort();
         assert_eq!(to, ["a", "c"]);
     }
