@@ -35,7 +35,7 @@ Labelled "(experimental)" in the UI because they are not verified or measured en
 
 | Feature | Why |
 |---|---|
-| Terse replies (`terse_output`) | 18 % fewer output tokens across 8 prompts (code fixes and analysis answers) with no drop in a blinded rubric check: 21/24 correct with and without ([measurements](findings/measurements.md)) |
+| Terse replies (`terse_output`) | 18 % fewer output tokens across 8 prompts (code fixes and analysis answers) with no drop in a blinded rubric check: 21/24 correct with and without, on single replies without tools. In real sessions the reply text is only about 4 % of a turn's output, so expect a gain of a few percent at most ([measurements](findings/measurements.md)) |
 | Hand off (tips) | Saves tokens but outcome against `/compact` is not measured ([X9.4](design/features.md#x9-cache-and-context-savings)) |
 | Auto-switch (`auto`) | The event `cswap auto` emits for a real switch is [unverified](roadmap/verification.md) |
 | New session from Remote Control (`rc_new_session`) | Not tested with a [real phone session](roadmap/verification.md) |

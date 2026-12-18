@@ -227,7 +227,7 @@ The graphs are written by `python tools/readme_graphs.py`.
 ### Still open
 
 - **Not measured:** the fast-mode speedup (this account has extra usage disabled), toast action buttons, and handoff against `/compact`.
-- **Gate not passed:** terse replies (V2.1) cut output about 23 % on short post-edit replies but not on analysis turns, so they stay opt-in.
+- **Small gain:** terse replies (on by default since the 2026-12-09 blinded check) cut 18 % on single replies, but reply text is only about 4 % of a real turn's output, so the session-level gain is a few percent at most.
 - **Not verified on real systems:** WSL sessions, self-update from a real release, and `AskUserQuestion` and usage-limit failures from real runs.
 
 Full figures are in [`docs/findings/measurements.md`](docs/findings/measurements.md) and unfinished work is in [`docs/roadmap/`](docs/roadmap/README.md). ccx is released under the MIT license (see `LICENSE`).

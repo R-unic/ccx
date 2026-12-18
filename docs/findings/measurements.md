@@ -722,3 +722,12 @@ these figures are not a baseline.
 ## Terse replies: what the ledger shows (2026-12-11)
 
 Read from `%APPDATA%\ccx\ledger.jsonl` (72 terse turns with reply text from 2026-12-10, 768 earlier turns). The final reply text of a terse turn had a median of 487 bytes (about 120 tokens) and a 90th percentile of about 1,800 bytes, against a median of 2,886 output tokens for the whole turn (mean 6,411; 8,722 for earlier turns). Reply text was about 4 % of a turn's output at the median, so further trimming of the reply prose can save only a few percent of output. The turn averages are not comparable across the two periods (different work), so they say nothing about the 18 % measured above.
+
+## Terse replies: audit after a week on by default (2026-12-18)
+
+Read from `%APPDATA%\ccx\ledger.jsonl` and the saved session transcripts (219 sessions tagged `terse`, 743 terse turns, 2026-12-10 to 2026-12-18).
+
+- Final reply text: median 550 bytes, 10th percentile 111, 90th percentile 1,842, maximum 3,718; 60 replies under 100 bytes. Reply tokens (bytes / 4) were a median of 4.3 % of the output of the same turn (505 turns paired by session order).
+- Output per turn: median 2,857 in terse sessions against 3,778 in other sessions. Different work and different periods, so this is not an effect of the rule. Cost per turn was higher in terse sessions (1.03 against 0.85 USD), for the same reason.
+- Quality signal: short user messages that ask for clarification (why, explain, expand, what do you mean, and similar words) were 4 of 408 in terse sessions and 7 of 671 in others (1.0 % each, by keyword match; most hits were not follow-ups on a reply). No sign that terse replies cause more re-asking. Not a quality measure, since a user who gets a thin answer may simply stop.
+- Conclusion: the rule is not hurting, and it cannot gain much. Reply prose is about 4 % of a turn's output; the rest is tool calls and thinking, which the rule does not touch. No change to the rule text was made: it is already 1.5 KB, and the only way to cut more is to trim what the 4 % holds.
