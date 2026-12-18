@@ -11,7 +11,7 @@ use ccx_proto::{out, parse_line, Event, Parsed};
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::os::windows::io::{AsRawHandle, RawHandle};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -590,6 +590,13 @@ impl Session {
     pub fn start(config: SessionConfig, queue: Arc<EventQueue>) -> std::io::Result<Session> {
         if let Some(why) = config.agent.unavailable() {
             return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, why));
+        }
+        if config.agent == crate::agent::Agent::Codex {
+            if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+                for p in crate::instructions::ensure_counterparts(Path::new(&home), &config.cwd, config.agent) {
+                    ccx_log::info!("made {} from the other agent's instructions", p.display());
+                }
+            }
         }
         let child = match spawn_hidden(&config.spec()) {
             Ok(c) => c,

@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod session;
 pub use agent::{Agent, Capabilities};
+pub mod instructions;
 pub mod timing;
 pub mod transcript;
 
