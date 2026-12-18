@@ -18,7 +18,12 @@ pub enum AutoMerge {
 /// `<repo>/.claude/worktrees` (the ones sessions make), so a worktree the user set up by hand is never merged. A
 /// conflict is found before the merge starts; uncommitted work in either checkout is never overwritten (git refuses).
 pub fn auto_merge(dir: &Path) -> AutoMerge {
-    try_merge(dir).unwrap_or_else(AutoMerge::Skipped)
+    try_merge(dir, false).unwrap_or_else(AutoMerge::Skipped)
+}
+
+/// Every check of [`auto_merge`] without merging: `Merged` means "would merge these commits now". Touches nothing.
+pub fn auto_merge_preview(dir: &Path) -> AutoMerge {
+    try_merge(dir, true).unwrap_or_else(AutoMerge::Skipped)
 }
 
 /// The first line git printed about a failure.
@@ -31,7 +36,7 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     canon(a) == canon(b)
 }
 
-fn try_merge(dir: &Path) -> Result<AutoMerge, String> {
+fn try_merge(dir: &Path, dry: bool) -> Result<AutoMerge, String> {
     let top = run(dir, &["rev-parse", "--show-toplevel"])?;
     if !top.ok {
         return Ok(AutoMerge::Nothing);
@@ -70,6 +75,9 @@ fn try_merge(dir: &Path) -> Result<AutoMerge, String> {
             return Ok(AutoMerge::Conflict { branch, base, files });
         }
         return Err(why(&trial));
+    }
+    if dry {
+        return Ok(AutoMerge::Merged { branch, base, commits });
     }
     let merge = run(&main.path, &["merge", "--no-edit", &branch])?;
     if !merge.ok {

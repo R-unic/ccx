@@ -41,6 +41,8 @@ pub(super) struct Outbox {
     pub merge_conflict_sent: bool,
     /// Why the last auto-merge was skipped, so the same notice is not repeated after every turn.
     pub merge_skip: Option<String>,
+    /// A merge waiting for the user's answer (`confirm_auto_merge`): branch, base, commit count.
+    pub merge_ask: Option<(String, String, usize)>,
     /// Tells apart the drafts of several sessions in one folder that have no session id yet (see `draft_key_for`).
     pub new_slot: u32,
     /// The row Alt+Up/Down moves (set by a click, a drag or a move; the newest row when `None`).

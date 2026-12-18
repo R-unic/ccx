@@ -382,6 +382,7 @@ impl ChatView {
         let remember_copy = switch("set-remember-worktree", self.settings.remember_worktree, |s| s.remember_worktree = !s.remember_worktree, cx);
         let auto_copy = switch("set-auto-copy", self.settings.auto_separate_copy, |s| s.auto_separate_copy = !s.auto_separate_copy, cx);
         let auto_merge = switch("set-auto-merge", self.settings.auto_merge_worktree, |s| s.auto_merge_worktree = !s.auto_merge_worktree, cx);
+        let confirm_merge = switch("set-confirm-merge", self.settings.confirm_auto_merge, |s| s.confirm_auto_merge = !s.confirm_auto_merge, cx);
         let think = switch("set-think", self.settings.thinking_summaries, |s| s.thinking_summaries = !s.thinking_summaries, cx);
         let guard = switch("set-guard", self.settings.conflict_guard, |s| s.conflict_guard = !s.conflict_guard, cx);
         let partial = switch("set-partial-commits", self.settings.partial_commits, |s| s.partial_commits = !s.partial_commits, cx);
@@ -445,6 +446,7 @@ impl ChatView {
             ("Remember separate copy", "New sessions in a git project start with your last \"Work on a separate copy\" choice. Off: each one starts without it.", remember_copy),
             ("Separate copy for a busy folder", "A new session starts on a separate copy while another session is working in the same folder. You can switch it back off before the first message.", auto_copy),
             ("Merge separate copies", "When {agent} finishes a turn on a separate copy with everything committed, ccx merges it into the branch your main folder is on, before you have reviewed it. On a conflict nothing is merged and {agent} is asked to resolve it.", auto_merge),
+            ("Ask before merging", "Before merging a separate copy, ccx asks first (Merge or Not now). Off: it merges without asking. Only matters while \"Merge separate copies\" is on.", confirm_merge),
             ("Short skill list", "Lists a few bundled skills by name only, so every request is about 2,600 tokens smaller. {agent} can still use them. Skills you wrote or configured are not touched. New sessions.", skills),
             ("Mask secrets in pastes", "Replaces API keys, tokens, private keys and NAME_SECRET=value lines in text you paste with [masked: kind] before it can be sent. You are told when it happens; Ctrl+Z undoes it and Ctrl+Shift+V pastes the original.", paste_mask),
             ("Side terminal", "A shell beside the chat (Ctrl+`), one per session, started in the session's folder. Shell code blocks in replies get a Run button: it runs the block there and sends {agent} the command, exit code and filtered output. Nothing runs or is sent without a click.", terminal),
