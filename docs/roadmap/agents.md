@@ -51,12 +51,13 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    message becomes a user turn (or a steer, `turn/steer`) in the target session, with the same sender rows, held-message
    cards and idle subscriptions as today. Mixed Claude and Codex rooms then work too.
 7. **Guards (spiked 2026-12-18, no turn: a host can register hooks per process with `-c hooks.<Event>=[...]`, shown as
-   `sessionFlags`, but `untrusted`; [findings](../findings/codex-hooks-2026-12-18.md); next: one live turn to learn
-   whether they run and what they get on stdin, needs the owner's OK).** The conflict guard, build lock, output filter and read dedup are hooks in Claude's inline settings. Check
+   `sessionFlags`; they run only once trusted per process with `-c hooks.state=...` (hash from a no-turn `hooks/list`),
+   and then get Claude's payload shape on stdin, verified live; [findings](../findings/codex-hooks-2026-12-18.md);
+   next: the reply format for block/rewrite, then wire the guard commands into the Codex spawn).** The conflict guard, build lock, output filter and read dedup are hooks in Claude's inline settings. Check
    whether Codex's hook configuration can carry them (`hooks/list`, `hook/started`); otherwise do them from approval
    interception, or mark them Claude-only.
 8. **Usage and accounts (started 2026-12-18: a ChatGPT session is no longer filed under the active Claude account, so its
-   rate-limit windows cannot overwrite that account's meter; the plan-usage chip and Context card now read a ChatGPT session's own `primary`/`secondary` windows as 5h/7d, checked on injected windows only; still open: the ledger, a periodic `account/rateLimits/read`, a live check).** Map `account/rateLimits/read` and `thread/tokenUsage/updated` to the usage meter and
+   rate-limit windows cannot overwrite that account's meter; the plan-usage chip and Context card now show a ChatGPT session's own windows named by their length (`windowDurationMins`; a free plan has one 30-day window, live 2026-12-18), checked on injected windows and a live run; still open: the ledger, a periodic `account/rateLimits/read`, a live check).** Map `account/rateLimits/read` and `thread/tokenUsage/updated` to the usage meter and
    ledger. `cswap` stays Claude-only; Codex accounts are ccx-owned `CODEX_HOME` profiles, planned in
    [agent-accounts-and-messaging.md](agent-accounts-and-messaging.md#a-accounts-behind-a-trait).
 9. **Reword the rest (started 2026-12-18: the permission, question and plan cards, the tray notifications, the "always allow" and permission-mode notices and the follow-up notice use the session's

@@ -17,5 +17,25 @@ How obtained: `codex-cli 0.179.0`, `codex app-server generate-json-schema`, and 
 - `hook/started` and `hook/completed` notifications carry a `HookRunSummary` (`eventName`, `status`: running,
   completed, failed, blocked, stopped; `entries` of kind warning, stop, feedback, context, error).
 
-Consequence: the guards can probably be carried by `-c hooks.*` on the spawn line, but each hook command has to be
-written for Codex's payload, and the trust question decides whether it works at all. Open until one short live turn.
+## Live turns (same day, ChatGPT login, model `gpt-6-luna`, `approvalPolicy never`, read-only sandbox, one `echo hello` task)
+
+Three turns: the first failed at once (`gpt-6.1-sol` is not supported on a ChatGPT account, so no hook could run), the
+second and third ran the command.
+
+- **An untrusted session-flag hook does not run.** Turn 2 ran `echo hello` with no `hook/started` and no hook output.
+- **Trusting it per process works:** `-c 'hooks.state={"<key>"={trusted_hash="<currentHash>"}}'`, where `<key>` and
+  `currentHash` come from `hooks/list` (key `C:\<session-flags>\config.toml:pre_tool_use:0:0`, backslashes doubled in
+  the TOML string). `hooks/list` then says `trusted`. The hash depends on the hook definition, so a host needs one
+  `hooks/list` round trip (a no-turn run, as in the spike) before it can launch with trust. The hash algorithm was not
+  derived.
+- **With trust, turn 3 fired the hook**: `hook/started` and `hook/completed` (`eventName: preToolUse`) around the command.
+- **The payload on stdin is Claude's shape**: `{"session_id","turn_id","transcript_path","cwd","hook_event_name":"PreToolUse","model","permission_mode","tool_name":"Bash","tool_input":{"command":"echo hello"},"tool_use_id"}`.
+  The shell tool is named `Bash`, so a matcher and a hook command written for Claude's `Bash` see the same fields.
+  `permission_mode` read `bypassPermissions` for `approvalPolicy never` (not a Claude mode name).
+- Not tested: a hook that blocks or rewrites, `PostToolUse`, `async` hooks, the reply format the hook must print.
+- Side finding: this account's `account/rateLimits/updated` carried only `primary` with `windowDurationMins: 43200`
+  (30 days, `usedPercent 2`) and `secondary: null`. The windows are not "5h and weekly", so the usage meter must read
+  `windowDurationMins`.
+
+Consequence: the guards can be carried by `-c hooks.*` plus `hooks.state` on the spawn line, with the same payload
+fields. What is left is the reply format and a guard run end to end.
