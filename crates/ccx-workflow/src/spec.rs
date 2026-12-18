@@ -27,6 +27,10 @@ pub struct Workflow {
     pub env: String,
     #[serde(default)]
     pub model: Option<String>,
+    /// The agent that runs the job: `"claude"` or `"codex"`. Unset = the `workflow_agent` setting. A Codex run ignores
+    /// `model` (Claude's names) and `allowed_tools` (Claude's rules).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     #[serde(default)]
     pub permission_mode: PermissionMode,
     /// Passed as `--allowedTools`. Nothing else is pre-approved; other tools still ask.
@@ -205,6 +209,11 @@ impl Workflow {
         if self.steps.is_empty() {
             return Err("a workflow needs at least one [[step]]".into());
         }
+        if let Some(a) = &self.agent {
+            if !["claude", "codex"].contains(&a.trim().to_ascii_lowercase().as_str()) {
+                return Err(format!("agent `{a}` must be \"claude\" or \"codex\""));
+            }
+        }
         for (i, s) in self.steps.iter().enumerate() {
             let n = i + 1;
             if s.prompt.trim().is_empty() {
@@ -335,6 +344,14 @@ prompt = "Summarise what you changed in five bullets."
         assert_eq!(wf.budget.max_turns, Some(8));
         assert_eq!(wf.permission_mode.cli(), "default");
         assert!(wf.is_manual());
+    }
+
+    #[test]
+    fn the_agent_key_is_claude_or_codex_and_optional() {
+        assert_eq!(Workflow::parse(FULL).unwrap().agent, None);
+        let with = |a: &str| FULL.replacen("name = ", &format!("agent = \"{a}\"\nname = "), 1);
+        assert_eq!(Workflow::parse(&with("codex")).unwrap().agent.as_deref(), Some("codex"));
+        assert!(Workflow::parse(&with("gemini")).unwrap_err().contains("agent"));
     }
 
     #[test]

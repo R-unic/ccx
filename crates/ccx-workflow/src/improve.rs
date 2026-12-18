@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::inbox::{mean_friction, Inbox};
-use crate::retro::{prompt, RetroInput, RetroRun};
+use crate::retro::{prompt, RetroInput, RetroRunner};
 use crate::signals::{self, SessionSignals};
 
 /// Sibling sessions scanned for repeated instructions and the friction metric.
@@ -93,21 +93,20 @@ pub fn recurring_in_folder(session_file: &Path) -> Vec<signals::Recurring> {
 /// Run a retro on `session_file` (a `<id>.jsonl` from the CLI's history) for project `folder` (a worktree counts as its
 /// project), and add its proposals to the inbox at `inbox_path`. The inbox is re-read just before writing, so a long retro does not overwrite
 /// decisions made meanwhile.
-pub fn retro_session(session_file: &Path, folder: &Path, inbox_path: &Path, run: &RetroRun) -> Result<RetroReport, String> {
+pub fn retro_session(session_file: &Path, folder: &Path, inbox_path: &Path, run: &dyn RetroRunner) -> Result<RetroReport, String> {
     let sig = signals::from_file(session_file);
     let repeated = if sig.evidence.is_empty() { Vec::new() } else { recurring_in_folder(session_file) };
     retro_signals(sig, repeated, folder, inbox_path, run, None)
 }
 
 /// Run a retro on a saved Codex thread (its `thread/read` entries). Same proposals and inbox as [`retro_session`];
-/// recurrence across sibling sessions is not looked for (Codex threads are not read from disk). The reviewing run
-/// itself still goes through `run` (Claude); a Codex runner is not built.
-pub fn retro_thread(thread_id: &str, entries: &[ccx_proto::codex::ThreadEntry], folder: &Path, inbox_path: &Path, run: &RetroRun) -> Result<RetroReport, String> {
+/// recurrence across sibling sessions is not looked for (Codex threads are not read from disk). Any runner reviews it.
+pub fn retro_thread(thread_id: &str, entries: &[ccx_proto::codex::ThreadEntry], folder: &Path, inbox_path: &Path, run: &dyn RetroRunner) -> Result<RetroReport, String> {
     let sig = signals::from_thread(thread_id, entries);
     retro_signals(sig, Vec::new(), folder, inbox_path, run, Some("Codex"))
 }
 
-fn retro_signals(sig: SessionSignals, repeated: Vec<signals::Recurring>, folder: &Path, inbox_path: &Path, run: &RetroRun, product: Option<&str>) -> Result<RetroReport, String> {
+fn retro_signals(sig: SessionSignals, repeated: Vec<signals::Recurring>, folder: &Path, inbox_path: &Path, run: &dyn RetroRunner, product: Option<&str>) -> Result<RetroReport, String> {
     let folder = &ccx_history::project_of(folder);
     if sig.evidence.is_empty() {
         // Still a retro of this session: record it so one is not suggested afterwards.
@@ -123,7 +122,7 @@ fn retro_signals(sig: SessionSignals, repeated: Vec<signals::Recurring>, folder:
     let skills = crate::skills::project_skills(folder);
     let p = prompt(&RetroInput { folder, signals: &sig, repeated: &repeated, claude_md: claude_md.as_deref(), rejected: &rejected, accepted: &accepted, skills: &skills, product });
     let evidence_count = sig.evidence.len() + repeated.len();
-    let mut out = run.run(&p, evidence_count)?;
+    let mut out = run.run_retro(&p, evidence_count)?;
     if let Some(md) = claude_md.as_deref() {
         out.proposals.retain(|d| !(d.kind == crate::retro::ProposalKind::ClaudeMd && crate::inbox::already_in_claude_md(md, &d.text)));
     }
