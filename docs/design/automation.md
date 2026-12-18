@@ -157,8 +157,11 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    on a ChatGPT session reads the thread through `thread/read` and the prompt says "Codex session" and forbids
    permission rules. Workflows: "Run workflows with" on the Workflows card sets the agent of a workflow's job session,
    and a workflow file may set `agent = "claude" | "codex"` to override it; a Codex job ignores the file's `model` and
-   `allowed_tools`. Checked on the mock and against one live `codex exec` turn; a live Codex workflow run and a live
-   Codex-thread retro are not yet run.
+   `allowed_tools`. A Codex-thread retro files its proposals under the thread's own folder (looked up with
+   `thread/list`), else the folder on screen. Checked live 2026-12-18 (`real_codex_workflow_then_retro_of_its_thread`,
+   two turns on the ChatGPT login): a one-step workflow with a check ran to Completed on Codex in one turn, its
+   thread read back through `thread/read`, and a retro of it through `codex exec` added a proposal. Not run live: the
+   app's own buttons (the dropdowns, "Run retro" on a ChatGPT row) and a Codex workflow that needs approvals.
 
 9. **Self-audit** (`audit`, no tokens; "Audit of the loop itself" panel and an "Audit warnings" tile in the view): the
    loop checks its own record against the files and history, per folder, whenever the view opens or a proposal is

@@ -42,9 +42,9 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    signals and inbox proposals, tested on hand-built entries; `retro::CodexRetroRun` runs the retro through
    `codex exec --output-schema` ([findings](../findings/codex-exec-retro-2026-12-18.md), verified live once); built
    2026-12-18: the `retro_agent` / `workflow_agent` settings and pickers, a per-workflow `agent` key, and "Run retro"
-   on ChatGPT sessions ([design](../design/automation.md)); still open: a live Codex workflow run and a live
-   Codex-thread retro, Codex-session signals from other folders (the retro uses the folder on screen), and the
-   workflow prompt templates still read as Claude text).** `ccx-workflow` builds its retro and workflow prompts with Claude wording and runs
+   on ChatGPT sessions, run live once end to end through the runner and `codex exec`
+   ([design](../design/automation.md)); still open: the same through the app's own buttons, and a Codex workflow that
+   needs approvals).** `ccx-workflow` builds its retro and workflow prompts with Claude wording and runs
    `claude`: make the prompt text and the runner agent-aware, and read signals from either history.
 6. **Messaging between sessions** (plan: [agent-accounts-and-messaging.md](agent-accounts-and-messaging.md#b-messaging-broker)). Codex has no `SendMessage`. Build a ccx-side broker: a session's outgoing
    message becomes a user turn (or a steer, `turn/steer`) in the target session, with the same sender rows, held-message
