@@ -242,6 +242,25 @@ pub fn parse_output(stdout: &str, evidence_count: usize) -> Result<RetroOutput, 
             .and_then(|r| serde_json::from_str(r).ok())
             .ok_or("the result has no structured_output")?,
     };
+    answer(structured, evidence_count, cost_usd)
+}
+
+/// Parse the JSONL `codex exec --json --output-schema …` prints: the last `agent_message` item holds the answer, and a
+/// `turn.failed` event is an error. Verified live 2026-12-18 (`fixtures/codex/exec_retro.jsonl`).
+pub fn parse_codex_output(stdout: &str, evidence_count: usize) -> Result<RetroOutput, String> {
+    let mut text: Option<String> = None;
+    for v in stdout.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()) {
+        match v["type"].as_str() {
+            Some("turn.failed") => return Err(format!("the retro run failed: {}", v["error"]["message"].as_str().unwrap_or("error"))),
+            Some("item.completed") if v["item"]["type"] == "agent_message" => text = v["item"]["text"].as_str().map(str::to_owned),
+            _ => {}
+        }
+    }
+    let structured = serde_json::from_str(&text.ok_or("the run printed no answer")?).map_err(|e| format!("answer is not JSON: {e}"))?;
+    answer(structured, evidence_count, 0.0)
+}
+
+fn answer(structured: serde_json::Value, evidence_count: usize, cost_usd: f64) -> Result<RetroOutput, String> {
     #[derive(Deserialize)]
     struct Answer {
         proposals: Vec<Draft>,
@@ -399,6 +418,37 @@ impl RetroRun {
     }
 }
 
+/// The same retro through `codex exec` (ChatGPT login; no cost figure, no account pinning). Strict output schema: every
+/// key required and `additionalProperties: false`, so `skill` and `eval_task` come back as null when unused.
+pub const CODEX_SCHEMA: &str = r#"{"type":"object","properties":{"proposals":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string","enum":["claude_md","permission_rule","workflow","skill_edit","note"]},"text":{"type":"string"},"skill":{"type":["string","null"]},"eval_task":{"type":["string","null"]},"why":{"type":"string"},"evidence":{"type":"array","items":{"type":"integer"}}},"required":["kind","text","skill","eval_task","why","evidence"],"additionalProperties":false}}},"required":["proposals"],"additionalProperties":false}"#;
+
+#[derive(Debug, Clone)]
+pub struct CodexRetroRun {
+    pub program: PathBuf,
+    /// A model the plan supports (the user's configured default may not be: pass one, e.g. from `model/list`).
+    pub model: String,
+    pub timeout: Duration,
+    /// A scratch folder; the schema file is written here too.
+    pub cwd: PathBuf,
+}
+
+impl CodexRetroRun {
+    pub fn args(&self, schema_file: &Path) -> Vec<String> {
+        ["exec", "-m"].into_iter().map(String::from).chain([self.model.clone()]).chain(
+            ["--ephemeral", "--skip-git-repo-check", "-s", "read-only", "--json", "--output-schema"].into_iter().map(String::from),
+        ).chain([schema_file.display().to_string(), "-".into()]).collect()
+    }
+
+    /// Run the retro (blocking). The prompt goes on stdin.
+    pub fn run(&self, prompt: &str, evidence_count: usize) -> Result<RetroOutput, String> {
+        std::fs::create_dir_all(&self.cwd).map_err(|e| e.to_string())?;
+        let schema = self.cwd.join("retro-schema.json");
+        std::fs::write(&schema, CODEX_SCHEMA).map_err(|e| e.to_string())?;
+        let (stdout, stderr) = run_json(&self.program, None, &self.args(&schema), prompt, &self.cwd, self.timeout, "the retro")?;
+        parse_codex_output(&stdout, evidence_count).map_err(|e| with_stderr_tail(e, &stderr))
+    }
+}
+
 /// `e` followed by the last lines of `stderr`, when there are any.
 pub(crate) fn with_stderr_tail(e: String, stderr: &str) -> String {
     let tail: String = stderr.lines().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
@@ -413,8 +463,9 @@ pub(crate) fn run_json(program: &Path, account: Option<&AccountPin>, args: &[Str
         Some(a) => a.wrap(args),
         None => (program.to_path_buf(), args.to_vec()),
     };
+    let program_name = program.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let spec = ccx_proc::SpawnSpec::new(program).args(args).cwd(cwd);
-    let mut child = ccx_proc::spawn_hidden(&spec).map_err(|e| format!("could not start claude: {e}"))?;
+    let mut child = ccx_proc::spawn_hidden(&spec).map_err(|e| format!("could not start {program_name}: {e}"))?;
     let mut stdin = child.stdin.take().ok_or("no stdin")?;
     let prompt = prompt.to_owned();
     let writer = std::thread::spawn(move || {
@@ -593,6 +644,30 @@ Read the diff.".into() }],
         let (program, args) = pin.wrap(&["-p".to_owned(), "--model".to_owned(), "haiku".to_owned()]);
         assert_eq!(program, PathBuf::from("cswap"));
         assert_eq!(args, ["run", "3", "--require-session", "--share-history", "--", "-p", "--model", "haiku"]);
+    }
+
+    #[test]
+    fn a_recorded_codex_exec_answer_parses_and_a_failed_turn_is_an_error() {
+        let s = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/codex/exec_retro.jsonl")).unwrap();
+        let o = parse_codex_output(&s, 1).unwrap();
+        assert_eq!(o.proposals.len(), 1, "{o:?}");
+        assert_eq!(o.proposals[0].kind, ProposalKind::ClaudeMd);
+        assert_eq!(o.proposals[0].evidence, vec![1]);
+        let failed = r#"{"type":"turn.failed","error":{"message":"model not supported"}}"#;
+        assert!(parse_codex_output(failed, 1).unwrap_err().contains("model not supported"));
+        assert!(parse_codex_output("", 1).is_err());
+    }
+
+    #[test]
+    fn codex_args_are_read_only_ephemeral_and_name_the_model() {
+        let r = CodexRetroRun { program: "codex".into(), model: "m".into(), timeout: Duration::from_secs(1), cwd: ".".into() };
+        let a = r.args(Path::new("s.json"));
+        assert_eq!(&a[..3], ["exec", "-m", "m"]);
+        for want in ["--ephemeral", "read-only", "--output-schema", "s.json", "-"] {
+            assert!(a.iter().any(|x| x == want), "{want} in {a:?}");
+        }
+        assert!(!a.iter().any(|x| x.contains("dangerously") || x == "danger-full-access"));
+        assert!(serde_json::from_str::<serde_json::Value>(CODEX_SCHEMA).is_ok());
     }
 
     #[test]
