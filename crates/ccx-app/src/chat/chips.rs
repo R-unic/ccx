@@ -139,6 +139,8 @@ impl ChatView {
     pub(super) fn status_chips(&self, room: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.busy();
         let (model_label, model_short) = match MODELS.iter().find(|(_, m)| *m == self.model) {
+            // A ChatGPT session ignores the Claude / local pick: name the agent, not the leftover model.
+            _ if self.agent == ccx_session::Agent::Codex => ("ChatGPT".to_owned(), "ChatGPT".to_owned()),
             Some((l, Some(_))) => (l.to_string(), l.to_string()),
             _ if self.model.and_then(crate::local_models::local_name).is_some() => {
                 let n = self.model.and_then(crate::local_models::local_name).unwrap_or_default();
