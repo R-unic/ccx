@@ -214,8 +214,9 @@ impl ChatView {
         let rows = self.live_rows();
         let elsewhere_ids = self.elsewhere_among(rows.iter().filter(|r| r.1 == LiveStatus::Stopped).filter_map(|r| self.live_session_id(r.0)).collect());
         let waiting = rows.iter().filter(|r| r.1 == LiveStatus::NeedsPermission).count();
-        let env = crate::no_folder::label(&self.cwd);
-        let chat = crate::no_folder::is(&self.cwd);
+        let project = self.project_folder();
+        let env = crate::no_folder::label(&project);
+        let chat = crate::no_folder::is(&project);
         let searching = !self.search.read(cx).text().trim().is_empty();
         // Rows for the session list: (session, optional second line). Search hits show the snippet and their folder.
         let mut shown: Vec<(ccx_history::SessionInfo, Option<String>)> = if searching {
@@ -278,7 +279,7 @@ impl ChatView {
                     .py_1p5()
                     .tooltip(ui::tip("New session  ·  Ctrl+N"))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        let cwd = this.cwd.clone();
+                        let cwd = this.project_folder();
                         this.new_session(cwd, cx)
                     })),
             )
@@ -300,7 +301,7 @@ impl ChatView {
                     .when(self.env_menu, |d| d.bg(theme::panel()))
                     .hover(|s| s.bg(theme::hover_bg()))
                     .active(|s| s.opacity(0.7))
-                    .child(div().flex_1().min_w_0().flex().flex_col().child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(ui::ellipsis(env))).child(div().truncate().text_xs().text_color(theme::sidebar_dim()).child(ui::ellipsis(crate::no_folder::detail(&self.cwd)))))
+                    .child(div().flex_1().min_w_0().flex().flex_col().child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(ui::ellipsis(env))).child(div().truncate().text_xs().text_color(theme::sidebar_dim()).child(ui::ellipsis(crate::no_folder::detail(&project)))))
                     .child(ui::glyph(if self.env_menu { "▴" } else { "▾" }, 12., theme::sidebar_dim()))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_env_menu(cx))),
             )
@@ -362,7 +363,7 @@ impl ChatView {
                             .flex_col()
                             .gap_1p5()
                             .children(self.envs.iter().filter(|p| !crate::no_folder::is(p)).enumerate().map(|(i, p)| {
-                        let cur = *p == self.cwd;
+                        let cur = *p == project;
                         let pinned = self.state.pinned.contains(p);
                         let name = crate::no_folder::label(p);
                         let (p2, p3) = (p.clone(), p.clone());

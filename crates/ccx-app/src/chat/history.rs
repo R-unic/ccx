@@ -201,16 +201,22 @@ impl ChatView {
 
     /// Re-read this environment's saved sessions on a background thread.
     pub(super) fn refresh_saved(&mut self, cx: &mut Context<Self>) {
-        self.load_saved(vec![self.cwd.clone()], cx);
+        self.load_saved(vec![self.project_folder()], cx);
+    }
+
+    /// The folder the sidebar shows: a worktree session belongs to its main checkout's folder, not its own.
+    pub(super) fn project_folder(&self) -> PathBuf {
+        ccx_history::project_of(&self.cwd)
     }
 
     /// Show the current folder's list from memory at once; call when the folder may have changed.
     pub(super) fn swap_saved(&mut self) {
-        if self.saved_for != self.cwd {
-            let next = self.saved_cache.remove(&self.cwd);
+        let folder = self.project_folder();
+        if self.saved_for != folder {
+            let next = self.saved_cache.remove(&folder);
             self.saved_loaded = next.is_some();
             let old = std::mem::replace(&mut self.saved, next.unwrap_or_default());
-            let old_for = std::mem::replace(&mut self.saved_for, self.cwd.clone());
+            let old_for = std::mem::replace(&mut self.saved_for, folder);
             if !old_for.as_os_str().is_empty() {
                 self.saved_cache.insert(old_for, old);
             }
@@ -282,11 +288,11 @@ impl ChatView {
         if self.env_menu {
             // Scanning every saved session is slow; show the current folder at once and fill the rest in off-thread.
             // A list from an earlier opening stays on screen while the refresh runs.
-            if self.envs.len() < 2 || !self.envs.contains(&self.cwd) {
-                self.envs = vec![self.cwd.clone()];
+            let cwd = self.project_folder();
+            if self.envs.len() < 2 || !self.envs.contains(&cwd) {
+                self.envs = vec![cwd.clone()];
             }
             self.envs_loading = true;
-            let cwd = self.cwd.clone();
             let pinned = self.state.pinned.clone();
             cx.spawn(async move |this, cx| {
                 let envs = cx
