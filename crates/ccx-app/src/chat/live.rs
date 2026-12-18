@@ -416,6 +416,18 @@ impl ChatView {
         .detach();
     }
 
+    /// True while the session on screen has no conversation, so a different agent can still be chosen for it.
+    pub(super) fn blank_session(&self) -> bool {
+        self.turns == 0 && self.resume.is_none() && self.transcript.items.is_empty() && self.outbox.items.is_empty()
+    }
+
+    /// Choosing a Claude or local model also means the Claude driver, when the default had been ChatGPT.
+    pub(super) fn pick_claude(&mut self, cx: &mut Context<Self>) {
+        if self.settings.agent != ccx_session::Agent::Claude {
+            self.set_agent(ccx_session::Agent::Claude, cx);
+        }
+    }
+
     /// Pick the agent new sessions use and save it. The session on screen follows only while it has not started: a
     /// process warmed up ahead of time is dropped (it was spawned for the other agent), and a session with a
     /// conversation keeps its agent.
@@ -427,8 +439,7 @@ impl ChatView {
         self.settings.agent = a;
         ccx_session::agent::set_active(a);
         self.settings.save();
-        let blank = self.turns == 0 && self.resume.is_none() && self.transcript.items.is_empty() && self.outbox.items.is_empty();
-        if blank && self.agent != a {
+        if self.blank_session() && self.agent != a {
             self.session = None;
             self.agent = a;
         }

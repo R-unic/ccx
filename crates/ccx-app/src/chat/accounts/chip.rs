@@ -24,6 +24,10 @@ impl ChatView {
     pub(in crate::chat) fn account_chip(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let a = &self.accounts;
         a.cswap.as_ref()?;
+        // cswap switches Claude accounts only: a ChatGPT session shows no account chip.
+        if !self.agent.capabilities().cswap_accounts {
+            return None;
+        }
         let acc = a.session_account(self.uid)?;
         let old = a.restart_due(self.uid);
         let pinned = a.pin(self.uid);

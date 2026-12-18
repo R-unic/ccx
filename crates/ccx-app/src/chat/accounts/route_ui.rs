@@ -103,6 +103,18 @@ impl ChatView {
         }
     }
 
+    /// M15: remember which agent a live session runs on, so its recent row carries the right mark after it ends. Only
+    /// a live process counts, so a saved Codex thread opened for reading is never relabelled.
+    pub(in crate::chat) fn record_session_agent(&mut self) {
+        if !self.session.as_ref().is_some_and(|s| s.is_alive()) {
+            return;
+        }
+        let Some(id) = self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()) else { return };
+        if self.state.set_agent_key(&id, self.agent.key()) {
+            self.save_state();
+        }
+    }
+
     /// One step down from the current model (opus/fable -> Sonnet, Sonnet -> Haiku); `None` when there is none.
     pub(super) fn smaller_model(&self) -> Option<(&'static str, &'static str)> {
         let m = self.effective_model()?.to_lowercase();

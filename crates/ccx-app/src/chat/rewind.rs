@@ -255,7 +255,7 @@ impl ChatView {
     }
 
     pub(super) fn open_rewind(&mut self, anchor: &str, cx: &mut Context<Self>) {
-        if self.busy() {
+        if self.busy() || !self.agent.capabilities().resume_at {
             return;
         }
         let messages = self.anchor_item(anchor).map_or(0, |ix| self.transcript.items[ix..].iter().filter(|i| matches!(i, Item::User { .. } | Item::Text { nested: false, .. })).count());
@@ -395,7 +395,7 @@ impl ChatView {
     }
 
     pub(super) fn open_edit(&mut self, anchor: &str, text: &str, w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy() {
+        if self.busy() || !self.agent.capabilities().resume_at {
             return;
         }
         self.rewind = None;

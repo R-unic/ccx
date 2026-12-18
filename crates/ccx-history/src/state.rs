@@ -49,6 +49,9 @@ pub struct State {
     /// Session ids in the order the user dragged them into in the sidebar's recent list. Sessions not listed (new
     /// ones) come first, in recency order.
     pub session_order: Vec<String>,
+    /// M15: session id -> the coding agent's key (`"codex"`) for sessions that did not run on Claude. The CLI's files
+    /// do not say which agent wrote them; no entry means Claude, which is every session that predates agents.
+    pub agents: BTreeMap<String, String>,
 }
 
 /// Move `items[from]` to index `to` (the others shift). Out-of-range or equal indices do nothing; true if it moved.
@@ -143,6 +146,21 @@ impl State {
         self.account_pins.remove(session_id);
         self.mcp_off.remove(session_id);
         self.forks.remove(session_id);
+        self.agents.remove(session_id);
+    }
+
+    /// The agent key `session_id` ran on, `None` for Claude (and for sessions ccx never recorded).
+    pub fn agent_key(&self, session_id: &str) -> Option<&str> {
+        self.agents.get(session_id).map(String::as_str)
+    }
+
+    /// Remember which agent `session_id` runs on. `"claude"` clears the entry (absent means Claude). True when
+    /// something changed.
+    pub fn set_agent_key(&mut self, session_id: &str, key: &str) -> bool {
+        if key == "claude" {
+            return self.agents.remove(session_id).is_some();
+        }
+        self.agents.insert(session_id.to_owned(), key.to_owned()).as_deref() != Some(key)
     }
 
     /// The MCP servers `session_id` disconnected (empty when none).
@@ -255,6 +273,23 @@ mod tests {
         assert!(!move_item(&mut v, 1, 1));
         assert!(!move_item(&mut v, 3, 0));
         assert!(!move_item(&mut v, 0, 3));
+    }
+
+    #[test]
+    fn agent_keys_record_only_non_claude_sessions() {
+        let mut s = State::default();
+        assert_eq!(s.agent_key("a"), None);
+        assert!(s.set_agent_key("a", "codex"));
+        assert!(!s.set_agent_key("a", "codex"));
+        assert_eq!(s.agent_key("a"), Some("codex"));
+        let back: State = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert_eq!(back.agent_key("a"), Some("codex"));
+        assert!(s.set_agent_key("a", "claude"), "back to Claude clears the entry");
+        assert!(!s.set_agent_key("a", "claude"));
+        assert!(s.agents.is_empty());
+        s.set_agent_key("b", "codex");
+        s.forget("b");
+        assert_eq!(s.agent_key("b"), None);
     }
 
     #[test]

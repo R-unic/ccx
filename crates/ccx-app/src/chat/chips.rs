@@ -346,10 +346,20 @@ impl ChatView {
                             Some(id) if !id.starts_with("claude-") => Some("Always the newest version".to_owned()),
                             _ => None,
                         };
-                        ("◈", theme::dim(), l.to_string(), sub, self.model == m, Some(Box::new(move |t: &mut Self, cx: &mut Context<Self>| t.set_model(m, cx)) as Act))
+                        let on = self.model == m && self.agent == ccx_session::Agent::Claude;
+                        ("◈", theme::dim(), l.to_string(), sub, on, Some(Box::new(move |t: &mut Self, cx: &mut Context<Self>| {
+                            t.pick_claude(cx);
+                            t.set_model(m, cx)
+                        }) as Act))
                     }));
                 rows.push(head("GPT", None));
-                rows.push(("◈", theme::dim(), "ChatGPT (Codex)".to_owned(), Some("Not available yet: the Codex driver is still being built".to_owned()), false, None));
+                let codex_sub = match ccx_session::Agent::Codex.unavailable() {
+                    Some(why) => why,
+                    None if self.agent == ccx_session::Agent::Codex => "This session runs on ChatGPT; the model is the one your Codex login picks".to_owned(),
+                    None if self.blank_session() => "Start this session on ChatGPT through the Codex CLI".to_owned(),
+                    None => "Applies to new sessions; this one keeps its agent".to_owned(),
+                };
+                rows.push(("◈", theme::dim(), "ChatGPT (Codex)".to_owned(), Some(codex_sub), self.agent == ccx_session::Agent::Codex, Some(Box::new(|t: &mut Self, cx: &mut Context<Self>| t.set_agent(ccx_session::Agent::Codex, cx)) as Act)));
                 rows.push(head("Local", Some("Run on this computer through Ollama: no account, no usage cost")));
                 match &self.local_probe {
                     None => rows.push(("◈", theme::dim(), "Looking for Ollama…".to_owned(), None, false, None)),
@@ -359,7 +369,10 @@ impl ChatView {
                     Some(crate::local_models::Probe::Installed(list)) => {
                         for lm in list {
                             let id = super::defaults::intern(&lm.id());
-                            rows.push(("◈", theme::dim(), lm.name.clone(), Some(lm.detail()).filter(|d| !d.is_empty()), self.model == Some(id), Some(Box::new(move |t: &mut Self, cx: &mut Context<Self>| t.set_model(Some(id), cx)) as Act)));
+                            rows.push(("◈", theme::dim(), lm.name.clone(), Some(lm.detail()).filter(|d| !d.is_empty()), self.model == Some(id) && self.agent == ccx_session::Agent::Claude, Some(Box::new(move |t: &mut Self, cx: &mut Context<Self>| {
+                                t.pick_claude(cx);
+                                t.set_model(Some(id), cx)
+                            }) as Act)));
                         }
                     }
                 }

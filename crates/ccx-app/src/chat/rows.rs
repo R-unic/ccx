@@ -155,7 +155,8 @@ impl ChatView {
                         })
                         .detach();
                     })));
-                if let Some(a) = anchor {
+                // Edit and rewind continue from an earlier message in a fork: only agents with `resume_at` can.
+                if let Some(a) = anchor.filter(|_| self.agent.capabilities().resume_at) {
                     let (a1, t) = (a.clone(), text.clone());
                     actions = actions
                         .child(action(("edit", item_ix), "✎ Edit", theme::dim()).on_click(cx.listener(move |this, _, w, cx| this.open_edit(&a1, &t, w, cx))))
@@ -170,7 +171,7 @@ impl ChatView {
                     .flex_col()
                     .items_start()
                     .gap_1()
-                    .child(speaker("You", when, true))
+                    .child(speaker("You", "", when, true))
                     .children(thumbs)
                     .when(!text.trim().is_empty(), |d| {
                         // A flat, washed-out accent card whose outline follows its rounded corners, left-aligned like the
@@ -336,7 +337,7 @@ impl ChatView {
             Item::Tool(t) => t.nested,
             _ => false,
         };
-        // The first row of each reply gets a small "Claude" byline.
+        // The first row of each reply gets a small byline naming the session's agent.
         let byline = block_ix == 0
             && !nested
             && item_ix > 0
@@ -352,7 +353,7 @@ impl ChatView {
             .w_full()
             .max_w(px(self.settings.width.px()))
             .when(nested, |d| d.pl_6().border_l_2().border_color(theme::border()))
-            .when(byline, |d| d.pt_2().child(speaker("Claude", when, false).pb_1()))
+            .when(byline, |d| d.pt_2().child(speaker(self.agent.name(), avatar_glyph(self.agent), when, false).pb_1()))
             .child(inner);
         // Times sit in a gutter at the far left of the transcript, level with the row's first line, so they never push
         // the message down. The gutter is mirrored on the right to keep the column centred.
@@ -876,9 +877,17 @@ fn token_tip(n: u64, approx: bool) -> Div {
     div().flex_none().px_1().text_xs().text_color(theme::dim()).child(format!("{}{} token{}", if approx { "~" } else { "" }, n, if n == 1 { "" } else { "s" }))
 }
 
-/// The small header over a message: an avatar (a gradient sparkle for Claude, an accent-ringed initial for the
-/// user), the speaker's name and the time.
-fn speaker(name: &'static str, when: Option<String>, user: bool) -> Div {
+/// The glyph inside an agent's reply avatar: generic shapes, no vendor logos.
+fn avatar_glyph(a: ccx_session::Agent) -> &'static str {
+    match a {
+        ccx_session::Agent::Claude => "\u{2726}",
+        ccx_session::Agent::Codex => "\u{25B2}",
+    }
+}
+
+/// The small header over a message: an avatar (a gradient disc with the agent's glyph, an accent-ringed initial for
+/// the user), the speaker's name and the time.
+fn speaker(name: &'static str, glyph: &'static str, when: Option<String>, user: bool) -> Div {
     let avatar = if user {
         div()
             .flex()
@@ -904,7 +913,7 @@ fn speaker(name: &'static str, when: Option<String>, user: bool) -> Div {
             .size(px(18.))
             .rounded_full()
             .bg(theme::gradient(135.))
-            .child(ui::glyph("✦", 10., theme::on_accent()))
+            .child(ui::glyph(glyph, 10., theme::on_accent()))
     };
     div()
         .flex()

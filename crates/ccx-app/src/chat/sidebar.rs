@@ -52,6 +52,16 @@ fn agent_mark(a: ccx_session::Agent) -> &'static str {
     }
 }
 
+/// The agent a saved session ran on: Claude unless ccx recorded another (older sessions have no record).
+fn saved_agent(state: &ccx_history::State, id: &str) -> ccx_session::Agent {
+    saved_agent_of(state, id).unwrap_or(ccx_session::Agent::Claude)
+}
+
+/// The recorded agent of a saved session, `None` for Claude or an unknown key.
+fn saved_agent_of(state: &ccx_history::State, id: &str) -> Option<ccx_session::Agent> {
+    state.agent_key(id).and_then(ccx_session::Agent::from_key)
+}
+
 /// Marks are only worth the room once more than one agent is in play: the first-run picks name two, or a live row
 /// already runs something other than Claude.
 fn show_agent_marks(used: &[String], live: impl IntoIterator<Item = ccx_session::Agent>) -> bool {
@@ -254,7 +264,7 @@ impl ChatView {
         let archived_here = self.saved.iter().filter(|s| self.state.is_archived(&s.id)).count();
         let dark = self.settings.theme == theme::Mode::Dark;
         let cur_uid = self.uid;
-        let show_marks = show_agent_marks(&self.settings.agents_used, rows.iter().map(|r| self.live_agent(r.0)));
+        let show_marks = show_agent_marks(&self.settings.agents_used, rows.iter().map(|r| self.live_agent(r.0)).chain(self.state.agents.keys().filter_map(|id| saved_agent_of(&self.state, id))));
         div()
             .children(self.session_menu_view(cx))
             .w(px(width))
@@ -637,6 +647,7 @@ impl ChatView {
                         let (mid, mtitle) = (s.id.clone(), title.clone());
                         let dot = self.live_by_session_id(&s.id).and_then(|(st, unread)| Self::session_dot(st, unread));
                         let has_draft = self.drafts.get(&s.id).is_some();
+                        let saved_agent = show_marks.then(|| saved_agent(&self.state, &s.id));
                         let retro = self.improve.is_suggested(&s.id);
                         // X8.1: which account this session ran under (numbers only), once there is more than one to tell apart.
                         let acct = (self.accounts.account_count() > 1).then(|| self.state.session_accounts(&s.id)).filter(|l| !l.is_empty());
@@ -667,7 +678,7 @@ impl ChatView {
                                     .py_1()
                                     .cursor_pointer()
                                     .active(|d| d.opacity(0.7))
-                                    .child(div().flex().items_center().gap_1p5().min_w_0().children(dot.map(|(c, pulse, tip)| div().id(("saved-dot", i)).flex_none().tooltip(ui::tip(tip)).child(ui::dot(("saved-dot-in", i), c, pulse)))).child(div().flex_1().min_w_0().truncate().text_sm().child(ui::ellipsis(title))).children(acct_label.map(|l| div().id(("saved-acct", i)).flex_none().text_xs().text_color(theme::sidebar_dim()).tooltip(ui::tip("Account this session ran under")).child(l))).children(pin.map(|n| div().id(("saved-pin", i)).flex_none().text_xs().text_color(theme::accent()).tooltip(ui::tip_owned(format!("Pinned to account #{n}: runs on it whatever account is active"))).child(format!("◉{n}")))).children(retro.then(|| div().id(("saved-retro", i)).flex_none().tooltip(ui::tip("Retro suggested: this session had friction")).child(ui::glyph("↻", 13., theme::warn())))).children(has_draft.then(|| div().id(("saved-draft", i)).flex_none().text_xs().text_color(theme::sidebar_dim()).tooltip(ui::tip("Has an unsent draft")).child("✎"))))
+                                    .child(div().flex().items_center().gap_1p5().min_w_0().children(dot.map(|(c, pulse, tip)| div().id(("saved-dot", i)).flex_none().tooltip(ui::tip(tip)).child(ui::dot(("saved-dot-in", i), c, pulse)))).child(div().flex_1().min_w_0().truncate().text_sm().child(ui::ellipsis(title))).children(saved_agent.map(|a| div().id(("saved-agent", i)).flex_none().text_xs().text_color(theme::sidebar_dim()).tooltip(ui::tip(a.name())).child(agent_mark(a)))).children(acct_label.map(|l| div().id(("saved-acct", i)).flex_none().text_xs().text_color(theme::sidebar_dim()).tooltip(ui::tip("Account this session ran under")).child(l))).children(pin.map(|n| div().id(("saved-pin", i)).flex_none().text_xs().text_color(theme::accent()).tooltip(ui::tip_owned(format!("Pinned to account #{n}: runs on it whatever account is active"))).child(format!("◉{n}")))).children(retro.then(|| div().id(("saved-retro", i)).flex_none().tooltip(ui::tip("Retro suggested: this session had friction")).child(ui::glyph("↻", 13., theme::warn())))).children(has_draft.then(|| div().id(("saved-draft", i)).flex_none().text_xs().text_color(theme::sidebar_dim()).tooltip(ui::tip("Has an unsent draft")).child("✎"))))
                                     .children(extra.map(|e| div().truncate().text_xs().text_color(theme::sidebar_dim()).child(ui::ellipsis(e))))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.search.update(cx, |c, cx| c.clear(cx));
@@ -733,5 +744,17 @@ mod tests {
         assert!(show_agent_marks(&both, [Claude]));
         assert!(show_agent_marks(&[], [Claude, Codex]));
         assert_ne!(agent_mark(Claude), agent_mark(Codex));
+    }
+
+    #[test]
+    fn saved_rows_take_the_recorded_agent() {
+        use ccx_session::Agent::*;
+        let mut st = ccx_history::State::default();
+        assert_eq!(saved_agent(&st, "old"), Claude);
+        st.set_agent_key("x", "codex");
+        assert_eq!(saved_agent(&st, "x"), Codex);
+        assert_eq!(saved_agent_of(&st, "old"), None);
+        st.agents.insert("y".into(), "nope".into());
+        assert_eq!(saved_agent(&st, "y"), Claude, "an unknown key falls back to Claude");
     }
 }

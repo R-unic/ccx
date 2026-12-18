@@ -631,6 +631,7 @@ impl ChatView {
         self.restart_if_due();
         self.tag_session_account();
         self.record_pending_fork();
+        self.record_session_agent();
     }
 
     /// Refresh the markdown of the dirty tail and splice the list to match. A no-op when nothing changed, so it is also
