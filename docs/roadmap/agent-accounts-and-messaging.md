@@ -120,6 +120,9 @@ already holds every fact the CLI used to carry: who is live, which are busy, whe
 
 ### B0. In-process broker (no driver needed)
 
+**Core built 2026-12-18:** `ccx_session::broker` is the pure state machine (registry, `send`, queue, hold with `release` and
+`drop_held`, idle subscriptions, `remove`, `list_for`; 9 unit tests). Not wired into `ChatView` yet.
+
 `ccx-app` module `broker` (pure core in a small crate or `ccx-session` so it is testable without GPUI):
 
 - Registry of live sessions: id, name (the title once it has one), agent, folder, state (idle, busy, waiting for
