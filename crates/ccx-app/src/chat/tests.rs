@@ -618,6 +618,21 @@ fn claude_model_pick_leaves_chatgpt_and_codex_has_no_rewind(cx: &mut TestAppCont
     });
 }
 
+/// A ChatGPT process is not an account of cswap's: it is not filed under the active Claude account, so its plan windows
+/// cannot overwrite that account's meter.
+#[gpui::test]
+fn chatgpt_session_is_not_filed_under_a_claude_account(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    view.update(cx, |v, cx| v.set_agent(ccx_session::Agent::Codex, cx));
+    view.update(cx, |v, cx| v.submit("hi".into(), cx));
+    wait_for(&view, cx, "turn", |v| v.turns == 1 && !v.turn_active && !v.busy());
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.agent, ccx_session::Agent::Codex);
+        assert_eq!(v.accounts.running(v.uid), None);
+    });
+}
+
 /// The cap stops the least recently active idle session, and never a busy or permission-waiting one.
 #[gpui::test]
 fn live_cap_stops_idle_sessions_only(cx: &mut TestAppContext) {

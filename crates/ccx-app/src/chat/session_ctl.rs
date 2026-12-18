@@ -135,7 +135,8 @@ impl ChatView {
             cfg.env.extend(crate::local_models::spawn_env().into_iter().map(|(k, v)| (k.into(), v.into())));
             cfg.ledger = None;
         }
-        let run = if local { None } else { self.pin_spawn(&mut cfg) };
+        // Accounts are cswap's, so Claude's: a ChatGPT process runs on its own login and is never wrapped or filed.
+        let run = if local || self.agent != ccx_session::Agent::Claude { None } else { self.pin_spawn(&mut cfg) };
         // A fresh queue per process: late events from a replaced process can never reach the new transcript.
         self.fresh_queue();
         match Session::start(cfg, self.queue.clone()) {
@@ -573,7 +574,8 @@ impl ChatView {
                     self.turn_end.insert(self.turns, u.clone());
                 }
                 // Plan usage is per account: the figures go to the account this session's process runs on.
-                if let Event::RateLimit(r) = &p.event {
+                // ChatGPT's windows are another plan's: filing them under the active Claude account would overwrite its meter.
+                if let (Event::RateLimit(r), true) = (&p.event, self.agent.capabilities().cswap_accounts) {
                     self.accounts.observe(self.uid, r);
                 }
             }
