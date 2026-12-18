@@ -23,14 +23,15 @@ Built so far: the `Agent` type, the `agent` setting, settings wording and the pr
    `~/.codex` files, and feed the search index.
 5. **Retros and workflows.** `ccx-workflow` builds its retro and workflow prompts with Claude wording and runs
    `claude`: make the prompt text and the runner agent-aware, and read signals from either history.
-6. **Messaging between sessions.** Codex has no `SendMessage`. Build a ccx-side broker: a session's outgoing
+6. **Messaging between sessions** (plan: [agent-accounts-and-messaging.md](agent-accounts-and-messaging.md#b-messaging-broker)). Codex has no `SendMessage`. Build a ccx-side broker: a session's outgoing
    message becomes a user turn (or a steer, `turn/steer`) in the target session, with the same sender rows, held-message
    cards and idle subscriptions as today. Mixed Claude and Codex rooms then work too.
 7. **Guards.** The conflict guard, build lock, output filter and read dedup are hooks in Claude's inline settings. Check
    whether Codex's hook configuration can carry them (`hooks/list`, `hook/started`); otherwise do them from approval
    interception, or mark them Claude-only.
 8. **Usage and accounts.** Map `account/rateLimits/read` and `thread/tokenUsage/updated` to the usage meter and
-   ledger. `cswap` stays Claude-only; show the single ChatGPT login instead.
+   ledger. `cswap` stays Claude-only; Codex accounts are ccx-owned `CODEX_HOME` profiles, planned in
+   [agent-accounts-and-messaging.md](agent-accounts-and-messaging.md#a-accounts-behind-a-trait).
 9. **Reword the rest.** Transcript rows, chips, tips, tray text, workflows and retro screens still say "Claude" in
    places; convert them to `{agent}`/`agent.name()`. Update README and the screenshots.
 
