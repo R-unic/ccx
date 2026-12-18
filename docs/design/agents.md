@@ -63,8 +63,10 @@ ChatGPT account, shown as "ChatGPT") has a driver in `Session` but no way to pic
 ## Codex driver in `Session` (built 2026-12-18)
 
 `SessionConfig::agent = Codex` makes `Session::start` spawn `<program> app-server` (hidden, Job Object, same as Claude) and run
-the protocol layer on the reader thread. Tested end to end against `mock-claude app-server` (`session_mock.rs`, `codex_*`); not
-yet run against the real `codex`.
+the protocol layer on the reader thread. Tested end to end against `mock-claude app-server` (`session_mock.rs`, `codex_*`) and, once on
+2026-12-18, against the real `codex` 0.179.0 on the ChatGPT login: two turns on `gpt-6-luna`, the second in a new process
+through `thread/resume`, answered correctly (`tests/real_codex.rs`, opt-in). Approvals, interrupt and file changes have only
+run on the mock.
 
 - **Handshake.** `initialize` is written at start; its answer triggers `initialized` and `thread/start` (or `thread/resume` when
   `resume` holds a thread id). A text sent earlier waits in a queue and goes out as a `turn/start` when the thread answers. A
