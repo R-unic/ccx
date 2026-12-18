@@ -104,3 +104,84 @@ fn real_codex_workflow_then_retro_of_its_thread() {
     let r = ccx_workflow::improve::retro_thread(&id, &entries, &cwd, &inbox.path().join("inbox.json"), &run).unwrap();
     println!("retro: {} proposals added", r.added);
 }
+
+/// Like `turn`, but answers approval requests with `decide(tool_name, input)` (true = allow) and returns what was asked.
+fn turn_deciding(s: &Session, q: &EventQueue, wake: &mpsc::Receiver<()>, t: &mut Transcript, text: &str, decide: &dyn Fn(&str) -> bool, interrupt_after: Option<Duration>) -> Vec<String> {
+    t.last_result = None;
+    s.send_user_text(text).unwrap();
+    let start = Instant::now();
+    let end = start + Duration::from_secs(120);
+    let mut asked: Vec<String> = Vec::new();
+    let mut interrupted = false;
+    while t.last_result.is_none() {
+        assert!(Instant::now() < end, "timeout; asked={asked:?} stderr={:?}", s.stderr_tail());
+        let _ = wake.recv_timeout(Duration::from_millis(100));
+        for e in q.drain() {
+            t.apply(&e);
+        }
+        t.end_frame();
+        for p in t.permissions.clone() {
+            if asked.contains(&p.request_id) {
+                continue;
+            }
+            println!("  approval {} {} {}", p.request_id, p.tool_name, p.input);
+            asked.push(p.request_id.clone());
+            if decide(&p.tool_name) {
+                s.allow_tool(&p.request_id, &p.input).unwrap();
+            } else {
+                s.deny_tool(&p.request_id, "not allowed in this test").unwrap();
+            }
+        }
+        if let Some(d) = interrupt_after {
+            if !interrupted && start.elapsed() > d {
+                s.interrupt().unwrap();
+                interrupted = true;
+            }
+        }
+    }
+    asked
+}
+
+/// Approval allow and deny, a file change, an interrupt and a live mode change: five short turns on the real Codex.
+#[test]
+#[ignore]
+fn real_codex_approvals_file_change_interrupt_and_mode_change() {
+    let codex = ccx_proc::resolve_program("codex").expect("codex not found");
+    let _ = ccx_log::init();
+    let cwd = std::path::PathBuf::from("D:/ccx-probe/m15-live");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let (tx, w) = mpsc::channel();
+    let q = EventQueue::new(move || {
+        let _ = tx.send(());
+    });
+    let mut cfg = SessionConfig::new(&codex, &cwd);
+    cfg.agent = Agent::Codex;
+    cfg.model = Some("gpt-6-luna".into());
+    let s = Session::start(cfg, q.clone()).unwrap();
+    let mut t = Transcript::new(None);
+
+    let a = turn_deciding(&s, &q, &w, &mut t, "Run the shell command `echo approved-ok` and tell me its output in one line.", &|_| true, None);
+    println!("turn 1 (allow): asked={a:?} answer={}", answer(&t));
+    assert!(!a.is_empty(), "no approval was requested");
+    assert!(answer(&t).contains("approved-ok"), "{}", answer(&t));
+
+    let a = turn_deciding(&s, &q, &w, &mut t, "Run the shell command `echo denied-marker` and report what happened, one line.", &|_| false, None);
+    println!("turn 2 (deny): asked={a:?} answer={}", answer(&t));
+    assert!(!a.is_empty(), "no approval was requested");
+
+    let a = turn_deciding(&s, &q, &w, &mut t, "Create a file named hello.txt in the current folder containing the single word hi. Then reply: done", &|_| true, None);
+    println!("turn 3 (file change): asked={a:?} answer={}", answer(&t));
+    let edits: Vec<_> = t.items.iter().filter_map(|i| if let Item::Tool(c) = i { Some(format!("{:?}", c.name)) } else { None }).collect();
+    println!("  tool cards: {edits:?}");
+    assert!(cwd.join("hello.txt").exists(), "file was not written");
+
+    let _ = turn_deciding(&s, &q, &w, &mut t, "Count from 1 to 400, one number per line, with no tools.", &|_| false, Some(Duration::from_secs(3)));
+    let r = t.last_result.clone().unwrap();
+    println!("turn 4 (interrupt): {}", r.subtype);
+    assert!(r.subtype.contains("interrupt"), "{}", r.subtype);
+
+    s.set_permission_mode(PermissionMode::Plan).unwrap();
+    let a = turn_deciding(&s, &q, &w, &mut t, "Create a file named plan-mode.txt in the current folder containing the word no. Reply with what happened.", &|_| true, None);
+    println!("turn 5 (plan mode): asked={a:?} wrote={} answer={}", cwd.join("plan-mode.txt").exists(), answer(&t));
+    assert!(!cwd.join("plan-mode.txt").exists(), "read-only mode still let a file be written");
+}

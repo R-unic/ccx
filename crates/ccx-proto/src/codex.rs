@@ -414,8 +414,8 @@ pub mod out {
         json!({"id": id, "method": "thread/read", "params": {"threadId": thread, "includeTurns": true}}).to_string()
     }
 
-    /// The decision to send for an allow or a deny, from the request's `availableDecisions`. Deny prefers `decline`
-    /// (the turn goes on and the model sees the refusal), then `cancel`.
+    /// The decision to send for an allow or a deny, from the request's `availableDecisions`. Deny prefers `decline`, then
+    /// `cancel`. Live (codex 0.179.0) a decline ends the turn as `interrupted`; see findings/codex-live-approvals-2026-12-18.md.
     pub fn decision(allow: bool, for_session: bool, available: &[Value]) -> Value {
         let has = |name: &str| available.is_empty() || available.iter().any(|d| d == name);
         let pick = if allow {

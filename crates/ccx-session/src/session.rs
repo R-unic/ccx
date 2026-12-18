@@ -477,6 +477,7 @@ impl CodexState {
 /// One stdout line of `codex app-server`: translated into the same events the Claude stream makes.
 fn on_codex_line(sh: &Shared, cx: &Mutex<CodexState>, pid: u32, ledger: Option<&PathBuf>, buf: &[u8]) {
     let line = String::from_utf8_lossy(buf);
+    ccx_log::trace!("pid={pid} <- {}", ccx_log::clip(line.trim_end(), 300));
     let mut g = cx.lock().unwrap();
     let inbound = match g.tr.feed(&line) {
         Ok(None) => return,
