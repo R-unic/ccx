@@ -156,6 +156,8 @@ pub struct AccountsState {
     rejected: HashSet<u32>,
     /// Set to abandon the running `cswap login`.
     login_cancel: Arc<AtomicBool>,
+    /// Sends a pasted authentication code to the running sign-in's stdin.
+    login_code: Option<std::sync::mpsc::Sender<String>>,
     last_switch: Option<String>,
     auto: Option<AutoRun>,
     auto_dry_run: bool,
@@ -222,6 +224,7 @@ impl AccountsState {
             switch_after_login: None,
             rejected: HashSet::new(),
             login_cancel: Arc::new(AtomicBool::new(false)),
+            login_code: None,
             last_switch: None,
             auto: None,
             auto_dry_run: false,
@@ -338,13 +341,22 @@ impl AccountsState {
         self.error = None;
         self.login_cancel = Arc::new(AtomicBool::new(false));
         let (tx, w, cancel) = (self.tx.clone(), self.waker.clone(), self.login_cancel.clone());
+        let (code_tx, code_rx) = std::sync::mpsc::channel();
+        self.login_code = Some(code_tx);
         std::thread::Builder::new()
             .name("ccx-cswap-login".into())
             .spawn(move || {
-                let _ = tx.send(Msg::LoggedIn(n, c.login(n, &cancel)));
+                let _ = tx.send(Msg::LoggedIn(n, c.login(n, &cancel, &code_rx)));
                 w.wake();
             })
             .ok();
+    }
+
+    /// Hand the running sign-in the authentication code the browser page showed (taken from the clipboard).
+    fn send_login_code(&self, code: String) {
+        if let Some(tx) = &self.login_code {
+            let _ = tx.send(code);
+        }
     }
 
     /// Stop waiting for the sign-in; the login process is killed on its worker thread.
