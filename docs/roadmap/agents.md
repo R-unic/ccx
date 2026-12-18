@@ -15,7 +15,7 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    `fixtures/codex/`: `initialize`, `thread/start`, `turn/start` with a text reply, a command needing approval
    (`item/commandExecution/requestApproval`), a file change, `turn/interrupt`, `thread/resume`, rate limits. A few short
    turns on the ChatGPT login; state the turn count and wait for the owner's OK first. Never open `~/.codex/auth.json`.
-2. **Driver (protocol layer built: `ccx_proto::codex`, see [design](../design/agents.md#codex-protocol-layer-built-2026-12-18); still to do: the process, the `Session` wiring and the reducer's agent-neutral rows).** Split `ccx-session` into a protocol-neutral event stream and per-agent drivers: the existing stream-json
+2. **Driver (built, tested against a mock only: `ccx_proto::codex` and the `Session` wiring, see [design](../design/agents.md#codex-driver-in-session-built-2026-12-18); still open: a run against the real `codex`, file-change rows, images and live mode changes).** Split `ccx-session` into a protocol-neutral event stream and per-agent drivers: the existing stream-json
    reader for Claude, a JSON-RPC client for Codex that maps items to the same `Transcript` rows (assistant text,
    reasoning, command and file-change tool cards, plan, diff, token usage). Permission cards map to the approval
    requests. Spawn through `ccx-proc` (hidden, Job Object, `.cmd` shims).

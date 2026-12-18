@@ -1,8 +1,8 @@
 # Agents (M15, foundation built)
 
-ccx drives one coding agent per session. `Claude` (the `claude` CLI) is the original and the only one with a driver.
-`Codex` (OpenAI's CLI, signed in with a ChatGPT account, shown as "ChatGPT") is registered but cannot start a session
-yet: see [roadmap/agents.md](../roadmap/agents.md). What the protocol offers is in
+ccx drives one coding agent per session. `Claude` (the `claude` CLI) is the original. `Codex` (OpenAI's CLI, signed in with a
+ChatGPT account, shown as "ChatGPT") has a driver in `Session` but no way to pick it in the app yet: see
+[roadmap/agents.md](../roadmap/agents.md). What the protocol offers is in
 [findings/codex-protocol.md](../findings/codex-protocol.md).
 
 ## What exists
@@ -14,7 +14,7 @@ yet: see [roadmap/agents.md](../roadmap/agents.md). What the protocol offers is 
   `cli_worktree`, `remote_control`. A feature whose flag is off for an agent is to be hidden or disabled for its
   sessions rather than fail when used. Today only the flags themselves exist; nothing reads them but `driver`.
 - **`SessionConfig::agent`** (default `Claude`). `Session::start` returns an `Unsupported` error for an agent without a
-  driver, so a Codex setting can never spawn the wrong binary with Claude's flags.
+  driver, so an agent can never be spawned with another agent's flags (`args()` is `app-server` for Codex).
 - **Setting `agent`** (`"claude"` or `"codex"`, default `claude`): the agent new sessions use. It decides what is
   spawned, so a hand or Claude edit while ccx runs is refused like `env` (see `refuse_gated`) and it is read at startup.
   There is no switch in Settings until a second agent can run.
@@ -58,8 +58,29 @@ yet: see [roadmap/agents.md](../roadmap/agents.md). What the protocol offers is 
 - **Out.** `codex::out` builds `initialize`, `initialized`, `thread/start`, `thread/resume`, `turn/start`, `turn/steer`,
   `turn/interrupt`, `account/rateLimits/read` and approval replies (`decision`: allow is `accept`/`acceptForSession`, deny
   prefers `decline` then `cancel`, from what the request offers).
-- **Not done.** Spawning `codex app-server`, the handshake and id bookkeeping in `Session`, and file-change shapes (no fixture
-  has one yet: `first_path` is a best guess until the file-change spike).
+- **Not done.** File-change shapes (no fixture has one yet: `first_path` is a best guess until the file-change spike).
+
+## Codex driver in `Session` (built 2026-12-18)
+
+`SessionConfig::agent = Codex` makes `Session::start` spawn `<program> app-server` (hidden, Job Object, same as Claude) and run
+the protocol layer on the reader thread. Tested end to end against `mock-claude app-server` (`session_mock.rs`, `codex_*`); not
+yet run against the real `codex`.
+
+- **Handshake.** `initialize` is written at start; its answer triggers `initialized` and `thread/start` (or `thread/resume` when
+  `resume` holds a thread id). A text sent earlier waits in a queue and goes out as a `turn/start` when the thread answers. A
+  failed request shows as `error: <message>` and frees the composer.
+- **Policy.** The permission mode picks `(approvalPolicy, sandbox)` (`SessionConfig::codex_policy`): Default `untrusted` +
+  `workspace-write`, Accept edits and Auto `on-request` + `workspace-write`, Plan `untrusted` + `read-only`. Never `never` or
+  `danger-full-access`. The mode is read at thread start, so changing it later does nothing for Codex yet.
+- **Turns.** `send_user_text` starts a turn, `interrupt` sends `turn/interrupt` for the current turn (nothing when none is
+  running), `busy` clears on `turn/completed`. The ledger gets one `Turn` line per turn from the change in token totals.
+- **Approvals.** `allow_tool`, `allow_tool_for_session` and `deny_tool` answer the request with `accept`, `acceptForSession` or
+  `decline`/`cancel`, chosen from that request's `availableDecisions`.
+- **Dropped for Codex.** The Claude control lines (context usage, MCP status, model and mode switches, held-message calls,
+  Remote Control) are not written; images are not sent (text only); a cswap pin is ignored; `detach` returns `None`, so a
+  rebuild restarts a Codex session instead of handing its process over.
+- **Not wired yet.** Nothing in the app sets `agent` on a session: the picker, program lookup (`codex` on PATH), the transcript
+  wording and history are steps 3 to 9 of [roadmap/agents.md](../roadmap/agents.md).
 
 ## Instruction-file counterparts (built 2026-12-18)
 Before a Codex session starts, `ccx_session::instructions::ensure_counterparts` looks at the session folder and at `~/.codex`:
