@@ -1,0 +1,539 @@
+//! Codex `app-server` JSON-RPC (see docs/findings/codex-protocol.md): lines in become the same [`Parsed`] events the
+//! Claude stream produces, lines out are built here. Pure: no I/O, no process handling.
+//!
+//! Mapping: `agentMessage` items stream as text blocks, `reasoning` as thinking, `commandExecution` as a `Bash` tool
+//! (input at start, result at completion), `fileChange` as `Edit`, `mcpToolCall` as `mcp__<server>__<tool>`; approval
+//! server requests become `can_use_tool` control requests; `turn/completed` becomes a `result`.
+
+use crate::{BlockStart, ControlKind, ControlRequest, Event, ParseError, Parsed, RateLimit, ToolPermissionRequest, ToolResult, TurnResult, UserMessage};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+/// A reply to one of our requests: `Ok(result)` or `Err(message)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Response {
+    pub id: u64,
+    pub result: Result<Value, String>,
+}
+
+/// What one line from `codex app-server` amounts to.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Inbound {
+    pub events: Vec<Parsed>,
+    pub response: Option<Response>,
+}
+
+/// Item kinds that carry a tool call, with what is needed to close them.
+struct OpenItem {
+    index: usize,
+}
+
+/// Stateful line translator: block indexes, the current thread and turn, token baselines.
+#[derive(Default)]
+pub struct Translator {
+    pub thread_id: Option<String>,
+    pub turn_id: Option<String>,
+    next_index: usize,
+    open: HashMap<String, OpenItem>,
+    model: String,
+    cwd: String,
+    /// Latest `tokenUsage.total` and the snapshot taken when the turn started.
+    total: Usage,
+    turn_base: Usage,
+    context_window: u64,
+    /// `last.inputTokens` of the latest model call: the size of the context now.
+    context_tokens: u64,
+    started: bool,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Usage {
+    input: u64,
+    cached: u64,
+    cache_write: u64,
+    output: u64,
+}
+
+impl Usage {
+    fn read(v: &Value) -> Usage {
+        let n = |k: &str| v[k].as_u64().unwrap_or(0);
+        Usage { input: n("inputTokens"), cached: n("cachedInputTokens"), cache_write: n("cacheWriteInputTokens"), output: n("outputTokens") }
+    }
+}
+
+fn parsed(event: Event) -> Parsed {
+    Parsed { parent_tool_use_id: None, uuid: None, event }
+}
+
+fn s(v: &Value) -> String {
+    v.as_str().unwrap_or("").to_owned()
+}
+
+impl Translator {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Translate one stdout line. `Ok(None)` for a blank line.
+    pub fn feed(&mut self, line: &str) -> Result<Option<Inbound>, ParseError> {
+        let line = line.trim_start_matches('\u{feff}').trim();
+        if line.is_empty() {
+            return Ok(None);
+        }
+        let v: Value = serde_json::from_str(line).map_err(ParseError::Json)?;
+        if !v.is_object() {
+            return Err(ParseError::NotAnObject);
+        }
+        let mut out = Inbound::default();
+        match (v["method"].as_str(), v.get("id")) {
+            // A server request: the host must answer it.
+            (Some(m), Some(id)) if !id.is_null() => {
+                if let Some(ev) = self.request(m, id, &v["params"]) {
+                    out.events.push(parsed(ev));
+                }
+            }
+            (Some(m), _) => self.notification(m, &v["params"], &mut out.events),
+            (None, Some(id)) => {
+                if let Some(id) = id.as_u64() {
+                    let result = match v.get("error") {
+                        Some(e) if !e.is_null() => Err(e["message"].as_str().map_or_else(|| e.to_string(), str::to_owned)),
+                        _ => Ok(v["result"].clone()),
+                    };
+                    out.response = Some(Response { id, result });
+                }
+            }
+            (None, None) => return Err(ParseError::MissingType),
+        }
+        Ok(Some(out))
+    }
+
+    fn request(&mut self, method: &str, id: &Value, p: &Value) -> Option<Event> {
+        let request_id = match id {
+            Value::String(t) => t.clone(),
+            other => other.to_string(),
+        };
+        let item = s(&p["itemId"]);
+        let (tool_name, input, description) = match method {
+            "item/commandExecution/requestApproval" => ("Bash", json!({"command": command_text(p)}), p["reason"].as_str().map(str::to_owned)),
+            "item/fileChange/requestApproval" => ("Edit", json!({"file_path": first_path(p), "changes": p["changes"]}), p["reason"].as_str().map(str::to_owned)),
+            "item/permissions/requestApproval" => ("Permissions", p["permissions"].clone(), p["reason"].as_str().map(str::to_owned)),
+            _ => return Some(Event::ControlRequest(ControlRequest { request_id, kind: ControlKind::Other(method.to_owned()) })),
+        };
+        let suggestions = p["availableDecisions"].as_array().cloned().unwrap_or_default();
+        Some(Event::ControlRequest(ControlRequest {
+            request_id,
+            kind: ControlKind::CanUseTool(ToolPermissionRequest {
+                tool_name: tool_name.to_owned(),
+                tool_use_id: item,
+                input,
+                description,
+                decision_reason: None,
+                permission_suggestions: suggestions,
+            }),
+        }))
+    }
+
+    fn notification(&mut self, method: &str, p: &Value, ev: &mut Vec<Parsed>) {
+        match method {
+            "thread/started" => {
+                let t = &p["thread"];
+                self.thread_id = t["id"].as_str().map(str::to_owned);
+                self.cwd = s(&t["cwd"]);
+                if let Some(m) = t["model"].as_str() {
+                    self.model = m.to_owned();
+                }
+                ev.push(parsed(Event::Init(crate::InitInfo {
+                    session_id: s(&t["id"]),
+                    cwd: self.cwd.clone(),
+                    model: self.model.clone(),
+                    version: s(&t["cliVersion"]),
+                    ..Default::default()
+                })));
+            }
+            "turn/started" => {
+                self.turn_id = p["turn"]["id"].as_str().map(str::to_owned);
+                self.turn_base = self.total;
+                self.started = false;
+            }
+            "item/started" => self.item_started(&p["item"], ev),
+            "item/completed" => self.item_completed(&p["item"], ev),
+            "item/agentMessage/delta" => {
+                if let Some(o) = self.open.get(&s(&p["itemId"])) {
+                    ev.push(parsed(Event::TextDelta { index: o.index, text: s(&p["delta"]) }));
+                }
+            }
+            "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => {
+                if let Some(o) = self.open.get(&s(&p["itemId"])) {
+                    ev.push(parsed(Event::ThinkingDelta { index: o.index, text: s(&p["delta"]) }));
+                }
+            }
+            "thread/tokenUsage/updated" => {
+                let u = &p["tokenUsage"];
+                self.total = Usage::read(&u["total"]);
+                self.context_tokens = u["last"]["inputTokens"].as_u64().unwrap_or(0);
+                self.context_window = u["modelContextWindow"].as_u64().unwrap_or(self.context_window);
+            }
+            "account/rateLimits/updated" => ev.push(parsed(Event::RateLimit(rate_limit(&p["rateLimits"])))),
+            "turn/completed" => {
+                self.close_all(ev);
+                ev.push(parsed(Event::Result(self.result(&p["turn"]))));
+                self.turn_id = None;
+            }
+            "error" => {
+                let msg = p["error"]["message"].as_str().or_else(|| p["message"].as_str()).unwrap_or("error");
+                ev.push(parsed(Event::Status(format!("error: {msg}"))));
+            }
+            other => ev.push(parsed(Event::Other { kind: other.to_owned() })),
+        }
+    }
+
+    fn message_start(&mut self, id: &str, ev: &mut Vec<Parsed>) {
+        // One message per turn is enough: the reducer only needs it to open the first block.
+        if !std::mem::replace(&mut self.started, true) {
+            ev.push(parsed(Event::MessageStart { message_id: format!("{}:{id}", self.turn_id.as_deref().unwrap_or("turn")), model: self.model.clone(), context_tokens: self.context_tokens }));
+        }
+    }
+
+    fn open_block(&mut self, id: &str, block: BlockStart, ev: &mut Vec<Parsed>) -> usize {
+        self.message_start(id, ev);
+        let index = self.next_index;
+        self.next_index += 1;
+        self.open.insert(id.to_owned(), OpenItem { index });
+        ev.push(parsed(Event::BlockStart { index, block }));
+        index
+    }
+
+    fn item_started(&mut self, item: &Value, ev: &mut Vec<Parsed>) {
+        let id = s(&item["id"]);
+        match item["type"].as_str().unwrap_or("") {
+            "agentMessage" => {
+                self.open_block(&id, BlockStart::Text, ev);
+            }
+            "reasoning" => {
+                self.open_block(&id, BlockStart::Thinking, ev);
+            }
+            kind @ ("commandExecution" | "fileChange" | "mcpToolCall" | "webSearch") => {
+                let (name, input) = tool_call(kind, item);
+                let index = self.open_block(&id, BlockStart::ToolUse { id: id.clone(), name }, ev);
+                ev.push(parsed(Event::InputJsonDelta { index, partial: input.to_string() }));
+                ev.push(parsed(Event::BlockStop { index }));
+                // The tool block is complete; only its result is still to come.
+                self.open.remove(&id);
+            }
+            _ => {}
+        }
+    }
+
+    fn item_completed(&mut self, item: &Value, ev: &mut Vec<Parsed>) {
+        let id = s(&item["id"]);
+        match item["type"].as_str().unwrap_or("") {
+            "agentMessage" | "reasoning" => {
+                if let Some(o) = self.open.remove(&id) {
+                    ev.push(parsed(Event::BlockStop { index: o.index }));
+                }
+            }
+            "commandExecution" | "fileChange" | "mcpToolCall" | "webSearch" => {
+                self.open.remove(&id);
+                let (is_error, text) = tool_result(item);
+                ev.push(parsed(Event::User(UserMessage { tool_results: vec![ToolResult { tool_use_id: id, is_error, text, images: vec![] }], ..Default::default() })));
+            }
+            _ => {}
+        }
+    }
+
+    fn close_all(&mut self, ev: &mut Vec<Parsed>) {
+        let mut open: Vec<usize> = self.open.drain().map(|(_, o)| o.index).collect();
+        open.sort_unstable();
+        for index in open {
+            ev.push(parsed(Event::BlockStop { index }));
+        }
+    }
+
+    fn result(&self, turn: &Value) -> TurnResult {
+        let status = turn["status"].as_str().unwrap_or("completed");
+        let failed = status == "failed";
+        let err = turn["error"]["message"].as_str().map(str::to_owned);
+        let (t, b) = (self.total, self.turn_base);
+        TurnResult {
+            subtype: match status {
+                "completed" => "success".into(),
+                "interrupted" => "interrupted".into(),
+                other => format!("error_{other}"),
+            },
+            is_error: failed,
+            session_id: self.thread_id.clone().unwrap_or_default(),
+            duration_ms: turn["durationMs"].as_u64().unwrap_or(0),
+            num_turns: 1,
+            result: if failed { err.clone() } else { None },
+            // Codex counts cached tokens inside `inputTokens`; the ledger wants them apart, as Claude reports them.
+            input_tokens: t.input.saturating_sub(b.input).saturating_sub(t.cached.saturating_sub(b.cached)),
+            output_tokens: t.output.saturating_sub(b.output),
+            cache_read_tokens: t.cached.saturating_sub(b.cached),
+            cache_write_tokens: t.cache_write.saturating_sub(b.cache_write),
+            context_window: self.context_window,
+            error_detail: err,
+            ..Default::default()
+        }
+    }
+}
+
+/// The command as the person would type it: the parsed actions when Codex gave them, else the raw shell line.
+fn command_text(item: &Value) -> String {
+    let actions: Vec<&str> = item["commandActions"].as_array().map(|a| a.iter().filter_map(|c| c["command"].as_str()).filter(|c| !c.is_empty()).collect()).unwrap_or_default();
+    if !actions.is_empty() && actions.len() == item["commandActions"].as_array().map_or(0, Vec::len) {
+        actions.join(" && ")
+    } else {
+        s(&item["command"])
+    }
+}
+
+fn first_path(item: &Value) -> String {
+    let c = &item["changes"];
+    let first = c.as_array().and_then(|a| a.first()).or_else(|| c.as_object().and_then(|o| o.values().next()));
+    let from_obj = c.as_object().and_then(|o| o.keys().next().cloned());
+    first.and_then(|f| f["path"].as_str().map(str::to_owned)).or(from_obj).unwrap_or_default()
+}
+
+fn tool_call(kind: &str, item: &Value) -> (String, Value) {
+    match kind {
+        "commandExecution" => ("Bash".into(), json!({"command": command_text(item)})),
+        "fileChange" => ("Edit".into(), json!({"file_path": first_path(item), "changes": item["changes"]})),
+        "mcpToolCall" => (format!("mcp__{}__{}", s(&item["server"]), s(&item["tool"])), item["arguments"].clone()),
+        _ => ("WebSearch".into(), json!({"query": s(&item["query"])})),
+    }
+}
+
+fn tool_result(item: &Value) -> (bool, String) {
+    let status = item["status"].as_str().unwrap_or("");
+    let bad = matches!(status, "failed" | "declined");
+    match item["type"].as_str().unwrap_or("") {
+        "commandExecution" => {
+            let code = item["exitCode"].as_i64();
+            let mut text = s(&item["aggregatedOutput"]);
+            if status == "declined" && text.is_empty() {
+                text = "Declined.".into();
+            }
+            (bad || code.is_some_and(|c| c != 0), text)
+        }
+        "mcpToolCall" => {
+            let text = item["result"]["content"].as_array().map(|a| a.iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n")).filter(|t| !t.is_empty()).or_else(|| item["error"]["message"].as_str().map(str::to_owned));
+            (bad, text.unwrap_or_default())
+        }
+        _ => (bad, if status == "declined" { "Declined.".into() } else { String::new() }),
+    }
+}
+
+fn rate_limit(r: &Value) -> RateLimit {
+    let window = |kind: &str, w: &Value| {
+        w["usedPercent"].as_f64().map(|used| RateLimit {
+            status: if used >= 100.0 { "rejected".into() } else { "allowed".into() },
+            kind: kind.to_owned(),
+            utilization: Some(used / 100.0),
+            resets_at: w["resetsAt"].as_u64(),
+            ..Default::default()
+        })
+    };
+    let windows: Vec<RateLimit> = [("primary", &r["primary"]), ("secondary", &r["secondary"])].into_iter().filter_map(|(k, w)| window(k, w)).collect();
+    let mut top = windows.iter().max_by(|a, b| a.utilization.partial_cmp(&b.utilization).unwrap_or(std::cmp::Ordering::Equal)).cloned().unwrap_or_default();
+    top.windows = windows;
+    top
+}
+
+/// Lines we write to `codex app-server`'s stdin. Each is one JSON line without the trailing newline.
+pub mod out {
+    use serde_json::{json, Value};
+
+    pub fn initialize(id: u64, client: &str, version: &str) -> String {
+        json!({"id": id, "method": "initialize", "params": {"clientInfo": {"name": client, "version": version}}}).to_string()
+    }
+
+    pub fn initialized() -> String {
+        json!({"method": "initialized"}).to_string()
+    }
+
+    /// `approval_policy`: `untrusted`, `on-request`, `never`; `sandbox`: `read-only`, `workspace-write`, `danger-full-access`.
+    pub fn thread_start(id: u64, cwd: &str, model: Option<&str>, approval_policy: &str, sandbox: &str) -> String {
+        let mut p = json!({"cwd": cwd, "approvalPolicy": approval_policy, "sandbox": sandbox});
+        if let Some(m) = model {
+            p["model"] = m.into();
+        }
+        json!({"id": id, "method": "thread/start", "params": p}).to_string()
+    }
+
+    pub fn thread_resume(id: u64, thread: &str) -> String {
+        json!({"id": id, "method": "thread/resume", "params": {"threadId": thread}}).to_string()
+    }
+
+    pub fn turn_start(id: u64, thread: &str, text: &str) -> String {
+        json!({"id": id, "method": "turn/start", "params": {"threadId": thread, "input": [{"type": "text", "text": text}]}}).to_string()
+    }
+
+    /// Add to the turn in progress instead of starting another.
+    pub fn turn_steer(id: u64, thread: &str, turn: &str, text: &str) -> String {
+        json!({"id": id, "method": "turn/steer", "params": {"threadId": thread, "expectedTurnId": turn, "input": [{"type": "text", "text": text}]}}).to_string()
+    }
+
+    pub fn interrupt(id: u64, thread: &str, turn: &str) -> String {
+        json!({"id": id, "method": "turn/interrupt", "params": {"threadId": thread, "turnId": turn}}).to_string()
+    }
+
+    pub fn rate_limits(id: u64) -> String {
+        json!({"id": id, "method": "account/rateLimits/read", "params": null}).to_string()
+    }
+
+    /// The decision to send for an allow or a deny, from the request's `availableDecisions`. Deny prefers `decline`
+    /// (the turn goes on and the model sees the refusal), then `cancel`.
+    pub fn decision(allow: bool, for_session: bool, available: &[Value]) -> Value {
+        let has = |name: &str| available.is_empty() || available.iter().any(|d| d == name);
+        let pick = if allow {
+            if for_session && has("acceptForSession") { "acceptForSession" } else { "accept" }
+        } else if has("decline") {
+            "decline"
+        } else {
+            "cancel"
+        };
+        json!(pick)
+    }
+
+    /// Answer a server request. A numeric `request_id` goes back as a number, as it came.
+    pub fn approval_response(request_id: &str, decision: Value) -> String {
+        let id: Value = request_id.parse::<u64>().map_or_else(|_| json!(request_id), |n| json!(n));
+        json!({"id": id, "result": {"decision": decision}}).to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIXTURE: &str = include_str!("../../../fixtures/codex/session.jsonl");
+
+    /// Replay the recorded `in` lines through a translator, one connection at a time.
+    fn replay(upto_inits: usize) -> (Vec<Parsed>, Vec<Response>) {
+        let mut t = Translator::new();
+        let (mut events, mut responses, mut inits) = (vec![], vec![], 0);
+        for rec in FIXTURE.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+            if rec["msg"]["method"] == "initialize" {
+                inits += 1;
+                if inits > upto_inits {
+                    break;
+                }
+            }
+            if rec["dir"] != "in" {
+                continue;
+            }
+            if let Some(i) = t.feed(&rec["msg"].to_string()).unwrap() {
+                events.extend(i.events);
+                responses.extend(i.response);
+            }
+        }
+        (events, responses)
+    }
+
+    fn evs(e: &[Parsed]) -> Vec<&Event> {
+        e.iter().map(|p| &p.event).collect()
+    }
+
+    #[test]
+    fn reply_streams_as_a_text_block() {
+        let (events, _) = replay(1);
+        let text: String = evs(&events).iter().filter_map(|e| if let Event::TextDelta { text, .. } = e { Some(text.as_str()) } else { None }).collect();
+        assert!(text.starts_with("pong"), "{text}");
+        let starts = evs(&events).iter().filter(|e| matches!(e, Event::BlockStart { block: BlockStart::Text, .. })).count();
+        let stops = evs(&events).iter().filter(|e| matches!(e, Event::BlockStop { .. })).count();
+        assert!(starts >= 2 && stops >= starts, "starts={starts} stops={stops}");
+    }
+
+    #[test]
+    fn command_becomes_a_bash_tool_with_its_output() {
+        let (events, _) = replay(1);
+        let tool = evs(&events).into_iter().find_map(|e| if let Event::BlockStart { block: BlockStart::ToolUse { name, id }, .. } = e { Some((name.clone(), id.clone())) } else { None }).unwrap();
+        assert_eq!(tool.0, "Bash");
+        let input: String = evs(&events).iter().filter_map(|e| if let Event::InputJsonDelta { partial, .. } = e { Some(partial.as_str()) } else { None }).collect();
+        assert!(input.contains("echo hi"), "{input}");
+        let result = evs(&events).into_iter().find_map(|e| if let Event::User(u) = e { u.tool_results.first().cloned() } else { None }).unwrap();
+        assert_eq!(result.tool_use_id, tool.1);
+        assert!(!result.is_error);
+        assert_eq!(result.text, "hi\r\n");
+    }
+
+    #[test]
+    fn approval_request_is_a_permission_card() {
+        let (events, _) = replay(1);
+        let req = evs(&events).into_iter().find_map(|e| if let Event::ControlRequest(c) = e { Some(c.clone()) } else { None }).unwrap();
+        assert_eq!(req.request_id, "0");
+        let ControlKind::CanUseTool(p) = req.kind else { panic!("not a tool request") };
+        assert_eq!(p.tool_name, "Bash");
+        assert_eq!(p.input["command"], "echo hi");
+        assert!(p.tool_use_id.starts_with("exec-"));
+        assert_eq!(out::approval_response(&req.request_id, out::decision(true, false, &p.permission_suggestions)), r#"{"id":0,"result":{"decision":"accept"}}"#);
+    }
+
+    #[test]
+    fn turns_end_in_results_with_token_deltas() {
+        let (events, _) = replay(1);
+        let results: Vec<&TurnResult> = evs(&events).into_iter().filter_map(|e| if let Event::Result(r) = e { Some(r) } else { None }).collect();
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0].subtype, "success");
+        assert_eq!(results[0].output_tokens, 5);
+        assert_eq!(results[0].cache_read_tokens, 9600);
+        assert_eq!(results[0].input_tokens, 11519 - 9600);
+        assert_eq!(results[0].context_window, 258_400);
+        // The second turn counts from where the first ended: 34815 total - 11524 before it.
+        assert_eq!(results[1].output_tokens, 90);
+        assert_eq!(results[2].subtype, "interrupted");
+        assert!(!results[2].is_error);
+        assert_eq!(results[2].session_id, "01a28a35-c76a-76b2-8f05-add5689f534c");
+    }
+
+    #[test]
+    fn rate_limits_map_to_windows() {
+        let (events, _) = replay(1);
+        let r = evs(&events).into_iter().find_map(|e| if let Event::RateLimit(r) = e { Some(r.clone()) } else { None }).unwrap();
+        assert_eq!(r.kind, "primary");
+        assert_eq!(r.utilization, Some(0.01));
+        assert_eq!(r.resets_at, Some(1_799_314_941));
+        assert_eq!(r.windows.len(), 1);
+    }
+
+    #[test]
+    fn replies_to_requests_carry_their_id() {
+        let (_, responses) = replay(1);
+        assert!(responses.iter().any(|r| r.id == 5 && r.result.as_ref().is_ok_and(|v| v["thread"]["id"] == "01a28a35-c76a-76b2-8f05-add5689f534c")));
+        let mut t = Translator::new();
+        let i = t.feed(r#"{"id":4,"error":{"code":-32600,"message":"bad"}}"#).unwrap().unwrap();
+        assert_eq!(i.response, Some(Response { id: 4, result: Err("bad".into()) }));
+    }
+
+    #[test]
+    fn init_comes_from_thread_started() {
+        let (events, _) = replay(1);
+        let init = evs(&events).into_iter().find_map(|e| if let Event::Init(i) = e { Some(i.clone()) } else { None }).unwrap();
+        assert_eq!(init.session_id, "01a28a35-c76a-76b2-8f05-add5689f534c");
+        assert!(init.cwd.ends_with("cwd"));
+    }
+
+    #[test]
+    fn deny_prefers_decline_then_cancel() {
+        let only_cancel = [json!("accept"), json!("cancel")];
+        assert_eq!(out::decision(false, false, &only_cancel), json!("cancel"));
+        assert_eq!(out::decision(false, false, &[]), json!("decline"));
+        assert_eq!(out::decision(true, true, &only_cancel), json!("accept"));
+    }
+
+    #[test]
+    fn outgoing_lines_have_the_recorded_shape() {
+        assert_eq!(out::turn_start(6, "t", "hi"), r#"{"id":6,"method":"turn/start","params":{"input":[{"text":"hi","type":"text"}],"threadId":"t"}}"#);
+        assert_eq!(out::initialized(), r#"{"method":"initialized"}"#);
+        assert_eq!(out::approval_response("abc", json!("cancel")), r#"{"id":"abc","result":{"decision":"cancel"}}"#);
+    }
+
+    #[test]
+    fn bad_lines_are_errors_not_panics() {
+        let mut t = Translator::new();
+        assert!(t.feed("").unwrap().is_none());
+        assert!(t.feed("not json").is_err());
+        assert!(t.feed("[1]").is_err());
+        assert!(t.feed("{}").is_err());
+    }
+}

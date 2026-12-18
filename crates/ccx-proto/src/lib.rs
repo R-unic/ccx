@@ -5,6 +5,7 @@
 
 use serde_json::Value;
 
+pub mod codex;
 pub mod out;
 pub mod peer;
 
