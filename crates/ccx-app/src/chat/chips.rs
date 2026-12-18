@@ -397,24 +397,46 @@ impl ChatView {
             Pop::Mode => "Permission mode",
             Pop::Account => "Account",
         };
-        let items = rows.into_iter().enumerate().map(|(i, (g, c, label, sub, on, act))| {
+        let mut skipping = false;
+        let items = rows.into_iter().enumerate().filter_map(|(i, (g, c, label, sub, on, act))| {
             let Some(act) = act else {
                 // Heading, or a row that cannot be picked.
                 let head = g.is_empty();
-                return div()
+                if !head && skipping {
+                    return None;
+                }
+                let folded = head && self.model_folded.contains(&label);
+                if head {
+                    skipping = folded;
+                }
+                let key = label.clone();
+                let el = div()
                     .id(("pop", i))
                     .flex_none()
                     .flex()
                     .flex_col()
                     .px_2()
-                    .when(head, |d| d.pt_2().pb(px(2.)).border_t_1().border_color(theme::border()))
+                    .when(head, |d| d.pt_2().pb(px(2.)).border_t_1().border_color(theme::border()).cursor_pointer().hover(|s| s.text_color(theme::text())))
                     .when(!head, |d| d.py(px(6.)).opacity(0.6))
                     .text_color(theme::dim())
-                    .child(div().when(head, |d| d.text_xs().font_weight(FontWeight::SEMIBOLD)).child(label))
-                    .children(sub.map(|t| div().text_xs().child(t)))
+                    .child(div().when(head, |d| d.text_xs().font_weight(FontWeight::SEMIBOLD)).child(if head { format!("{} {label}", if folded { "▸" } else { "▾" }) } else { label }))
+                    .children(sub.filter(|_| !folded).map(|t| div().text_xs().child(t)))
+                    .when(head, |d| {
+                        d.on_click(cx.listener(move |this, _, _, cx| {
+                            match this.model_folded.iter().position(|f| *f == key) {
+                                Some(p) => drop(this.model_folded.remove(p)),
+                                None => this.model_folded.push(key.clone()),
+                            }
+                            cx.notify();
+                        }))
+                    })
                     .into_any_element();
+                return Some(el);
             };
-            div()
+            if skipping {
+                return None;
+            }
+            Some(div()
                 .id(("pop", i))
                 .flex_none()
                 .flex()
@@ -436,7 +458,7 @@ impl ChatView {
                     this.pop = None;
                     cx.notify();
                 }))
-                .into_any_element()
+                .into_any_element())
         });
         // Ultracode is a switch next to the effort levels, not one of them (it stays on at any level).
         let ultracode = (which == Pop::Effort).then(|| {

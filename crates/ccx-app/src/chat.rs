@@ -465,6 +465,8 @@ pub struct ChatView {
     pop: Option<Pop>,
     /// What Ollama had installed when the model picker was last opened (`None`: never asked).
     local_probe: Option<crate::local_models::Probe>,
+    /// Model picker groups (by heading) the user has folded away.
+    model_folded: Vec<String>,
     /// A background task is refreshing `local_probe` while the model list is open.
     local_polling: bool,
     /// The first-run card (`onboarding.rs`).
@@ -1249,6 +1251,7 @@ impl ChatView {
             edit_composer,
             pop: None,
             local_probe: None,
+            model_folded: Vec::new(),
             local_polling: false,
             onboard: Default::default(),
             cli_defaults: Default::default(),
