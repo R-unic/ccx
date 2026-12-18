@@ -12,6 +12,7 @@
 | [crews.md](crews.md) | M11: a group chat of agents with their own roles and models, planned |
 | [backlog.md](backlog.md) | M12: tasks worked through while you are away, merged on a passing check and reviewed in a batch; M12.0 built, rest planned |
 | [staged-plans.md](staged-plans.md) | M13: an approved plan run as stages, each in a fresh session, planned |
+| [agents.md](agents.md) | M15: other agents besides Claude, starting with ChatGPT (Codex); foundation built, driver and feature parity planned |
 | [plain-language.md](plain-language.md) | M14: permissions, tool cards, start screen and errors rewritten in plain words for non-developers, no toggle, planned |
 | [self-improvement.md](self-improvement.md) | S-series: what the self-improvement loop still cannot do, planned |
 | [accounts.md](accounts.md) | X8: sessions on different accounts at once, built; real two-account check open |

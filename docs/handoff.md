@@ -31,9 +31,10 @@ claim a gain that has not been measured.
 7. Stop after each milestone for the owner's review, with tests passing and run instructions.
 8. Report anything not achievable through supported CLI behaviour and propose alternatives.
 9. Private data: don't put the owner's name, email or account details into outside requests or committed docs.
-10. ccx is a client for Claude, not an AI of its own. Nothing in the UI (names, avatars, bylines, empty-state or
-    greeting text, error wording) may present ccx as the assistant: replies are attributed to "Claude" with a generic
-    avatar and no Anthropic logo, and ccx branding stays on app chrome.
+10. ccx is a client for coding agents (Claude, and ChatGPT through Codex once its driver lands), not an AI of its own.
+    Nothing in the UI (names, avatars, bylines, empty-state or greeting text, error wording) may present ccx as the
+    assistant: replies are attributed to the agent's own name ("Claude", "ChatGPT") with a generic avatar and no
+    vendor logo, and ccx branding stays on app chrome.
 
 Commit rules (commit as you go, conventional commits) are in the repository's `CLAUDE.md`.
 
@@ -121,6 +122,7 @@ Details in [findings/measurements.md](findings/measurements.md).
 | M11 | [Agent crews](roadmap/crews.md): a group chat of agents with their own role, model and effort, where they and you mention each other | planned |
 | M12 | [Backlog runner](roadmap/backlog.md): tasks run in their own worktrees while you are away, merge on a passing check and are reviewed in a batch | M12.0 built except one real-turn check; rest planned |
 | M13 | [Staged plans](roadmap/staged-plans.md): each stage of an approved plan runs in a fresh session | planned |
+| M15 | [Other agents](roadmap/agents.md): plug in agents besides Claude, ChatGPT (Codex) first, with retros, messaging and the rest | foundation built ([design](design/agents.md)); Codex driver planned |
 
 Feature work after the milestones (X, W, Q, V series) is described in `design/`, and what is left in `roadmap/`.
 
