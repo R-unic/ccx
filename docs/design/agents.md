@@ -58,7 +58,8 @@ ChatGPT account, shown as "ChatGPT") has a driver in `Session` but no way to pic
 - **Out.** `codex::out` builds `initialize`, `initialized`, `thread/start`, `thread/resume`, `turn/start`, `turn/steer`,
   `turn/interrupt`, `account/rateLimits/read` and approval replies (`decision`: allow is `accept`/`acceptForSession`, deny
   prefers `decline` then `cancel`, from what the request offers).
-- **Not done.** File-change shapes (no fixture has one yet: `first_path` is a best guess until the file-change spike).
+- **Not done.** No recorded fixture has a file change yet; the shape comes from Codex's generated schema, so the card input is
+  checked against a mock only.
 
 ## Codex driver in `Session` (built 2026-12-18)
 
@@ -76,8 +77,14 @@ yet run against the real `codex`.
   running), `busy` clears on `turn/completed`. The ledger gets one `Turn` line per turn from the change in token totals.
 - **Approvals.** `allow_tool`, `allow_tool_for_session` and `deny_tool` answer the request with `accept`, `acceptForSession` or
   `decline`/`cancel`, chosen from that request's `availableDecisions`.
-- **Dropped for Codex.** The Claude control lines (context usage, MCP status, model and mode switches, held-message calls,
-  Remote Control) are not written; images are not sent (text only); a cswap pin is ignored; `detach` returns `None`, so a
+- **Images.** Pasted images go in front of the text as `{"type":"image","url":"data:<type>;base64,..."}` (shape from
+  `codex app-server generate-json-schema`; not yet sent to the real `codex`).
+- **Live mode changes.** `set_permission_mode` remembers the new `(approvalPolicy, sandboxPolicy)`; the next `turn/start`
+  carries it once (`turn/start` overrides apply to that turn and later ones). Plan maps to `readOnly`, the rest to `workspaceWrite`.
+- **File changes.** `fileChange` items are `Edit` cards: `file_path` is the first change's `path`, `changes` holds the real
+  `[{path, kind: {type: add|delete|update, move_path}, diff}]` list (schema `FileUpdateChange`).
+- **Dropped for Codex.** The Claude control lines (context usage, MCP status, model switches, held-message calls,
+  Remote Control) are not written; a cswap pin is ignored; `detach` returns `None`, so a
   rebuild restarts a Codex session instead of handing its process over.
 - **Not wired yet.** Nothing in the app sets `agent` on a session: the picker, program lookup (`codex` on PATH), the transcript
   wording and history are steps 3 to 9 of [roadmap/agents.md](../roadmap/agents.md).

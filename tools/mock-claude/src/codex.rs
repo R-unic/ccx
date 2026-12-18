@@ -2,7 +2,8 @@
 //!
 //! One thread, one turn at a time. A turn's text picks the behaviour: containing `approve`, it asks for approval of a
 //! command and answers with what was decided; containing `wait`, it streams and waits for `turn/interrupt`; anything else
-//! answers `pong`. `MOCK_CLAUDE_RESPONSES_LOG` receives every approval reply the client sends, one JSON object per line.
+//! answers `pong`; containing `patch`, it reports one file change. `MOCK_CLAUDE_RESPONSES_LOG` receives every approval reply
+//! the client sends, and `MOCK_CLAUDE_TURNS_LOG` the params of every `turn/start`, one JSON object per line.
 
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -35,11 +36,21 @@ pub fn run() {
             Some("turn/start") => {
                 turns += 1;
                 let turn = format!("turn-{turns}");
-                let text = p["input"][0]["text"].as_str().unwrap_or("").to_owned();
+                let text = p["input"].as_array().and_then(|a| a.iter().find_map(|i| i["text"].as_str())).unwrap_or("").to_owned();
+                if let Ok(path) = std::env::var("MOCK_CLAUDE_TURNS_LOG") {
+                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                        let _ = writeln!(f, "{p}");
+                    }
+                }
                 send(json!({"id": id, "result": {"turn": {"id": turn}}}));
                 notify("turn/started", json!({"threadId": thread, "turn": {"id": turn, "status": "inProgress"}}));
                 let status = if text.contains("approve") {
                     approval_turn(&mut lines, &turn);
+                    "completed"
+                } else if text.contains("patch") {
+                    let item = |status: &str| json!({"id": "fc1", "type": "fileChange", "status": status, "changes": [{"path": "src/a.rs", "kind": {"type": "update", "move_path": null}, "diff": "@@ -1 +1 @@\n-old\n+new\n"}]});
+                    notify("item/started", json!({"item": item("inProgress")}));
+                    notify("item/completed", json!({"item": item("completed")}));
                     "completed"
                 } else if text.contains("wait") {
                     notify("item/started", json!({"item": {"id": "w1", "type": "agentMessage"}}));

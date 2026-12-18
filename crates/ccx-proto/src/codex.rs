@@ -365,7 +365,26 @@ pub mod out {
     }
 
     pub fn turn_start(id: u64, thread: &str, text: &str) -> String {
-        json!({"id": id, "method": "turn/start", "params": {"threadId": thread, "input": [{"type": "text", "text": text}]}}).to_string()
+        turn_start_with(id, thread, text, &[], None)
+    }
+
+    /// The `sandboxPolicy` object of `turn/start` for a `thread/start` sandbox name. Never `dangerFullAccess`.
+    pub fn sandbox_policy(sandbox: &str) -> Value {
+        json!({"type": if sandbox == "read-only" { "readOnly" } else { "workspaceWrite" }})
+    }
+
+    /// A turn with images (`(media_type, base64)` pairs, sent as data URLs in front of the text) and, when the
+    /// permission mode changed since the last turn, the `(approvalPolicy, sandbox)` override that applies to this turn and
+    /// the ones after it.
+    pub fn turn_start_with(id: u64, thread: &str, text: &str, images: &[(String, String)], policy: Option<(&str, &str)>) -> String {
+        let mut input: Vec<Value> = images.iter().map(|(mt, data)| json!({"type": "image", "url": format!("data:{mt};base64,{data}")})).collect();
+        input.push(json!({"type": "text", "text": text}));
+        let mut p = json!({"threadId": thread, "input": input});
+        if let Some((approval, sandbox)) = policy {
+            p["approvalPolicy"] = approval.into();
+            p["sandboxPolicy"] = sandbox_policy(sandbox);
+        }
+        json!({"id": id, "method": "turn/start", "params": p}).to_string()
     }
 
     /// Add to the turn in progress instead of starting another.
@@ -525,7 +544,11 @@ mod tests {
     fn outgoing_lines_have_the_recorded_shape() {
         // Compared as values: key order depends on whether another crate turns on serde_json's `preserve_order`.
         let v = |s: String| serde_json::from_str::<Value>(&s).unwrap();
-        assert_eq!(v(out::turn_start(6, "t", "hi")), json!({"id": 6, "method": "turn/start", "params": {"threadId": "t", "input": [{"type": "text", "text": "hi"}]}}));
+        let with = v(out::turn_start_with(7, "t", "hi", &[("image/png".into(), "QQ==".into())], Some(("on-request", "workspace-write"))));
+        assert_eq!(with["params"]["input"], json!([{"type": "image", "url": "data:image/png;base64,QQ=="}, {"type": "text", "text": "hi"}]));
+        assert_eq!((&with["params"]["approvalPolicy"], &with["params"]["sandboxPolicy"]), (&json!("on-request"), &json!({"type": "workspaceWrite"})));
+        assert_eq!(out::sandbox_policy("read-only"), json!({"type": "readOnly"}));
+        assert_eq!(v(out::turn_start(6, "t", "hi")),json!({"id": 6, "method": "turn/start", "params": {"threadId": "t", "input": [{"type": "text", "text": "hi"}]}}));
         assert_eq!(out::initialized(), r#"{"method":"initialized"}"#);
         assert_eq!(v(out::approval_response("abc", json!("cancel"))), json!({"id": "abc", "result": {"decision": "cancel"}}));
     }

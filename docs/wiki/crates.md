@@ -238,6 +238,7 @@ Types and parser for the `claude` stream-json protocol (see docs/findings/cli-pr
 
 | Module | Purpose |
 |---|---|
+| `codex` | Codex `app-server` JSON-RPC (see docs/findings/codex-protocol.md): lines in become the same [`Parsed`] events the Claude stream produces, lines out are built here. Pure: no I/O, no process handling. |
 | `out` | Lines we write to the CLI's stdin. Each returns one JSON line without the trailing newline. |
 | `peer` | Messages between local Claude sessions (the CLI's `SendMessage`; ccx writes no transport of its own). |
 
@@ -250,6 +251,7 @@ One live agent process (`Session`, `claude` today) and the pure reducer that tur
 | Module | Purpose |
 |---|---|
 | `agent` | Which coding agent a session drives (`Agent`), what each one can do (`Capabilities`) and the wording for it. |
+| `instructions` | Instruction-file counterparts: when a folder (or the user's home) has `CLAUDE.md` but no `AGENTS.md`, or the other way round, a session of the agent that lacks its file gets one made from the other's, so both read the same rules. |
 | `session` | `Session`: owns one `claude` child, a reader thread that parses its stdout, and the stdin writer. |
 | `timing` | Live turn breakdown (V0.3): where one turn's time goes, from send to result. Transcripts cannot say this, because they have no record of a permission request or of the first token. |
 | `transcript` | Pure reducer: [`SessionEvent`]s in, transcript rows out. No threads, no UI types. |
@@ -332,6 +334,10 @@ M10.0 outcome benchmark: past commits redone by `claude` and scored by their own
 `tools/mock-claude`
 
 A stand-in for `claude -p --input-format stream-json --output-format stream-json`.
+
+| Module | Purpose |
+|---|---|
+| `codex` | A stand-in for `codex app-server` (JSON-RPC over stdio), started as `mock-claude app-server`. |
 
 ## mock-cswap
 

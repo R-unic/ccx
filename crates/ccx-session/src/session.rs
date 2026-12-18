@@ -390,7 +390,9 @@ struct CodexState {
     /// `thread/start` or `thread/resume` was answered: turns can start.
     ready: bool,
     /// Texts sent before the thread was ready, in order.
-    queued: Vec<String>,
+    queued: Vec<(String, Vec<(String, String)>)>,
+    /// The permission mode changed after `thread/start`: the next turn carries the new policy.
+    policy_dirty: bool,
     waiting: std::collections::HashMap<u64, Wait>,
     /// `availableDecisions` of each open approval request, by request id.
     decisions: std::collections::HashMap<String, Vec<serde_json::Value>>,
@@ -402,7 +404,7 @@ struct CodexState {
 
 impl CodexState {
     fn new(c: &SessionConfig) -> Self {
-        CodexState { tr: Default::default(), ready: false, queued: Vec::new(), waiting: Default::default(), decisions: Default::default(), cwd: c.cwd.display().to_string(), model: c.model.clone(), policy: c.codex_policy(), resume: c.resume.clone() }
+        CodexState { tr: Default::default(), ready: false, queued: Vec::new(), policy_dirty: false, waiting: Default::default(), decisions: Default::default(), cwd: c.cwd.display().to_string(), model: c.model.clone(), policy: c.codex_policy(), resume: c.resume.clone() }
     }
 
     /// Write one line and remember what its answer is for.
@@ -415,10 +417,14 @@ impl CodexState {
         })
     }
 
-    fn start_turn(&mut self, sh: &Shared, pid: u32, text: &str) -> std::io::Result<()> {
+    fn start_turn(&mut self, sh: &Shared, pid: u32, text: &str, images: &[(String, String)]) -> std::io::Result<()> {
         let Some(thread) = self.tr.thread_id.clone() else { return Err(std::io::Error::new(std::io::ErrorKind::NotConnected, "no Codex thread yet")) };
         let id = sh.next_id.fetch_add(1, Ordering::SeqCst);
-        self.send(sh, pid, id, Some(Wait::Turn), &ccx_proto::codex::out::turn_start(id, &thread, text))
+        let policy = self.policy_dirty.then_some(self.policy);
+        let line = ccx_proto::codex::out::turn_start_with(id, &thread, text, images, policy);
+        self.send(sh, pid, id, Some(Wait::Turn), &line)?;
+        self.policy_dirty = false;
+        Ok(())
     }
 
     /// The answer to one of our requests.
@@ -456,8 +462,8 @@ impl CodexState {
                     self.tr.thread_id = result["thread"]["id"].as_str().map(str::to_owned);
                 }
                 self.ready = true;
-                for text in std::mem::take(&mut self.queued) {
-                    if let Err(e) = self.start_turn(sh, pid, &text) {
+                for (text, images) in std::mem::take(&mut self.queued) {
+                    if let Err(e) = self.start_turn(sh, pid, &text, &images) {
                         ccx_log::warn!("pid={pid} queued codex turn failed: {e}");
                         sh.busy.store(false, Ordering::SeqCst);
                     }
@@ -922,28 +928,28 @@ impl Session {
     pub fn send_user_text(&self, text: &str) -> std::io::Result<()> {
         self.shared.busy.store(true, Ordering::SeqCst);
         let sent = match &self.shared.codex {
-            Some(cx) => {
-                let mut g = cx.lock().unwrap();
-                if g.ready {
-                    g.start_turn(&self.shared, self.pid, text)
-                } else {
-                    // Before the thread is ready: sent as soon as it is.
-                    g.queued.push(text.to_owned());
-                    Ok(())
-                }
-            }
+            Some(cx) => self.codex_turn(cx, text, &[]),
             None => self.write_line(&out::user_message(text)),
         };
         sent.inspect_err(|_| self.shared.busy.store(false, Ordering::SeqCst))
     }
 
-    /// A user turn with images (`(media_type, base64)` pairs) in front of the text. Codex turns carry the text only.
+    /// A Codex turn now, or queued until the thread is ready.
+    fn codex_turn(&self, cx: &Mutex<CodexState>, text: &str, images: &[(String, String)]) -> std::io::Result<()> {
+        let mut g = cx.lock().unwrap();
+        if g.ready {
+            g.start_turn(&self.shared, self.pid, text, images)
+        } else {
+            g.queued.push((text.to_owned(), images.to_vec()));
+            Ok(())
+        }
+    }
+
+    /// A user turn with images (`(media_type, base64)` pairs) in front of the text. Codex gets them as data URLs.
     pub fn send_user_with_images(&self, text: &str, images: &[(String, String)]) -> std::io::Result<()> {
-        if self.shared.codex.is_some() {
-            if !images.is_empty() {
-                ccx_log::warn!("pid={} images are not sent to Codex yet", self.pid);
-            }
-            return self.send_user_text(text);
+        if let Some(cx) = &self.shared.codex {
+            self.shared.busy.store(true, Ordering::SeqCst);
+            return self.codex_turn(cx, text, images).inspect_err(|_| self.shared.busy.store(false, Ordering::SeqCst));
         }
         self.shared.busy.store(true, Ordering::SeqCst);
         self.write_line(&out::user_message_with_images(text, images)).inspect_err(|_| self.shared.busy.store(false, Ordering::SeqCst))
@@ -1057,6 +1063,16 @@ impl Session {
     }
 
     pub fn set_permission_mode(&self, mode: PermissionMode) -> std::io::Result<()> {
+        if let Some(cx) = &self.shared.codex {
+            // Codex takes the policy with the next `turn/start`, so a change is remembered until then.
+            let mut g = cx.lock().unwrap();
+            let policy = SessionConfig { permission_mode: mode, ..SessionConfig::new("", "") }.codex_policy();
+            if policy != g.policy {
+                g.policy = policy;
+                g.policy_dirty = true;
+            }
+            return Ok(());
+        }
         self.write_line(&out::set_permission_mode(&self.next_request_id("mode"), mode.as_str()))
     }
 

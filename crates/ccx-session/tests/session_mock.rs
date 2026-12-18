@@ -554,6 +554,40 @@ fn codex_interrupt_ends_the_turn_and_keeps_the_process() {
 }
 
 #[test]
+fn codex_file_change_becomes_an_edit_card() {
+    let mut h = codex(&[]);
+    h.s.send_user_text("make a patch").unwrap();
+    h.until("result", |t| t.last_result.is_some());
+    let call = h.t.items.iter().find_map(|i| if let Item::Tool(t) = i { Some(t) } else { None }).expect("an Edit card");
+    assert_eq!(call.name, "Edit");
+    assert_eq!(call.input.as_ref().unwrap()["file_path"], "src/a.rs");
+    assert_eq!(call.status, ToolStatus::Done);
+}
+
+#[test]
+fn codex_images_and_mode_changes_ride_the_next_turn() {
+    let log = temp_log("turns");
+    let mut h = codex(&[("MOCK_CLAUDE_TURNS_LOG", log.to_str().unwrap())]);
+    h.s.send_user_with_images("look", &[("image/png".into(), "QUJD".into())]).unwrap();
+    h.until("first result", |t| t.last_result.is_some());
+    h.t.last_result = None;
+    h.s.set_permission_mode(PermissionMode::Plan).unwrap();
+    h.s.send_user_text("again").unwrap();
+    h.until("second result", |t| t.last_result.is_some());
+    h.t.last_result = None;
+    h.s.send_user_text("third").unwrap();
+    h.until("third result", |t| t.last_result.is_some());
+    let turns: Vec<serde_json::Value> = std::fs::read_to_string(&log).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(turns[0]["input"][0], serde_json::json!({"type": "image", "url": "data:image/png;base64,QUJD"}));
+    assert_eq!(turns[0]["input"][1]["text"], "look");
+    assert!(turns[0].get("approvalPolicy").is_none(), "no override while the mode is unchanged");
+    assert_eq!((turns[1]["approvalPolicy"].as_str(), turns[1]["sandboxPolicy"]["type"].as_str()), (Some("untrusted"), Some("readOnly")));
+    assert!(turns[2].get("approvalPolicy").is_none(), "the override is sent once");
+    drop(h);
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
 fn codex_claude_only_calls_are_harmless() {
     let mut h = codex(&[]);
     h.s.set_permission_mode(PermissionMode::Plan).unwrap();
