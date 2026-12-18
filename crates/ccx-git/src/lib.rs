@@ -13,7 +13,7 @@ mod head;
 mod parse;
 mod worktree;
 
-pub use auto_merge::{auto_merge, AutoMerge};
+pub use auto_merge::{auto_merge, auto_merge_preview, AutoMerge};
 pub use head::head_sha;
 pub use parse::{parse_status, Change, Entry, Status};
 pub use worktree::{add_worktree, list_worktrees, remove_worktree, Worktree};

@@ -16,17 +16,78 @@ impl ChatView {
         if !self.settings.auto_merge_worktree {
             return;
         }
-        // With `claude --worktree` the session's folder is the main checkout; `init` says where Claude really is.
+        let Some(dir) = self.merge_dir() else { return };
+        let uid = self.uid;
+        // With confirmation on, the checks run first and the merge waits for the user's answer.
+        let ask = self.settings.confirm_auto_merge;
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_executor().spawn(async move { if ask { ccx_git::auto_merge_preview(&dir) } else { ccx_git::auto_merge(&dir) } }).await;
+            let _ = this.update(cx, |t, cx| match r {
+                AutoMerge::Merged { branch, base, commits } if ask => t.auto_merge_ask(uid, (branch, base, commits), cx),
+                r => t.auto_merge_done(uid, r, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Where Claude really is. With `claude --worktree` the session's folder is the main checkout; `init` says so.
+    fn merge_dir(&self) -> Option<PathBuf> {
         let dir = self.transcript.init.as_ref().map(|i| PathBuf::from(&i.cwd)).filter(|d| d.is_dir()).unwrap_or_else(|| self.cwd.clone());
-        if !in_git_repo(&dir) {
-            return;
+        in_git_repo(&dir).then_some(dir)
+    }
+
+    /// Hold the merge until the user answers on the card above the composer.
+    fn auto_merge_ask(&mut self, uid: u64, ask: (String, String, usize), cx: &mut Context<Self>) {
+        if uid == self.uid {
+            self.outbox.merge_ask = Some(ask);
+        } else if let Some(p) = self.parked.iter_mut().find(|p| p.uid == uid) {
+            p.outbox.merge_ask = Some(ask);
         }
+        cx.notify();
+    }
+
+    /// "Merge" on the card: run the merge now (it repeats every check, so a change since the question is caught).
+    fn auto_merge_accept(&mut self, cx: &mut Context<Self>) {
+        self.outbox.merge_ask = None;
+        let Some(dir) = self.merge_dir() else { return };
         let uid = self.uid;
         cx.spawn(async move |this, cx| {
             let r = cx.background_executor().spawn(async move { ccx_git::auto_merge(&dir) }).await;
             let _ = this.update(cx, |t, cx| t.auto_merge_done(uid, r, cx));
         })
         .detach();
+        cx.notify();
+    }
+
+    /// The card above the composer while a merge waits for an answer. "Not now" asks again after the next turn.
+    pub(super) fn merge_ask_card(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (branch, base, commits) = self.outbox.merge_ask.clone()?;
+        let color = theme::accent();
+        let text = format!("Merge {commits} commit{} from {branch} into {base}?", if commits == 1 { "" } else { "s" });
+        Some(
+            div().w_full().flex().justify_center().px_6().pb_2().child(
+                div()
+                    .w_full()
+                    .max_w(px(self.settings.width.px()))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_1p5()
+                    .rounded(ui::radius(12.))
+                    .bg(theme::panel())
+                    .border_1()
+                    .border_color(color.opacity(0.45))
+                    .shadow(theme::elevation(1))
+                    .child(div().flex_none().child(ui::glyph("⎇", 14., color)))
+                    .child(div().flex_1().min_w_0().truncate().text_sm().child(ui::ellipsis(text)))
+                    .child(ui::button("merge-ask-no", "Not now", Kind::Ghost).on_click(cx.listener(|this, _, _, cx| {
+                        this.outbox.merge_ask = None;
+                        cx.notify();
+                    })))
+                    .child(ui::button("merge-ask-yes", "Merge", Kind::Primary).on_click(cx.listener(|this, _, _, cx| this.auto_merge_accept(cx)))),
+            ),
+        )
     }
 
     /// Report to the session that asked, which may have been left or closed since.
@@ -144,10 +205,29 @@ mod tests {
         assert!(!d.path().join("b.txt").exists());
         view.update(cx, |v, cx| {
             v.settings.auto_merge_worktree = true;
+            v.settings.confirm_auto_merge = false;
             v.submit("again".into(), cx);
         });
         wait_for(&view, cx, "the merge", |v| said(v, "Merged 1 commit from w1 into main"));
         assert!(d.path().join("b.txt").exists());
+    }
+
+    #[gpui::test]
+    fn the_merge_waits_for_an_answer_by_default(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (d, wt) = repo();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts(wt)));
+        view.update(cx, |v, cx| {
+            assert!(v.settings.confirm_auto_merge, "asks by default");
+            v.settings.auto_merge_worktree = true;
+            v.submit("hi".into(), cx);
+        });
+        wait_for(&view, cx, "the question", |v| v.outbox.merge_ask.is_some());
+        assert!(!d.path().join("b.txt").exists(), "nothing merged before the answer");
+        view.update(cx, |v, cx| v.auto_merge_accept(cx));
+        wait_for(&view, cx, "the merge", |v| said(v, "Merged 1 commit from w1 into main"));
+        assert!(d.path().join("b.txt").exists());
+        view.read_with(cx, |v, _| assert!(v.outbox.merge_ask.is_none()));
     }
 
     #[gpui::test]
@@ -158,6 +238,7 @@ mod tests {
         let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts(wt)));
         view.update(cx, |v, cx| {
             v.settings.auto_merge_worktree = true;
+            v.settings.confirm_auto_merge = false;
             v.submit("hi".into(), cx);
         });
         // The mock does not resolve anything, so the turn answering the request finds the same conflict.

@@ -40,7 +40,9 @@ Claude command. The queue itself is W1.
   it because the CLI keeps a worktree session's git inside its worktree. A trial merge (`git merge-tree`) finds
   conflicts first, so the main checkout is not touched; Claude is then asked, once, to merge the base into its branch
   and resolve them. Skipped with a notice when git would overwrite uncommitted work or another merge is in progress.
-  Workflow runs are never merged this way.
+  Workflow runs are never merged this way. **Ask before merging** (`confirm_auto_merge`, on by default) runs those
+  checks first and shows a card above the composer ("Merge N commits from X into Y?", Merge or Not now); only Merge
+  merges, repeating every check. Not now asks again after the next turn. Conflicts are still sent to Claude as before.
 
 ## X3. Search
 

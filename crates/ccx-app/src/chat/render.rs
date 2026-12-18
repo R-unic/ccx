@@ -287,6 +287,7 @@ impl Render for ChatView {
             .children(self.grace_banner())
             .children(self.handoff_card(cx))
             .children(self.route_banner(cx))
+            .children(self.merge_ask_card(cx))
             .children(self.ask_modal(cx))
             .children(self.permission_bar(cx))
             .children(self.held_card(cx))

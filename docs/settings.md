@@ -108,6 +108,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `remember_worktree` | bool | true | Code | Keep that choice for new sessions. Off: each one starts without a separate copy |
 | `auto_separate_copy` | bool | true | Code | A new session in a git project turns the separate copy on while another session is working in the same folder |
 | `auto_merge_worktree` | bool | false | Code | After a turn ends in a session worktree with everything committed, merge it into the main checkout ([X2](design/features.md#x2-git-and-worktrees)). An edit to the file while ccx runs is refused |
+| `confirm_auto_merge` | bool | true | Code | Ask (Merge or Not now) before `auto_merge_worktree` merges. An edit to the file while ccx runs is refused |
 | `index_tool_results` | bool | true | Usage | Also index tool results in the search index (`ccx-index`) |
 | `route_rules` | list of rule objects | empty | settings.json only | Account-routing rules over folder, model, effort and tag; first match wins, only ever asks (X10) |
 | `auto_retro` | list of folder paths | empty | Self-improvement view (per folder toggle) | Folders where a retro runs automatically when a session ends ([W6](design/automation.md#w6-self-improvement-loop)) |
