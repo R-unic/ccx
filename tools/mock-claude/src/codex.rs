@@ -33,6 +33,20 @@ pub fn run() {
                 send(json!({"id": id, "result": {"thread": {"id": thread}}}));
                 notify("thread/started", json!({"thread": {"id": thread, "cwd": p["cwd"], "model": p["model"].as_str().unwrap_or("gpt-mock"), "cliVersion": "mock"}}));
             }
+            Some("thread/list") => {
+                let cwd = p["cwd"].as_str().unwrap_or("C:\\mock").to_owned();
+                let t = |id: &str, preview: &str, at: u64, parent: Value| json!({"id": id, "name": null, "preview": preview, "cwd": cwd, "createdAt": at, "updatedAt": at, "model": "gpt-mock", "parentThreadId": parent});
+                send(json!({"id": id, "result": {"data": [t("old-thread", "earlier question", 1000, Value::Null), t("sub-thread", "a sub-agent", 900, json!("old-thread"))], "nextCursor": null}}));
+            }
+            Some("thread/read") => {
+                let tid = p["threadId"].as_str().unwrap_or("");
+                let items = json!([
+                    {"type": "userMessage", "id": "u1", "content": [{"type": "text", "text": "earlier question"}]},
+                    {"type": "commandExecution", "id": "c1", "command": "echo hi", "status": "completed", "exitCode": 0, "aggregatedOutput": "hi\n"},
+                    {"type": "agentMessage", "id": "a1", "text": "earlier answer"}
+                ]);
+                send(json!({"id": id, "result": {"thread": {"id": tid, "turns": [{"id": "t1", "items": items}]}}}));
+            }
             Some("turn/start") => {
                 turns += 1;
                 let turn = format!("turn-{turns}");

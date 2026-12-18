@@ -596,3 +596,18 @@ fn codex_claude_only_calls_are_harmless() {
     h.until("result", |t| t.last_result.is_some());
     assert!(h.t.items.iter().all(|i| !matches!(i, Item::Notice(Notice::Error(_)))), "errors shown");
 }
+
+#[test]
+fn codex_saved_threads_are_listed_and_read_through_the_app_server() {
+    use ccx_proto::codex::ThreadEntry;
+    let mock = mock_exe();
+    let list = ccx_session::codex_history::list_threads(&mock, Some(std::path::Path::new("C:\\proj")), 10).unwrap();
+    assert_eq!(list.len(), 1, "the sub-agent thread is left out");
+    assert_eq!((list[0].id.as_str(), list[0].title().as_str(), list[0].cwd.as_str()), ("old-thread", "earlier question", "C:\\proj"));
+    let entries = ccx_session::codex_history::read_thread(&mock, "old-thread").unwrap();
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[0], ThreadEntry::User("earlier question".into()));
+    assert!(matches!(&entries[1], ThreadEntry::Tool { name, result: Some(r), .. } if name == "Bash" && r == "hi\n"));
+    assert_eq!(entries[2], ThreadEntry::Assistant("earlier answer".into()));
+    assert!(ccx_session::codex_history::list_threads(std::path::Path::new("Z:\\no\\such\\codex.exe"), None, 1).is_err());
+}
