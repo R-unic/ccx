@@ -114,11 +114,11 @@ impl Cswap {
     /// ten minutes for the user to finish signing in. Setting `cancel` kills the login (and its tree) and returns
     /// `Err("cancelled")`. The first `https://` URL it prints is opened in the default browser, because the child has
     /// no window of its own to do that from.
-    pub fn login(&self, number: Option<u32>, cancel: &AtomicBool) -> Result<(), String> {
+    pub fn login(&self, number: Option<u32>, cancel: &AtomicBool, codes: &std::sync::mpsc::Receiver<String>) -> Result<(), String> {
         ccx_log::info!("cswap login {number:?}");
         let number = number.map(|n| n.to_string());
         let args: Vec<&str> = std::iter::once("login").chain(number.as_deref()).collect();
-        sign_in(self.spec(&args), "cswap login", cancel)
+        sign_in(self.spec(&args), "cswap login", cancel, codes)
     }
 
     /// `cswap switch <n>`: **changes the real active account.** Success is the exit code; the caller re-lists to see
@@ -163,9 +163,11 @@ impl Cswap {
 /// Run a sign-in command (`cswap login`, `claude auth login`, `codex login`) hidden and wait for it, up to ten minutes.
 /// The first `https://` URL it prints is opened in the default browser, because the child has no window of its own.
 /// Setting `cancel` kills it and returns `Err("cancelled")`. `what` names the command in logs and errors.
-pub fn sign_in(spec: SpawnSpec, what: &str, cancel: &AtomicBool) -> Result<(), String> {
+/// Anything sent on `codes` is written to the child's stdin as one line: the authentication code the sign-in page
+/// shows when the browser cannot hand it back itself ("Paste code here if prompted").
+pub fn sign_in(spec: SpawnSpec, what: &str, cancel: &AtomicBool, codes: &std::sync::mpsc::Receiver<String>) -> Result<(), String> {
         let mut child = spawn_hidden(&spec).map_err(|e| format!("{what}: {e}"))?;
-        drop(child.stdin.take());
+        let mut stdin = child.stdin.take();
         let what: Arc<str> = Arc::from(what);
         let opened = Arc::new(AtomicBool::new(false));
         let tail = Arc::new(Mutex::new(String::new()));
@@ -193,6 +195,15 @@ pub fn sign_in(spec: SpawnSpec, what: &str, cancel: &AtomicBool) -> Result<(), S
                 Ok(Some(st)) => break st.code(),
                 Ok(None) => {}
                 Err(e) => return Err(format!("{what}: {e}")),
+            }
+            while let Ok(code) = codes.try_recv() {
+                use std::io::Write;
+                ccx_log::info!("{what}: sending the pasted code ({} chars)", code.trim().len());
+                if let Some(w) = stdin.as_mut() {
+                    if w.write_all(format!("{}\r\n", code.trim()).as_bytes()).and_then(|_| w.flush()).is_err() {
+                        stdin = None;
+                    }
+                }
             }
             if cancel.load(Ordering::SeqCst) {
                 ccx_log::info!("{what} cancelled");

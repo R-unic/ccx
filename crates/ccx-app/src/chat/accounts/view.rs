@@ -257,6 +257,7 @@ impl ChatView {
                             cx.notify();
                         })),
                 )
+                .children(a.logging_in.then(|| paste_code_button("acc-paste-code", cx)))
                 .children(a.last_switch.as_ref().map(|s| div().flex_1().min_w_0().text_xs().text_color(theme::dim()).child(s.clone()))),
         );
         Some(page.child(self.auto_row(cx)))
@@ -573,6 +574,19 @@ pub(in crate::chat) fn step_cooldown(o: &mut AutoOptions, up: bool) {
 }
 
 /// The remove confirmation: what goes (cswap's stored login) and what stays (the account itself).
+/// "Paste code": sends the clipboard text to the running sign-in, for the page that shows a code instead of
+/// handing it back to the CLI itself.
+pub(super) fn paste_code_button(id: &'static str, cx: &mut Context<ChatView>) -> gpui::Stateful<Div> {
+    ui::button(id, "Paste code", Kind::Secondary)
+        .tooltip(ui::tip("If the sign-in page shows an authentication code, copy it and click here to send it to the sign-in."))
+        .on_click(cx.listener(|this, _, _, cx| {
+            if let Some(code) = cx.read_from_clipboard().and_then(|i| i.text()).filter(|t| !t.trim().is_empty()) {
+                this.accounts.send_login_code(code);
+            }
+            cx.notify();
+        }))
+}
+
 pub(super) fn remove_text(n: u32, email: Option<&str>) -> String {
     let who = email.filter(|e| !e.is_empty()).map_or(format!("account #{n}"), |e| format!("#{n} ({e})"));
     format!("Runs `cswap remove {n}`: cswap forgets {who} and deletes its saved login. The account itself is not affected; you can add it again with \"Log in another account\".")

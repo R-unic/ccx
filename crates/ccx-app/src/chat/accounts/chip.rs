@@ -167,6 +167,7 @@ impl ChatView {
                 }
                 cx.notify();
             }));
+        let paste_code = a.logging_in.then(|| super::view::paste_code_button("acc-pop-paste-code", cx));
         let manage = div()
             .id("acc-pop-manage")
             .flex_none()
@@ -208,7 +209,7 @@ impl ChatView {
                         .children(rows)
                         .children(follow)
                         .children(status.map(|s| div().px_2().pt_1().text_xs().text_color(if a.restart_due(self.uid) { theme::warn() } else { theme::dim() }).child(s)))
-                        .child(div().px_2().pt_1().child(login))
+                        .child(div().px_2().pt_1().flex().items_center().gap_2().child(login).children(paste_code))
                         .child(manage);
         let card = self.click_away(card, |t| t.pop, |t, _| t.pop = None, cx).with_animation("pop-account", Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()), |el, d| el.opacity(d).relative().top(px((1.0 - d) * 6.0)));
         Some(

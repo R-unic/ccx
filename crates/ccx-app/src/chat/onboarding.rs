@@ -61,6 +61,8 @@ pub(super) struct Onboard {
     detected: Arc<Mutex<Option<Detected>>>,
     /// Which sign-in is running (`claude` / `codex`) and its cancel flag.
     signing: Mutex<Option<(&'static str, Arc<AtomicBool>)>>,
+    /// Sends a pasted authentication code to the running sign-in.
+    code: Mutex<Option<std::sync::mpsc::Sender<String>>>,
     outcome: Arc<Mutex<Option<(&'static str, Result<(), String>)>>>,
     error: Mutex<Option<String>>,
     /// The toggles once touched; before that the installed agents are on.
@@ -107,10 +109,12 @@ impl ChatView {
         *signing = Some((which, cancel.clone()));
         *self.onboard.error.lock().unwrap() = None;
         let (out, w) = (self.onboard.outcome.clone(), self.waker.clone());
+        let (code_tx, code_rx) = std::sync::mpsc::channel();
+        *self.onboard.code.lock().unwrap() = Some(code_tx);
         std::thread::Builder::new()
             .name("ccx-onboard-login".into())
             .spawn(move || {
-                let r = ccx_accounts::sign_in(spec, if which == "claude" { "claude auth login" } else { "codex login" }, &cancel);
+                let r = ccx_accounts::sign_in(spec, if which == "claude" { "claude auth login" } else { "codex login" }, &cancel, &code_rx);
                 *out.lock().unwrap() = Some((which, r));
                 w.wake();
             })
@@ -212,7 +216,17 @@ impl ChatView {
                     *this.onboard.picks.lock().unwrap() = Some(p);
                     cx.notify();
                 })))
-                .child(div().flex_1().min_w_0().flex().flex_col().child(*name).child(div().text_xs().text_color(theme::dim()).child(if busy_here { "Finish signing in in your browser…".to_owned() } else { status })))
+                .child(div().flex_1().min_w_0().flex().flex_col().child(*name).child(div().text_xs().text_color(theme::dim()).child(if busy_here { "Finish signing in in your browser. If it shows a code, copy it and click Paste code.".to_owned() } else { status })))
+                .children(busy_here.then(|| {
+                    ui::button(("onb-paste", i), "Paste code", ui::Kind::Secondary).text_xs().on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(code) = cx.read_from_clipboard().and_then(|i| i.text()).filter(|t| !t.trim().is_empty()) {
+                            if let Some(tx) = this.onboard.code.lock().unwrap().as_ref() {
+                                let _ = tx.send(code);
+                            }
+                        }
+                        cx.notify();
+                    }))
+                }))
                 .children(sign_in)
         });
         let finish_picks = picks.clone();

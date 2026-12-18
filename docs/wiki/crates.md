@@ -74,6 +74,7 @@ _No crate doc comment._
 | `lazy` | Stale-while-revalidate for disk work that a frame must never wait on. |
 | `lean` | A smaller start for every session. The CLI lists each skill with its description before the first message, and every request in the session carries that list. For the skills below the name alone is enough, so ccx asks the CLI for name-only entries (`skillOverrides` in `--settings`); the skill stays usable by Claude and as `/name`. |
 | `link_preview` | Link hover cards: after a short rest on a link, a small bubble shows the page's embed data (site, title, description, thumbnail). The page is fetched with Windows' own `curl.exe`, hidden, without cookies, with size and time limits, and never from this machine or a private network. Settings > Appearance turns it off. |
+| `local_models` | Models installed in a local Ollama (`GET /api/tags`), for the model picker's "Local" group. |
 | `md_view` | Markdown block model -> GPUI elements. Only rows that are on screen are ever rendered (the list is virtualized). |
 | `menu` | Pure logic for the composer's `/` command menu and `@` file mentions: trigger detection, fuzzy ranking, applying a choice, and a bounded, gitignore-aware project file index (built on a background thread by the caller). |
 | `new_session` | M7: start a new session from a Remote Control session, without spending tokens in the parent. |
