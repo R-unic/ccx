@@ -682,7 +682,7 @@ impl ChatView {
                 .pl(px(30.))
                 .child(tool_card::input_body(&format!("tool-{}-{item_ix}", self.uid), &t.name, t.input.as_ref(), preview))
                 // A merged card leaves out the results: each only says its edit applied.
-                .children(t.result.as_deref().filter(|_| edits == 1).map(|r| tool_card::result_body(&format!("tool-{}-{item_ix}", self.uid), r, t.status == ToolStatus::Error)))
+                .children(t.result.as_deref().filter(|_| edits == 1).map(|r| tool_card::result_body(&format!("tool-{}-{item_ix}", self.uid), r, t.status == ToolStatus::Error, tool_card::result_lang(&t.name, t.input.as_ref()))))
         });
         let card = div().id(("tool-card", item_ix)).w_full().flex().flex_col();
         let card = if framed {
