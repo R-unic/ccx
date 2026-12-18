@@ -358,6 +358,11 @@ impl Transcript {
         self.push(Item::Text { md, streaming: false, nested: false });
     }
 
+    /// Load a finished thinking block from a saved session (history).
+    pub fn push_history_thinking(&mut self, text: String) {
+        self.push(Item::Thinking { text });
+    }
+
     /// Load a finished tool call from a saved session (history). Call `begin_frame`/`end_frame` around it.
     pub fn push_history_tool(&mut self, id: &str, name: &str, input: Value, result: Option<String>, is_error: bool) {
         let ix = self.push_tool(id, name, Some(input), false);

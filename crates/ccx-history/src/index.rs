@@ -482,6 +482,8 @@ pub fn load_messages(path: &Path, max: usize) -> Vec<(Role, String)> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum HistoryEntry {
     Message(Role, String),
+    /// A thinking block's text (only saved when the API sent thinking text).
+    Thinking(String),
     /// A message from another session, or the CLI's report about one.
     Peer(Inbound),
     Tool { id: String, name: String, input: Value, result: Option<String>, is_error: bool },
@@ -530,7 +532,7 @@ pub fn idle_notices_after(path: &Path, call: &str) -> Vec<(String, Inbound)> {
 }
 
 /// Like [`load_messages`] but keeps tool calls (with their results) in order, so a reopened session shows what Claude did.
-/// Thinking, meta lines and sidechains are still skipped; `max` keeps only the last `max` entries.
+/// Thinking text is kept; meta lines and sidechains are still skipped; `max` keeps only the last `max` entries.
 pub fn load_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
     let mut out: std::collections::VecDeque<HistoryEntry> = std::collections::VecDeque::new();
     let Ok(f) = File::open(path) else { return Vec::new() };
@@ -583,6 +585,12 @@ pub fn load_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
                             Some("text") => {
                                 if let Some(t) = b.get("text").and_then(Value::as_str).filter(|t| !t.trim().is_empty()) {
                                     push(&mut out, HistoryEntry::Message(Role::Assistant, t.to_owned()));
+                                }
+                            }
+                            // Empty when the API sent only a signature: nothing to show, so no row.
+                            Some("thinking") => {
+                                if let Some(t) = b.get("thinking").and_then(Value::as_str).filter(|t| !t.trim().is_empty()) {
+                                    push(&mut out, HistoryEntry::Thinking(t.to_owned()));
                                 }
                             }
                             Some("tool_use") => {
@@ -813,8 +821,20 @@ mod perf_tests {
         std::fs::write(&f, lines.join("
 ")).unwrap();
         let h = load_history(&f, 50);
-        assert_eq!(h.len(), 3);
-        assert!(matches!(&h[2], HistoryEntry::Tool { name, result: Some(r), is_error: false, .. } if name == "Read" && r == "fn main(){}"));
+        assert_eq!(h.len(), 4);
+        assert_eq!(h[1], HistoryEntry::Thinking("x".into()));
+        assert!(matches!(&h[3], HistoryEntry::Tool { name, result: Some(r), is_error: false, .. } if name == "Read" && r == "fn main(){}"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn history_skips_thinking_blocks_without_text() {
+        let dir = std::env::temp_dir().join(format!("ccx-hist-think-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("s.jsonl");
+        let line = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"sig"},{"type":"text","text":"hi"}]}}"#;
+        std::fs::write(&f, line).unwrap();
+        assert_eq!(load_history(&f, 50), vec![HistoryEntry::Message(Role::Assistant, "hi".into())]);
         std::fs::remove_dir_all(&dir).ok();
     }
 
