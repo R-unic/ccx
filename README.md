@@ -6,7 +6,7 @@
 
 **A native Rust desktop client for the `claude` CLI, built to spend fewer tokens without hiding anything the model needs.**
 
-*ccx = Claude/Codex eXternal.*
+*ccx = Claude/Codex external.*
 
 [![CI](https://github.com/R-unic/ccx/actions/workflows/ci.yml/badge.svg)](https://github.com/R-unic/ccx/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
