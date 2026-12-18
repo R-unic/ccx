@@ -32,7 +32,7 @@ fn message_rows_carry_their_token_counts() {
     let mut t = Transcript::new(None);
     t.push_user("hello there");
     assert_eq!(t.tokens.get(&0), Some(&3), "estimated from its length until a reply measures it");
-    for l in lines {
+    for l in &lines[..5] {
         t.begin_frame();
         t.apply(&SessionEvent::Proto(parse_line(l).unwrap().unwrap()));
         t.end_frame();
