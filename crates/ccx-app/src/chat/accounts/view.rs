@@ -109,7 +109,8 @@ impl ChatView {
     /// its live countdown, plus where the figures came from and how old they are.
     pub(in crate::chat) fn plan_usage(&self) -> Div {
         let now = SystemTime::now();
-        let (five, week) = (self.accounts.limit(self.uid, FIVE_HOUR), self.accounts.limit(self.uid, SEVEN_DAY));
+        let (five, week) = (self.usage_limit(FIVE_HOUR), self.usage_limit(SEVEN_DAY));
+        let own = self.agent.capabilities().cswap_accounts;
         if five.is_none() && week.is_none() {
             return div().text_xs().text_color(theme::dim()).child("Plan usage appears after the first reply.");
         }
@@ -156,7 +157,7 @@ impl ChatView {
             (true, s) if s < 90.0 => "live".to_string(),
             (_, s) => format!("updated {}", age_label(s)),
         };
-        let who = self.accounts.session_number(self.uid).map(|n| format!("Account #{n} · ")).unwrap_or_default();
+        let who = if own { self.accounts.session_number(self.uid).map(|n| format!("Account #{n} · ")).unwrap_or_default() } else { format!("{} · ", self.agent.name()) };
         div()
             .flex()
             .flex_col()
@@ -169,14 +170,25 @@ impl ChatView {
                     .child(div().text_color(theme::dim()).child("Plan usage"))
                     .child(div().min_w_0().truncate().text_color(if oldest > ccx_accounts::STALE_AFTER_SECS { theme::warn() } else { theme::dim() }).child(ui::ellipsis(format!("{who}{source}")))),
             )
-            .child(div().flex().gap_3().child(col("5-hour", five, self.accounts.session_used(self.uid, FIVE_HOUR))).child(col("Weekly", week, self.accounts.session_used(self.uid, SEVEN_DAY))))
+            .child(div().flex().gap_3().child(col("5-hour", five, own.then(|| self.accounts.session_used(self.uid, FIVE_HOUR)).flatten())).child(col("Weekly", week, own.then(|| self.accounts.session_used(self.uid, SEVEN_DAY)).flatten())))
+    }
+
+    /// The session's figure for the 5-hour or weekly window. Claude: the account's best figure. Other agents: the
+    /// windows the agent itself reported on this session (ChatGPT's `primary` and `secondary`), never an account's.
+    pub(in crate::chat) fn usage_limit(&self, kind: &str) -> Option<Limit> {
+        if self.agent.capabilities().cswap_accounts {
+            return self.accounts.limit(self.uid, kind);
+        }
+        let key = if kind == FIVE_HOUR { "primary" } else { "secondary" };
+        let w = self.transcript.rate_limits.get(key)?;
+        Some(Limit { pct: (w.utilization? * 100.0).clamp(0.0, 100.0), resets_at: w.resets_at, seen: SystemTime::now(), live: true })
     }
 
     /// Compact "5h 12% · 7d 95%" for the status-row chip; `None` without data.
     pub(in crate::chat) fn plan_usage_short(&self) -> Option<(String, f64)> {
         let now = SystemTime::now();
         let pct = |l: Option<Limit>| l.map(|l| if l.has_reset(now) { 0.0 } else { l.pct });
-        let (f, w) = (pct(self.accounts.limit(self.uid, FIVE_HOUR)), pct(self.accounts.limit(self.uid, SEVEN_DAY)));
+        let (f, w) = (pct(self.usage_limit(FIVE_HOUR)), pct(self.usage_limit(SEVEN_DAY)));
         let worst = f.into_iter().chain(w).reduce(f64::max)?;
         let part = |k: &str, p: Option<f64>| p.map(|p| format!("{k} {p:.0}%"));
         Some((part("5h", f).into_iter().chain(part("7d", w)).collect::<Vec<_>>().join(" · "), worst))

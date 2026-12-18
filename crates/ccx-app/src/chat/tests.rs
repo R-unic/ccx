@@ -633,6 +633,23 @@ fn chatgpt_session_is_not_filed_under_a_claude_account(cx: &mut TestAppContext) 
     });
 }
 
+/// A ChatGPT session's usage meter reads the windows the agent reported on that session, not an account's.
+#[gpui::test]
+fn chatgpt_session_meter_reads_its_own_windows(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    view.update(cx, |v, cx| v.set_agent(ccx_session::Agent::Codex, cx));
+    view.update(cx, |v, _| {
+        assert_eq!(v.plan_usage_short(), None);
+        for (k, u) in [("primary", 0.25), ("secondary", 0.5)] {
+            v.transcript.rate_limits.insert(k.into(), ccx_proto::RateLimit { kind: k.into(), utilization: Some(u), resets_at: Some(u64::MAX / 2), ..Default::default() });
+        }
+        let (text, worst) = v.plan_usage_short().unwrap();
+        assert_eq!(text, "5h 25% · 7d 50%");
+        assert!((worst - 50.0).abs() < 1e-9);
+    });
+}
+
 /// The cap stops the least recently active idle session, and never a busy or permission-waiting one.
 #[gpui::test]
 fn live_cap_stops_idle_sessions_only(cx: &mut TestAppContext) {
