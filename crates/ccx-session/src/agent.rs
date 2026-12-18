@@ -85,8 +85,8 @@ impl Agent {
     pub fn capabilities(self) -> Capabilities {
         match self {
             Agent::Claude => Capabilities { driver: true, hooks: true, native_messaging: true, cswap_accounts: true, permission_prompts: true, resume_at: true, cli_worktree: true, remote_control: true },
-            // The Codex driver is roadmap/agents.md step 2. Until it lands nothing else may claim a feature.
-            Agent::Codex => Capabilities { driver: false, hooks: false, native_messaging: false, cswap_accounts: false, permission_prompts: true, resume_at: false, cli_worktree: false, remote_control: false },
+            // The driver exists (`Session`, roadmap/agents.md step 2); nothing else may claim a feature until it is built.
+            Agent::Codex => Capabilities { driver: true, hooks: false, native_messaging: false, cswap_accounts: false, permission_prompts: true, resume_at: false, cli_worktree: false, remote_control: false },
         }
     }
 
@@ -143,8 +143,10 @@ mod tests {
     }
 
     #[test]
-    fn only_claude_has_a_driver_so_far() {
+    fn both_agents_have_a_driver_but_only_claude_has_the_extras() {
         assert!(Agent::Claude.unavailable().is_none());
-        assert!(Agent::Codex.unavailable().unwrap().contains("ChatGPT"));
+        assert!(Agent::Codex.unavailable().is_none());
+        let c = Agent::Codex.capabilities();
+        assert!(!c.hooks && !c.native_messaging && !c.cswap_accounts && !c.remote_control);
     }
 }

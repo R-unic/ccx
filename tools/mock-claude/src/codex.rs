@@ -1,0 +1,92 @@
+//! A stand-in for `codex app-server` (JSON-RPC over stdio), started as `mock-claude app-server`.
+//!
+//! One thread, one turn at a time. A turn's text picks the behaviour: containing `approve`, it asks for approval of a
+//! command and answers with what was decided; containing `wait`, it streams and waits for `turn/interrupt`; anything else
+//! answers `pong`. `MOCK_CLAUDE_RESPONSES_LOG` receives every approval reply the client sends, one JSON object per line.
+
+use serde_json::{json, Value};
+use std::io::{BufRead, Write};
+
+fn send(v: Value) {
+    let mut o = std::io::stdout().lock();
+    let _ = writeln!(o, "{v}");
+    let _ = o.flush();
+}
+
+fn notify(method: &str, params: Value) {
+    send(json!({"method": method, "params": params}));
+}
+
+pub fn run() {
+    let mut lines = std::io::stdin().lock().lines().map_while(Result::ok).filter_map(|l| serde_json::from_str::<Value>(l.trim_start_matches('\u{feff}')).ok());
+    let mut thread = String::from("mock-thread");
+    let mut turns = 0u32;
+    while let Some(msg) = lines.next() {
+        let (id, p) = (msg["id"].clone(), &msg["params"]);
+        match msg["method"].as_str() {
+            Some("initialize") => send(json!({"id": id, "result": {"userAgent": "mock-codex", "codexHome": "<home>"}})),
+            Some(m @ ("thread/start" | "thread/resume")) => {
+                if m == "thread/resume" {
+                    thread = p["threadId"].as_str().unwrap_or("mock-thread").to_owned();
+                }
+                send(json!({"id": id, "result": {"thread": {"id": thread}}}));
+                notify("thread/started", json!({"thread": {"id": thread, "cwd": p["cwd"], "model": p["model"].as_str().unwrap_or("gpt-mock"), "cliVersion": "mock"}}));
+            }
+            Some("turn/start") => {
+                turns += 1;
+                let turn = format!("turn-{turns}");
+                let text = p["input"][0]["text"].as_str().unwrap_or("").to_owned();
+                send(json!({"id": id, "result": {"turn": {"id": turn}}}));
+                notify("turn/started", json!({"threadId": thread, "turn": {"id": turn, "status": "inProgress"}}));
+                let status = if text.contains("approve") {
+                    approval_turn(&mut lines, &turn);
+                    "completed"
+                } else if text.contains("wait") {
+                    notify("item/started", json!({"item": {"id": "w1", "type": "agentMessage"}}));
+                    notify("item/agentMessage/delta", json!({"itemId": "w1", "delta": "working"}));
+                    wait_for_interrupt(&mut lines)
+                } else {
+                    reply("m1", "pong");
+                    "completed"
+                };
+                notify("thread/tokenUsage/updated", json!({"tokenUsage": {"total": {"inputTokens": 100 * turns, "cachedInputTokens": 40 * turns, "outputTokens": 5 * turns}, "last": {"inputTokens": 100}, "modelContextWindow": 1000}}));
+                notify("turn/completed", json!({"threadId": thread, "turn": {"id": turn, "status": status, "durationMs": 7}}));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn reply(item: &str, text: &str) {
+    notify("item/started", json!({"item": {"id": item, "type": "agentMessage"}}));
+    notify("item/agentMessage/delta", json!({"itemId": item, "delta": text}));
+    notify("item/completed", json!({"item": {"id": item, "type": "agentMessage", "text": text}}));
+}
+
+/// Ask to run a command, wait for the client's answer and say what it was.
+fn approval_turn(lines: &mut impl Iterator<Item = Value>, turn: &str) {
+    send(json!({"id": 900, "method": "item/commandExecution/requestApproval", "params": {"itemId": "cmd1", "turnId": turn, "command": "echo hi", "cwd": ".", "availableDecisions": ["accept", "acceptForSession", "decline", "cancel"]}}));
+    for msg in lines {
+        if msg["id"] == 900 && msg.get("method").is_none() {
+            if let Ok(p) = std::env::var("MOCK_CLAUDE_RESPONSES_LOG") {
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+                    let _ = writeln!(f, "{msg}");
+                }
+            }
+            let accepted = msg["result"]["decision"].as_str().is_some_and(|d| d.starts_with("accept"));
+            reply("m1", if accepted { "approved" } else { "declined" });
+            return;
+        }
+    }
+}
+
+/// Block until `turn/interrupt`, answer it, and report the turn as interrupted.
+fn wait_for_interrupt(lines: &mut impl Iterator<Item = Value>) -> &'static str {
+    for msg in lines {
+        if msg["method"] == "turn/interrupt" {
+            send(json!({"id": msg["id"], "result": {}}));
+            return "interrupted";
+        }
+    }
+    "interrupted"
+}

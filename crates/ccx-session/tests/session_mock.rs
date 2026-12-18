@@ -481,3 +481,84 @@ fn exported_session_survives_release_of_the_original_handles() {
     drop(h);
     assert!(wait_dead(&[pid]), "dropping the new owner kills the tree");
 }
+
+/// Every reply text block, as debug text, for `contains` checks.
+fn dump(items: &[Item]) -> String {
+    items.iter().filter_map(|i| if let Item::Text { md, .. } = i { Some(format!("{:?}{:?}", md.committed(), md.tail())) } else { None }).collect()
+}
+
+fn codex(extra_env: &[(&str, &str)]) -> Harness {
+    start("simple", extra_env, |c| c.agent = Agent::Codex)
+}
+
+fn temp_log(name: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("ccx-codex-{name}-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&p);
+    p
+}
+
+#[test]
+fn codex_handshake_then_two_turns() {
+    let mut h = codex(&[]);
+    // Sent before the thread exists: queued until `thread/start` is answered.
+    h.s.send_user_text("ping").unwrap();
+    assert!(h.s.is_busy());
+    h.until("first result", |t| t.last_result.is_some());
+    assert!(!h.s.is_busy());
+    assert_eq!(h.t.init.as_ref().unwrap().session_id, "mock-thread");
+    assert!(dump(&h.t.items).contains("pong"));
+    let r = h.t.last_result.take().unwrap();
+    assert_eq!((r.subtype.as_str(), r.input_tokens, r.cache_read_tokens, r.output_tokens), ("success", 60, 40, 5));
+    // A second turn on the same process: usage is the change since the turn started.
+    h.s.send_user_text("again").unwrap();
+    h.until("second result", |t| t.last_result.is_some());
+    let r = h.t.last_result.take().unwrap();
+    assert_eq!((r.input_tokens, r.output_tokens), (60, 5));
+    assert!(h.s.is_alive());
+}
+
+#[test]
+fn codex_approval_decisions_reach_the_server() {
+    let log = temp_log("approval");
+    let mut h = codex(&[("MOCK_CLAUDE_RESPONSES_LOG", log.to_str().unwrap())]);
+    h.s.send_user_text("approve this").unwrap();
+    h.until("approval request", |t| !t.permissions.is_empty());
+    assert!(h.s.is_busy(), "the turn stays open while an approval is pending");
+    let p = h.t.resolve_permission(&h.t.permissions[0].request_id.clone()).unwrap();
+    h.s.allow_tool_for_session(&p.request_id, &p.input, &[]).unwrap();
+    h.until("result", |t| t.last_result.is_some());
+    assert!(dump(&h.t.items).contains("approved"));
+    h.t.last_result = None;
+    h.s.send_user_text("approve that").unwrap();
+    h.until("second approval", |t| !t.permissions.is_empty());
+    let p = h.t.resolve_permission(&h.t.permissions[0].request_id.clone()).unwrap();
+    h.s.deny_tool(&p.request_id, "no").unwrap();
+    h.until("second result", |t| t.last_result.is_some());
+    let decisions: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["result"]["decision"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(decisions, ["acceptForSession", "decline"]);
+    drop(h);
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
+fn codex_interrupt_ends_the_turn_and_keeps_the_process() {
+    let mut h = codex(&[]);
+    h.s.send_user_text("wait for me").unwrap();
+    h.until("streaming", |t| dump(&t.items).contains("working"));
+    h.s.interrupt().unwrap();
+    h.until("result after interrupt", |t| t.last_result.is_some());
+    assert_eq!(h.t.last_result.take().unwrap().subtype, "interrupted");
+    assert!(!h.s.is_busy() && h.s.is_alive());
+    h.s.send_user_text("ping").unwrap();
+    h.until("a turn after it", |t| t.last_result.is_some());
+}
+
+#[test]
+fn codex_claude_only_calls_are_harmless() {
+    let mut h = codex(&[]);
+    h.s.set_permission_mode(PermissionMode::Plan).unwrap();
+    h.s.request_context_usage().unwrap();
+    h.s.send_user_text("ping").unwrap();
+    h.until("result", |t| t.last_result.is_some());
+    assert!(h.t.items.iter().all(|i| !matches!(i, Item::Notice(Notice::Error(_)))), "errors shown");
+}

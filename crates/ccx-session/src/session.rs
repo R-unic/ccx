@@ -147,8 +147,21 @@ impl SessionConfig {
         Self { agent: crate::agent::Agent::Claude, program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false, pin: None, mcp_config: None, terse: false }
     }
 
+    /// Codex's `(approvalPolicy, sandbox)` for a mode. Never `never` or `danger-full-access` (hard rule 5): every mode
+    /// keeps the sandbox, and only `Plan` is read-only.
+    pub fn codex_policy(&self) -> (&'static str, &'static str) {
+        match self.permission_mode {
+            PermissionMode::Default => ("untrusted", "workspace-write"),
+            PermissionMode::AcceptEdits | PermissionMode::Auto => ("on-request", "workspace-write"),
+            PermissionMode::Plan => ("untrusted", "read-only"),
+        }
+    }
+
     /// The exact argument list. There is no code path that adds `--dangerously-skip-permissions`.
     pub fn args(&self) -> Vec<OsString> {
+        if self.agent == crate::agent::Agent::Codex {
+            return vec!["app-server".into()];
+        }
         let mut a: Vec<OsString> = [
             "-p",
             "--input-format",
@@ -275,7 +288,8 @@ impl SessionConfig {
 
     /// The account pin that applies: none for a WSL folder, where cswap's profiles do not reach.
     pub fn effective_pin(&self) -> Option<&Pin> {
-        self.pin.as_ref().filter(|_| self.wsl_distro().is_none())
+        // `cswap run` wraps `claude` only.
+        self.pin.as_ref().filter(|_| self.wsl_distro().is_none() && self.agent == crate::agent::Agent::Claude)
     }
 
     fn spec(&self) -> SpawnSpec {
@@ -292,7 +306,8 @@ impl SessionConfig {
         match self.wsl_distro() {
             // `claude` is found on the distro's own PATH; a mock (tests) keeps its program name.
             Some(d) => {
-                let name = self.program.file_stem().and_then(|n| n.to_str()).filter(|n| *n != "claude").unwrap_or("claude").to_owned();
+                let cli = self.agent.cli();
+                let name = self.program.file_stem().and_then(|n| n.to_str()).filter(|n| *n != cli).unwrap_or(cli).to_owned();
                 ccx_proc::wsl::wrap(&s, &d, &name)
             }
             None => s,
@@ -358,6 +373,151 @@ struct Shared {
     name: Mutex<Option<String>>,
     /// Remote Control was last asked on; tagged in the ledger once the session id is known.
     rc_on: AtomicBool,
+    /// Set for a Codex session: the JSON-RPC state that the Claude stream does not need.
+    codex: Option<Mutex<CodexState>>,
+}
+
+/// What a request we sent to `codex app-server` is waiting for.
+enum Wait {
+    Initialize,
+    Thread,
+    Turn,
+}
+
+/// A Codex session's connection state. Lock order: this, then `Shared::stdin`.
+struct CodexState {
+    tr: ccx_proto::codex::Translator,
+    /// `thread/start` or `thread/resume` was answered: turns can start.
+    ready: bool,
+    /// Texts sent before the thread was ready, in order.
+    queued: Vec<String>,
+    waiting: std::collections::HashMap<u64, Wait>,
+    /// `availableDecisions` of each open approval request, by request id.
+    decisions: std::collections::HashMap<String, Vec<serde_json::Value>>,
+    cwd: String,
+    model: Option<String>,
+    policy: (&'static str, &'static str),
+    resume: Option<String>,
+}
+
+impl CodexState {
+    fn new(c: &SessionConfig) -> Self {
+        CodexState { tr: Default::default(), ready: false, queued: Vec::new(), waiting: Default::default(), decisions: Default::default(), cwd: c.cwd.display().to_string(), model: c.model.clone(), policy: c.codex_policy(), resume: c.resume.clone() }
+    }
+
+    /// Write one line and remember what its answer is for.
+    fn send(&mut self, sh: &Shared, pid: u32, id: u64, wait: Option<Wait>, line: &str) -> std::io::Result<()> {
+        if let Some(w) = wait {
+            self.waiting.insert(id, w);
+        }
+        sh.write_raw(pid, line).inspect_err(|_| {
+            self.waiting.remove(&id);
+        })
+    }
+
+    fn start_turn(&mut self, sh: &Shared, pid: u32, text: &str) -> std::io::Result<()> {
+        let Some(thread) = self.tr.thread_id.clone() else { return Err(std::io::Error::new(std::io::ErrorKind::NotConnected, "no Codex thread yet")) };
+        let id = sh.next_id.fetch_add(1, Ordering::SeqCst);
+        self.send(sh, pid, id, Some(Wait::Turn), &ccx_proto::codex::out::turn_start(id, &thread, text))
+    }
+
+    /// The answer to one of our requests.
+    fn on_response(&mut self, sh: &Shared, pid: u32, r: ccx_proto::codex::Response) {
+        use ccx_proto::codex::out;
+        let wait = self.waiting.remove(&r.id);
+        let result = match r.result {
+            Ok(v) => v,
+            Err(message) => {
+                ccx_log::warn!("pid={pid} codex request {} failed: {message}", r.id);
+                if wait.is_some() {
+                    // The turn (or the whole start) cannot go on: free the composer.
+                    self.queued.clear();
+                    sh.busy.store(false, Ordering::SeqCst);
+                }
+                sh.queue.push(SessionEvent::Proto(Parsed { parent_tool_use_id: None, uuid: None, event: Event::Status(format!("error: {message}")) }));
+                return;
+            }
+        };
+        match wait {
+            Some(Wait::Initialize) => {
+                let id = sh.next_id.fetch_add(1, Ordering::SeqCst);
+                let start = match &self.resume {
+                    Some(t) => out::thread_resume(id, t),
+                    None => out::thread_start(id, &self.cwd, self.model.as_deref(), self.policy.0, self.policy.1),
+                };
+                let sent = sh.write_raw(pid, &out::initialized()).and_then(|_| self.send(sh, pid, id, Some(Wait::Thread), &start));
+                if let Err(e) = sent {
+                    ccx_log::warn!("pid={pid} codex handshake write failed: {e}");
+                }
+            }
+            Some(Wait::Thread) => {
+                // The `thread/started` notification normally sets this first; the response is the fallback.
+                if self.tr.thread_id.is_none() {
+                    self.tr.thread_id = result["thread"]["id"].as_str().map(str::to_owned);
+                }
+                self.ready = true;
+                for text in std::mem::take(&mut self.queued) {
+                    if let Err(e) = self.start_turn(sh, pid, &text) {
+                        ccx_log::warn!("pid={pid} queued codex turn failed: {e}");
+                        sh.busy.store(false, Ordering::SeqCst);
+                    }
+                }
+            }
+            Some(Wait::Turn) | None => {}
+        }
+    }
+}
+
+/// One stdout line of `codex app-server`: translated into the same events the Claude stream makes.
+fn on_codex_line(sh: &Shared, cx: &Mutex<CodexState>, pid: u32, ledger: Option<&PathBuf>, buf: &[u8]) {
+    let line = String::from_utf8_lossy(buf);
+    let mut g = cx.lock().unwrap();
+    let inbound = match g.tr.feed(&line) {
+        Ok(None) => return,
+        Ok(Some(i)) => i,
+        Err(e) => {
+            ccx_log::warn!("pid={pid} bad stdout line: {e}; head={}", ccx_log::clip(line.trim_end(), 200));
+            sh.queue.push(SessionEvent::BadLine { head: line.chars().take(200).collect(), error: e.to_string() });
+            return;
+        }
+    };
+    if let Some(r) = inbound.response {
+        g.on_response(sh, pid, r);
+    }
+    for p in inbound.events {
+        match &p.event {
+            Event::Init(i) => *sh.identity.lock().unwrap() = (i.session_id.clone(), i.model.clone()),
+            Event::ControlRequest(ccx_proto::ControlRequest { request_id, kind: ccx_proto::ControlKind::CanUseTool(t) }) => {
+                g.decisions.insert(request_id.clone(), t.permission_suggestions.clone());
+            }
+            Event::Result(r) => {
+                if let Some(path) = ledger {
+                    let (session, model) = sh.identity.lock().unwrap().clone();
+                    let turn = ccx_usage::Entry::Turn { ts: ccx_usage::now(), session, model, usage: crate::turn_usage(r) };
+                    if let Err(err) = ccx_usage::append(path, &turn) {
+                        ccx_log::warn!("ledger append failed path={} err={err}", path.display());
+                    }
+                }
+            }
+            _ => {}
+        }
+        let ended = matches!(p.event, Event::Result(_));
+        sh.queue.push(SessionEvent::Proto(p));
+        if ended {
+            sh.busy.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
+impl Shared {
+    fn write_raw(&self, pid: u32, line: &str) -> std::io::Result<()> {
+        ccx_log::trace!("pid={pid} -> {}", ccx_log::clip(line, 200));
+        let mut g = self.stdin.lock().unwrap();
+        let w = g.as_mut().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "stdin closed"))?;
+        w.write_all(line.as_bytes())?;
+        w.write_all(b"\n")?;
+        w.flush()
+    }
 }
 
 /// A reader thread. It hands its stream back, with the bytes of any unfinished line, so a detach can pass both on.
@@ -614,10 +774,17 @@ impl Session {
             config.permission_mode.as_str()
         );
         ccx_log::debug!("spawn args={:?}", config.args());
-        let shows_held = config.messaging == Some(true);
+        let shows_held = config.messaging == Some(true) && config.agent == crate::agent::Agent::Claude;
         let name = config.name.clone().filter(|_| shows_held);
         let carried = Carried { config, busy: false, next_id: 1, identity: Default::default(), stderr_tail: Vec::new(), stdout_pending: Vec::new(), stderr_pending: Vec::new(), name };
         let session = Session::adopt(Detached { child, carried }, queue)?;
+        if let Some(cx) = &session.shared.codex {
+            // The rest of the handshake (`initialized`, `thread/start`) follows the answer, on the reader thread.
+            let mut g = cx.lock().unwrap();
+            let id = session.shared.next_id.fetch_add(1, Ordering::SeqCst);
+            let line = ccx_proto::codex::out::initialize(id, "ccx", env!("CARGO_PKG_VERSION"));
+            g.send(&session.shared, session.pid, id, Some(Wait::Initialize), &line)?;
+        }
         if shows_held {
             // Before any message can arrive, so a held one carries its preview and waits for an answer.
             let id = session.next_request_id("peer");
@@ -648,6 +815,7 @@ impl Session {
             stop: AtomicBool::new(false),
             name: Mutex::new(name),
             rc_on: AtomicBool::new(false),
+            codex: (config.agent == crate::agent::Agent::Codex).then(|| Mutex::new(CodexState::new(&config))),
         });
 
         let (out_handle, err_handle) = (stdout.as_raw_handle() as usize, stderr.as_raw_handle() as usize);
@@ -657,7 +825,10 @@ impl Session {
         let mut short = ShortList::of(&config, !shared.identity.lock().unwrap().0.is_empty());
         let (terse, mut reply) = (config.terse, 0u64);
         let stdout = std::thread::Builder::new().name("ccx-stdout".into()).spawn(move || {
-            let pending = read_lines(&mut stdout, stdout_pending, &sh.stop, |l| on_stdout_line(&sh, pid, ledger.as_ref(), &mut short, terse.then_some(&mut reply), l));
+            let pending = read_lines(&mut stdout, stdout_pending, &sh.stop, |l| match &sh.codex {
+                Some(cx) => on_codex_line(&sh, cx, pid, ledger.as_ref(), l),
+                None => on_stdout_line(&sh, pid, ledger.as_ref(), &mut short, terse.then_some(&mut reply), l),
+            });
             if sh.stop.load(Ordering::SeqCst) {
                 return (stdout, pending);
             }
@@ -692,7 +863,8 @@ impl Session {
     /// [`Detached::export`], in another process). Everything read so far is in the queue. `None` when the process has
     /// already ended; the session is closed as usual then.
     pub fn detach(mut self) -> Option<Detached> {
-        if !self.is_alive() {
+        // A Codex session's connection state (thread, turn, queued texts) is not carried over yet.
+        if !self.is_alive() || self.shared.codex.is_some() {
             return None;
         }
         let (out, err) = (self.stdout.take()?, self.stderr.take()?);
@@ -737,29 +909,63 @@ impl Session {
         format!("{prefix}-{}", self.shared.next_id.fetch_add(1, Ordering::SeqCst))
     }
 
+    /// One Claude stream-json line. A Codex session ignores these (it has its own methods above the protocol layer):
+    /// the control requests below are Claude's and `codex app-server` would answer them with errors.
     fn write_line(&self, line: &str) -> std::io::Result<()> {
-        ccx_log::trace!("pid={} -> {}", self.pid, ccx_log::clip(line, 200));
-        let mut g = self.shared.stdin.lock().unwrap();
-        let w = g.as_mut().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "stdin closed"))?;
-        w.write_all(line.as_bytes())?;
-        w.write_all(b"\n")?;
-        w.flush()
+        if self.shared.codex.is_some() {
+            ccx_log::trace!("pid={} dropped a Claude-only line: {}", self.pid, ccx_log::clip(line, 80));
+            return Ok(());
+        }
+        self.shared.write_raw(self.pid, line)
     }
 
     pub fn send_user_text(&self, text: &str) -> std::io::Result<()> {
         self.shared.busy.store(true, Ordering::SeqCst);
-        self.write_line(&out::user_message(text)).inspect_err(|_| self.shared.busy.store(false, Ordering::SeqCst))
+        let sent = match &self.shared.codex {
+            Some(cx) => {
+                let mut g = cx.lock().unwrap();
+                if g.ready {
+                    g.start_turn(&self.shared, self.pid, text)
+                } else {
+                    // Before the thread is ready: sent as soon as it is.
+                    g.queued.push(text.to_owned());
+                    Ok(())
+                }
+            }
+            None => self.write_line(&out::user_message(text)),
+        };
+        sent.inspect_err(|_| self.shared.busy.store(false, Ordering::SeqCst))
     }
 
-    /// A user turn with images (`(media_type, base64)` pairs) in front of the text.
+    /// A user turn with images (`(media_type, base64)` pairs) in front of the text. Codex turns carry the text only.
     pub fn send_user_with_images(&self, text: &str, images: &[(String, String)]) -> std::io::Result<()> {
+        if self.shared.codex.is_some() {
+            if !images.is_empty() {
+                ccx_log::warn!("pid={} images are not sent to Codex yet", self.pid);
+            }
+            return self.send_user_text(text);
+        }
         self.shared.busy.store(true, Ordering::SeqCst);
         self.write_line(&out::user_message_with_images(text, images)).inspect_err(|_| self.shared.busy.store(false, Ordering::SeqCst))
     }
 
     pub fn interrupt(&self) -> std::io::Result<()> {
         ccx_log::info!("pid={} interrupt", self.pid);
+        if let Some(cx) = &self.shared.codex {
+            let mut g = cx.lock().unwrap();
+            // No turn in progress (or its start not announced yet): nothing to interrupt.
+            let (Some(thread), Some(turn)) = (g.tr.thread_id.clone(), g.tr.turn_id.clone()) else { return Ok(()) };
+            let id = self.shared.next_id.fetch_add(1, Ordering::SeqCst);
+            return g.send(&self.shared, self.pid, id, None, &ccx_proto::codex::out::interrupt(id, &thread, &turn));
+        }
         self.write_line(&out::interrupt(&self.next_request_id("int")))
+    }
+
+    /// Answer a Codex approval request. `false`: decline, so the turn goes on and the model sees the refusal.
+    fn codex_decide(&self, cx: &Mutex<CodexState>, request_id: &str, allow: bool, for_session: bool) -> std::io::Result<()> {
+        use ccx_proto::codex::out as cout;
+        let available = cx.lock().unwrap().decisions.remove(request_id).unwrap_or_default();
+        self.shared.write_raw(self.pid, &cout::approval_response(request_id, cout::decision(allow, for_session, &available)))
     }
 
     /// Move one running Bash call to the background (V4.2). The call returns its tool result immediately.
@@ -855,16 +1061,25 @@ impl Session {
     }
 
     pub fn allow_tool(&self, request_id: &str, original_input: &serde_json::Value) -> std::io::Result<()> {
+        if let Some(cx) = &self.shared.codex {
+            return self.codex_decide(cx, request_id, true, false);
+        }
         self.write_line(&out::permission_allow(request_id, original_input))
     }
 
     /// Allow and apply the CLI's own permission suggestions ("allow for this session"). The suggestions are forwarded
     /// untouched; callers pass them through [`crate::transcript::usable_suggestions`] first.
     pub fn allow_tool_for_session(&self, request_id: &str, original_input: &serde_json::Value, suggestions: &[serde_json::Value]) -> std::io::Result<()> {
+        if let Some(cx) = &self.shared.codex {
+            return self.codex_decide(cx, request_id, true, true);
+        }
         self.write_line(&out::permission_allow_with(request_id, original_input, suggestions))
     }
 
     pub fn deny_tool(&self, request_id: &str, message: &str) -> std::io::Result<()> {
+        if let Some(cx) = &self.shared.codex {
+            return self.codex_decide(cx, request_id, false, false);
+        }
         self.write_line(&out::permission_deny(request_id, message))
     }
 

@@ -20,6 +20,8 @@
 //! * `MOCK_CLAUDE_PROJECTS`   where `wait` saves what the CLI writes only to the session's file (the notice), as
 //!                            `<dir>/mock/<session>.jsonl`.
 
+mod codex;
+
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{self, Receiver};
@@ -49,6 +51,10 @@ fn main() {
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
             let _ = writeln!(f, "{}", json!(args));
         }
+    }
+    if args.first().map(String::as_str) == Some("app-server") {
+        codex::run();
+        return;
     }
     let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     // One-shot structured run (`-p --output-format json --json-schema …`), as the W6 retro uses: read the prompt, answer
