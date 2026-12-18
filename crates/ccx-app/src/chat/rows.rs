@@ -760,7 +760,7 @@ impl ChatView {
                     .rounded(ui::radius(6.))
                     .tooltip(ui::tip_owned(format!("Writes {} to .claude/settings.local.json ({})", s.rule, s.covers)))
                     .on_click(cx.listener(move |this, _, _, cx| match this.always_allow(&rule, cx) {
-                        Ok(()) => this.transcript.push_notice(Notice::Info(format!("Allow rule added: {rule}. Ask Claude to retry; undo it in Settings > Permissions."))),
+                        Ok(()) => this.transcript.push_notice(Notice::Info(format!("Allow rule added: {rule}. Ask {} to retry; undo it in Settings > Permissions.", this.agent.name()))),
                         Err(e) => this.toast(Notice::Error(format!("Could not save the rule: {e}"))),
                     }))
             };

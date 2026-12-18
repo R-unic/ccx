@@ -114,7 +114,7 @@ impl ChatView {
         }
         let on = pin.map(|n| format!(" on account #{n}")).unwrap_or_default();
         swap_live!(self, fresh);
-        self.transcript.push_notice(Notice::Info(format!("Follow-up to \"{title}\"{on}, with the task Claude wrote there.")));
+        self.transcript.push_notice(Notice::Info(format!("Follow-up to \"{title}\"{on}, with the task {} wrote there.", self.agent.name())));
         let sent = self.submit(next.task.clone(), cx);
         swap_live!(self, fresh);
 

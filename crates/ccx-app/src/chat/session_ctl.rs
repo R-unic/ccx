@@ -418,7 +418,7 @@ impl ChatView {
         let live = self.session.as_ref().filter(|s| s.is_alive()).is_none_or(|s| s.set_permission_mode(m).is_ok());
         ccx_log::info!("permission mode -> {} (busy={busy}, live={live})", m.as_str());
         if !live && busy {
-            self.transcript.push_notice(Notice::Error("Could not change the permission mode while Claude is working. Try again when the turn ends.".into()));
+            self.transcript.push_notice(Notice::Error(format!("Could not change the permission mode while {} is working. Try again when the turn ends.", self.agent.name())));
             cx.notify();
             return;
         }

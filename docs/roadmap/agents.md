@@ -55,7 +55,7 @@ Built so far: the grouped model list with installed Ollama models, the local spa
 8. **Usage and accounts.** Map `account/rateLimits/read` and `thread/tokenUsage/updated` to the usage meter and
    ledger. `cswap` stays Claude-only; Codex accounts are ccx-owned `CODEX_HOME` profiles, planned in
    [agent-accounts-and-messaging.md](agent-accounts-and-messaging.md#a-accounts-behind-a-trait).
-9. **Reword the rest (started 2026-12-18: the permission, question and plan cards and the tray notifications use the session's
+9. **Reword the rest (started 2026-12-18: the permission, question and plan cards, the tray notifications, the "always allow" and permission-mode notices and the follow-up notice use the session's
    agent name).** Transcript rows, chips, tips, tray text, workflows and retro screens still say "Claude" in
    places; convert them to `{agent}`/`agent.name()`. Update README and the screenshots.
 
