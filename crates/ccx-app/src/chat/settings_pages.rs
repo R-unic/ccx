@@ -193,10 +193,10 @@ impl ChatView {
             ("Search index", "One local file (index.db in the data folder) that powers Ctrl+Shift+F search and the token history. Derived from the CLI's history, safe to delete, never uploaded.", rebuild_ctl.into_any_element()),
             ("Index tool results", "Include what tools returned (cut to 4 KB each) in search. Turning this off rebuilds the index.", tool_results_ctl.into_any_element()),
             ("Plan limits", "The active account's 5-hour and weekly windows, updated live from any running session.", div().w(px(300.)).child(self.plan_usage()).into_any_element()),
-            ("Context window", "How full the current session's context is. Claude Code compacts it near the limit.", Self::info(vec![ctx])),
+            ("Context window", "How full the current session's context is. {product} compacts it near the limit.", Self::info(vec![ctx])),
             ("Last turn", "Cost as the CLI reports it (an API-price estimate; plan usage is not billed per turn), time, and tokens.", Self::info(last)),
             ("Messages sent", "User messages sent in the current session from this window.", Self::info(vec![self.turns.to_string()])),
-            ("Live sessions", "Running claude processes, against the limit in Settings > Code.", Self::info(vec![format!("{live} of {}", self.max_live)])),
+            ("Live sessions", "Running {cli} processes, against the limit in Settings > Code.", Self::info(vec![format!("{live} of {}", self.max_live)])),
         ]
     }
 
@@ -213,10 +213,10 @@ impl ChatView {
                 cx.notify();
             }));
         vec![
-            ("Notify when Claude finishes", "A notification when a turn ends while you are elsewhere (window hidden or in the background).", self.notify_done_control(cx)),
+            ("Notify when {agent} finishes", "A notification when a turn ends while you are elsewhere (window hidden or in the background).", self.notify_done_control(cx)),
             ("Permission requests", "Always notify when a session waits for your OK, so a background turn never stalls unseen.", Self::info(vec!["Always on".into()])),
             ("Louder alerts", "While a session waits for you, flash the taskbar button until you return and put a dot on the tray icon.", self.loud_alerts_control(cx)),
-            ("Updates", "A notification when claude, cswap or ccx was updated in the background (Settings > About).", Self::info(vec![if self.settings.auto_update { "On with auto-update" } else { "Auto-update is off" }.into()])),
+            ("Updates", "A notification when {cli}, cswap or ccx was updated in the background (Settings > About).", Self::info(vec![if self.settings.auto_update { "On with auto-update" } else { "Auto-update is off" }.into()])),
             ("Test", "Shows a notification from the tray icon. Windows Focus Assist can hide them.", test.into_any_element()),
         ]
     }
@@ -280,7 +280,7 @@ impl ChatView {
             ("Data folder", "Opens %APPDATA%\\ccx in Explorer.", open.into_any_element()),
             ("Old logs", "Rotated log files. The current ccx.log stays. They go to the Recycle Bin, so they can be restored.", clear.into_any_element()),
             ("Credentials", "ccx never stores credentials and never opens ~/.claude.json. Account switching goes through cswap.", Self::info(vec!["None stored".into()])),
-            ("Claude Code telemetry", "As the current session reports it. Claude Code decides this, not ccx: change it in Claude Code's own settings.", Self::info(telemetry)),
+            ("{product} telemetry", "As the current session reports it. {product} decides this, not ccx: change it in {product}'s own settings.", Self::info(telemetry)),
             ("Link previews", "Resting the pointer on a link in a reply requests that page from this PC to show its title, description and picture. The site sees the request, including anything in the address. No cookies are sent, and local network addresses are never requested.", previews.into_any_element()),
         ]
     }
@@ -296,13 +296,13 @@ impl ChatView {
         let plugins: Vec<String> = i.plugins.iter().map(|p| p.name.clone()).collect();
         let mcp_tools = i.tools.iter().filter(|t| t.starts_with("mcp__")).count();
         vec![
-            ("Plugins", "Claude Code plugins in this session. Manage them with `claude plugin` in a terminal.", Self::info(vec![if plugins.is_empty() { none() } else { name_list(&plugins, 8) }])),
+            ("Plugins", "{product} plugins in this session. Manage them with `{cli} plugin` in a terminal.", Self::info(vec![if plugins.is_empty() { none() } else { name_list(&plugins, 8) }])),
             mcp,
             ("Skills", "From ~/.claude/skills, the project's .claude/skills, and plugins.", Self::info(vec![format!("{} loaded", i.skills.len()), name_list(&i.skills, 6)])),
-            ("Agents", "Subagent types Claude can start.", Self::info(vec![if i.agents.is_empty() { none() } else { name_list(&i.agents, 8) }])),
+            ("Agents", "Subagent types {agent} can start.", Self::info(vec![if i.agents.is_empty() { none() } else { name_list(&i.agents, 8) }])),
             ("Tools", "Tools offered to the model, built-in and from MCP servers.", Self::info(vec![format!("{} tools, {mcp_tools} from MCP", i.tools.len())])),
             ("Slash commands", "Type / in the composer to use them.", Self::info(vec![format!("{} available", i.slash_commands.len())])),
-            ("Output style", "Set in Claude Code's settings (`outputStyle`).", Self::info(vec![if i.output_style.is_empty() { "default".into() } else { i.output_style.clone() }])),
+            ("Output style", "Set in {product}'s settings (`outputStyle`).", Self::info(vec![if i.output_style.is_empty() { "default".into() } else { i.output_style.clone() }])),
         ]
     }
 
@@ -439,33 +439,33 @@ impl ChatView {
         let sys_box = div().w(px(360.)).flex().flex_col().items_end().gap_1().child(div().w_full().px_2().py_1().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::border()).child(self.system_prompt_input.clone())).child(div().text_xs().text_color(theme::dim()).child(format!("{} / {} characters", self.system_prompt_input.read(cx).text().trim().chars().count(), crate::settings::SYSTEM_PROMPT_MAX)));
         let mut rows = self.session_default_rows(cx);
         rows.extend([
-            ("Live session limit", "Most claude processes at once (1-8). Starting another stops the least recently used idle one.", stepper),
-            ("Stop idle sessions after", "A claude process with nothing running is stopped after this long to free memory; its history stays and the next message resumes it. Never with Remote Control on. Within an hour the prompt cache is usually still warm.", idle_ctl.into_any_element()),
-            ("Context window limit", "Caps the context window Claude Code works with (it compacts near the cap) and the meter. New sessions; Model = the model's own window.", limit_ctl.into_any_element()),
+            ("Live session limit", "Most {cli} processes at once (1-8). Starting another stops the least recently used idle one.", stepper),
+            ("Stop idle sessions after", "A {cli} process with nothing running is stopped after this long to free memory; its history stays and the next message resumes it. Never with Remote Control on. Within an hour the prompt cache is usually still warm.", idle_ctl.into_any_element()),
+            ("Context window limit", "Caps the context window {product} works with (it compacts near the cap) and the meter. New sessions; Model = the model's own window.", limit_ctl.into_any_element()),
             ("Remember separate copy", "New sessions in a git project start with your last \"Work on a separate copy\" choice. Off: each one starts without it.", remember_copy),
             ("Separate copy for a busy folder", "A new session starts on a separate copy while another session is working in the same folder. You can switch it back off before the first message.", auto_copy),
-            ("Merge separate copies", "When Claude finishes a turn on a separate copy with everything committed, ccx merges it into the branch your main folder is on, before you have reviewed it. On a conflict nothing is merged and Claude is asked to resolve it.", auto_merge),
-            ("Short skill list", "Lists a few bundled skills by name only, so every request is about 2,600 tokens smaller. Claude can still use them. Skills you wrote or configured are not touched. New sessions.", skills),
+            ("Merge separate copies", "When {agent} finishes a turn on a separate copy with everything committed, ccx merges it into the branch your main folder is on, before you have reviewed it. On a conflict nothing is merged and {agent} is asked to resolve it.", auto_merge),
+            ("Short skill list", "Lists a few bundled skills by name only, so every request is about 2,600 tokens smaller. {agent} can still use them. Skills you wrote or configured are not touched. New sessions.", skills),
             ("Mask secrets in pastes", "Replaces API keys, tokens, private keys and NAME_SECRET=value lines in text you paste with [masked: kind] before it can be sent. You are told when it happens; Ctrl+Z undoes it and Ctrl+Shift+V pastes the original.", paste_mask),
-            ("Side terminal", "A shell beside the chat (Ctrl+`), one per session, started in the session's folder. Shell code blocks in replies get a Run button: it runs the block there and sends Claude the command, exit code and filtered output. Nothing runs or is sent without a click.", terminal),
-            ("Claude may use the terminal", "Gives Claude two tools, terminal_read and terminal_write, for this session's side terminal. It still asks before each use, with the exact command or keys. They add a few hundred tokens of tool definitions to every request, so they are off until you want them. Needs the side terminal and a shell already open in the session. New sessions.", terminal_tools),
+            ("Side terminal", "A shell beside the chat (Ctrl+`), one per session, started in the session's folder. Shell code blocks in replies get a Run button: it runs the block there and sends {agent} the command, exit code and filtered output. Nothing runs or is sent without a click.", terminal),
+            ("{agent} may use the terminal", "Gives {agent} two tools, terminal_read and terminal_write, for this session's side terminal. It still asks before each use, with the exact command or keys. They add a few hundred tokens of tool definitions to every request, so they are off until you want them. Needs the side terminal and a shell already open in the session. New sessions.", terminal_tools),
             ("Terminal uses Git Bash", "Off: Windows PowerShell. On: Git for Windows' bash. Applies to shells started from now on.", git_bash),
             ("Clean terminal pastes", "Removes colour codes and progress-bar redraws from pasted terminal output, so they are not sent as tokens. Ctrl+Shift+V pastes the original.", paste_clean),
             ("claude.ai connectors", "Loads the connectors from your claude.ai account (Docs, Gmail and the like). Off: sessions cannot use them, and each request is about 2,000 tokens smaller or more. New sessions.", connectors),
-            ("Efficiency guidance", "A short guide in Claude's system prompt: trust output over misleading exit codes, fetch cut-off output, get line ranges right. New sessions.", eff),
-            ("Custom system prompt", "Your own instructions, added to the end of Claude's system prompt. Saved as you type; Enter adds a line. Costs tokens on every request (cached), so keep it short. New sessions.", sys_box.into_any_element()),
-            ("Terse replies", "Asks Claude to skip restating the request, recapping diffs and adding closing summaries, and to lead analysis answers with the conclusion. Code and thoroughness are never shortened. Applies to new sessions.", terse),
-            ("Fast mode chip", "A Fast chip in the composer: switch Claude Code's fast mode on or off for this session and see the measured output speed next to it.", fastchip),
-            ("Background button", "Shows Run in background when you expand a command that has run for 20 seconds, so Claude carries on while it finishes. Claude is told where the output file is.", bghint),
+            ("Efficiency guidance", "A short guide in {agent}'s system prompt: trust output over misleading exit codes, fetch cut-off output, get line ranges right. New sessions.", eff),
+            ("Custom system prompt", "Your own instructions, added to the end of {agent}'s system prompt. Saved as you type; Enter adds a line. Costs tokens on every request (cached), so keep it short. New sessions.", sys_box.into_any_element()),
+            ("Terse replies", "Asks {agent} to skip restating the request, recapping diffs and adding closing summaries, and to lead analysis answers with the conclusion. Code and thoroughness are never shortened. Applies to new sessions.", terse),
+            ("Fast mode chip", "A Fast chip in the composer: switch {product}'s fast mode on or off for this session and see the measured output speed next to it.", fastchip),
+            ("Background button", "Shows Run in background when you expand a command that has run for 20 seconds, so {agent} carries on while it finishes. {agent} is told where the output file is.", bghint),
             ("Turn timing", "Records where each turn's time went (model, tools, waiting for you) in turns.jsonl on this PC: numbers and tool names only. Run ccx speed-report to read it.", timing),
-            ("Messages between sessions", "Show what other Claude sessions on this PC send, name each session after its title, and ask you about held messages. Off: sessions refuse messages. Only a running session can receive one. New sessions.", messaging),
-            ("Conflict guard", "Before Claude edits a file another session has uncommitted changes in, it is told who and how to message them. A git add or commit that would take only another session's files is refused once (the same command again goes through). Spends no tokens unless it fires. New sessions.", guard),
-            ("Partial commits", "When Claude commits only its own changes (ccx commit-mine), files it cannot separate from another session's are left out and listed, and the rest is committed. Off: one such file stops the whole commit. Takes effect at once.", partial),
-            ("One build at a time", "A build or test (cargo, gradlew, dotnet, npm, ...) waits while another session's runs in the same checkout, up to 10 minutes, and Claude is told how long it waited. New sessions.", lock),
-            ("Output filter", "Runs simple git, cargo and test-runner commands through ccx filter, which trims their output before Claude reads it. The raw output is kept on disk. New sessions.", out_filter),
+            ("Messages between sessions", "Show what other {agent} sessions on this PC send, name each session after its title, and ask you about held messages. Off: sessions refuse messages. Only a running session can receive one. New sessions.", messaging),
+            ("Conflict guard", "Before {agent} edits a file another session has uncommitted changes in, it is told who and how to message them. A git add or commit that would take only another session's files is refused once (the same command again goes through). Spends no tokens unless it fires. New sessions.", guard),
+            ("Partial commits", "When {agent} commits only its own changes (ccx commit-mine), files it cannot separate from another session's are left out and listed, and the rest is committed. Off: one such file stops the whole commit. Takes effect at once.", partial),
+            ("One build at a time", "A build or test (cargo, gradlew, dotnet, npm, ...) waits while another session's runs in the same checkout, up to 10 minutes, and {agent} is told how long it waited. New sessions.", lock),
+            ("Output filter", "Runs simple git, cargo and test-runner commands through ccx filter, which trims their output before {agent} reads it. The raw output is kept on disk. New sessions.", out_filter),
             ("Filter even with rtk", "Filter Bash output even when the global rtk hook is installed. Off: Bash is left to rtk, since two rewriting hooks would race. New sessions.", filter_rtk),
-            ("Read dedup", "Refuses a repeat Read of lines Claude already has and that have not changed. Its hook adds about 80 ms to every Read, so it is off by default. New sessions.", dedup),
-            ("Thinking summaries", "Show what Claude thought in the Thought rows (otherwise the API sends no thinking text). New sessions.", think),
+            ("Read dedup", "Refuses a repeat Read of lines {agent} already has and that have not changed. Its hook adds about 80 ms to every Read, so it is off by default. New sessions.", dedup),
+            ("Thinking summaries", "Show what {agent} thought in the Thought rows (otherwise the API sends no thinking text). New sessions.", think),
             ("Environment variables", "For every session, from \"env\" in settings.json (values not shown). Per-folder variables are in the context panel.", env.into_any_element()),
         ]);
         rows
@@ -487,7 +487,7 @@ impl ChatView {
         };
         let log = ccx_log::default_dir().map(|d| d.join("ccx.log"));
         vec![
-            ("ccx", "A native desktop client for Claude Code. Every reply comes from Claude; ccx is only the window around the claude CLI (and cswap for accounts).",Self::info(vec![format!("Version {}{}", env!("CARGO_PKG_VERSION"), if cfg!(debug_assertions) { " (debug build)" } else { "" })])),
+            ("ccx", "A native desktop client for coding agents. Every reply comes from {agent}; ccx is only the window around the {cli} CLI (and cswap for Claude accounts).",Self::info(vec![format!("Version {}{}", env!("CARGO_PKG_VERSION"), if cfg!(debug_assertions) { " (debug build)" } else { "" })])),
             (
                 "Source code",
                 "ccx is open source. Issues and pull requests are welcome.",
@@ -500,18 +500,18 @@ impl ChatView {
                     .child(ui::button("set-about-source", "Open on GitHub", ui::Kind::Ghost).text_xs().on_click(|_, _, cx| cx.open_url("https://github.com/R-unic/ccx")))
                     .into_any_element(),
             ),
-            ("Claude Code", "The CLI version the current session runs.", Self::info(vec![claude])),
-            ("Keep claude, cswap and ccx updated", "Runs `claude update` and `cswap upgrade`, and installs new ccx releases from GitHub (installed copies whose source is unedited), in the background every 12 hours. Running sessions keep their version; new ones use the update; ccx needs a restart.", self.updates_control(cx)),
-            ("Settings file", "Applied when ccx changes it. Hand edits and Claude's edits apply live.", path_row("set-about-settings", crate::settings::Settings::path(), cx)),
+            ("{product}", "The CLI version the current session runs.", Self::info(vec![claude])),
+            ("Keep {cli}, cswap and ccx updated", "Runs `{cli} update` and `cswap upgrade`, and installs new ccx releases from GitHub (installed copies whose source is unedited), in the background every 12 hours. Running sessions keep their version; new ones use the update; ccx needs a restart.", self.updates_control(cx)),
+            ("Settings file", "Applied when ccx changes it. Hand edits and {agent}'s edits apply live.", path_row("set-about-settings", crate::settings::Settings::path(), cx)),
             ("Log file", "Raise the detail with --log debug or CCX_LOG=debug.", path_row("set-about-log", log, cx)),
             (
                 "Legal notices",
                 // Prose reads best as the row's own left-aligned text, not squeezed into the narrow value column.
-                "Not affiliated with, endorsed by or sponsored by Anthropic. ccx is an independent, unofficial client for Claude Code.\n\n\
-                 \"Claude\" and \"Claude Code\" are trademarks of Anthropic, PBC; \"Discord\" is a trademark of Discord Inc. Used only to describe compatibility.\n\n\
+                "Not affiliated with, endorsed by or sponsored by Anthropic. ccx is an independent, unofficial client for coding agents. Not affiliated with OpenAI either.\n\n\
+                 \"Claude\" and \"Claude Code\" are trademarks of Anthropic, PBC; \"ChatGPT\", \"OpenAI\" and \"Codex\" are trademarks of OpenAI; \"Discord\" is a trademark of Discord Inc. Used only to describe compatibility.\n\n\
                  Provided \"as is\" under the MIT license, without warranty of any kind. The authors are not liable for any claim or damages arising from its use.\n\n\
                  You are responsible for following the terms of service and usage policies of Anthropic and any service you use it with, including when switching accounts.\n\n\
-                 ccx runs locally and can run commands and edit files through Claude Code with the permissions you grant. Review what you approve.\n\n\
+                 ccx runs locally and can run commands and edit files through {product} with the permissions you grant. Review what you approve.\n\n\
                  Built on open-source crates that carry their own licenses. These are the same notices as the README; the MIT license text is in the LICENSE file.",
                 ui::button("set-about-license", "View license", ui::Kind::Ghost).text_xs().on_click(|_, _, cx| cx.open_url("https://github.com/R-unic/ccx/blob/master/LICENSE")).into_any_element(),
             ),
@@ -524,11 +524,11 @@ impl ChatView {
         vec![
             ("Keyboard shortcuts", "Ctrl+Shift+R needs ccx started with --hot.", l(&["Ctrl+,  Settings", "Ctrl+N  New session", "Ctrl+Tab / Ctrl+Shift+Tab  Next / previous session", "Ctrl+J  Jump to a session that needs you", "Ctrl+B  Sidebar", "Ctrl+Shift+B  Context panel", "Ctrl+Shift+L  Dark / light", "Ctrl+L  Focus the composer", "Shift+Tab  Cycle permission mode", "Esc  Interrupt the turn", "Ctrl+= / Ctrl+- / Ctrl+0  Zoom", "Ctrl+Shift+R  Rebuild and relaunch", "Ctrl+Q  Quit"])),
             ("Composer", "Type / at the start of a message for slash commands, @ to mention a file (gitignore-aware).", l(&["/  commands", "@  files"])),
-            ("Editing settings.json", "Hand edits and Claude's edits apply live. A file that does not parse is ignored; a bad value falls back to its default. Every key, range and default: docs/settings.md.", l(&["Open it from About > Settings file", "Asking Claude to edit it works too"])),
+            ("Editing settings.json", "Hand edits and {agent}'s edits apply live. A file that does not parse is ignored; a bad value falls back to its default. Every key, range and default: docs/settings.md.", l(&["Open it from About > Settings file", "Asking Claude to edit it works too"])),
             ("Settings only in the file", "No switch in this window.", l(&["commit_trailer  line added to commits made from Git, e.g. Co-Authored-By", "rc_prefix  Remote Control new-session prefix", "filter_over_rtk  filter even with the rtk hook", "env  variables for every claude process"])),
             ("Environment variables", "Read at launch.", l(&["CCX_LOG  log filter (debug)", "CCX_MAX_LIVE  live session limit", "CCX_DISCORD_APP_ID  Discord id (optional)", "CCX_NEW_PREFIX  Remote Control prefix", "CCX_CSWAP  path to cswap", "CCX_RAW  unfiltered ccx filter output"])),
             ("Command line", "Run ccx.exe with these. The full list is at the top of crates/ccx-app/src/main.rs.", l(&["--cwd DIR  --model  --mode", "--mock  no tokens, no real account", "--hot  rebuild and relaunch", "--log debug  more detail in the log", "--idle-exit SECS  (overrides Settings > Code, 0 = never)"])),
-            ("Theme file", "theme.json in the data folder. Ask Claude: \"make my theme pink\". Contrast floors always apply and ok / warn / danger cannot be changed.", l(&["Appearance > Theme file", "Appearance > Undo theme change"])),
+            ("Theme file", "theme.json in the data folder. Ask {agent}: \"make my theme pink\". Contrast floors always apply and ok / warn / danger cannot be changed.", l(&["Appearance > Theme file", "Appearance > Undo theme change"])),
             ("Documentation", "In the ccx repository: README.md and docs/. docs/settings.md is the settings reference.", l(&["docs/settings.md"])),
         ]
     }

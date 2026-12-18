@@ -19,7 +19,7 @@ pub(super) const SETTINGS_PAGES: [SettingsPage; 12] = [
 ];
 
 /// The nav's headings, each with how many of `SETTINGS_PAGES` sit under it.
-const NAV_GROUPS: [(&str, usize); 4] = [("General", 3), ("Claude", 4), ("Extend", 2), ("ccx", 3)];
+const NAV_GROUPS: [(&str, usize); 4] = [("General", 3), ("{agent}", 4), ("Extend", 2), ("ccx", 3)];
 
 /// The heading of the card that starts at the row labelled `label`. Other rows stay in the card above them.
 pub(super) fn section_start(page: SettingsPage, label: &str) -> Option<&'static str> {
@@ -33,7 +33,7 @@ pub(super) fn section_start(page: SettingsPage, label: &str) -> Option<&'static 
         (Window, "Close button") => "Tray",
         (Window, "Discord Rich Presence") => "Discord",
         (Window, "New session from Remote Control (experimental)") => "Remote Control",
-        (Notifications, "Notify when Claude finishes") => "Notifications",
+        (Notifications, "Notify when {agent} finishes") => "Notifications",
         (Code, "Default model") => "New sessions",
         (Code, "Live session limit") => "Sessions",
         (Code, "Short skill list") => "Context size",
@@ -59,7 +59,7 @@ pub(super) fn section_start(page: SettingsPage, label: &str) -> Option<&'static 
         (Help, "Editing settings.json") => "Configuration",
         (Help, "Documentation") => "More",
         (About, "ccx") => "Versions",
-        (About, "Keep claude, cswap and ccx updated") => "Updates",
+        (About, "Keep {cli}, cswap and ccx updated") => "Updates",
         (About, "Settings file") => "Files",
         (About, "Legal notices") => "Legal",
         _ => return None,
@@ -68,10 +68,12 @@ pub(super) fn section_start(page: SettingsPage, label: &str) -> Option<&'static 
 
 /// Small dim heading over a nav group or a card.
 fn heading(text: &str) -> Div {
-    div().px_2().text_xs().font_weight(FontWeight::BOLD).text_color(theme::dim()).child(text.to_uppercase())
+    div().px_2().text_xs().font_weight(FontWeight::BOLD).text_color(theme::dim()).child(ccx_session::agent::expand(text).to_uppercase())
 }
 
-fn setting_row(label: &'static str, desc: &'static str, ctl: AnyElement) -> Div {
+fn setting_row(label: &str, desc: &str, ctl: AnyElement) -> Div {
+    // `{agent}`, `{cli}` and `{product}` are the active agent's wording (`ccx_session::agent`).
+    let (label, desc) = (ccx_session::agent::expand(label), ccx_session::agent::expand(desc));
     div()
         .flex()
         .items_center()
@@ -93,7 +95,7 @@ fn section_cards(page: SettingsPage, rows: Vec<(&'static str, &'static str, AnyE
     let mut title = "";
     for (label, desc, ctl) in rows {
         title = section_start(page, label).unwrap_or(title);
-        if !q.is_empty() && ![page_title(page), title, label, desc].iter().any(|t| t.to_lowercase().contains(q)) {
+        if !q.is_empty() && ![page_title(page), title, label, desc].iter().any(|t| ccx_session::agent::expand(t).to_lowercase().contains(q)) {
             continue;
         }
         let row = setting_row(label, desc, ctl);
@@ -403,10 +405,10 @@ impl ChatView {
             ("Theme", "Dark is the default. Ctrl+Shift+L switches.", theme_ctl.into_any_element()),
             ("Accent colour", "Buttons, links and highlights. Orange is the default.", swatches.into_any_element()),
             ("Allow low contrast", "Use theme.json colours exactly as written. Off, ccx nudges text that would be hard to read (4.5:1).", low_ctl.into_any_element()),
-            ("Theme file", "theme.json in the data folder sets any colour and applies live. Claude can write it: ask \"make my theme pink\".", file_ctl.into_any_element()),
-            ("Undo theme change", "Every change to theme.json, by Claude or by you, keeps the previous file (last 50).", undo_ctl.into_any_element()),
+            ("Theme file", "theme.json in the data folder sets any colour and applies live. {agent} can write it: ask \"make my theme pink\".", file_ctl.into_any_element()),
+            ("Undo theme change", "Every change to theme.json, by {agent} or by you, keeps the previous file (last 50).", undo_ctl.into_any_element()),
             ("Theme bank", "Saved copies of theme.json (themes folder). Click one to apply it (● = in use), ⧉ copies it to share, Import file or Paste adds one without applying it.", saved_ctl.into_any_element()),
-            ("Claude can restyle ccx", "Tells Claude where theme.json is and how to ask ccx to rebuild itself (\"hot reload ccx\") and start a follow-up session. Costs about 350 cached tokens per request. New sessions.", customize_ctl.into_any_element()),
+            ("{agent} can restyle ccx", "Tells {agent} where theme.json is and how to ask ccx to rebuild itself (\"hot reload ccx\") and start a follow-up session. Costs about 350 cached tokens per request. New sessions.", customize_ctl.into_any_element()),
             ("Zoom", "Scales the whole interface. Ctrl+= / Ctrl+- / Ctrl+0.", zoom_ctl.into_any_element()),
             ("Interface text size", "In px (14 is the default). Scales spacing set in rems too.", ui_font_ctl.into_any_element()),
             ("Code text size", "Text inside code blocks, in px.", code_font_ctl.into_any_element()),
@@ -416,7 +418,7 @@ impl ChatView {
             ("Context panel", "Environment and usage on the right. Ctrl+Shift+B toggles.", panel_ctl.into_any_element()),
             ("12-hour clock", "Show message times as 9:41 PM instead of 21:41.", clock_ctl.into_any_element()),
             ("Entrance animations", "Fade-and-rise when new rows appear. Off, they appear at once.", anim_ctl.into_any_element()),
-            ("Animation frame rate", "Frames per second for spinners and the activity glow while Claude works.", fps_ctl.into_any_element()),
+            ("Animation frame rate", "Frames per second for spinners and the activity glow while {agent} works.", fps_ctl.into_any_element()),
         ];
         // A search looks through every page; without one only the selected page is built.
         let mut shown = Vec::new();
