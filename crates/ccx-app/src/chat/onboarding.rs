@@ -1,0 +1,270 @@
+//! First run: which agents do you use, and sign in to the first account.
+//!
+//! A card on the start screen until it is answered or skipped (`Settings::onboarded`; a settings file from before this
+//! existed counts as answered). It asks each CLI whether it is installed and signed in, and runs the CLI's own sign-in
+//! command (`claude auth login`, `codex login`) when asked: ccx never reads a token or credential file, and only the
+//! "signed in" yes/no of `auth status` is kept (hard rules 2 and 4: more accounts are added later through cswap, by the
+//! user). Local models only need Ollama running, which the model picker probes the same way.
+
+use super::*;
+use crate::local_models::{self, Probe};
+use ccx_proc::SpawnSpec;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+/// What one agent's CLI looked like when asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Tool {
+    pub installed: bool,
+    pub signed_in: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Detected {
+    pub claude: Tool,
+    pub codex: Tool,
+    pub local: Probe,
+}
+
+/// `claude auth status` prints JSON with `"loggedIn": true`. Nothing else in it is read.
+pub(super) fn claude_signed_in(stdout: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(stdout).ok().and_then(|v| v.get("loggedIn").and_then(|b| b.as_bool())).unwrap_or(false)
+}
+
+fn ask(spec: SpawnSpec) -> Option<(bool, String)> {
+    let mut c = spec.command();
+    c.stdin(std::process::Stdio::null());
+    let o = c.output().ok()?;
+    Some((o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned()))
+}
+
+fn detect(claude: std::path::PathBuf) -> Detected {
+    let claude_tool = if claude.as_os_str().is_empty() {
+        Tool { installed: false, signed_in: false }
+    } else {
+        match ask(SpawnSpec::new(&claude).args(["auth", "status"])) {
+            Some((_, out)) => Tool { installed: true, signed_in: claude_signed_in(&out) },
+            None => Tool { installed: false, signed_in: false },
+        }
+    };
+    let codex_tool = match ccx_proc::resolve_program("codex") {
+        Some(p) => Tool { installed: true, signed_in: ask(SpawnSpec::new(p).args(["login", "status"])).is_some_and(|(ok, _)| ok) },
+        None => Tool { installed: false, signed_in: false },
+    };
+    Detected { claude: claude_tool, codex: codex_tool, local: local_models::probe() }
+}
+
+/// State of the card. Everything is behind `Arc`/atomics so the card can start work from `&self` while drawing.
+#[derive(Default)]
+pub(super) struct Onboard {
+    asked: AtomicBool,
+    detected: Arc<Mutex<Option<Detected>>>,
+    /// Which sign-in is running (`claude` / `codex`) and its cancel flag.
+    signing: Mutex<Option<(&'static str, Arc<AtomicBool>)>>,
+    outcome: Arc<Mutex<Option<(&'static str, Result<(), String>)>>>,
+    error: Mutex<Option<String>>,
+    /// The toggles once touched; before that the installed agents are on.
+    picks: Mutex<Option<Vec<&'static str>>>,
+}
+
+const AGENTS: [(&str, &str); 3] = [("claude", "Claude Code"), ("codex", "ChatGPT (Codex)"), ("local", "Local models (Ollama)")];
+
+impl ChatView {
+    /// Whether the first-run card is showing.
+    pub(super) fn onboarding_open(&self) -> bool {
+        !self.settings.onboarded
+    }
+
+    fn onboard_detect(&self) {
+        if self.onboard.asked.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        *self.onboard.detected.lock().unwrap() = None;
+        let (slot, w, claude) = (self.onboard.detected.clone(), self.waker.clone(), self.opts.claude.clone());
+        std::thread::Builder::new()
+            .name("ccx-onboard-detect".into())
+            .spawn(move || {
+                let d = detect(claude);
+                *slot.lock().unwrap() = Some(d);
+                w.wake();
+            })
+            .ok();
+    }
+
+    fn onboard_sign_in(&self, which: &'static str) {
+        let mut signing = self.onboard.signing.lock().unwrap();
+        if signing.is_some() {
+            return;
+        }
+        let spec = match which {
+            "claude" => SpawnSpec::new(&self.opts.claude).args(["auth", "login"]),
+            _ => match ccx_proc::resolve_program("codex") {
+                Some(p) => SpawnSpec::new(p).arg("login"),
+                None => return,
+            },
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        *signing = Some((which, cancel.clone()));
+        *self.onboard.error.lock().unwrap() = None;
+        let (out, w) = (self.onboard.outcome.clone(), self.waker.clone());
+        std::thread::Builder::new()
+            .name("ccx-onboard-login".into())
+            .spawn(move || {
+                let r = ccx_accounts::sign_in(spec, if which == "claude" { "claude auth login" } else { "codex login" }, &cancel);
+                *out.lock().unwrap() = Some((which, r));
+                w.wake();
+            })
+            .ok();
+    }
+
+    /// Fold a finished sign-in into the card: a success asks the CLIs again.
+    fn onboard_settle(&self) {
+        let Some((_, r)) = self.onboard.outcome.lock().unwrap().take() else { return };
+        *self.onboard.signing.lock().unwrap() = None;
+        match r {
+            Ok(()) => self.onboard.asked.store(false, Ordering::SeqCst),
+            Err(e) if e == "cancelled" => {}
+            Err(e) => *self.onboard.error.lock().unwrap() = Some(e),
+        }
+    }
+
+    fn onboard_picked(&self, d: Option<&Detected>) -> Vec<&'static str> {
+        if let Some(p) = self.onboard.picks.lock().unwrap().clone() {
+            return p;
+        }
+        let Some(d) = d else { return vec![] };
+        let mut v = vec![];
+        if d.claude.installed {
+            v.push("claude");
+        }
+        if d.codex.installed {
+            v.push("codex");
+        }
+        if matches!(&d.local, Probe::Installed(m) if !m.is_empty()) {
+            v.push("local");
+        }
+        v
+    }
+
+    fn onboard_finish(&mut self, picks: Vec<&'static str>, cx: &mut Context<Self>) {
+        self.settings.onboarded = true;
+        self.settings.agents_used = picks.into_iter().map(str::to_owned).collect();
+        self.settings.save();
+        cx.notify();
+    }
+
+    /// The card, or `None` once answered.
+    pub(super) fn onboarding_card(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        if !self.onboarding_open() {
+            return None;
+        }
+        self.onboard_detect();
+        self.onboard_settle();
+        let detected = self.onboard.detected.lock().unwrap().clone();
+        let picks = self.onboard_picked(detected.as_ref());
+        let signing = self.onboard.signing.lock().unwrap().as_ref().map(|(w, c)| (*w, c.clone()));
+        let error = self.onboard.error.lock().unwrap().clone();
+        let rows = AGENTS.iter().enumerate().map(|(i, (key, name))| {
+            let key: &'static str = key;
+            let (status, tool) = match (&detected, key) {
+                (None, _) => ("Checking…".to_owned(), None),
+                (Some(d), "claude") => (tool_status(d.claude, "Install Claude Code to use it here"), Some(d.claude)),
+                (Some(d), "codex") => (format!("{} · ccx cannot run Codex sessions yet", tool_status(d.codex, "Not installed")), Some(d.codex)),
+                (Some(d), _) => (
+                    match &d.local {
+                        Probe::NotRunning => "Ollama is not running. Start it with `ollama serve`".to_owned(),
+                        Probe::Installed(m) if m.is_empty() => "Ollama is running, with no models. Install one with `ollama pull <model>`".to_owned(),
+                        Probe::Installed(m) => format!("{} model{} installed", m.len(), if m.len() == 1 { "" } else { "s" }),
+                    },
+                    None,
+                ),
+            };
+            let on = picks.contains(&key);
+            let busy_here = signing.as_ref().is_some_and(|(w, _)| *w == key);
+            let sign_in = tool.filter(|t| t.installed && !t.signed_in && key != "local").map(|_| {
+                if busy_here {
+                    let cancel = signing.as_ref().map(|(_, c)| c.clone());
+                    ui::button(("onb-cancel", i), "Cancel", ui::Kind::Ghost).text_xs().on_click(cx.listener(move |_, _, _, cx| {
+                        if let Some(c) = &cancel {
+                            c.store(true, Ordering::SeqCst);
+                        }
+                        cx.notify();
+                    }))
+                } else {
+                    ui::button(("onb-signin", i), "Sign in", ui::Kind::Secondary).text_xs().on_click(cx.listener(move |this, _, _, cx| {
+                        this.onboard_sign_in(key);
+                        cx.notify();
+                    }))
+                }
+            });
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(ui::toggle(("onb-pick", i), on).on_click(cx.listener(move |this, _, _, cx| {
+                    let mut p = this.onboard_picked(this.onboard.detected.lock().unwrap().clone().as_ref());
+                    match p.iter().position(|k| *k == key) {
+                        Some(at) => {
+                            p.remove(at);
+                        }
+                        None => p.push(key),
+                    }
+                    *this.onboard.picks.lock().unwrap() = Some(p);
+                    cx.notify();
+                })))
+                .child(div().flex_1().min_w_0().flex().flex_col().child(*name).child(div().text_xs().text_color(theme::dim()).child(if busy_here { "Finish signing in in your browser…".to_owned() } else { status })))
+                .children(sign_in)
+        });
+        let finish_picks = picks.clone();
+        Some(
+            div()
+                .id("onboarding")
+                .flex_none()
+                .w_full()
+                .max_w(px(520.))
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_4()
+                .rounded(ui::radius(12.))
+                .bg(theme::panel())
+                .border_1()
+                .border_color(theme::accent().opacity(0.5))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child("Welcome. Which agents do you use?"))
+                .child(div().text_xs().text_color(theme::dim()).child("ccx is a window for coding agents. Pick the ones you have, and sign in to your first account if you are not already. You can change this any time in the model list."))
+                .children(rows)
+                .children(error.map(|e| div().text_xs().text_color(theme::warn()).child(ccx_log::clip(&e, 240).to_string())))
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(ui::button("onb-skip", "Skip", ui::Kind::Ghost).on_click(cx.listener(|this, _, _, cx| this.onboard_finish(vec![], cx))))
+                        .child(ui::button("onb-done", "Done", ui::Kind::Primary).on_click(cx.listener(move |this, _, _, cx| this.onboard_finish(finish_picks.clone(), cx)))),
+                ),
+        )
+    }
+}
+
+fn tool_status(t: Tool, missing: &str) -> String {
+    match (t.installed, t.signed_in) {
+        (false, _) => missing.to_owned(),
+        (true, true) => "Installed and signed in".to_owned(),
+        (true, false) => "Installed, not signed in".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{claude_signed_in, tool_status, Tool};
+
+    #[test]
+    fn signed_in_flag_and_status_wording() {
+        assert!(claude_signed_in(r#"{"loggedIn": true, "authMethod": "claude.ai", "email": "x@y.z"}"#));
+        assert!(!claude_signed_in(r#"{"loggedIn": false}"#));
+        assert!(!claude_signed_in("not json"));
+        assert!(!claude_signed_in("{}"));
+        assert_eq!(tool_status(Tool { installed: false, signed_in: false }, "Not installed"), "Not installed");
+        assert_eq!(tool_status(Tool { installed: true, signed_in: false }, ""), "Installed, not signed in");
+    }
+}

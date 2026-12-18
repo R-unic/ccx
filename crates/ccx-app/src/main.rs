@@ -34,6 +34,7 @@ mod hot;
 mod lazy;
 mod lean;
 mod link_preview;
+mod local_models;
 mod md_view;
 mod menu;
 mod prompts;

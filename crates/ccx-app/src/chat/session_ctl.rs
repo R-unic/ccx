@@ -63,7 +63,9 @@ impl ChatView {
         let resume = self.resume.take().or_else(|| self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()));
         self.load_mcp_off(resume.as_deref());
         let mut cfg = SessionConfig::new(&self.opts.claude, &self.cwd);
-        cfg.model = self.model.map(str::to_owned);
+        // A local model: `--model` takes Ollama's own name, and the process is pointed at Ollama below.
+        let local = self.model.and_then(crate::local_models::local_name).is_some();
+        cfg.model = self.model.map(|m| crate::local_models::local_name(m).unwrap_or(m).to_owned());
         cfg.effort = self.effort.map(str::to_owned);
         cfg.ultracode = self.ultracode;
         cfg.fast = self.fast;
@@ -121,7 +123,12 @@ impl ChatView {
         if cfg.prompt_hook.is_some() {
             cfg.env.push((crate::new_session::PREFIX_ENV.into(), self.settings.rc_prefix.clone().into()));
         }
-        let run = self.pin_spawn(&mut cfg);
+        if local {
+            // Last, so nothing from settings or the folder can send a local session to the real API. No account, no ledger.
+            cfg.env.extend(crate::local_models::spawn_env().into_iter().map(|(k, v)| (k.into(), v.into())));
+            cfg.ledger = None;
+        }
+        let run = if local { None } else { self.pin_spawn(&mut cfg) };
         // A fresh queue per process: late events from a replaced process can never reach the new transcript.
         self.fresh_queue();
         match Session::start(cfg, self.queue.clone()) {
@@ -328,12 +335,15 @@ impl ChatView {
         if self.busy() || self.model == m {
             return;
         }
+        let local_change = [self.model, m].iter().any(|x| x.and_then(crate::local_models::local_name).is_some());
         self.model = m;
         self.settings.model = m.map(str::to_owned);
         self.launch.model = None;
         self.settings.save();
-        // Live change when possible (no restart); "default" has no alias to send, so that one respawns.
+        // Live change when possible (no restart); "default" has no alias to send, so that one respawns. A local model
+        // runs against Ollama's address, which only a new process can be given.
         let live = match (m, self.session.as_ref().filter(|s| s.is_alive())) {
+            _ if local_change && self.session.as_ref().is_some_and(|s| s.is_alive()) => false,
             (Some(name), Some(s)) => s.set_model(name).is_ok(),
             (_, None) => true, // nothing running: the next spawn picks it up
             _ => false,

@@ -4,7 +4,7 @@ Goal: pick the agent per session and keep ccx's main features across agents (ret
 permissions, history, usage, worktrees), with every label saying which agent is meant. **Gain to prove:** none claimed
 yet; this is breadth. Each feature that ships for Codex must still show its own measured gain or be left off for it.
 
-Built so far: the `Agent` type, the `agent` setting, settings wording and the protocol findings
+Built so far: the grouped model list with installed Ollama models, the local spawn and the first-run card (design/agents.md, "Model list and local models"), the `Agent` type, the `agent` setting, settings wording and the protocol findings
 ([design/agents.md](../design/agents.md), [findings/codex-protocol.md](../findings/codex-protocol.md)).
 
 ## Steps

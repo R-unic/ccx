@@ -92,6 +92,10 @@ impl ChatView {
         let busy = self.busy();
         let (model_label, model_short) = match MODELS.iter().find(|(_, m)| *m == self.model) {
             Some((l, Some(_))) => (l.to_string(), l.to_string()),
+            _ if self.model.and_then(crate::local_models::local_name).is_some() => {
+                let n = self.model.and_then(crate::local_models::local_name).unwrap_or_default();
+                (format!("Local · {n}"), n.to_owned())
+            }
             _ => self.effective_model().map_or_else(|| ("Default".to_owned(), "Default".to_owned()), |m| {
                 let name = crate::cli_defaults::model_name(&m);
                 (format!("Default · {name}"), name)
@@ -117,6 +121,10 @@ impl ChatView {
                     return;
                 }
                 this.pop = if this.pop == Some(p) { None } else { Some(p) };
+                // Asked when the list is opened, never in the background.
+                if this.pop == Some(Pop::Model) {
+                    this.local_probe = Some(crate::local_models::probe());
+                }
                 cx.notify();
             }
         };
@@ -273,12 +281,15 @@ impl ChatView {
         let which = self.pop.filter(|p| *p == Pop::Mode || !self.busy()).filter(|p| *p != Pop::Account)?;
         type Act = Box<dyn Fn(&mut ChatView, &mut Context<ChatView>)>;
         // (glyph, glyph colour, label, second line, selected, action)
-        let rows: Vec<(&'static str, Hsla, String, Option<String>, bool, Act)> = match which {
+        // No action and no glyph: a group heading. No action with a glyph: a row that cannot be picked.
+        let rows: Vec<(&'static str, Hsla, String, Option<String>, bool, Option<Act>)> = match which {
             Pop::Model => {
                 // What "Default" resolves to: the running CLI's report, else env / settings.
                 let switch_cost = crate::tips::model_switch_cost(self.transcript.context_tokens);
                 let default_now = self.transcript.init.as_ref().map(|i| i.model.clone()).filter(|m| !m.is_empty() && self.model.is_none()).or_else(|| self.with_cli_defaults(|d| d.model.clone()));
-                MODELS
+                let head = |t: &str, note: Option<&str>| ("", theme::dim(), t.to_owned(), note.map(str::to_owned), false, None::<Act>);
+                let mut rows = vec![head("Claude", None)];
+                rows.extend(MODELS
                     .iter()
                     .map(|(l, m)| {
                         let m = *m;
@@ -289,9 +300,23 @@ impl ChatView {
                         };
                         // A different model starts from a cold cache: say what that costs, on the rows that would switch.
                         let sub = if self.model == m { sub } else { switch_cost.clone().or(sub) };
-                        ("◈", theme::dim(), l.to_string(), sub, self.model == m, Box::new(move |t: &mut Self, cx: &mut Context<Self>| t.set_model(m, cx)) as Act)
-                    })
-                    .collect()
+                        ("◈", theme::dim(), l.to_string(), sub, self.model == m, Some(Box::new(move |t: &mut Self, cx: &mut Context<Self>| t.set_model(m, cx)) as Act))
+                    }));
+                rows.push(head("GPT", None));
+                rows.push(("◈", theme::dim(), "ChatGPT (Codex)".to_owned(), Some("Not available yet: the Codex driver is still being built".to_owned()), false, None));
+                rows.push(head("Local", Some("Run on this computer through Ollama: no account, no usage cost")));
+                match &self.local_probe {
+                    None => {}
+                    Some(crate::local_models::Probe::NotRunning) => rows.push(("◈", theme::dim(), "Ollama is not running".to_owned(), Some("Start it with `ollama serve`, then open this list again".to_owned()), false, None)),
+                    Some(crate::local_models::Probe::Installed(list)) if list.is_empty() => rows.push(("◈", theme::dim(), "No models installed".to_owned(), Some("Install one with `ollama pull <model>`".to_owned()), false, None)),
+                    Some(crate::local_models::Probe::Installed(list)) => {
+                        for lm in list {
+                            let id = super::defaults::intern(&lm.id());
+                            rows.push(("◈", theme::dim(), lm.name.clone(), Some(lm.detail()).filter(|d| !d.is_empty()), self.model == Some(id), Some(Box::new(move |t: &mut Self, cx: &mut Context<Self>| t.set_model(Some(id), cx)) as Act)));
+                        }
+                    }
+                }
+                rows
             }
             Pop::Effort => {
                 let model = self.effective_model();
@@ -305,7 +330,7 @@ impl ChatView {
                             (None, None) => "The model's default (shown once the CLI starts)".to_owned(),
                             _ => d.to_string(),
                         };
-                        ("◔", theme::dim(), l.to_string(), Some(sub), self.effort == e, Box::new(move |t: &mut Self, cx: &mut Context<Self>| t.set_effort(e, cx)) as Act)
+                        ("◔", theme::dim(), l.to_string(), Some(sub), self.effort == e, Some(Box::new(move |t: &mut Self, cx: &mut Context<Self>| t.set_effort(e, cx)) as Act))
                     })
                     .collect()
             }
@@ -314,7 +339,7 @@ impl ChatView {
                 .map(|mm| {
                     let mm = *mm;
                     let (g, c) = mode_glyph(mm);
-                    (g, c, mm.label().to_string(), Some(mm.hint().to_string()), self.mode == mm, Box::new(move |t: &mut Self, cx: &mut Context<Self>| t.set_mode(mm, cx)) as Act)
+                    (g, c, mm.label().to_string(), Some(mm.hint().to_string()), self.mode == mm, Some(Box::new(move |t: &mut Self, cx: &mut Context<Self>| t.set_mode(mm, cx)) as Act))
                 })
                 .collect(),
             Pop::Account => return None, // `account_pop`
@@ -326,6 +351,22 @@ impl ChatView {
             Pop::Account => "Account",
         };
         let items = rows.into_iter().enumerate().map(|(i, (g, c, label, sub, on, act))| {
+            let Some(act) = act else {
+                // Heading, or a row that cannot be picked.
+                let head = g.is_empty();
+                return div()
+                    .id(("pop", i))
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .px_2()
+                    .when(head, |d| d.pt_2().pb(px(2.)).border_t_1().border_color(theme::border()))
+                    .when(!head, |d| d.py(px(6.)).opacity(0.6))
+                    .text_color(theme::dim())
+                    .child(div().when(head, |d| d.text_xs().font_weight(FontWeight::SEMIBOLD)).child(label))
+                    .children(sub.map(|t| div().text_xs().child(t)))
+                    .into_any_element();
+            };
             div()
                 .id(("pop", i))
                 .flex_none()
@@ -348,6 +389,7 @@ impl ChatView {
                     this.pop = None;
                     cx.notify();
                 }))
+                .into_any_element()
         });
         // Ultracode is a switch next to the effort levels, not one of them (it stays on at any level).
         let ultracode = (which == Pop::Effort).then(|| {

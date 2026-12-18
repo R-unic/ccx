@@ -27,6 +27,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 mod accounts;
+mod onboarding;
 mod ask;
 mod plan;
 mod bg_output;
@@ -462,6 +463,10 @@ pub struct ChatView {
     edit_composer: Entity<Composer>,
     /// Open status-row popover (model or permission mode).
     pop: Option<Pop>,
+    /// What Ollama had installed when the model picker was last opened (`None`: never asked).
+    local_probe: Option<crate::local_models::Probe>,
+    /// The first-run card (`onboarding.rs`).
+    onboard: onboarding::Onboard,
     /// What the CLI picks for model and effort when ccx leaves them unset: (read at, for cwd, result). Re-read every few seconds.
     cli_defaults: std::cell::RefCell<Option<(Instant, PathBuf, crate::cli_defaults::CliDefaults)>>,
     /// The composer chips are too wide for their row in this frame: shorter labels, no chevrons (`status_chips`).
@@ -1241,6 +1246,8 @@ impl ChatView {
             editing: None,
             edit_composer,
             pop: None,
+            local_probe: None,
+            onboard: Default::default(),
             cli_defaults: Default::default(),
             chips_compact: Default::default(),
             thinking_open: HashSet::new(),

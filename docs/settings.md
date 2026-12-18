@@ -64,6 +64,8 @@ The Settings modal (Ctrl+,) writes the same file.
 | `discord_app_id` | 15 to 22 digits | empty | Window | Application id for the presence; pasted in the Window page. Invalid values are dropped |
 | `system_prompt` | text, up to 4000 characters | empty | Code | Your own text appended to Claude's system prompt (`--append-system-prompt`), after ccx's own parts; new sessions. Edited in a multi-line box in Settings > Code (saved as you type, Enter adds a line). Gated like `commit_trailer`: edits Claude makes to the file are refused |
 | `commit_trailer` | one line, up to 200 characters | empty | settings.json only | Trailer line added to commits made from the Git page (for example `Co-Authored-By: Name <mail>`); shown in the confirmation |
+| `onboarded` | bool | `false` for a new install | settings.json | The first-run card (which agents you use, sign in) was answered or skipped. A file from before it counts as answered |
+| `agents_used` | list of `claude`, `codex`, `local` | `[]` | settings.json | What the first-run card recorded |
 | `agent` | `claude` or `codex` | `claude` | settings.json only | The coding agent new sessions drive ([design](design/agents.md)). Read at startup; an edit while ccx runs is refused. `codex` (ChatGPT) cannot start a session yet |
 | `rc_new_session` | bool | false | Window | A Remote Control prompt starting with `rc_prefix` opens a new session (M7). Its hook runs only in sessions with Remote Control on |
 | `rc_prefix` | non-blank string | `ccx new ` | settings.json only | The prefix above. `CCX_NEW_PREFIX` also exists |

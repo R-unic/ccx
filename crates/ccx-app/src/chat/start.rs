@@ -222,6 +222,7 @@ impl ChatView {
                 560,
                 14.,
             ))
+            .children(self.onboarding_card(cx))
             .child(self.folder_row(cx))
             .children(self.start_options(cx))
             .child(div().w_full().max_w(px(600.)).flex().flex_col().gap_2().child(ui::label(if chat { "Try asking" } else { "Try a task" })).child(div().w_full().grid().grid_cols(2).gap_2().children(cards)));

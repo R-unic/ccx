@@ -118,55 +118,7 @@ impl Cswap {
         ccx_log::info!("cswap login {number:?}");
         let number = number.map(|n| n.to_string());
         let args: Vec<&str> = std::iter::once("login").chain(number.as_deref()).collect();
-        let mut child = spawn_hidden(&self.spec(&args)).map_err(|e| format!("cswap login: {e}"))?;
-        drop(child.stdin.take());
-        let opened = Arc::new(AtomicBool::new(false));
-        let tail = Arc::new(Mutex::new(String::new()));
-        let mut readers = Vec::new();
-        for pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>), child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>)].into_iter().flatten() {
-            let (opened, tail) = (opened.clone(), tail.clone());
-            readers.push(std::thread::spawn(move || {
-                for line in pipe_lines(pipe) {
-                    ccx_log::debug!("cswap login: {}", ccx_log::clip(&line, 200));
-                    if let Some(url) = find_url(&line) {
-                        if !opened.swap(true, Ordering::SeqCst) {
-                            ccx_log::info!("cswap login: opening sign-in page in the browser");
-                            open_in_browser(&url);
-                        }
-                    }
-                    let mut t = tail.lock().unwrap();
-                    t.push_str(&line);
-                    t.push('\n');
-                }
-            }));
-        }
-        let started = Instant::now();
-        let code = loop {
-            match child.try_wait() {
-                Ok(Some(st)) => break st.code(),
-                Ok(None) => {}
-                Err(e) => return Err(format!("cswap login: {e}")),
-            }
-            if cancel.load(Ordering::SeqCst) {
-                ccx_log::info!("cswap login cancelled");
-                child.kill_tree();
-                return Err("cancelled".into());
-            }
-            if started.elapsed() > Duration::from_secs(600) {
-                child.kill_tree();
-                return Err("cswap login timed out".into());
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        };
-        for r in readers {
-            let _ = r.join();
-        }
-        if code == Some(0) {
-            Ok(())
-        } else {
-            let t = tail.lock().unwrap();
-            Err(format!("cswap login exited {code:?}: {}", ccx_log::clip(t.trim(), 300)))
-        }
+        sign_in(self.spec(&args), "cswap login", cancel)
     }
 
     /// `cswap switch <n>`: **changes the real active account.** Success is the exit code; the caller re-lists to see
@@ -206,6 +158,62 @@ impl Cswap {
         ccx_log::info!("cswap remove account {n} ok");
         Ok(())
     }
+}
+
+/// Run a sign-in command (`cswap login`, `claude auth login`, `codex login`) hidden and wait for it, up to ten minutes.
+/// The first `https://` URL it prints is opened in the default browser, because the child has no window of its own.
+/// Setting `cancel` kills it and returns `Err("cancelled")`. `what` names the command in logs and errors.
+pub fn sign_in(spec: SpawnSpec, what: &str, cancel: &AtomicBool) -> Result<(), String> {
+        let mut child = spawn_hidden(&spec).map_err(|e| format!("{what}: {e}"))?;
+        drop(child.stdin.take());
+        let what: Arc<str> = Arc::from(what);
+        let opened = Arc::new(AtomicBool::new(false));
+        let tail = Arc::new(Mutex::new(String::new()));
+        let mut readers = Vec::new();
+        for pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>), child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>)].into_iter().flatten() {
+            let (opened, tail, what) = (opened.clone(), tail.clone(), what.to_owned());
+            readers.push(std::thread::spawn(move || {
+                for line in pipe_lines(pipe) {
+                    ccx_log::debug!("{what}: {}", ccx_log::clip(&line, 200));
+                    if let Some(url) = find_url(&line) {
+                        if !opened.swap(true, Ordering::SeqCst) {
+                            ccx_log::info!("{what}: opening sign-in page in the browser");
+                            open_in_browser(&url);
+                        }
+                    }
+                    let mut t = tail.lock().unwrap();
+                    t.push_str(&line);
+                    t.push('\n');
+                }
+            }));
+        }
+        let started = Instant::now();
+        let code = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break st.code(),
+                Ok(None) => {}
+                Err(e) => return Err(format!("{what}: {e}")),
+            }
+            if cancel.load(Ordering::SeqCst) {
+                ccx_log::info!("{what} cancelled");
+                child.kill_tree();
+                return Err("cancelled".into());
+            }
+            if started.elapsed() > Duration::from_secs(600) {
+                child.kill_tree();
+                return Err(format!("{what} timed out"));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        for r in readers {
+            let _ = r.join();
+        }
+        if code == Some(0) {
+            Ok(())
+        } else {
+            let t = tail.lock().unwrap();
+            Err(format!("{what} exited {code:?}: {}", ccx_log::clip(t.trim(), 300)))
+        }
 }
 
 /// Every line of a child's pipe. One that is not UTF-8 (a path in a traceback, in the console's code page) must not

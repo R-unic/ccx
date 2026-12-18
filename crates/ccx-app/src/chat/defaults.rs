@@ -23,7 +23,23 @@ impl LaunchFlags {
 
 /// The picker's entry for a saved model name (`None`: the CLI's default, also for a name the picker does not offer).
 pub(super) fn model_id(name: Option<&str>) -> Option<&'static str> {
+    if let Some(local) = name.filter(|n| crate::local_models::local_name(n).is_some()) {
+        return Some(intern(local));
+    }
     MODELS.iter().find(|(_, m)| *m == name).and_then(|(_, m)| *m)
+}
+
+/// A local model's id as a `&'static str`, like the built-in ones. One leaked string per distinct installed model.
+pub(super) fn intern(id: &str) -> &'static str {
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<Vec<&'static str>>> = OnceLock::new();
+    let mut seen = SEEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = seen.iter().find(|s| **s == id) {
+        return s;
+    }
+    let s: &'static str = Box::leak(id.to_owned().into_boxed_str());
+    seen.push(s);
+    s
 }
 
 pub(super) fn effort_id(name: Option<&str>) -> Option<&'static str> {

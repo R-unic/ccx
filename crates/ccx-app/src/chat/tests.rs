@@ -1335,3 +1335,10 @@ fn run_in_background_is_pending_at_once_and_ends_the_call(cx: &mut TestAppContex
     assert!(view.read_with(cx, |v, _| v.bg_asked.contains(&id)), "the button is pending before any reply");
     wait_for(&view, cx, "the command's result", |v| running(v).is_none());
 }
+
+#[test]
+fn a_local_model_id_survives_the_picker_lookup_and_a_foreign_name_does_not() {
+    assert_eq!(defaults::model_id(Some("ollama:a:1b")), Some("ollama:a:1b"));
+    assert_eq!(defaults::model_id(Some("ollama:a:1b")).map(|a| a.as_ptr()), defaults::model_id(Some("ollama:a:1b")).map(|a| a.as_ptr()));
+    assert_eq!(defaults::model_id(Some("llama3")), None);
+}
