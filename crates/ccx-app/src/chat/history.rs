@@ -227,6 +227,7 @@ impl ChatView {
     fn load_saved(&mut self, folders: Vec<PathBuf>, cx: &mut Context<Self>) {
         self.swap_saved();
         let archived = self.state.archived.clone();
+        let codex = self.codex_program();
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_executor()
@@ -234,10 +235,23 @@ impl ChatView {
                     let envs: Vec<_> = folders.iter().map(ccx_history::Environment::from_path).collect();
                     // 30 recent and up to 30 archived, so archiving never empties the recent list.
                     let lists = ccx_history::LocalBackend::default_dir().map(|d| ccx_history::recent_sessions(&d, &envs, 30, |id| archived.contains(id))).unwrap_or_default();
-                    folders.into_iter().zip(lists).collect::<Vec<_>>()
+                    let mut found = folders.into_iter().zip(lists).collect::<Vec<_>>();
+                    if let Some(program) = codex {
+                        for (folder, list) in &mut found {
+                            merge_codex_threads(list, codex_saved(&program, folder), |id| archived.contains(id));
+                        }
+                    }
+                    found
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                let mut changed = false;
+                for s in found.iter().flat_map(|(_, l)| l).filter(|s| is_codex_thread(&s.path)) {
+                    changed |= this.state.set_agent_key(&s.id, "codex");
+                }
+                if changed {
+                    this.save_state();
+                }
                 for (folder, list) in found {
                     if folder == this.saved_for {
                         this.saved = list;
@@ -252,8 +266,65 @@ impl ChatView {
         .detach();
     }
 
+    /// `codex` when Codex saved threads should be listed: it is the chosen agent or a session ran on it. Never in tests
+    /// (they would start a real `codex`); the mock stands in under `--mock`.
+    fn codex_program(&self) -> Option<PathBuf> {
+        let used = self.settings.agent == ccx_session::Agent::Codex || self.state.agents.values().any(|k| k == "codex");
+        if cfg!(test) || !used {
+            return None;
+        }
+        let mock = self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude");
+        if mock { Some(self.opts.claude.clone()) } else { ccx_proc::resolve_program(ccx_session::Agent::Codex.cli()) }
+    }
+
+    /// Open a saved Codex thread: its items come from `thread/read` on a worker thread; the next message resumes it.
+    fn open_codex_thread(&mut self, info: ccx_history::SessionInfo, cx: &mut Context<Self>) {
+        self.new_session(info.env.id.clone(), cx);
+        if self.agent != ccx_session::Agent::Codex {
+            self.session = None;
+            self.agent = ccx_session::Agent::Codex;
+        }
+        let uid = self.uid;
+        let id = info.id.clone();
+        self.live_from = self.transcript.items.len();
+        self.resume = Some(info.id);
+        self.worktree = false;
+        self.outbox = Default::default();
+        self.load_draft(cx);
+        let Some(program) = self.codex_program() else { return cx.notify() };
+        cx.spawn(async move |this, cx| {
+            let read = cx.background_executor().spawn(async move { ccx_session::codex_history::read_thread(&program, &id).map_err(|e| e.to_string()) }).await;
+            let _ = this.update(cx, |this, cx| {
+                // Only while that same session is still on screen and untouched.
+                if this.uid != uid || this.turns > 0 || this.transcript.items.len() != this.live_from {
+                    return;
+                }
+                match read {
+                    Ok(entries) => {
+                        for e in entries {
+                            push_thread_entry(&mut this.transcript, e);
+                        }
+                        this.live_from = this.transcript.items.len();
+                    }
+                    Err(e) => this.toast(Notice::Error(format!("Could not read that ChatGPT conversation: {e}"))),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Open a saved session: start clean in its folder, show its text history, and `--resume` it on the next message.
     pub(super) fn open_saved(&mut self, info: ccx_history::SessionInfo, cx: &mut Context<Self>) {
+        if is_codex_thread(&info.path) {
+            if self.current_session_id().as_deref() == Some(info.id.as_str()) && self.turns > 0 {
+                return;
+            }
+            if let Some(uid) = self.parked.iter().find(|p| p.session_id().as_deref() == Some(info.id.as_str())).map(|p| p.uid) {
+                return self.switch_to(uid, cx);
+            }
+            return self.open_codex_thread(info, cx);
+        }
         if self.current_session_id().as_deref() == Some(info.id.as_str()) && self.turns > 0 {
             return;
         }
@@ -261,6 +332,11 @@ impl ChatView {
             return self.switch_to(uid, cx);
         }
         self.new_session(info.env.id.clone(), cx);
+        if self.agent != ccx_session::Agent::Claude {
+            // A session keeps the agent it ran on, whatever agent new sessions use now.
+            self.session = None;
+            self.agent = ccx_session::Agent::Claude;
+        }
         load_history_into(&mut self.transcript, &info.path);
         self.live_from = self.transcript.items.len();
         self.history_seen.insert(info.id.clone(), std::fs::metadata(&info.path).map(|m| m.len()).unwrap_or(0));
@@ -330,5 +406,86 @@ impl ChatView {
             .detach();
         }
         cx.notify();
+    }
+}
+
+/// A saved Codex thread has no file: its `SessionInfo::path` is this prefix and the thread id.
+const CODEX_PATH_PREFIX: &str = "codex-thread:";
+
+fn is_codex_thread(path: &std::path::Path) -> bool {
+    path.to_str().is_some_and(|p| p.starts_with(CODEX_PATH_PREFIX))
+}
+
+/// The saved Codex threads started in `folder`, as sidebar rows. Empty when `codex` cannot be asked.
+fn codex_saved(program: &std::path::Path, folder: &std::path::Path) -> Vec<ccx_history::SessionInfo> {
+    let threads = ccx_session::codex_history::list_threads(program, Some(folder), 30).unwrap_or_else(|e| {
+        ccx_log::warn!("codex thread list failed: {e}");
+        Vec::new()
+    });
+    threads
+        .into_iter()
+        .map(|t| ccx_history::SessionInfo {
+            path: PathBuf::from(format!("{CODEX_PATH_PREFIX}{}", t.id)),
+            env: ccx_history::Environment::from_path(folder),
+            title: t.title(),
+            renamed: t.name.as_deref().is_some_and(|n| !n.trim().is_empty()),
+            last_prompt: Some(t.preview.clone()).filter(|p| !p.is_empty()),
+            modified: std::time::UNIX_EPOCH + Duration::from_secs(t.updated_at.max(0) as u64),
+            bytes: 0,
+            id: t.id,
+        })
+        .collect()
+}
+
+/// Add `threads` to a folder's list, newest first with archived rows last (the order `recent_sessions` returns).
+fn merge_codex_threads(list: &mut Vec<ccx_history::SessionInfo>, threads: Vec<ccx_history::SessionInfo>, archived: impl Fn(&str) -> bool) {
+    if threads.is_empty() {
+        return;
+    }
+    list.extend(threads);
+    list.sort_by(|a, b| archived(&a.id).cmp(&archived(&b.id)).then(b.modified.cmp(&a.modified)));
+}
+
+fn push_thread_entry(t: &mut Transcript, e: ccx_proto::codex::ThreadEntry) {
+    use ccx_proto::codex::ThreadEntry as E;
+    match e {
+        E::User(text) => t.push_user(&text),
+        E::Assistant(text) => t.push_history_text(&text),
+        E::Thinking(text) => t.push_history_thinking(text),
+        E::Tool { id, name, input, result, is_error } => t.push_history_tool(&id, &name, input, result, is_error),
+    }
+}
+
+#[cfg(test)]
+mod codex_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    fn row(id: &str, at: u64) -> ccx_history::SessionInfo {
+        ccx_history::SessionInfo {
+            id: id.into(),
+            path: PathBuf::from(format!("{CODEX_PATH_PREFIX}{id}")),
+            env: ccx_history::Environment::from_path("C:\\p"),
+            title: id.into(),
+            renamed: false,
+            last_prompt: None,
+            modified: std::time::UNIX_EPOCH + Duration::from_secs(at),
+            bytes: 0,
+        }
+    }
+
+    #[test]
+    fn codex_rows_merge_newest_first_with_archived_last() {
+        let mut list = vec![row("c1", 50), row("c2", 10)];
+        merge_codex_threads(&mut list, vec![row("x1", 30), row("x2", 99)], |id| id == "c1");
+        assert_eq!(list.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["x2", "x1", "c2", "c1"]);
+        assert!(is_codex_thread(&list[0].path));
+        assert!(!is_codex_thread(std::path::Path::new("C:\\Users\\x\\.claude\\projects\\p\\a.jsonl")));
+        use ccx_proto::codex::ThreadEntry as E;
+        let mut t = Transcript::new(None);
+        for e in [E::User("q".into()), E::Assistant("a".into())] {
+            push_thread_entry(&mut t, e);
+        }
+        assert_eq!(t.items.len(), 2);
     }
 }
