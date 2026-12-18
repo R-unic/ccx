@@ -465,6 +465,8 @@ pub struct ChatView {
     pop: Option<Pop>,
     /// What Ollama had installed when the model picker was last opened (`None`: never asked).
     local_probe: Option<crate::local_models::Probe>,
+    /// A background task is refreshing `local_probe` while the model list is open.
+    local_polling: bool,
     /// The first-run card (`onboarding.rs`).
     onboard: onboarding::Onboard,
     /// What the CLI picks for model and effort when ccx leaves them unset: (read at, for cwd, result). Re-read every few seconds.
@@ -1247,6 +1249,7 @@ impl ChatView {
             edit_composer,
             pop: None,
             local_probe: None,
+            local_polling: false,
             onboard: Default::default(),
             cli_defaults: Default::default(),
             chips_compact: Default::default(),
