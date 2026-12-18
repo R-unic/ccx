@@ -466,8 +466,19 @@ impl ChatView {
             div().id("imp-cap-label").py_1().text_color(theme::dim()).child("Weekly spend cap").tooltip(ui::tip("The most retros and skill evals may cost in any 7 days. A run that could go past it does not start.")),
         ).child(cap_drop).child(div().text_xs().text_color(if cap > 0.0 && spent >= cap { theme::warn() } else { theme::dim() }).child(format!("${spent:.2} used in the last 7 days"))));
         // Which account retros and evals run on: index 0 = the active one, then the stored accounts in cswap's order.
+        let agent_opts = ccx_session::Agent::ALL.iter().map(|a| DropOpt::new(a.name().to_owned(), Some(a.product()), self.settings.retro_agent == *a)).collect();
+        let agent_drop = self.dropdown("imp-agent", self.settings.retro_agent.name().to_owned(), agent_opts, cx, |t, i, cx| {
+            if let Some(a) = ccx_session::Agent::ALL.get(i) {
+                t.settings.retro_agent = *a;
+                t.settings.save();
+            }
+            cx.notify();
+        });
+        review = review.child(div().flex().items_start().gap_2().child(
+            div().id("imp-agent-label").py_1().text_color(theme::dim()).child("Run retros with").tooltip(ui::tip("The agent that reviews a session's friction. ChatGPT runs `codex exec` read-only on your ChatGPT login: no weekly cap applies and no cost is shown. Set `retro_codex_model` in settings.json if Codex's default model is rejected by your plan.")),
+        ).child(agent_drop));
         let accts = self.accounts.choices();
-        if accts.len() > 1 {
+        if accts.len() > 1 && self.settings.retro_agent == ccx_session::Agent::Claude {
             let chosen = self.settings.retro_account.filter(|n| accts.iter().any(|a| a.0 == *n));
             let label = |n: Option<u32>| n.and_then(|n| accts.iter().find(|a| a.0 == n)).map_or("Active account".to_owned(), |a| format!("#{} {}", a.0, a.1));
             let mut opts = vec![DropOpt::new("Active account".to_owned(), None, chosen.is_none())];
@@ -482,7 +493,7 @@ impl ChatView {
             ).child(acct_drop));
         }
         review = review.child(div().flex().child(
-            ui::button("imp-retro", "Run retro on this session", if can_retro { Kind::Secondary } else { Kind::Ghost }).tooltip(ui::tip("One short claude run over this session's friction. Nothing is applied until you accept it.")).on_click(cx.listener(move |t, _, _, cx| {
+            ui::button("imp-retro", "Run retro on this session", if can_retro { Kind::Secondary } else { Kind::Ghost }).tooltip(ui::tip_owned(format!("One short {} run over this session's friction.", self.settings.retro_agent.cli()) + " Nothing is applied until you accept it.")).on_click(cx.listener(move |t, _, _, cx| {
                 if let Some(id) = t.current_session_id().filter(|id| !t.improve.is_running(id)).filter(|_| !t.busy()) {
                     t.run_retro(id, cx);
                 }

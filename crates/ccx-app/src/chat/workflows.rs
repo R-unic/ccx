@@ -15,6 +15,7 @@
 //! * **Records**: `%APPDATA%\ccx\runs\<workflow>\<started ms>.json`, written after every step.
 
 use super::*;
+use super::dropdown::DropOpt;
 use ccx_workflow::builtin;
 use ccx_workflow::cron::{self, Cron};
 use ccx_workflow::spec::Event as WfEvent;
@@ -444,8 +445,12 @@ impl ChatView {
         let mut fresh = self.blank_live(env.clone());
         fresh.mode = PermissionMode::from_str(wf.permission_mode.cli()).unwrap_or(PermissionMode::Default);
         fresh.worktree = wf.worktree;
+        // The workflow's own `agent`, else the setting. Codex takes neither Claude's model names nor its allow rules.
+        let agent = wf.agent.as_deref().and_then(ccx_session::Agent::from_key).unwrap_or(self.settings.workflow_agent);
+        fresh.agent = agent;
+        let claude = agent == ccx_session::Agent::Claude;
         let uid = fresh.uid;
-        self.workflows.cfgs.insert(uid, JobCfg { model: wf.model.clone(), allowed_tools: wf.allowed_tools.clone(), worktree: wf.worktree });
+        self.workflows.cfgs.insert(uid, JobCfg { model: wf.model.clone().filter(|_| claude), allowed_tools: if claude { wf.allowed_tools.clone() } else { Vec::new() }, worktree: wf.worktree });
         let mut runner = Runner::new(wf, env.clone());
         runner.set_context(&env.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), &past_runs_summary(&env, &runner.workflow().name));
         let b = BudgetInput { elapsed: Duration::ZERO, usage_5h_percent: self.accounts.limit(self.uid, accounts::FIVE_HOUR).map(|l| l.pct as f32) };
@@ -618,6 +623,17 @@ impl ChatView {
     /// The Workflows card in the context panel.
     pub(super) fn workflows_section(&self, head: &dyn Fn(&str) -> Div, cx: &mut Context<Self>) -> Option<Div> {
         let mut card = head("Workflows");
+        let agent_opts = ccx_session::Agent::ALL.iter().map(|a| DropOpt::new(a.name().to_owned(), Some(a.product()), self.settings.workflow_agent == *a)).collect();
+        let agent_drop = self.dropdown("wf-agent", self.settings.workflow_agent.name().to_owned(), agent_opts, cx, |t, i, cx| {
+            if let Some(a) = ccx_session::Agent::ALL.get(i) {
+                t.settings.workflow_agent = *a;
+                t.settings.save();
+            }
+            cx.notify();
+        });
+        card = card.child(div().flex().items_start().gap_2().child(
+            div().id("wf-agent-label").py_1().text_color(theme::dim()).child("Run workflows with").tooltip(ui::tip("The agent that runs a workflow's job, unless the workflow file sets `agent = \"claude\"` or `\"codex\"`. ChatGPT ignores the workflow's `model` and `allowed_tools` (Claude names and rules).")),
+        ).child(agent_drop));
         for (i, d) in self.workflows.defs.iter().enumerate() {
             let name = d.wf.name.clone();
             let active = self.workflows.active(&name);
@@ -839,6 +855,35 @@ max_iterations = 3
             assert_eq!(j.runner.record().steps[0].checks.len(), 3);
             assert!(v.workflows.cfgs.contains_key(&j.uid));
             assert!(v.parked.iter().any(|p| p.uid == j.uid), "the run is a normal session, parked");
+        });
+    }
+
+    /// A workflow's own `agent` (else the setting) decides the job session's agent, and a Codex job drops Claude's
+    /// model name and allow rules.
+    #[gpui::test]
+    fn a_workflow_runs_on_its_own_agent_or_the_setting(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts("simple")));
+        view.update(cx, |v, cx| {
+            add(v, dir.path(), "name = \"own\"\nagent = \"codex\"\nmodel = \"sonnet\"\nallowed_tools = [\"Bash(cargo test:*)\"]\nenv = \".\"\n[[step]]\nprompt = \"go\"\n");
+            add(v, dir.path(), "name = \"setting\"\nmodel = \"sonnet\"\nallowed_tools = [\"Bash(cargo test:*)\"]\nenv = \".\"\n[[step]]\nprompt = \"go\"\n");
+            v.start_workflow("own", cx);
+        });
+        wait(&view, cx, "first run finished", |v| v.workflows.jobs.first().is_some_and(|j| j.done.is_some()));
+        view.update(cx, |v, cx| {
+            v.settings.workflow_agent = ccx_session::Agent::Claude;
+            v.start_workflow("setting", cx);
+        });
+        wait(&view, cx, "second run finished", |v| v.workflows.jobs.get(1).is_some_and(|j| j.done.is_some()));
+        view.read_with(cx, |v, _| {
+            let (a, b) = (v.workflows.jobs[0].uid, v.workflows.jobs[1].uid);
+            assert_eq!(v.live_agent(a), ccx_session::Agent::Codex);
+            assert_eq!(v.live_agent(b), ccx_session::Agent::Claude);
+            let (ca, cb) = (&v.workflows.cfgs[&a], &v.workflows.cfgs[&b]);
+            assert!(ca.model.is_none() && ca.allowed_tools.is_empty(), "Codex takes neither");
+            assert_eq!(cb.model.as_deref(), Some("sonnet"));
+            assert_eq!(cb.allowed_tools.len(), 1);
         });
     }
 

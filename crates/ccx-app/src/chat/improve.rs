@@ -6,7 +6,7 @@ use super::improve_view::{is_cut, proposal_detail, proposal_meta, proposal_title
 use super::*;
 use std::path::Path;
 use ccx_workflow::inbox::{Inbox, Proposal, Status as PStatus};
-use ccx_workflow::retro::{ProposalKind, RetroRun};
+use ccx_workflow::retro::{CodexRetroRun, ProposalKind, RetroRun, RetroRunner};
 use ccx_workflow::signals::SessionSignals;
 
 /// Model and cap for a retro: a short structured answer, so a mid-size model and a small cap are enough.
@@ -229,21 +229,15 @@ impl ChatView {
         v
     }
 
-    /// Session menu → "Run retro": signals from the saved history, one tool-less `claude -p` run, proposals to the inbox.
-    pub(super) fn run_retro(&mut self, id: String, cx: &mut Context<Self>) {
-        if self.improve.running.contains(&id) {
-            return;
-        }
-        self.improve.clear_suggested(&id);
-        let Some(dir) = ccx_history::LocalBackend::default_dir() else { return };
-        let Some(file) = ccx_history::session_path(&dir, &id) else {
-            self.transcript.push_notice(Notice::Info("This session has no history yet, so there is nothing to review.".into()));
-            return cx.notify();
-        };
-        let Some(inbox_path) = Inbox::default_path() else { return };
-        if let Err(e) = self.spend_gate(RETRO_BUDGET_USD) {
-            self.transcript.push_notice(Notice::Error(format!("Retro not started: {e}")));
-            return cx.notify();
+    /// The agent that runs retros and its runner: `claude -p` (on the pinned account, capped, costed), or `codex exec`
+    /// (ChatGPT login: no cap, no cost figure). The mock stands in for either.
+    fn retro_runner(&self) -> (Box<dyn RetroRunner + Send>, ccx_session::Agent) {
+        let agent = self.settings.retro_agent;
+        let mock = self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude");
+        if agent == ccx_session::Agent::Codex {
+            let program = if mock { self.opts.claude.clone() } else { ccx_proc::resolve_program(agent.cli()).unwrap_or_else(|| agent.cli().into()) };
+            let model = Some(self.settings.retro_codex_model.clone()).filter(|m| !m.is_empty());
+            return (Box::new(CodexRetroRun { program, model, timeout: RETRO_TIMEOUT, cwd: std::env::temp_dir().join("ccx-retro") }), agent);
         }
         let run = RetroRun {
             program: self.opts.claude.clone(),
@@ -254,16 +248,47 @@ impl ChatView {
             account: self.accounts.one_shot_pin(self.settings.retro_account),
             ledger: usage_ledger(),
         };
+        (Box::new(run), agent)
+    }
+
+    /// Session menu → "Run retro": signals from the saved history (a Claude file, or a Codex thread read through
+    /// `thread/read`), one tool-less run on the retro agent, proposals to the inbox.
+    pub(super) fn run_retro(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.improve.running.contains(&id) {
+            return;
+        }
+        self.improve.clear_suggested(&id);
+        let reviewed_codex = self.state.agents.get(&id).is_some_and(|k| k == "codex") || (self.current_session_id().as_deref() == Some(id.as_str()) && self.agent == ccx_session::Agent::Codex);
+        let file = ccx_history::LocalBackend::default_dir().and_then(|dir| ccx_history::session_path(&dir, &id));
+        if file.is_none() && !reviewed_codex {
+            self.transcript.push_notice(Notice::Info("This session has no history yet, so there is nothing to review.".into()));
+            return cx.notify();
+        }
+        let Some(inbox_path) = Inbox::default_path() else { return };
+        let (run, agent) = self.retro_runner();
+        if agent == ccx_session::Agent::Claude {
+            if let Err(e) = self.spend_gate(RETRO_BUDGET_USD) {
+                self.transcript.push_notice(Notice::Error(format!("Retro not started: {e}")));
+                return cx.notify();
+            }
+        }
+        let codex_program = ccx_proc::resolve_program(ccx_session::Agent::Codex.cli()).unwrap_or_else(|| ccx_session::Agent::Codex.cli().into());
         let fallback = self.cwd.clone();
+        let thread = id.clone();
         self.improve.running.insert(id.clone());
-        self.transcript.push_notice(Notice::Info("Retro started: reviewing this session's friction (one short claude run).".into()));
+        self.transcript.push_notice(Notice::Info(format!("Retro started: reviewing this session's friction (one short {} run).", agent.cli())));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
                 .spawn(async move {
+                    if reviewed_codex {
+                        let entries = ccx_session::codex_history::read_thread(&codex_program, &thread).map_err(|e| format!("could not read the ChatGPT thread: {e}"))?;
+                        return ccx_workflow::improve::retro_thread(&thread, &entries, &fallback, &inbox_path, &*run).map(|r| (r, Inbox::load(&inbox_path)));
+                    }
+                    let file = file.ok_or("no history file")?;
                     let folder = ccx_workflow::improve::session_cwd(&file).unwrap_or(fallback);
-                    ccx_workflow::improve::retro_session(&file, &folder, &inbox_path, &run).map(|r| (r, Inbox::load(&inbox_path)))
+                    ccx_workflow::improve::retro_session(&file, &folder, &inbox_path, &*run).map(|r| (r, Inbox::load(&inbox_path)))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -403,11 +428,13 @@ impl ChatView {
         let Some(dir) = ccx_history::LocalBackend::default_dir() else { return };
         let Some(file) = ccx_history::session_path(&dir, &id) else { return };
         let Some(inbox_path) = Inbox::default_path() else { return };
-        if let Err(e) = self.spend_gate(RETRO_BUDGET_USD) {
-            ccx_log::info!("auto retro for {id} skipped: {e}");
-            return;
+        let (run, agent) = self.retro_runner();
+        if agent == ccx_session::Agent::Claude {
+            if let Err(e) = self.spend_gate(RETRO_BUDGET_USD) {
+                ccx_log::info!("auto retro for {id} skipped: {e}");
+                return;
+            }
         }
-        let run = RetroRun { program: self.opts.claude.clone(), model: RETRO_MODEL.into(), max_budget_usd: RETRO_BUDGET_USD, timeout: RETRO_TIMEOUT, cwd: std::env::temp_dir().join("ccx-retro"), account: self.accounts.one_shot_pin(self.settings.retro_account), ledger: usage_ledger() };
         self.improve.auto_last.insert(key, now);
         self.improve.running.insert(id.clone());
         let session = id.clone();
@@ -418,7 +445,7 @@ impl ChatView {
                     if reviewed_on_disk(&session) || !ccx_workflow::signals::from_file(&file).worth_a_retro() {
                         return Ok(None);
                     }
-                    ccx_workflow::improve::retro_session(&file, &folder, &inbox_path, &run).map(|r| Some((r, Inbox::load(&inbox_path))))
+                    ccx_workflow::improve::retro_session(&file, &folder, &inbox_path, &*run).map(|r| Some((r, Inbox::load(&inbox_path))))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
