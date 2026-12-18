@@ -112,7 +112,7 @@ fn slug(p: &Path) -> String {
 }
 
 /// For each of `envs`, its newest `limit` sessions that are not `archived`, followed by its newest `limit` archived
-/// ones. Unlike `scan_dir`, only the directories of these folders are listed in full and only the files returned are
+/// ones. Sessions of the folder's git worktrees (`.claude\worktrees`, also removed ones) count as the folder's. Unlike `scan_dir`, only the directories of these folders are listed in full and only the files returned are
 /// opened, so the cost does not grow with the rest of the history.
 pub fn recent_sessions(root: &Path, envs: &[Environment], limit: usize, archived: impl Fn(&str) -> bool) -> Vec<Vec<SessionInfo>> {
     let projects: Vec<PathBuf> = std::fs::read_dir(root).map(|r| r.flatten().map(|p| p.path()).collect()).unwrap_or_default();
@@ -125,7 +125,8 @@ pub fn recent_sessions(root: &Path, envs: &[Environment], limit: usize, archived
         }
         let name = dir.file_name()?.to_string_lossy().to_ascii_lowercase();
         let cwd = files.iter().take(3).find_map(|(_, f)| head_cwd(f)).map(Environment::from_path);
-        let owners: Vec<usize> = (0..envs.len()).filter(|&i| slugs[i] == name || cwd.as_ref() == Some(&envs[i])).collect();
+        let main = cwd.as_ref().map(|c| crate::project_of(&c.id));
+        let owners: Vec<usize> = (0..envs.len()).filter(|&i| slugs[i] == name || cwd.as_ref() == Some(&envs[i]) || main.as_ref() == Some(&envs[i].id)).collect();
         (!owners.is_empty()).then_some((owners, files))
     });
     let mut cache = std::collections::HashMap::new();
@@ -139,7 +140,7 @@ pub fn recent_sessions(root: &Path, envs: &[Environment], limit: usize, archived
                 let Some(id) = path.file_stem().map(|s| s.to_string_lossy()) else { continue };
                 let list = if archived(&id) { &mut old } else { &mut recent };
                 if list.len() < limit {
-                    list.extend(index_file(path, &mut cache).filter(|s| &s.env == env));
+                    list.extend(index_file(path, &mut cache).filter(|s| &s.env == env || crate::project_of(&s.env.id) == env.id));
                 }
             }
             recent.append(&mut old);

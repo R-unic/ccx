@@ -64,6 +64,20 @@ fn recent_sessions_lists_only_the_asked_folders_up_to_the_limit() {
 }
 
 #[test]
+fn recent_sessions_includes_the_folders_worktree_sessions() {
+    let root = tempfile::tempdir().unwrap();
+    let main = tempfile::tempdir().unwrap();
+    // The worktree folder need not exist (a removed `.claude/worktrees` copy still maps to its project).
+    let wt = main.path().join(".claude").join("worktrees").join("calm-fox");
+    write_session(root.path(), "p1", "plain", &main.path().to_string_lossy(), 2, None);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    write_session(root.path(), "p1-wt", "wt", &wt.to_string_lossy(), 2, None);
+    let got = recent_sessions(root.path(), &[Environment::from_path(main.path())], 30, |_| false);
+    let ids: Vec<&str> = got[0].iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, vec!["wt", "plain"]);
+}
+
+#[test]
 fn search_finds_text_and_honours_cancel() {
     let root = tempfile::tempdir().unwrap();
     write_session(root.path(), "p", "s1", "C:\\x", 6, None);
