@@ -66,8 +66,8 @@ Before a Codex session starts, `ccx_session::instructions::ensure_counterparts` 
 where `CLAUDE.md` (or `.claude/CLAUDE.md`, `~/.claude/CLAUDE.md`) exists and there is no `AGENTS.md` or `AGENTS.override.md`, it
 writes `AGENTS.md` from it, with `@path` import lines inlined (Codex does not follow imports) and a header comment saying where
 it came from. It never touches an existing file, and the user-level copy is made only when `~/.codex` already exists. The
-reverse (a Claude session in a folder with only `AGENTS.md` gets a `CLAUDE.md` containing `@AGENTS.md`) is implemented and
-tested but not called yet.
+reverse runs before Claude sessions: a folder with only `AGENTS.md` gets a `CLAUDE.md` containing `@AGENTS.md`, and
+`~/.claude/CLAUDE.md` is made as an import of `~/.codex/AGENTS.md` when `~/.claude` exists and has none.
 
 ## Rules for later work
 
