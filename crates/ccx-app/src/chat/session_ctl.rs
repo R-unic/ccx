@@ -62,13 +62,21 @@ impl ChatView {
         }
         let resume = self.resume.take().or_else(|| self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()));
         self.load_mcp_off(resume.as_deref());
-        let mut cfg = SessionConfig::new(&self.opts.claude, &self.cwd);
+        let mock = self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude");
+        // Codex runs `codex app-server` found on PATH; the mock stands in for either agent.
+        let program = if self.agent == ccx_session::Agent::Codex && !mock { ccx_proc::resolve_program(self.agent.cli()).unwrap_or_else(|| self.agent.cli().into()) } else { self.opts.claude.clone() };
+        let mut cfg = SessionConfig::new(&program, &self.cwd);
+        cfg.agent = self.agent;
         // A local model: `--model` takes Ollama's own name, and the process is pointed at Ollama below.
-        let local = self.model.and_then(crate::local_models::local_name).is_some();
+        let local = self.agent == ccx_session::Agent::Claude && self.model.and_then(crate::local_models::local_name).is_some();
         cfg.model = self.model.map(|m| crate::local_models::local_name(m).unwrap_or(m).to_owned());
         cfg.effort = self.effort.map(str::to_owned);
         cfg.ultracode = self.ultracode;
         cfg.fast = self.fast;
+        if self.agent != ccx_session::Agent::Claude {
+            // The model list is Claude's: Codex uses its own default until it has a list of its own.
+            (cfg.model, cfg.effort, cfg.ultracode, cfg.fast) = (None, None, false, None);
+        }
         cfg.thinking_display = self.settings.thinking_summaries.then(|| "summarized".to_owned());
         cfg.append_system_prompt = crate::customize::system_prompt(self.settings.efficiency, self.settings.terse_output, self.settings.claude_customize, crate::filter_cmd::rtk_hook_present(), &self.settings.system_prompt);
         if self.settings.auto_merge_worktree {
@@ -95,7 +103,6 @@ impl ChatView {
         // else once it is (`add_prompt_hook_when_idle`).
         cfg.prompt_hook = crate::new_session::hook_command(&self.settings).filter(|_| self.transcript.remote.wanted);
         // Real sessions only: mock runs and tests must not add lines to the user's ledger.
-        let mock = self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude");
         cfg.ledger = ccx_usage::default_path().filter(|_| !cfg!(test) && !mock);
         cfg.permission_mode = self.mode;
         cfg.messaging = Some(self.settings.session_messaging);

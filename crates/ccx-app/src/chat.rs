@@ -395,6 +395,8 @@ pub struct ChatView {
     copy_picked: bool,
     /// ccx turned it on because another session was working in this folder.
     copy_for_busy: bool,
+    /// The coding agent this session drives, fixed once its process has started (`agent` setting for new sessions).
+    agent: ccx_session::Agent,
     model: Option<&'static str>,
     effort: Option<&'static str>,
     ultracode: bool,
@@ -580,6 +582,7 @@ struct LiveSession {
     list: ListState,
     session: Option<Session>,
     queue: Arc<EventQueue>,
+    agent: ccx_session::Agent,
     model: Option<&'static str>,
     effort: Option<&'static str>,
     ultracode: bool,
@@ -639,7 +642,7 @@ struct LiveSession {
 /// Exchange every per-session field of `$a` and `$b` (same names on both).
 macro_rules! swap_live {
     ($a:expr, $b:expr) => {
-        swap_live!(@ $a, $b; uid, transcript, list, session, queue, model, effort, ultracode, fast, mode, worktree, copy_picked, copy_for_busy, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, keep_list_pinned, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer, term, mcp_off, mcp_off_sent)
+        swap_live!(@ $a, $b; uid, transcript, list, session, queue, agent, model, effort, ultracode, fast, mode, worktree, copy_picked, copy_for_busy, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, keep_list_pinned, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer, term, mcp_off, mcp_off_sent)
     };
     (@ $a:expr, $b:expr; $($f:ident),*) => { $( std::mem::swap(&mut $a.$f, &mut $b.$f); )* };
 }
@@ -1206,6 +1209,7 @@ impl ChatView {
             copy_picked: false,
             copy_for_busy: false,
             waker,
+            agent: ccx_session::agent::active(),
             model: defaults::model_id(opts.model.as_deref()),
             effort: None,
             ultracode: false,

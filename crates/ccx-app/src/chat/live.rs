@@ -44,6 +44,7 @@ impl ChatView {
             list,
             session: None,
             queue: EventQueue::new(move || w.wake_for(uid)),
+            agent: ccx_session::agent::active(),
             model: self.default_model(),
             effort: defaults::effort_id(self.settings.effort.as_deref()),
             ultracode: self.settings.ultracode,
@@ -413,6 +414,25 @@ impl ChatView {
             }
         })
         .detach();
+    }
+
+    /// Pick the agent new sessions use and save it. The session on screen follows only while it has not started: a
+    /// process warmed up ahead of time is dropped (it was spawned for the other agent), and a session with a
+    /// conversation keeps its agent.
+    pub(super) fn set_agent(&mut self, a: ccx_session::Agent, cx: &mut Context<Self>) {
+        if let Some(why) = a.unavailable() {
+            self.toast(Notice::Error(why));
+            return;
+        }
+        self.settings.agent = a;
+        ccx_session::agent::set_active(a);
+        self.settings.save();
+        let blank = self.turns == 0 && self.resume.is_none() && self.transcript.items.is_empty() && self.outbox.items.is_empty();
+        if blank && self.agent != a {
+            self.session = None;
+            self.agent = a;
+        }
+        cx.notify();
     }
 
     /// Change the idle exit (minutes, 0 = never) and save it. Replaces a `--idle-exit` given at start.

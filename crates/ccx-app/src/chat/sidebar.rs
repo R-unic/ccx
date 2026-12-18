@@ -44,6 +44,21 @@ fn day_group(day: i64, today: i64) -> (u8, &'static str) {
     }
 }
 
+/// The generic mark on a session row for its agent (no vendor logos).
+fn agent_mark(a: ccx_session::Agent) -> &'static str {
+    match a {
+        ccx_session::Agent::Claude => "\u{25C6}",
+        ccx_session::Agent::Codex => "\u{25B2}",
+    }
+}
+
+/// Marks are only worth the room once more than one agent is in play: the first-run picks name two, or a live row
+/// already runs something other than Claude.
+fn show_agent_marks(used: &[String], live: impl IntoIterator<Item = ccx_session::Agent>) -> bool {
+    let both = ["claude", "codex"].iter().all(|k| used.iter().any(|u| u == k));
+    both || live.into_iter().any(|a| a != ccx_session::Agent::Claude)
+}
+
 /// The heading to draw above each row, from each row's group: only where the group changes.
 fn headings(groups: impl IntoIterator<Item = &'static str>) -> Vec<Option<&'static str>> {
     let mut last = "";
@@ -239,6 +254,7 @@ impl ChatView {
         let archived_here = self.saved.iter().filter(|s| self.state.is_archived(&s.id)).count();
         let dark = self.settings.theme == theme::Mode::Dark;
         let cur_uid = self.uid;
+        let show_marks = show_agent_marks(&self.settings.agents_used, rows.iter().map(|r| self.live_agent(r.0)));
         div()
             .children(self.session_menu_view(cx))
             .w(px(width))
@@ -466,7 +482,10 @@ impl ChatView {
                             .child({
                                 let unread = !cur && self.parked.iter().any(|p| p.uid == uid && p.unread);
                                 let (c, pulse) = Self::session_dot(*st, unread).map_or((st.color(), false), |(c, p, _)| (c, p));
-                                ui::dot(("live-dot", i), if waits.is_some() { theme::accent() } else { c }, pulse)
+                                let dot = ui::dot(("live-dot", i), if waits.is_some() { theme::accent() } else { c }, pulse);
+                                let agent = self.live_agent(uid);
+                                let mark = show_marks.then(|| div().id(("live-agent", i)).text_xs().text_color(if cur { theme::text() } else { theme::sidebar_dim() }).tooltip(ui::tip(agent.name())).child(agent_mark(agent)));
+                                div().flex().items_center().gap_1().child(dot).children(mark)
                             })
                             .child(
                                 div()
@@ -703,5 +722,16 @@ mod tests {
         assert_eq!([ago(5), ago(300), ago(7_200), ago(3 * 86_400), ago(21 * 86_400), ago(800 * 86_400)], ["now", "5m", "2h", "3d", "3w", "2y"]);
         assert_eq!([day_group(10, 10), day_group(9, 10), day_group(3, 10), day_group(2, 10), day_group(0, 40)], [(0, "Today"), (1, "Yesterday"), (2, "Previous 7 days"), (3, "Previous 30 days"), (4, "Older")]);
         assert_eq!(headings(["Today", "Today", "Older"]), [Some("Today"), None, Some("Older")]);
+    }
+
+    #[test]
+    fn agent_marks_show_only_with_two_agents() {
+        use ccx_session::Agent::*;
+        let both = vec!["claude".to_owned(), "codex".to_owned()];
+        assert!(!show_agent_marks(&[], [Claude, Claude]));
+        assert!(!show_agent_marks(&["claude".to_owned()], [Claude]));
+        assert!(show_agent_marks(&both, [Claude]));
+        assert!(show_agent_marks(&[], [Claude, Codex]));
+        assert_ne!(agent_mark(Claude), agent_mark(Codex));
     }
 }

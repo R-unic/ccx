@@ -48,6 +48,14 @@ impl ChatView {
         self.parked.iter().find(|p| p.uid == uid).and_then(|p| p.session_id())
     }
 
+    /// The agent the live session `uid` drives.
+    pub(super) fn live_agent(&self, uid: u64) -> ccx_session::Agent {
+        if uid == self.uid {
+            return self.agent;
+        }
+        self.parked.iter().find(|p| p.uid == uid).map_or(self.agent, |p| p.agent)
+    }
+
     pub(super) fn set_archived(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
         self.state.set_archived(id, on);
         self.save_state();

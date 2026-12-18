@@ -438,7 +438,13 @@ impl ChatView {
                 }
             })));
         let sys_box = div().w(px(360.)).flex().flex_col().items_end().gap_1().child(div().w_full().px_2().py_1().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::border()).child(self.system_prompt_input.clone())).child(div().text_xs().text_color(theme::dim()).child(format!("{} / {} characters", self.system_prompt_input.read(cx).text().trim().chars().count(), crate::settings::SYSTEM_PROMPT_MAX)));
+        let agent_opts = ccx_session::Agent::ALL.iter().map(|a| (if *a == ccx_session::Agent::Claude { "set-agent-claude" } else { "set-agent-codex" }, if *a == ccx_session::Agent::Claude { "Claude" } else { "ChatGPT" }, s.agent == *a)).collect();
+        let agent_ctl = ui::segmented(agent_opts, false, |i| {
+            let a = ccx_session::Agent::ALL[i];
+            Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_agent(a, cx)))
+        });
         let mut rows = self.session_default_rows(cx);
+        rows.push(("Coding agent", "Which agent new sessions use: Claude (Claude Code) or ChatGPT (Codex, signed in with your ChatGPT account). A session keeps its agent once it has started. Hooks, accounts, rewind and Remote Control are Claude only for now.", agent_ctl.into_any_element()));
         rows.extend([
             ("Live session limit", "Most {cli} processes at once (1-8). Starting another stops the least recently used idle one.", stepper),
             ("Stop idle sessions after", "A {cli} process with nothing running is stopped after this long to free memory; its history stays and the next message resumes it. Never with Remote Control on. Within an hour the prompt cache is usually still warm.", idle_ctl.into_any_element()),

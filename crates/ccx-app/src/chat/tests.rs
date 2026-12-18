@@ -575,6 +575,30 @@ fn live_sessions_switch_and_close(cx: &mut TestAppContext) {
     });
 }
 
+/// The agent picked in Settings applies to a session that has not started and to new ones; a started session keeps its own.
+#[gpui::test]
+fn agent_pick_applies_to_blank_and_new_sessions_only(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    view.update(cx, |v, cx| v.submit("one".into(), cx));
+    wait_for(&view, cx, "turn A", |v| v.turns == 1 && !v.turn_active && !v.busy());
+    let a = view.read_with(cx, |v, _| v.uid);
+    view.update(cx, |v, cx| v.set_agent(ccx_session::Agent::Codex, cx));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.settings.agent, ccx_session::Agent::Codex);
+        assert_eq!(v.agent, ccx_session::Agent::Claude, "a started session keeps its agent");
+    });
+    view.update(cx, |v, cx| v.new_session(folder("b"), cx));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.agent, ccx_session::Agent::Codex);
+        assert_eq!(v.live_agent(a), ccx_session::Agent::Claude);
+        assert_eq!(v.live_agent(v.uid), ccx_session::Agent::Codex);
+    });
+    // A blank session follows the setting back.
+    view.update(cx, |v, cx| v.set_agent(ccx_session::Agent::Claude, cx));
+    view.read_with(cx, |v, _| assert_eq!(v.agent, ccx_session::Agent::Claude));
+}
+
 /// The cap stops the least recently active idle session, and never a busy or permission-waiting one.
 #[gpui::test]
 fn live_cap_stops_idle_sessions_only(cx: &mut TestAppContext) {
