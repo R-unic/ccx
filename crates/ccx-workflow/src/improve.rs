@@ -94,8 +94,21 @@ pub fn recurring_in_folder(session_file: &Path) -> Vec<signals::Recurring> {
 /// project), and add its proposals to the inbox at `inbox_path`. The inbox is re-read just before writing, so a long retro does not overwrite
 /// decisions made meanwhile.
 pub fn retro_session(session_file: &Path, folder: &Path, inbox_path: &Path, run: &RetroRun) -> Result<RetroReport, String> {
-    let folder = &ccx_history::project_of(folder);
     let sig = signals::from_file(session_file);
+    let repeated = if sig.evidence.is_empty() { Vec::new() } else { recurring_in_folder(session_file) };
+    retro_signals(sig, repeated, folder, inbox_path, run, None)
+}
+
+/// Run a retro on a saved Codex thread (its `thread/read` entries). Same proposals and inbox as [`retro_session`];
+/// recurrence across sibling sessions is not looked for (Codex threads are not read from disk). The reviewing run
+/// itself still goes through `run` (Claude); a Codex runner is not built.
+pub fn retro_thread(thread_id: &str, entries: &[ccx_proto::codex::ThreadEntry], folder: &Path, inbox_path: &Path, run: &RetroRun) -> Result<RetroReport, String> {
+    let sig = signals::from_thread(thread_id, entries);
+    retro_signals(sig, Vec::new(), folder, inbox_path, run, Some("Codex"))
+}
+
+fn retro_signals(sig: SessionSignals, repeated: Vec<signals::Recurring>, folder: &Path, inbox_path: &Path, run: &RetroRun, product: Option<&str>) -> Result<RetroReport, String> {
+    let folder = &ccx_history::project_of(folder);
     if sig.evidence.is_empty() {
         // Still a retro of this session: record it so one is not suggested afterwards.
         let mut inbox = Inbox::load(inbox_path);
@@ -103,13 +116,12 @@ pub fn retro_session(session_file: &Path, folder: &Path, inbox_path: &Path, run:
         inbox.save(inbox_path).map_err(|e| format!("could not save the inbox: {e}"))?;
         return Ok(RetroReport { signals: sig, added: 0, cost_usd: 0.0 });
     }
-    let repeated = recurring_in_folder(session_file);
     let claude_md = std::fs::read_to_string(folder.join("CLAUDE.md")).ok();
     let before = Inbox::load(inbox_path);
     let rejected = before.rejected_for(folder);
     let accepted = before.accepted_for(folder);
     let skills = crate::skills::project_skills(folder);
-    let p = prompt(&RetroInput { folder, signals: &sig, repeated: &repeated, claude_md: claude_md.as_deref(), rejected: &rejected, accepted: &accepted, skills: &skills, product: None });
+    let p = prompt(&RetroInput { folder, signals: &sig, repeated: &repeated, claude_md: claude_md.as_deref(), rejected: &rejected, accepted: &accepted, skills: &skills, product });
     let evidence_count = sig.evidence.len() + repeated.len();
     let mut out = run.run(&p, evidence_count)?;
     if let Some(md) = claude_md.as_deref() {
@@ -176,6 +188,28 @@ mod tests {
         assert_eq!(n, 3);
         assert!((m - 2.0 / 3.0).abs() < 0.01, "{m}");
         assert_eq!(friction_since(&first, u64::MAX / 4), None, "nothing is newer than the far future");
+    }
+
+    #[test]
+    fn a_codex_thread_gives_the_same_signals_and_an_empty_one_still_records_a_retro() {
+        use ccx_proto::codex::ThreadEntry;
+        let entries = vec![
+            ThreadEntry::User("build it".into()),
+            ThreadEntry::Assistant("I ran cargo build.".into()),
+            ThreadEntry::User("No, use rtk cargo build.".into()),
+            ThreadEntry::Tool { id: "1".into(), name: "Bash".into(), input: serde_json::json!({"command": "cargo build"}), result: Some("error".into()), is_error: true },
+        ];
+        let s = signals::from_thread("t1", &entries);
+        assert_eq!(s.session_id, "t1");
+        assert_eq!(s.user_turns, 2);
+        assert_eq!(s.tool_calls, 1);
+        assert_eq!(s.count(crate::signals::Kind::Correction), 1);
+        assert_eq!(s.count(crate::signals::Kind::ToolError), 1);
+        let d = tempfile::tempdir().unwrap();
+        let inbox = d.path().join("improvements.json");
+        let run = RetroRun { program: "unused".into(), model: "haiku".into(), max_budget_usd: 0.1, timeout: Duration::from_secs(1), cwd: d.path().join("retro"), account: None, ledger: None };
+        let r = retro_thread("t2", &[ThreadEntry::User("hi".into())], d.path(), &inbox, &run).unwrap();
+        assert_eq!(r.added, 0);
     }
 
     /// End to end against mock-claude: history file → signals → retro → inbox. Skipped when mock-claude is not built.

@@ -1055,6 +1055,7 @@ dependencies = [
  "ccx-git",
  "ccx-history",
  "ccx-proc",
+ "ccx-proto",
  "ccx-usage",
  "serde",
  "serde_json",

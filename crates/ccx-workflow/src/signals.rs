@@ -140,6 +140,22 @@ pub fn from_file(path: &Path) -> SessionSignals {
     from_history(&id, &ccx_history::load_history(path, usize::MAX))
 }
 
+/// Signals of a saved Codex thread (its `thread/read` entries). The entries already use the same tool names
+/// (`Bash`, `Edit`, ...) as Claude's history, so the same detectors apply.
+pub fn from_thread(thread_id: &str, entries: &[ccx_proto::codex::ThreadEntry]) -> SessionSignals {
+    use ccx_proto::codex::ThreadEntry;
+    let h: Vec<HistoryEntry> = entries
+        .iter()
+        .map(|e| match e {
+            ThreadEntry::User(t) => HistoryEntry::Message(Role::User, t.clone()),
+            ThreadEntry::Assistant(t) => HistoryEntry::Message(Role::Assistant, t.clone()),
+            ThreadEntry::Thinking(t) => HistoryEntry::Thinking(t.clone()),
+            ThreadEntry::Tool { id, name, input, result, is_error } => HistoryEntry::Tool { id: id.clone(), name: name.clone(), input: input.clone(), result: result.clone(), is_error: *is_error },
+        })
+        .collect();
+    from_history(thread_id, &h)
+}
+
 pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignals {
     let mut s = SessionSignals { session_id: session_id.into(), ..Default::default() };
     let mut last_assistant = String::new();
