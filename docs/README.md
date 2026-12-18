@@ -42,6 +42,7 @@ into `target-shot\` the first time. `shots\` is gitignored.
 | [findings/big-reads-2026-12-10.md](findings/big-reads-2026-12-10.md) | What big whole-file reads cost (M10.5 replay) |
 | [findings/test-wait-2026-12-12.md](findings/test-wait-2026-12-12.md) | Where the wait for `cargo test --workspace` goes |
 | [findings/commit-mine-real-claude-2026-12-11.md](findings/commit-mine-real-claude-2026-12-11.md) | `ccx commit-mine` partial commits and shell-edit splits with a real `claude` |
+| [findings/retro-review-2026-12-18.md](findings/retro-review-2026-12-18.md) | What retros produced, which rejections point at ccx, what is built |
 
 ## Roadmap (unfinished)
 
