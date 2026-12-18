@@ -2,6 +2,19 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.49.0] - 2026-12-16
+
+### Features
+
+- images: Copy images to the clipboard from thumbnails and the full-size view (`19dd137`)
+- links: Pointer, dotted underline and page preview on hovering a link (`6c94241`)
+
+### Fixes
+
+- handoff: Don't quote the old handoff note when handing off again (`414900b`)
+- tools: Make Run in background react at once (`16cb164`)
+- tasks: Keep a pinned task list above the composer across a rebuild (`313bd6f`)
+
 ## [0.48.0] - 2026-12-14
 
 ### Features
