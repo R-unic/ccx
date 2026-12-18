@@ -15,4 +15,5 @@ serde_json.workspace = true
 
 [dev-dependencies]
 ccx-checkpoint.workspace = true
+ccx-workflow.workspace = true
 tempfile = "3"

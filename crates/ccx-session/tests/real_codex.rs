@@ -54,3 +54,53 @@ fn real_codex_chat_then_resume_in_a_new_process() {
     println!("turn 2: {} in={} cached={} out={} answer={}", r.subtype, r.input_tokens, r.cache_read_tokens, r.output_tokens, answer(&t2));
     assert!(answer(&t2).contains("kumquat"), "{}", answer(&t2));
 }
+
+/// A workflow run on Codex (the runner's prompt as one live turn, then its check), then a retro of that thread through
+/// `codex exec`. Two model turns.
+#[test]
+#[ignore]
+fn real_codex_workflow_then_retro_of_its_thread() {
+    use ccx_workflow::{Action, BudgetInput, Outcome, Runner, TurnEnd, Workflow};
+    let codex = ccx_proc::resolve_program("codex").expect("codex not found");
+    let cwd = std::env::temp_dir().join("ccx-real-codex-wf");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let wf = Workflow::parse("name = \"live\"\nagent = \"codex\"\nenv = \".\"\n[[step]]\nprompt = \"Reply with just: ok\"\ncheck = \"cargo --version\"\nmax_iterations = 2\n").unwrap();
+    let mut runner = Runner::new(wf, &cwd);
+    let b = BudgetInput::default();
+    let (tx, wake) = mpsc::channel();
+    let q = EventQueue::new(move || {
+        let _ = tx.send(());
+    });
+    let mut cfg = SessionConfig::new(&codex, &cwd);
+    cfg.agent = Agent::Codex;
+    cfg.model = Some("gpt-6-luna".into());
+    let s = Session::start(cfg, q.clone()).unwrap();
+    let mut t = Transcript::new(None);
+    let mut action = runner.start(&b);
+    let outcome = loop {
+        action = match action {
+            Action::Send(p) => {
+                turn(&s, &q, &wake, &mut t, &p);
+                runner.turn_ended(TurnEnd::Success, &b)
+            }
+            Action::RunCheck { command, timeout } => runner.check_done(ccx_workflow::run_check(&command, &cwd, timeout), &b),
+            Action::Finished(o) => break o,
+            other => panic!("unexpected {other:?}"),
+        };
+    };
+    println!("workflow outcome: {outcome:?}, turns {}", runner.record().turns);
+    assert_eq!(outcome, Outcome::Completed);
+    let id = t.init.as_ref().unwrap().session_id.clone();
+    drop(s);
+    // The thread comes back through thread/read, and a retro of it runs through codex exec.
+    let mut entries = ccx_session::codex_history::read_thread(&codex, &id).unwrap();
+    println!("thread entries: {}", entries.len());
+    assert!(!entries.is_empty());
+    entries.push(ccx_proto::codex::ThreadEntry::User("No, use rtk for every command.".into()));
+    let sig = ccx_workflow::signals::from_thread(&id, &entries);
+    assert_eq!(sig.count(ccx_workflow::signals::Kind::Correction), 1);
+    let inbox = tempfile::tempdir().unwrap();
+    let run = ccx_workflow::retro::CodexRetroRun { program: codex, model: Some("gpt-6-luna".into()), timeout: Duration::from_secs(120), cwd: inbox.path().join("retro") };
+    let r = ccx_workflow::improve::retro_thread(&id, &entries, &cwd, &inbox.path().join("inbox.json"), &run).unwrap();
+    println!("retro: {} proposals added", r.added);
+}
