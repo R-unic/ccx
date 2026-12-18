@@ -68,6 +68,7 @@ pub fn diff_view(key: &str, p: &EditPreview) -> AnyElement {
         return div().text_xs().text_color(theme::tool_text()).child("No changes.").into_any_element();
     }
     let key = crate::ui::scroll_key(&format!("{key}\u{0}{}", p.path));
+    let lang = lang_for_path(&p.path);
     let state = diff_state(key);
     let limit = if state.expanded { MAX_EXPANDED_LINES } else { MAX_LINES };
     let mut shown = 0usize;
@@ -89,8 +90,22 @@ pub fn diff_view(key: &str, p: &EditPreview) -> AnyElement {
             };
             let no = l.new_no.or(l.old_no).map(|n| n.to_string()).unwrap_or_default();
             let mut text = div().flex_1().whitespace_nowrap().flex().child(div().w(px(12.)).flex_none().text_color(theme::tool_text()).child(marker));
+            // Colour the whole line, then cut the colour runs along the span boundaries (spans are separate boxes).
+            let line_text: String = l.spans.iter().map(|s| s.text.as_str()).collect();
+            let runs = lang.map(|g| highlight(g, &line_text)).unwrap_or_default();
+            let mut at = 0usize;
             for s in &l.spans {
-                let mut seg = div().flex_none().child(s.text.replace(' ', "\u{a0}"));
+                let (from, to) = (at, at + s.text.len());
+                at = to;
+                let hs = runs
+                    .iter()
+                    .filter(|(r, _)| r.start < to && r.end > from)
+                    .map(|(r, c)| {
+                        let (a, b) = (r.start.max(from) - from, r.end.min(to) - from);
+                        (nbsp_text(&s.text[..a]).len()..nbsp_text(&s.text[..b]).len(), HighlightStyle { color: Some(*c), ..Default::default() })
+                    })
+                    .collect::<Vec<_>>();
+                let mut seg = div().flex_none().child(StyledText::new(nbsp_text(&s.text)).with_highlights(hs));
                 if s.changed {
                     seg = seg.bg(changed_bg(l.kind));
                 }
@@ -139,7 +154,146 @@ pub fn diff_view(key: &str, p: &EditPreview) -> AnyElement {
 }
 
 fn code_block(text: String) -> Div {
-    div().w_full().px_3().py_2().rounded(crate::ui::radius(8.)).bg(theme::tool_bg()).border_1().border_color(theme::tool_border()).text_xs().font_family(mono()).child(text)
+    code_frame().child(text)
+}
+
+fn code_frame() -> Div {
+    div().w_full().px_3().py_2().rounded(crate::ui::radius(8.)).bg(theme::tool_bg()).border_1().border_color(theme::tool_border()).text_xs().font_family(mono())
+}
+
+/// A code block with syntax colours and its indentation kept (spaces and tabs are not collapsed or trimmed).
+fn highlighted_block(text: &str, runs: Vec<(std::ops::Range<usize>, Hsla)>) -> Div {
+    let text = SharedString::from(indent_safe(text));
+    let hs = runs.into_iter().map(|(r, c)| (r, HighlightStyle { color: Some(c), ..Default::default() })).collect::<Vec<_>>();
+    code_frame().child(StyledText::new(text).with_highlights(hs))
+}
+
+/// Spaces become non-breaking ones and tabs four of them, so a diff line keeps its indent inside a flex box.
+fn nbsp_text(s: &str) -> SharedString {
+    s.replace('\t', "    ").replace(' ', "\u{a0}").into()
+}
+
+/// Tabs become four spaces so indents render at a steady width. Each tab grows the text by three bytes, so highlight
+/// runs must be computed on this text, never on the original.
+fn indent_safe(text: &str) -> String {
+    text.replace('\t', "    ")
+}
+
+/// The syntax-highlighter language tag for a file path, `None` when the file type has no grammar.
+pub fn lang_for_path(path: &str) -> Option<&'static str> {
+    let ext = path.rsplit(['/', '\\']).next()?.rsplit_once('.')?.1.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "rs" => "rust",
+        "py" | "pyw" => "python",
+        "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" => "js",
+        "json" | "jsonc" => "json",
+        "sh" | "bash" | "zsh" => "bash",
+        "toml" => "toml",
+        _ => return None,
+    })
+}
+
+/// Highlight language for a tool's output, from its input: the file a Read opened, or the shell for command output.
+pub fn result_lang(name: &str, input: Option<&Value>) -> Option<&'static str> {
+    match name {
+        "Read" => lang_for_path(input?.get("file_path")?.as_str()?),
+        _ => None,
+    }
+}
+
+const HL_CACHE: usize = 64;
+
+thread_local! {
+    static HL_ENGINE: std::cell::RefCell<ccx_md::Engine> = Default::default();
+    static HL_CACHE_MAP: std::cell::RefCell<std::collections::HashMap<u64, std::rc::Rc<Vec<ccx_md::HlRun>>>> = Default::default();
+}
+
+/// Colour runs for `text` (byte ranges into it), computed on the UI thread. Only the lines a card shows come here
+/// (at most `MAX_EXPANDED_LINES`, capped at `MAX_HIGHLIGHT_BYTES`), and results are cached by content so a repaint
+/// costs a hash.
+fn highlight(lang: &str, text: &str) -> Vec<(std::ops::Range<usize>, Hsla)> {
+    use std::hash::{Hash, Hasher};
+    if text.len() > ccx_md::MAX_HIGHLIGHT_BYTES || !ccx_md::Engine::supports(lang) {
+        return Vec::new();
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (lang, text).hash(&mut h);
+    let key = h.finish();
+    let cached = HL_CACHE_MAP.with(|m| m.borrow().get(&key).cloned());
+    let runs = cached.unwrap_or_else(|| {
+        let runs = std::rc::Rc::new(HL_ENGINE.with(|e| e.borrow_mut().highlight(lang, text)).unwrap_or_default());
+        HL_CACHE_MAP.with(|m| {
+            let mut m = m.borrow_mut();
+            if m.len() >= HL_CACHE {
+                m.clear();
+            }
+            m.insert(key, runs.clone());
+        });
+        runs
+    });
+    runs.iter().filter(|r| (r.end as usize) <= text.len() && text.is_char_boundary(r.start as usize) && text.is_char_boundary(r.end as usize)).map(|r| (r.start as usize..r.end as usize, theme::token(r.token))).collect()
+}
+
+/// Splits `Read` output (`  12→code` or `  12<TAB>code`) into the line-number prefix and code of each line.
+/// `None` unless every non-blank line has a prefix.
+fn split_numbered(text: &str) -> Option<Vec<(&str, &str)>> {
+    let mut out = Vec::new();
+    for line in text.split('\n') {
+        let digits = line.trim_start().bytes().take_while(u8::is_ascii_digit).count();
+        let lead = line.len() - line.trim_start().len();
+        let rest = &line[lead + digits..];
+        let sep = rest.chars().next().filter(|c| matches!(c, '→' | '\t'));
+        match sep {
+            Some(c) if digits > 0 => {
+                let cut = lead + digits + c.len_utf8();
+                out.push((&line[..cut], &line[cut..]));
+            }
+            _ if line.trim().is_empty() => out.push(("", line)),
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// The shown text with colour runs for `lang`. Numbered `Read` lines keep their prefix; only the code is coloured.
+fn highlighted_text(lang: &str, text: &str) -> (String, Vec<(std::ops::Range<usize>, Hsla)>) {
+    let Some(lines) = split_numbered(text) else {
+        let shown = indent_safe(text);
+        let runs = highlight(lang, &shown);
+        return (shown, runs);
+    };
+    let code: String = lines.iter().map(|(_, c)| indent_safe(c)).collect::<Vec<_>>().join("\n");
+    let runs = highlight(lang, &code);
+    // Map each run from `code` to the display text, which has a prefix in front of every line; a run may span lines.
+    let mut display = String::with_capacity(text.len());
+    let mut starts: Vec<(usize, usize)> = Vec::with_capacity(lines.len()); // (offset in code, offset in display)
+    let mut code_at = 0;
+    for (i, (prefix, c)) in lines.iter().enumerate() {
+        if i > 0 {
+            display.push('\n');
+        }
+        display.push_str(prefix);
+        starts.push((code_at, display.len()));
+        let c = indent_safe(c);
+        display.push_str(&c);
+        code_at += c.len() + 1;
+    }
+    let mut mapped = Vec::with_capacity(runs.len());
+    for (r, color) in runs {
+        let first = starts.partition_point(|s| s.0 <= r.start).saturating_sub(1);
+        for &(c0, d0) in &starts[first..] {
+            if c0 >= r.end {
+                break;
+            }
+            let line_len = display[d0..].find('\n').unwrap_or(display.len() - d0);
+            let from = r.start.max(c0) - c0;
+            let to = (r.end - c0).min(line_len);
+            if from < to {
+                mapped.push((d0 + from..d0 + to, color));
+            }
+        }
+    }
+    (display, mapped)
 }
 
 /// The first `max` lines of `s` and how many lines that leaves out.
@@ -150,12 +304,18 @@ fn clip_lines(s: &str, max: usize) -> (String, usize) {
 }
 
 /// A code block that shows `max` lines, with a toggle for the rest. `key` owns the expanded flag.
-fn long_block(key: &str, text: &str, max: usize, style: impl Fn(Div) -> Div) -> AnyElement {
+fn long_block(key: &str, text: &str, max: usize, lang: Option<&str>, style: impl Fn(Div) -> Div) -> AnyElement {
     let key = crate::ui::scroll_key(key);
     let expanded = diff_state(key).expanded;
     let (shown, left) = clip_lines(text, if expanded { MAX_EXPANDED_LINES } else { max });
     let hidden = clip_lines(text, max).1;
-    let block = style(code_block(shown));
+    let block = match lang {
+        Some(lang) => {
+            let (display, runs) = highlighted_text(lang, &shown);
+            style(highlighted_block(&display, runs))
+        }
+        None => style(code_block(indent_safe(&shown))),
+    };
     if hidden == 0 {
         return block.into_any_element();
     }
@@ -196,7 +356,11 @@ pub fn input_body(key: &str, name: &str, input: Option<&Value>, preview: Option<
             div().w_full().flex().flex_col().gap_1().children(blocks.into_iter().enumerate().map(|(i, b)| crate::md_view::render_one(b, (1 << 32) + 4096 + i))).into_any_element()
         }
         "Bash" | "PowerShell" if v.get("command").and_then(Value::as_str).is_some() => {
-            let mut d = div().w_full().flex().flex_col().gap_1().child(code_block(format!("$ {}", v["command"].as_str().unwrap_or(""))));
+            let cmd = indent_safe(v["command"].as_str().unwrap_or(""));
+            let runs = highlight("bash", &cmd);
+            // The "$ " prompt is two bytes in front of the command, so every run moves by two.
+            let runs = runs.into_iter().map(|(r, c)| (r.start + 2..r.end + 2, c)).collect();
+            let mut d = div().w_full().flex().flex_col().gap_1().child(highlighted_block(&format!("$ {cmd}"), runs));
             if let Some(desc) = v.get("description").and_then(Value::as_str) {
                 d = d.child(div().text_xs().text_color(theme::tool_text()).child(desc.to_owned()));
             }
@@ -238,9 +402,9 @@ pub fn input_body(key: &str, name: &str, input: Option<&Value>, preview: Option<
             if !head.is_empty() {
                 d = d.child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(head));
             }
-            d.child(long_block(&format!("{key}-prompt"), str_field(v, "prompt").unwrap_or(""), 24, |b| b.font_family(".SystemUIFont"))).into_any_element()
+            d.child(long_block(&format!("{key}-prompt"), str_field(v, "prompt").unwrap_or(""), 24, None, |b| b.font_family(".SystemUIFont"))).into_any_element()
         }
-        _ => long_block(&format!("{key}-input"), &serde_json::to_string_pretty(v).unwrap_or_default(), 24, |b| b),
+        _ => long_block(&format!("{key}-input"), &serde_json::to_string_pretty(v).unwrap_or_default(), 24, Some("json"), |b| b),
     }
 }
 
@@ -310,6 +474,33 @@ mod tests {
     }
 
     #[core::prelude::v1::test]
+    fn language_comes_from_the_file_extension() {
+        assert_eq!(lang_for_path("C:\\a\\b.RS"), Some("rust"));
+        assert_eq!(lang_for_path("x/y.tsx"), Some("js"));
+        assert_eq!(lang_for_path("Makefile"), None);
+        assert_eq!(result_lang("Read", Some(&json!({"file_path": "a.py"}))), Some("python"));
+        assert_eq!(result_lang("Bash", Some(&json!({"command": "ls"}))), None);
+    }
+
+    #[core::prelude::v1::test]
+    fn numbered_read_output_keeps_its_prefix_and_indent() {
+        let text = "     1\tfn main() {\n     2\t\tlet x = 1;\n     3\t}";
+        let (display, runs) = highlighted_text("rust", text);
+        assert_eq!(display, "     1\tfn main() {\n     2\t    let x = 1;\n     3\t}");
+        let word = |r: &std::ops::Range<usize>| &display[r.clone()];
+        assert!(runs.iter().any(|(r, _)| word(r) == "fn"), "keyword coloured after the prefix");
+        assert!(runs.iter().any(|(r, _)| word(r) == "let"), "second line shifted past its prefix and the expanded tab");
+        assert!(runs.iter().all(|(r, _)| !word(r).contains('\n')));
+    }
+
+    #[core::prelude::v1::test]
+    fn unnumbered_text_is_highlighted_as_is() {
+        let (display, runs) = highlighted_text("json", "{\n\t\"a\": 1\n}");
+        assert_eq!(display, "{\n    \"a\": 1\n}");
+        assert!(runs.iter().any(|(r, _)| &display[r.clone()] == "1"));
+    }
+
+    #[core::prelude::v1::test]
     fn grep_options_summary() {
         let v = json!({"pattern": "x", "path": "src", "glob": "*.rs", "-i": true, "-n": true, "head_limit": 10});
         assert_eq!(grep_options(&v), "in src · glob *.rs · ignore case · limit 10");
@@ -318,11 +509,12 @@ mod tests {
 }
 
 /// Tool output: the first lines, the rest on request. `key` as in [`input_body`].
-pub fn result_body(key: &str, text: &str, is_error: bool) -> AnyElement {
+pub fn result_body(key: &str, text: &str, is_error: bool, lang: Option<&str>) -> AnyElement {
     if text.trim().is_empty() {
         return div().into_any_element();
     }
-    long_block(&format!("{key}-result"), text, 30, |b| b.text_color(if is_error { theme::danger() } else { theme::tool_text() }))
+    let lang = lang.filter(|_| !is_error);
+    long_block(&format!("{key}-result"), text, 30, lang, |b| b.text_color(if is_error { theme::danger() } else { theme::tool_text() }))
 }
 
 #[cfg(test)]
