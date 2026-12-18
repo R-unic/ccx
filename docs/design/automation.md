@@ -150,6 +150,15 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
 8. **Account** (`retro_account`, default the active one): retros and evaluations can run on another stored account
    through `cswap run <n> --require-session --share-history --`, the same launch a pinned session uses, so the spend
    comes off that account's limits. Chosen under "Run on account" in the Self-improvement view.
+9. **Agent** (`retro_agent`, `workflow_agent`, default Claude; built 2026-12-18). "Run retros with" in the
+   Self-improvement view picks `claude -p` or `codex exec` (read-only, ephemeral, strict output schema, ChatGPT login;
+   [findings](../findings/codex-exec-retro-2026-12-18.md)). A Codex retro has no weekly cap check, no cost figure and
+   no account pin, and `retro_codex_model` names the model when Codex's default is rejected by the plan. "Run retro"
+   on a ChatGPT session reads the thread through `thread/read` and the prompt says "Codex session" and forbids
+   permission rules. Workflows: "Run workflows with" on the Workflows card sets the agent of a workflow's job session,
+   and a workflow file may set `agent = "claude" | "codex"` to override it; a Codex job ignores the file's `model` and
+   `allowed_tools`. Checked on the mock and against one live `codex exec` turn; a live Codex workflow run and a live
+   Codex-thread retro are not yet run.
 
 9. **Self-audit** (`audit`, no tokens; "Audit of the loop itself" panel and an "Audit warnings" tile in the view): the
    loop checks its own record against the files and history, per folder, whenever the view opens or a proposal is
