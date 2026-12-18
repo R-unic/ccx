@@ -80,6 +80,8 @@ impl ChatView {
         cfg.read_hook = crate::read_dedup::hook_command(&self.settings);
         // Conflict guard and build lock: no process starts for Bash calls other than `git add`/`git commit` and builds.
         cfg.hooks = crate::guard::hook_groups(crate::guard::hook_command(&self.settings).as_deref(), crate::build_lock::hook_command(&self.settings).as_deref());
+        // Refuses once a Bash call that would print a big file bundle or a transcript whole.
+        cfg.hooks.extend(crate::bulk_output::hook_command(&self.settings).map(|c| crate::bulk_output::hook_groups(&c)).unwrap_or_default());
         // Edits made through Bash or PowerShell: async hooks on every call, so none of them waits.
         cfg.hooks.extend(crate::guard_bash::hook_command(&self.settings).map(|c| crate::guard_bash::hook_groups(&c)).unwrap_or_default());
         // Only where a phone prompt can arrive: the hook starts a process (about 90 ms) before every prompt reaches the
