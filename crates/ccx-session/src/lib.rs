@@ -1,6 +1,7 @@
 //! One live agent process (`Session`, `claude` today) and the pure reducer that turns its events into transcript rows.
 
 pub mod agent;
+pub mod broker;
 pub mod session;
 pub use agent::{Agent, Capabilities};
 pub mod codex_history;
