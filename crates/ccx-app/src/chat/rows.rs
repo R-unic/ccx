@@ -199,6 +199,8 @@ impl ChatView {
                 let block = if block_ix < c { Some(&*md.committed()[block_ix]) } else { md.tail().get(block_ix - c) };
                 let last = block_ix + 1 == c + md.tail().len();
                 let tokens = self.transcript.tokens.get(&item_ix).copied().filter(|_| last && !nested && !*streaming);
+                // A notice right under the reply would sit beneath the overlaid token line, so that case reserves room for it.
+                let notice_below = tokens.is_some() && matches!(self.transcript.items.get(item_ix + 1), Some(Item::Notice(_)));
                 match block {
                     Some(b) => {
                         let g = format!("reply-{item_ix}");
@@ -207,11 +209,12 @@ impl ChatView {
                             .relative()
                             .w_full()
                             .px_1()
+                            .when(notice_below, |d| d.pb(px(10.)))
                             .text_color(theme::chat_text())
                             .when(nested, |d| d.text_color(theme::dim()))
                             .child(render_one(b, ix))
                             // Overlaid, so the hidden line reserves no padding under the reply.
-                            .children(tokens.map(|n| token_tip(n, false).absolute().left_1().bottom(px(-14.)).bg(theme::bg()).invisible().group_hover(g, |s| s.visible())))
+                            .children(tokens.map(|n| token_tip(n, false).absolute().left_1().bottom(px(if notice_below { -4. } else { -14. })).bg(theme::bg()).invisible().group_hover(g, |s| s.visible())))
                             .into_any_element()
                     }
                     None => div().into_any_element(),
