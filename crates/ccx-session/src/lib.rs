@@ -5,6 +5,7 @@ pub mod broker;
 pub mod session;
 pub use agent::{Agent, Capabilities};
 pub mod codex_history;
+pub mod codex_hooks;
 pub mod instructions;
 pub mod timing;
 pub mod transcript;

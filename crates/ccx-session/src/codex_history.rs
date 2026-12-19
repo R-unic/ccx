@@ -17,7 +17,12 @@ fn other(msg: impl Into<String>) -> std::io::Error {
 
 /// Handshake, then one request (built from its id); the request's result. The process is always ended.
 fn call(program: &Path, request: impl FnOnce(u64) -> String) -> std::io::Result<Value> {
-    let mut child = spawn_hidden(&SpawnSpec::new(program).arg("app-server"))?;
+    call_spec(&SpawnSpec::new(program).arg("app-server"), request)
+}
+
+/// [`call`] for a process the caller has set up (arguments, working folder, environment).
+pub(crate) fn call_spec(spec: &SpawnSpec, request: impl FnOnce(u64) -> String) -> std::io::Result<Value> {
+    let mut child = spawn_hidden(spec)?;
     let result = (|| {
         let mut stdin = child.stdin.take().ok_or_else(|| other("no stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| other("no stdout"))?;

@@ -126,6 +126,10 @@ impl ChatView {
         }
         cfg.no_connectors = !self.settings.claude_connectors;
         cfg.mcp_config = self.mcp_config_for(self.uid, cfg.agent);
+        // Real Codex processes only: a mock stands in for the program and has no hooks to trust.
+        if self.agent == ccx_session::Agent::Codex && !mock {
+            cfg.codex_hooks = crate::filter_cmd::codex_hook_groups(&self.settings);
+        }
         cfg.env = env.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
         if cfg.prompt_hook.is_some() {
             cfg.env.push((crate::new_session::PREFIX_ENV.into(), self.settings.rc_prefix.clone().into()));

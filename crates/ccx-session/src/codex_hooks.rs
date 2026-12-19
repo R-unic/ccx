@@ -1,0 +1,116 @@
+//! Hooks for a Codex process, passed as `-c hooks.<Event>=[...]` so the user's `config.toml` is never written
+//! (docs/findings/codex-hooks-2026-12-18.md). Codex runs such a hook only once it is trusted, with
+//! `-c hooks.state={"<key>"={trusted_hash="<hash>"}}`; key and hash come from a no-turn `hooks/list` run of the same
+//! overrides, which [`trust_state`] does once per distinct hook set and caches.
+
+use ccx_proc::SpawnSpec;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::sync::Mutex;
+
+/// `value` as an inline TOML value. Strings use JSON's escapes, which TOML basic strings share.
+pub fn toml_inline(value: &Value) -> String {
+    match value {
+        Value::Null => "\"\"".into(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::String(_) => value.to_string(),
+        Value::Array(a) => format!("[{}]", a.iter().map(toml_inline).collect::<Vec<_>>().join(", ")),
+        Value::Object(o) => {
+            let key = |k: &str| if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') { k.to_owned() } else { Value::from(k).to_string() };
+            format!("{{ {} }}", o.iter().map(|(k, v)| format!("{} = {}", key(k), toml_inline(v))).collect::<Vec<_>>().join(", "))
+        }
+    }
+}
+
+/// One `-c hooks.<Event>=[groups]` pair per event, in first-seen order. A group is `{"matcher": .., "hooks": [..]}`;
+/// it must not carry `if`, which Codex rejects by refusing to start. The timeout key is `timeout` (seconds) here, not
+/// `timeoutSec` as in the app-server schema: that one also stops the process (verified 2026-12-18).
+pub fn overrides(groups: &[(String, Value)]) -> Vec<OsString> {
+    let mut events: Vec<(&str, Vec<&Value>)> = Vec::new();
+    for (e, g) in groups.iter().filter(|(e, g)| e.chars().all(|c| c.is_ascii_alphanumeric()) && !has_if(g)) {
+        match events.iter_mut().find(|(n, _)| n == e) {
+            Some((_, v)) => v.push(g),
+            None => events.push((e, vec![g])),
+        }
+    }
+    events.into_iter().flat_map(|(e, gs)| ["-c".into(), format!("hooks.{e}=[{}]", gs.iter().map(|g| toml_inline(g)).collect::<Vec<_>>().join(", ")).into()]).collect()
+}
+
+fn has_if(group: &Value) -> bool {
+    group["hooks"].as_array().is_some_and(|h| h.iter().any(|x| x.get("if").is_some()))
+}
+
+/// `hooks.state=...` trusting every session-flag hook in a `hooks/list` result, or `None` when it lists none.
+pub fn trust_from_list(result: &Value) -> Option<String> {
+    let entries: Vec<String> = result["data"]
+        .as_array()?
+        .iter()
+        .flat_map(|d| d["hooks"].as_array().into_iter().flatten())
+        .filter(|h| h["source"] == "sessionFlags")
+        .filter_map(|h| Some(format!("{} = {{ trusted_hash = {} }}", Value::from(h["key"].as_str()?), Value::from(h["currentHash"].as_str()?))))
+        .collect();
+    (!entries.is_empty()).then(|| format!("hooks.state={{ {} }}", entries.join(", ")))
+}
+
+static CACHE: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
+
+/// The `hooks.state` override for a process started with `spec` (which already carries the hook overrides), found with
+/// one hidden no-turn `hooks/list` run in `cwd`. Blocks about a process start; cached per spec, failures too, so a
+/// broken Codex costs one try. `None` means the hooks would not run, so the caller should leave them off.
+pub fn trust_state(spec: &SpawnSpec, cwd: &std::path::Path) -> Option<String> {
+    let key = format!("{:?}", spec);
+    if let Some(v) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(&key) {
+        return v.clone();
+    }
+    let cwd = cwd.to_string_lossy().into_owned();
+    let v = crate::codex_history::call_spec(spec, |id| json!({"id": id, "method": "hooks/list", "params": {"cwds": [cwd]}}).to_string()).ok().and_then(|r| trust_from_list(&r));
+    CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(key, v.clone());
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_become_one_override_per_event() {
+        let g = |m: &str, c: &str| json!({ "matcher": m, "hooks": [{ "type": "command", "command": c, "async": false }] });
+        let o = overrides(&[("PreToolUse".into(), g("Bash", "\"C:/a b/ccx.exe\" hook pre-tool --codex")), ("PostToolUse".into(), g("Bash", "x")), ("PreToolUse".into(), g("apply_patch", "y"))]);
+        let o: Vec<&str> = o.iter().map(|s| s.to_str().unwrap()).collect();
+        assert_eq!(o.len(), 4);
+        assert_eq!((o[0], o[2]), ("-c", "-c"));
+        assert_eq!(o[1], r#"hooks.PreToolUse=[{ matcher = "Bash", hooks = [{ type = "command", command = "\"C:/a b/ccx.exe\" hook pre-tool --codex", async = false }] }, { matcher = "apply_patch", hooks = [{ type = "command", command = "y", async = false }] }]"#);
+        assert!(o[3].starts_with("hooks.PostToolUse=["));
+    }
+
+    #[test]
+    fn a_group_with_if_is_dropped_because_codex_would_refuse_to_start() {
+        let g = json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": "x", "if": "Bash(cargo *)" }] });
+        assert!(overrides(&[("PreToolUse".into(), g)]).is_empty());
+        assert!(overrides(&[("Pre Tool".into(), json!({ "hooks": [] }))]).is_empty());
+    }
+
+    /// Real `codex`, no turn and no login needed: `cargo test -p ccx-session codex_hooks -- --ignored`.
+    #[test]
+    #[ignore]
+    fn the_real_codex_lists_our_hook_and_we_can_trust_it() {
+        let g = json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": "\"C:/a b/ccx.exe\" hook pre-tool --codex", "async": false, "timeout": 10 }] });
+        let program = ccx_proc::resolve_program("codex").expect("codex on PATH");
+        let spec = SpawnSpec::new(&program).arg("app-server").args(overrides(&[("PreToolUse".into(), g)]));
+        let t =trust_state(&spec, std::path::Path::new(".")).expect("hooks/list answered with a session hook");
+        assert!(t.starts_with("hooks.state={ \"") && t.contains("trusted_hash"), "{t}");
+    }
+
+    #[test]
+    fn trust_names_every_session_flag_hook_and_only_those() {
+        let list = json!({ "data": [{ "hooks": [
+            { "source": "sessionFlags", "key": "C:\\<session-flags>\\config.toml:pre_tool_use:0:0", "currentHash": "sha256:ab" },
+            { "source": "user", "key": "k2", "currentHash": "h2" },
+        ] }] });
+        assert_eq!(trust_from_list(&list).as_deref(), Some(r#"hooks.state={ "C:\\<session-flags>\\config.toml:pre_tool_use:0:0" = { trusted_hash = "sha256:ab" } }"#));
+        assert_eq!(trust_from_list(&json!({ "data": [{ "hooks": [] }] })), None);
+        assert_eq!(trust_from_list(&json!({})), None);
+    }
+}

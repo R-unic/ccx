@@ -77,6 +77,18 @@ pub fn hook_command(s: &crate::settings::Settings) -> Option<String> {
     Some(format!("{} hook pre-tool", sh_quote(&exe)?))
 }
 
+/// The hook groups for a Codex process (`ccx_session::codex_hooks`): the output filter on its `Bash` tool, in the
+/// PowerShell form. The global `rtk` hook is Claude's, so it does not matter here. Empty when the filter is off.
+pub fn codex_hook_groups(s: &crate::settings::Settings) -> Vec<(String, serde_json::Value)> {
+    if !s.output_filter {
+        return Vec::new();
+    }
+    let Some(exe) = crate::hot::exe_path().map(|p| p.to_string_lossy().replace('\\', "/")).filter(|p| !p.contains(['"', '$', '`'])) else { return Vec::new() };
+    // Codex runs a hook command in PowerShell, where a leading quoted string alone is a parse error (live 2026-12-18).
+    let command = format!("& \"{exe}\" hook pre-tool --codex");
+    vec![("PreToolUse".into(), serde_json::json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": command, "async": false, "timeout": 10 }] }))]
+}
+
 /// The filter state shown in the UI.
 pub fn status(s: &crate::settings::Settings) -> &'static str {
     if !s.output_filter {
@@ -321,6 +333,15 @@ pub(crate) fn tee(raw: &[u8]) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn codex_hook_group_is_a_powershell_call_with_a_timeout_key_codex_accepts() {
+        let g = codex_hook_groups(&crate::settings::Settings { output_filter: true, ..Default::default() });
+        let h = &g[0].1["hooks"][0];
+        assert!(h["command"].as_str().unwrap().starts_with("& \"") && h["command"].as_str().unwrap().ends_with("\" hook pre-tool --codex"));
+        assert!(h.get("timeout").is_some() && h.get("timeoutSec").is_none() && h.get("if").is_none());
+        assert!(codex_hook_groups(&crate::settings::Settings { output_filter: false, ..Default::default() }).is_empty());
+    }
 
     #[test]
     fn codex_reply_rewrites_plain_read_only_git_to_powershell_and_nothing_else() {

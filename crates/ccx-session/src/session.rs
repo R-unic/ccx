@@ -125,6 +125,11 @@ pub struct SessionConfig {
     /// `--mcp-config` with this inline JSON: ccx's terminal tools (M8.3, `ccx-app` `term_mcp.rs`). The CLI adds the
     /// server to the user's own. Not for WSL folders, where a Windows `ccx.exe` path means nothing. `None` = none.
     pub mcp_config: Option<String>,
+    /// Hook groups for a Codex process, `(event, group)` in Codex's own shape (no `if`, see `codex_hooks`). They go on
+    /// the command line as `-c hooks.<Event>=...`; `Session::start` adds the trust override they need (`codex_trust`).
+    pub codex_hooks: Vec<(String, serde_json::Value)>,
+    /// The `hooks.state=...` override that trusts `codex_hooks`, found by `Session::start`. `None` = not looked up.
+    pub codex_trust: Option<String>,
 }
 
 /// `cswap run <account> --require-session --share-history -- <claude args>`: `claude` is then whatever cswap finds on
@@ -144,7 +149,7 @@ impl Default for SessionConfig {
 
 impl SessionConfig {
     pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
-        Self { agent: crate::agent::Agent::Claude, program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false, pin: None, mcp_config: None, terse: false }
+        Self { agent: crate::agent::Agent::Claude, program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false, pin: None, mcp_config: None, codex_hooks: Vec::new(), codex_trust: None, terse: false }
     }
 
     /// Codex's `(approvalPolicy, sandbox)` for a mode. Never `never` or `danger-full-access` (hard rule 5): every mode
@@ -179,6 +184,14 @@ impl SessionConfig {
         if self.agent == crate::agent::Agent::Codex {
             let mut a: Vec<OsString> = vec!["app-server".into()];
             a.extend(self.codex_mcp_overrides());
+            let hooks = crate::codex_hooks::overrides(&self.codex_hooks);
+            if !hooks.is_empty() {
+                a.extend(hooks);
+                // Untrusted session hooks do not run, so the override rides along with them.
+                if let Some(t) = &self.codex_trust {
+                    a.extend(["-c".into(), t.into()]);
+                }
+            }
             return a;
         }
         let mut a: Vec<OsString> = [
@@ -773,9 +786,19 @@ fn on_stderr_line(sh: &Shared, pid: u32, buf: &[u8]) {
 }
 
 impl Session {
-    pub fn start(config: SessionConfig, queue: Arc<EventQueue>) -> std::io::Result<Session> {
+    pub fn start(mut config: SessionConfig, queue: Arc<EventQueue>) -> std::io::Result<Session> {
         if let Some(why) = config.agent.unavailable() {
             return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, why));
+        }
+        if config.agent == crate::agent::Agent::Codex && !config.codex_hooks.is_empty() && config.codex_trust.is_none() {
+            // A hook Codex has not been told to trust never runs: look its hash up (one hidden no-turn process, cached),
+            // and leave the hooks off if that fails.
+            let probe = config.spec();
+            config.codex_trust = crate::codex_hooks::trust_state(&probe, &config.cwd);
+            if config.codex_trust.is_none() {
+                ccx_log::warn!("codex hooks not trusted; starting without them");
+                config.codex_hooks.clear();
+            }
         }
         if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
             for p in crate::instructions::ensure_counterparts(Path::new(&home), &config.cwd, config.agent) {
@@ -1218,6 +1241,18 @@ mod tests {
         assert_eq!(a.len(), 3);
         assert_eq!((a[0].to_str(), a[1].to_str()), (Some("app-server"), Some("-c")));
         assert_eq!(a[2].to_str().unwrap(), r#"mcp_servers.ccx-peers={ command = "C:\\a b\\ccx.exe", args = ["mcp", "peers"], env = { "CCX_MCP_PORT" = "4242", "CCX_MCP_SECRET" = "t.1" } }"#);
+    }
+
+    #[test]
+    fn codex_hooks_ride_with_their_trust_override_or_not_at_all() {
+        let mut c = SessionConfig::new("codex", "C:/x");
+        c.agent = crate::agent::Agent::Codex;
+        c.codex_trust = Some("hooks.state={ }".into());
+        assert_eq!(c.args(), ["app-server"], "trust alone adds nothing");
+        c.codex_hooks = vec![("PreToolUse".into(), serde_json::json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": "x" }] }))];
+        let a = c.args();
+        assert_eq!((a.len(), a[1].to_str(), a[3].to_str(), a[4].to_str(), a.get(5).and_then(|x| x.to_str())), (5, Some("-c"), Some("-c"), Some("hooks.state={ }"), None));
+        assert!(a[2].to_str().unwrap().starts_with("hooks.PreToolUse=[{"));
     }
 
     #[test]
