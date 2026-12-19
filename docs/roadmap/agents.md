@@ -54,7 +54,10 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    `sessionFlags`; they run only once trusted per process with `-c hooks.state=...` (hash from a no-turn `hooks/list`),
    and then get Claude's payload shape on stdin, verified live; [findings](../findings/codex-hooks-2026-12-18.md);
    reply formats verified live the same day, Claude's JSON deny, rewrite plus context and exit 2 all work;
-   next: wire the guard commands into the Codex spawn, after giving the output filter a PowerShell form; Codex rejects the
+   built: the output filter's PowerShell form (`ccx_filter::chain::rewrite_ps`, `ccx hook pre-tool --codex`; plain
+   read-only git only, tested on payloads and a local PowerShell check of `--`, not yet run in a Codex turn);
+   next: wire the hook commands into the Codex spawn (with the no-turn `hooks/list` round trip for the trust hash) and
+   give the other guards Codex forms; Codex rejects the
    `if` hook field (the process fails to start), accepts `async`, and names its edit tool `apply_patch` with the patch
    text in `tool_input.command`; see the findings; none of the current hooks is safe on Codex as it is, so the guards
    stay Claude-only until then).** The conflict guard, build lock, output filter and read dedup are hooks in Claude's inline settings. Check
