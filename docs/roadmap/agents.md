@@ -10,8 +10,7 @@ Built so far: the grouped model list with installed Ollama models, the local spa
 ## Steps
 
 1. **Live spike with `codex app-server` (partly done 2026-12-18:
-   [findings](../findings/m15-spikes-2026-12-18.md), `fixtures/codex/session.jsonl`; file-change approval, steer and
-   hooks still open).** Record real JSON-RPC output as scrubbed fixtures under
+   [findings](../findings/m15-spikes-2026-12-18.md), `fixtures/codex/session.jsonl`; `turn/steer` run live 2026-12-19 through `Session::steer_text`: one turn, accepted mid-turn, the turn ended `success` and its final message followed the new instruction; `steer_text` returns false until the turn has started, which took a few seconds on a cold process; the composer still queues by default and does not call it).** Record real JSON-RPC output as scrubbed fixtures under
    `fixtures/codex/`: `initialize`, `thread/start`, `turn/start` with a text reply, a command needing approval
    (`item/commandExecution/requestApproval`), a file change, `turn/interrupt`, `thread/resume`, rate limits. A few short
    turns on the ChatGPT login; state the turn count and wait for the owner's OK first. Never open `~/.codex/auth.json`.
