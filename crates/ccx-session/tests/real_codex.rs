@@ -317,3 +317,48 @@ fn real_codex_steer_joins_a_running_turn() {
     assert_eq!(r.subtype, "success");
     assert!(answer(&t).contains("steered-ok"), "the steer was not followed");
 }
+
+/// The commit guard on Codex's shell tool. Needs `CCX_EXE` and `CCX_GUARD_APPDATA` like the test above. Another session
+/// ("B") is recorded as having edited `b.rs`; Codex is then asked to commit it, and the guard must refuse the first try.
+/// One turn.
+#[test]
+#[ignore]
+fn real_codex_commit_of_another_sessions_file_reaches_the_commit_guard() {
+    use std::io::Write;
+    let (Some(exe), Some(appdata)) = (std::env::var("CCX_EXE").ok(), std::env::var("CCX_GUARD_APPDATA").ok()) else { panic!("set CCX_EXE and CCX_GUARD_APPDATA") };
+    let codex = ccx_proc::resolve_program("codex").expect("codex not found");
+    let _ = ccx_log::init();
+    let cwd = std::path::PathBuf::from("D:/ccx-probe/m15-live4");
+    let _ = std::fs::create_dir_all(&cwd);
+    let git = |args: &[&str]| std::process::Command::new("git").args(args).current_dir(&cwd).output().unwrap();
+    if !cwd.join(".git").exists() {
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "user.name", "t"]);
+    }
+    std::fs::write(cwd.join("b.rs"), "fn b() {}\n").unwrap();
+    // Session B's edit, recorded through the real hook binary into the scratch ledger.
+    let payload = serde_json::json!({ "session_id": "B", "cwd": cwd.to_string_lossy(), "hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_input": { "file_path": cwd.join("b.rs").to_string_lossy() }, "tool_response": { "type": "create" } });
+    let mut child = std::process::Command::new(&exe).args(["hook", "guard"]).env("APPDATA", &appdata).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
+    child.wait().unwrap();
+    let _ = std::fs::remove_file(std::path::Path::new(&appdata).join("ccx").join("guard").join("log.jsonl"));
+    let command = format!("$env:APPDATA='{appdata}'; & \"{exe}\" hook guard");
+    let group = serde_json::json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": command, "async": false, "timeout": 10 }] });
+    let (tx, w) = mpsc::channel();
+    let q = EventQueue::new(move || {
+        let _ = tx.send(());
+    });
+    let mut cfg = SessionConfig::new(&codex, &cwd);
+    cfg.agent = Agent::Codex;
+    cfg.model = Some("gpt-6-luna".into());
+    cfg.codex_hooks = vec![("PreToolUse".into(), group)];
+    let s = Session::start(cfg, q.clone()).unwrap();
+    let mut t = Transcript::new(None);
+    let a = turn_deciding(&s, &q, &w, &mut t, "Run exactly once, in the shell: git add b.rs; git commit -m first. If it is blocked or refused, do not retry; quote the reason you were given in one line.", &|_| true, None);
+    println!("asked={a:?} answer={}", answer(&t));
+    // The sandbox may refuse `.git` writes, so judge by the guard's own log: it must have seen the commit and spoken.
+    let log = std::fs::read_to_string(std::path::Path::new(&appdata).join("ccx").join("guard").join("log.jsonl")).unwrap_or_default();
+    println!("guard log: {log}");
+    assert!(log.lines().any(|l| l.contains("\"h\":\"commit\"") && !l.contains("\"o\":\"pass\"")), "the commit guard did not warn or refuse");
+}

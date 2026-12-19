@@ -1210,15 +1210,18 @@ fn sweep_said(dir: &Path) {
     }
 }
 
-/// The conflict guard's edit hooks for a Codex process: before and after `apply_patch`, with no `if` (Codex refuses the
-/// field and would not start) and the matcher doing the selection. `command` is the PowerShell form
-/// (`& "<exe>" hook guard`). Shell commands are not covered: the commit guard and failed-build notes would need a hook
-/// process on every Codex command.
+/// The conflict guard's hooks for a Codex process: before and after `apply_patch`, and the commit guard before `Bash`,
+/// with no `if` (Codex refuses the field and would not start) and the matcher doing the selection. `command` is the
+/// PowerShell form (`& "<exe>" hook guard`). For `Bash` the selection happens inside the hook: `check_commit` reads the
+/// command, returns at once unless it holds `git add`/`commit`, and prints nothing (about 4 ms warm, measured
+/// 2026-12-19, debug build). The failed-build note and the build lock are not covered: Codex has no failed-tool event
+/// (its list has `postToolUse` only), so they stay Claude-only.
 pub fn codex_hook_groups(command: &str) -> Vec<(String, Value)> {
     let h = |is_async: bool| json!({ "type": "command", "command": command, "async": is_async, "timeout": 10 });
     vec![
         ("PreToolUse".into(), json!({ "matcher": "apply_patch", "hooks": [h(false)] })),
         ("PostToolUse".into(), json!({ "matcher": "apply_patch", "hooks": [h(true)] })),
+        ("PreToolUse".into(), json!({ "matcher": "Bash", "hooks": [h(false)] })),
     ]
 }
 
@@ -1348,9 +1351,12 @@ mod tests {
     #[test]
     fn codex_gets_the_guard_on_apply_patch_without_an_if_field() {
         let g = codex_hook_groups("& \"x\" hook guard");
-        assert_eq!(g.len(), 2);
-        assert!(g.iter().all(|(_, v)| v["matcher"] == "apply_patch" && v["hooks"][0].get("if").is_none()));
+        assert_eq!(g.len(), 3);
+        assert!(g.iter().all(|(_, v)| v["hooks"][0].get("if").is_none()));
+        assert_eq!(g.iter().map(|(_, v)| v["matcher"].as_str().unwrap()).collect::<Vec<_>>(), ["apply_patch", "apply_patch", "Bash"]);
         assert_eq!(g[1].1["hooks"][0]["async"], true);
+        assert_eq!(g[2].0, "PreToolUse");
+        assert_eq!(g[2].1["hooks"][0]["async"], false, "the commit guard may refuse, so it cannot be async");
     }
 
     #[test]
@@ -1602,6 +1608,23 @@ mod tests {
 
     fn denied(v: &Value) -> bool {
         v["hookSpecificOutput"]["permissionDecision"] == "deny"
+    }
+
+    #[test]
+    fn a_codex_shell_call_gets_the_commit_guard_and_other_commands_pass_silently() {
+        let (r, s) = (repo(), tempfile::tempdir().unwrap());
+        let (store, root, t0) = (Store::new(s.path()), r.path(), now() + 10);
+        edits(&store, "B", root, "b.rs", t0);
+        // Codex's payload carries the same fields plus its own; the shell tool is `Bash`.
+        let mut call = bash("codexA", root, "git add . && git commit -m x");
+        call["turn_id"] = json!("t1");
+        call["permission_mode"] = json!("default");
+        let (name, out) = decide_all(&store, &call, t0);
+        assert_eq!(name, "commit");
+        assert!(denied(&out.expect("refused")));
+        for cmd in ["dir", "cargo build", "git status"] {
+            assert!(decide_all(&store, &bash("codexA", root, cmd), t0).1.is_none(), "{cmd}");
+        }
     }
 
     #[test]

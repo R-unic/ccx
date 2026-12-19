@@ -350,7 +350,7 @@ mod tests {
         assert!(h.get("timeout").is_some() && h.get("timeoutSec").is_none() && h.get("if").is_none());
         assert!(codex_hook_groups(&crate::settings::Settings { output_filter: false, conflict_guard: false, ..Default::default() }).is_empty());
         let both = codex_hook_groups(&crate::settings::Settings { output_filter: true, conflict_guard: true, ..Default::default() });
-        assert!(both.len() == 3 && both[1].1["matcher"] == "apply_patch");
+        assert!(both.len() == 4 && both[1].1["matcher"] == "apply_patch" && both[3].1["matcher"] == "Bash");
     }
 
     #[test]
