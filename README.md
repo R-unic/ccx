@@ -85,6 +85,7 @@ Savings are only worth having if the model still sees what it needs.
 | **Input** | `/` command menu, `@` file mentions (gitignore-aware), `AskUserQuestion` modal |
 | **Results** | Tool-result images with a lightbox: fit to window, zoom and pan; copy to the clipboard |
 | **Queue and drafts** | Queue messages while a turn runs; drafts survive restarts |
+| **ChatGPT (Codex)** | Pick ChatGPT in Settings > Code or the model list to run a session on `codex app-server`. Replies are labelled ChatGPT, permission cards map to its approvals, saved threads appear in the sidebar and its title search, and the plan-usage chip shows its own windows. No gain over Claude is claimed for it |
 
 ### Run many sessions
 
@@ -186,6 +187,7 @@ Windows 11, the [`claude` CLI](https://docs.claude.com/en/docs/claude-code), opt
 - **Claude's own access to the side terminal (M8.3) is off by default and not yet tried through the ccx window.** It is tested with mocks and a real shell, and a real `claude` called it through a stand-in for the app; its token cost is not measured.
 - **Running sessions on different accounts is new.** A session pinned to another account runs through `cswap run`, which is experimental upstream. Two sessions drawing on separate limits at once has not been measured yet.
 - **The output filter covers only the tools listed under [Token saving](#token-saving)**, alone or in `&&`, `||` and `;` chains. Pipelines pass through unfiltered, as do `ls`, `find`, `grep`, `rg`, package installs, docker and curl.
+- **ChatGPT sessions are mostly checked against a mock, with a few short live runs.** Accounts, Edit, Rewind and Remote Control are off for them, most guard hooks (build lock, read dedup, bulk-output) are Claude-only, and the output filter's gain on Codex is not measured.
 - **No dollar figures for past sessions**, because the CLI's history records no cost.
 - **Idle CPU misses its target** (see [Performance](#performance)).
 - **Some features are built but unproven** against the real thing (see [Status](#status) and [verification](docs/roadmap/verification.md)).
