@@ -76,6 +76,61 @@ impl ChatView {
         .detach();
     }
 
+    /// Read the models the Codex login can use, once, on a worker thread (it starts `codex` for a moment). Never in
+    /// tests (they would start a real `codex`); the mock stands in under `--mock`.
+    fn load_codex_models(&mut self, cx: &mut Context<Self>) {
+        if self.codex_models.is_some() || self.codex_listing || cfg!(test) {
+            return;
+        }
+        let mock = self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude");
+        let found = if mock { Some(self.opts.claude.clone()) } else { ccx_proc::resolve_program(ccx_session::Agent::Codex.cli()) };
+        let Some(program) = found else { return };
+        self.codex_listing = true;
+        cx.spawn(async move |this, cx| {
+            let list = cx.background_executor().spawn(async move { ccx_session::codex_history::list_models(&program) }).await;
+            let _ = this.update(cx, |t, cx| {
+                t.codex_listing = false;
+                match list {
+                    Ok(l) => t.codex_models = Some(l),
+                    Err(e) => ccx_log::warn!("could not list ChatGPT models: {e}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The ChatGPT model a Codex session starts on: the pick if the login lists it, else `None` (the session then
+    /// takes the login's own default).
+    pub(super) fn codex_model_for_spawn(&self) -> Option<String> {
+        let pick = self.codex_model.as_ref()?;
+        match &self.codex_models {
+            Some(l) if !l.iter().any(|m| &m.id == pick) => None,
+            _ => Some(pick.clone()),
+        }
+    }
+
+    /// Pick a ChatGPT model: this session (or a new one in the same folder) runs on Codex with it.
+    fn pick_codex_model(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        let changed = self.codex_model.as_deref() != Some(id);
+        self.codex_model = Some(id.to_owned());
+        let was_codex = self.agent == ccx_session::Agent::Codex;
+        self.use_agent_here(ccx_session::Agent::Codex, cx);
+        // A thread keeps the model it started on: a new model means a fresh process, or a new session once the
+        // conversation has begun.
+        if was_codex && changed {
+            if self.blank_session() {
+                self.drop_warm_process();
+            } else {
+                self.new_session(self.cwd.clone(), cx);
+            }
+        }
+        cx.notify();
+    }
+
     /// A toolbar pill that opens a popover; `on` highlights it while its popover is open.
     pub(super) fn chip(&self, id: &'static str, glyph: &'static str, glyph_color: Hsla, label: String, on: bool, enabled: bool) -> Stateful<Div> {
         self.pill(id, glyph, glyph_color, label, on, enabled).children((!self.chips_compact.get()).then(|| ui::glyph(if on { "▴" } else { "▾" }, 12., theme::dim())))
@@ -140,7 +195,14 @@ impl ChatView {
         let busy = self.busy();
         let (model_label, model_short) = match MODELS.iter().find(|(_, m)| *m == self.model) {
             // A ChatGPT session ignores the Claude / local pick: name the agent, not the leftover model.
-            _ if self.agent == ccx_session::Agent::Codex => ("ChatGPT".to_owned(), "ChatGPT".to_owned()),
+            _ if self.agent == ccx_session::Agent::Codex => {
+                // The picked model's name, else the login's default once the list is known.
+                let name = self.codex_models.as_ref().and_then(|l| match self.codex_model_for_spawn() {
+                    Some(id) => l.iter().find(|m| m.id == id),
+                    None => l.iter().find(|m| m.is_default),
+                });
+                name.map_or(("ChatGPT".to_owned(), "ChatGPT".to_owned()), |m| (format!("ChatGPT · {}", m.name), m.name.clone()))
+            }
             Some((l, Some(_))) => (l.to_string(), l.to_string()),
             _ if self.model.and_then(crate::local_models::local_name).is_some() => {
                 let n = self.model.and_then(crate::local_models::local_name).unwrap_or_default();
@@ -174,6 +236,7 @@ impl ChatView {
                 // Asked off the UI thread while the list is open, and refreshed until it closes.
                 if this.pop == Some(Pop::Model) {
                     this.poll_local_models(cx);
+                    this.load_codex_models(cx);
                 }
                 cx.notify();
             }
@@ -361,7 +424,22 @@ impl ChatView {
                     None if self.blank_session() => "Start this session on ChatGPT through the Codex CLI".to_owned(),
                     None => "This session keeps its agent; picking this opens a new ChatGPT session in the same folder".to_owned(),
                 };
-                rows.push(("◈", theme::dim(), "ChatGPT (Codex)".to_owned(), Some(codex_sub), self.agent == ccx_session::Agent::Codex, Some(Box::new(|t: &mut Self, cx: &mut Context<Self>| t.use_agent_here(ccx_session::Agent::Codex, cx)) as Act)));
+                match self.codex_models.as_ref().filter(|l| !l.is_empty()).filter(|_| ccx_session::Agent::Codex.unavailable().is_none()) {
+                    Some(list) => {
+                        let picked = self.codex_model_for_spawn();
+                        for m in list {
+                            let id = m.id.clone();
+                            let on = self.agent == ccx_session::Agent::Codex && picked.as_deref().map_or(m.is_default, |p| p == m.id);
+                            let sub = if m.description.is_empty() { None } else { Some(m.description.clone()) };
+                            rows.push(("◈", theme::dim(), m.name.clone(), sub, on, Some(Box::new(move |t: &mut Self, cx: &mut Context<Self>| t.pick_codex_model(&id, cx)) as Act)));
+                        }
+                    }
+                    None => {
+                        let loading = self.codex_listing;
+                        let sub = if loading { "Reading the models your ChatGPT login can use…".to_owned() } else { codex_sub };
+                        rows.push(("◈", theme::dim(), "ChatGPT (Codex)".to_owned(), Some(sub), self.agent == ccx_session::Agent::Codex, Some(Box::new(|t: &mut Self, cx: &mut Context<Self>| t.use_agent_here(ccx_session::Agent::Codex, cx)) as Act)));
+                    }
+                }
                 rows.push(head("Local", Some("Run on this computer through Ollama: no account, no usage cost")));
                 match &self.local_probe {
                     None => rows.push(("◈", theme::dim(), "Looking for Ollama…".to_owned(), None, false, None)),

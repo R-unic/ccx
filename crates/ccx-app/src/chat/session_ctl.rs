@@ -74,8 +74,9 @@ impl ChatView {
         cfg.ultracode = self.ultracode;
         cfg.fast = self.fast;
         if self.agent != ccx_session::Agent::Claude {
-            // The model list is Claude's: Codex uses its own default until it has a list of its own.
-            (cfg.model, cfg.effort, cfg.ultracode, cfg.fast) = (None, None, false, None);
+            // The Claude model, effort and fast picks do not apply. A ChatGPT pick does; without one the session asks
+            // Codex for the login's default (the user's own config.toml may name a model the login cannot use).
+            (cfg.model, cfg.effort, cfg.ultracode, cfg.fast) = (self.codex_model_for_spawn(), None, false, None);
         }
         cfg.thinking_display = self.settings.thinking_summaries.then(|| "summarized".to_owned());
         cfg.append_system_prompt = crate::customize::system_prompt(self.settings.efficiency, self.settings.terse_output, self.settings.claude_customize, crate::filter_cmd::rtk_hook_present(), &self.settings.system_prompt);

@@ -449,7 +449,8 @@ impl ChatView {
         ccx_session::agent::set_active(a);
         self.settings.save();
         if self.blank_session() && self.agent != a {
-            self.session = None;
+            // On purpose: the old process's exit must not reach the transcript as "exited with code 1".
+            self.stop_session();
             self.agent = a;
         }
         cx.notify();

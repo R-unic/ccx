@@ -474,6 +474,12 @@ pub struct ChatView {
     model_folded: Vec<String>,
     /// A background task is refreshing `local_probe` while the model list is open.
     local_polling: bool,
+    /// The models the Codex login can use (`None`: not asked yet), read on a worker thread when the picker opens.
+    codex_models: Option<Vec<ccx_proto::codex::CodexModel>>,
+    /// A background read of `codex_models` is running.
+    codex_listing: bool,
+    /// The ChatGPT model picked for Codex sessions (`None`: the login's default).
+    codex_model: Option<String>,
     /// The first-run card (`onboarding.rs`).
     onboard: onboarding::Onboard,
     /// What the CLI picks for model and effort when ccx leaves them unset: (read at, for cwd, result). Re-read every few seconds.
@@ -1265,6 +1271,9 @@ impl ChatView {
             local_probe: None,
             model_folded: Vec::new(),
             local_polling: false,
+            codex_models: None,
+            codex_listing: false,
+            codex_model: None,
             onboard: Default::default(),
             cli_defaults: Default::default(),
             chips_compact: Default::default(),

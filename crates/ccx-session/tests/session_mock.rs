@@ -518,6 +518,16 @@ fn codex_handshake_then_two_turns() {
 }
 
 #[test]
+fn codex_without_a_model_starts_on_the_logins_default() {
+    // No model chosen: the session reads `model/list` first, so the user's config.toml cannot name one the login lacks.
+    let mut h = codex(&[]);
+    h.until("init", |t| t.init.is_some());
+    assert_eq!(h.t.init.as_ref().unwrap().model, "gpt-mock");
+    let models = ccx_session::codex_history::list_models(&mock_exe()).unwrap();
+    assert_eq!((models.len(), models[0].id.as_str(), models[0].is_default), (1, "gpt-mock", true));
+}
+
+#[test]
 fn codex_approval_decisions_reach_the_server() {
     let log = temp_log("approval");
     let mut h = codex(&[("MOCK_CLAUDE_RESPONSES_LOG", log.to_str().unwrap())]);

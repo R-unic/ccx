@@ -438,6 +438,11 @@ pub mod out {
         json!({"id": id, "method": "account/rateLimits/read", "params": null}).to_string()
     }
 
+    /// The models this login can use (`model/list`).
+    pub fn model_list(id: u64) -> String {
+        json!({"id": id, "method": "model/list", "params": {}}).to_string()
+    }
+
     /// One page of saved threads, newest first. `cwd` keeps only threads started in exactly that folder.
     pub fn thread_list(id: u64, cwd: Option<&str>, limit: u32) -> String {
         thread_list_page(id, cwd, limit, None, None)
@@ -534,6 +539,29 @@ fn summary(t: &Value) -> Option<ThreadSummary> {
 pub fn parse_thread_list(result: &Value) -> (Vec<ThreadSummary>, Option<String>) {
     let list = result["data"].as_array().map(|a| a.iter().filter(|t| t["parentThreadId"].is_null()).filter_map(summary).collect()).unwrap_or_default();
     (list, result["nextCursor"].as_str().map(str::to_owned))
+}
+
+/// One model the Codex login can use, from `model/list`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CodexModel {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// The one Codex picks when the user's own config names none that works.
+    pub is_default: bool,
+}
+
+/// The usable models of a `model/list` result, in the order given; hidden ones are left out.
+pub fn parse_model_list(result: &Value) -> Vec<CodexModel> {
+    let list = result["data"].as_array().map(Vec::as_slice).unwrap_or_default();
+    list.iter()
+        .filter(|m| m["hidden"].as_bool() != Some(true))
+        .filter_map(|m| {
+            let id = m["model"].as_str().or_else(|| m["id"].as_str())?.to_owned();
+            let name = m["displayName"].as_str().filter(|n| !n.is_empty()).unwrap_or(&id).to_owned();
+            Some(CodexModel { id, name, description: m["description"].as_str().unwrap_or_default().to_owned(), is_default: m["isDefault"].as_bool() == Some(true) })
+        })
+        .collect()
 }
 
 /// One saved item of a thread, in the order it happened.
@@ -716,6 +744,19 @@ mod tests {
         let mut t = Translator::new();
         let i = t.feed(r#"{"id":4,"error":{"code":-32600,"message":"bad"}}"#).unwrap().unwrap();
         assert_eq!(i.response, Some(Response { id: 4, result: Err("bad".into()) }));
+    }
+
+    #[test]
+    fn model_list_keeps_visible_models_and_flags_the_default() {
+        let r = json!({"data": [
+            {"id": "a", "model": "gpt-a", "displayName": "GPT-A", "description": "fast", "hidden": false, "isDefault": true},
+            {"id": "b", "model": "gpt-b", "displayName": "", "hidden": true},
+            {"id": "c", "displayName": "GPT-C", "isDefault": false}
+        ], "nextCursor": null});
+        let l = parse_model_list(&r);
+        assert_eq!(l.iter().map(|m| (m.id.as_str(), m.name.as_str(), m.is_default)).collect::<Vec<_>>(), [("gpt-a", "GPT-A", true), ("c", "GPT-C", false)]);
+        assert!(parse_model_list(&json!({})).is_empty());
+        assert!(out::model_list(3).contains("model/list"));
     }
 
     #[test]

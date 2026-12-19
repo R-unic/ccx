@@ -26,6 +26,7 @@ pub fn run() {
         let (id, p) = (msg["id"].clone(), &msg["params"]);
         match msg["method"].as_str() {
             Some("initialize") => send(json!({"id": id, "result": {"userAgent": "mock-codex", "codexHome": "<home>"}})),
+            Some("model/list") => send(json!({"id": id, "result": {"data": [{"id": "gpt-mock", "model": "gpt-mock", "displayName": "GPT Mock", "description": "The mock's model", "hidden": false, "isDefault": true}], "nextCursor": null}})),
             Some(m @ ("thread/start" | "thread/resume")) => {
                 if m == "thread/resume" {
                     thread = p["threadId"].as_str().unwrap_or("mock-thread").to_owned();

@@ -71,6 +71,11 @@ pub fn list_threads_page(program: &Path, cwd: Option<&Path>, limit: u32, cursor:
     Ok(parse_thread_list(&result))
 }
 
+/// The models this Codex login can use, the account's default flagged.
+pub fn list_models(program: &Path) -> std::io::Result<Vec<ccx_proto::codex::CodexModel>> {
+    Ok(ccx_proto::codex::parse_model_list(&call(program, out::model_list)?))
+}
+
 /// A saved thread's items in order.
 pub fn read_thread(program: &Path, thread: &str) -> std::io::Result<Vec<ThreadEntry>> {
     Ok(thread_entries(&call(program, |id| out::thread_read(id, thread))?))

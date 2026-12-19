@@ -416,6 +416,9 @@ enum Wait {
     Turn,
     /// `account/rateLimits/read`, asked once the thread is ready so the meter shows before the first turn.
     Limits,
+    /// `model/list`, asked before `thread/start` when no model was chosen: without one Codex takes the model named in
+    /// the user's own `config.toml`, which the login may not be allowed to use.
+    Models,
 }
 
 /// A Codex session's connection state. Lock order: this, then `Shared::stdin`.
@@ -453,6 +456,16 @@ impl CodexState {
         })
     }
 
+    /// `thread/start` (or `thread/resume`) with request id `id`.
+    fn start_thread(&mut self, sh: &Shared, pid: u32, id: u64) -> std::io::Result<()> {
+        use ccx_proto::codex::out;
+        let start = match &self.resume {
+            Some(t) => out::thread_resume(id, t),
+            None => out::thread_start(id, &self.cwd, self.model.as_deref(), self.policy.0, self.policy.1),
+        };
+        self.send(sh, pid, id, Some(Wait::Thread), &start)
+    }
+
     fn start_turn(&mut self, sh: &Shared, pid: u32, text: &str, images: &[(String, String)]) -> std::io::Result<()> {
         let Some(thread) = self.tr.thread_id.clone() else { return Err(std::io::Error::new(std::io::ErrorKind::NotConnected, "no Codex thread yet")) };
         let id = sh.next_id.fetch_add(1, Ordering::SeqCst);
@@ -475,6 +488,14 @@ impl CodexState {
                     // Only the meter is missing: the session goes on without a notice.
                     return;
                 }
+                if matches!(wait, Some(Wait::Models)) {
+                    // No list: start the thread and let Codex choose.
+                    let id = sh.next_id.fetch_add(1, Ordering::SeqCst);
+                    if let Err(e) = self.start_thread(sh, pid, id) {
+                        ccx_log::warn!("pid={pid} codex thread start failed: {e}");
+                    }
+                    return;
+                }
                 if wait.is_some() {
                     // The turn (or the whole start) cannot go on: free the composer.
                     self.queued.clear();
@@ -487,13 +508,23 @@ impl CodexState {
         match wait {
             Some(Wait::Initialize) => {
                 let id = sh.next_id.fetch_add(1, Ordering::SeqCst);
-                let start = match &self.resume {
-                    Some(t) => out::thread_resume(id, t),
-                    None => out::thread_start(id, &self.cwd, self.model.as_deref(), self.policy.0, self.policy.1),
-                };
-                let sent = sh.write_raw(pid, &out::initialized()).and_then(|_| self.send(sh, pid, id, Some(Wait::Thread), &start));
+                let sent = sh.write_raw(pid, &out::initialized()).and_then(|_| {
+                    if self.resume.is_none() && self.model.is_none() {
+                        return self.send(sh, pid, id, Some(Wait::Models), &out::model_list(id));
+                    }
+                    self.start_thread(sh, pid, id)
+                });
                 if let Err(e) = sent {
                     ccx_log::warn!("pid={pid} codex handshake write failed: {e}");
+                }
+            }
+            Some(Wait::Models) => {
+                // The login's own default; none listed leaves the choice to Codex.
+                let models = ccx_proto::codex::parse_model_list(&result);
+                self.model = models.iter().find(|m| m.is_default).or(models.first()).map(|m| m.id.clone());
+                let id = sh.next_id.fetch_add(1, Ordering::SeqCst);
+                if let Err(e) = self.start_thread(sh, pid, id) {
+                    ccx_log::warn!("pid={pid} codex thread start failed: {e}");
                 }
             }
             Some(Wait::Thread) => {

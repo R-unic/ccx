@@ -280,7 +280,7 @@ impl ChatView {
 
     /// `codex` when Codex saved threads should be listed: it is the chosen agent or a session ran on it. Never in tests
     /// (they would start a real `codex`); the mock stands in under `--mock`.
-    fn codex_program(&self) -> Option<PathBuf> {
+    pub(super) fn codex_program(&self) -> Option<PathBuf> {
         let used = self.settings.agent == ccx_session::Agent::Codex || self.state.agents.values().any(|k| k == "codex");
         if cfg!(test) || !used {
             return None;
