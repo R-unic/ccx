@@ -36,7 +36,15 @@ pub fn run() {
             Some("thread/list") => {
                 let cwd = p["cwd"].as_str().unwrap_or("C:\\mock").to_owned();
                 let t = |id: &str, preview: &str, at: u64, parent: Value| json!({"id": id, "name": null, "preview": preview, "cwd": cwd, "createdAt": at, "updatedAt": at, "model": "gpt-mock", "parentThreadId": parent});
-                send(json!({"id": id, "result": {"data": [t("old-thread", "earlier question", 1000, Value::Null), t("sub-thread", "a sub-agent", 900, json!("old-thread"))], "nextCursor": null}}));
+                // Page 2 (cursor "page2") holds one more thread; a search term keeps the previews that contain it.
+                let (data, next) = if p["cursor"].as_str() == Some("page2") {
+                    (vec![t("older-thread", "oldest question", 500, Value::Null)], Value::Null)
+                } else {
+                    (vec![t("old-thread", "earlier question", 1000, Value::Null), t("sub-thread", "a sub-agent", 900, json!("old-thread"))], Value::String("page2".into()))
+                };
+                let term = p["searchTerm"].as_str().unwrap_or("");
+                let data: Vec<Value> = data.into_iter().filter(|d| d["preview"].as_str().unwrap_or("").contains(term)).collect();
+                send(json!({"id": id, "result": {"data": data, "nextCursor": next}}));
             }
             Some("thread/read") => {
                 let tid = p["threadId"].as_str().unwrap_or("");

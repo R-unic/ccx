@@ -610,4 +610,11 @@ fn codex_saved_threads_are_listed_and_read_through_the_app_server() {
     assert!(matches!(&entries[1], ThreadEntry::Tool { name, result: Some(r), .. } if name == "Bash" && r == "hi\n"));
     assert_eq!(entries[2], ThreadEntry::Assistant("earlier answer".into()));
     assert!(ccx_session::codex_history::list_threads(std::path::Path::new("Z:\\no\\such\\codex.exe"), None, 1).is_err());
+    // Paging and the server-side title search.
+    let (first, next) = ccx_session::codex_history::list_threads_page(&mock, None, 10, None, None).unwrap();
+    assert_eq!((first.len(), next.as_deref()), (1, Some("page2")));
+    let (second, end) = ccx_session::codex_history::list_threads_page(&mock, None, 10, next.as_deref(), None).unwrap();
+    assert_eq!((second[0].id.as_str(), end), ("older-thread", None));
+    let (hits, _) = ccx_session::codex_history::list_threads_page(&mock, None, 10, None, Some("nothing like it")).unwrap();
+    assert!(hits.is_empty());
 }

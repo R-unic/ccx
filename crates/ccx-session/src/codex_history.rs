@@ -60,9 +60,15 @@ pub(crate) fn call_spec(spec: &SpawnSpec, request: impl FnOnce(u64) -> String) -
 
 /// The most recent threads (newest first), those started in `cwd` when it is given.
 pub fn list_threads(program: &Path, cwd: Option<&Path>, limit: u32) -> std::io::Result<Vec<ThreadSummary>> {
+    Ok(list_threads_page(program, cwd, limit, None, None)?.0)
+}
+
+/// One page of threads and the cursor of the next (`None` at the end). `cursor` continues a previous page; `search`
+/// keeps the threads whose title contains it (the server filters, so a search needs no local index).
+pub fn list_threads_page(program: &Path, cwd: Option<&Path>, limit: u32, cursor: Option<&str>, search: Option<&str>) -> std::io::Result<(Vec<ThreadSummary>, Option<String>)> {
     let cwd = cwd.map(|c| c.to_string_lossy().into_owned());
-    let result = call(program, |id| out::thread_list(id, cwd.as_deref(), limit))?;
-    Ok(parse_thread_list(&result).0)
+    let result = call(program, |id| out::thread_list_page(id, cwd.as_deref(), limit, cursor, search))?;
+    Ok(parse_thread_list(&result))
 }
 
 /// A saved thread's items in order.

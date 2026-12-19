@@ -424,9 +424,21 @@ pub mod out {
 
     /// One page of saved threads, newest first. `cwd` keeps only threads started in exactly that folder.
     pub fn thread_list(id: u64, cwd: Option<&str>, limit: u32) -> String {
+        thread_list_page(id, cwd, limit, None, None)
+    }
+
+    /// [`thread_list`] for a later page (`cursor` from the previous result's `nextCursor`) and/or only the threads whose
+    /// title contains `search` (the server's own substring filter).
+    pub fn thread_list_page(id: u64, cwd: Option<&str>, limit: u32, cursor: Option<&str>, search: Option<&str>) -> String {
         let mut p = json!({"limit": limit});
         if let Some(c) = cwd {
             p["cwd"] = c.into();
+        }
+        if let Some(c) = cursor {
+            p["cursor"] = c.into();
+        }
+        if let Some(s) = search.filter(|s| !s.is_empty()) {
+            p["searchTerm"] = s.into();
         }
         json!({"id": id, "method": "thread/list", "params": p}).to_string()
     }
@@ -735,6 +747,8 @@ mod tests {
         let v = |s: String| serde_json::from_str::<Value>(&s).unwrap();
         assert_eq!(v(out::thread_list(3, Some("C:\\p"), 20))["params"], json!({"limit": 20, "cwd": "C:\\p"}));
         assert_eq!(v(out::thread_read(4, "a"))["params"], json!({"threadId": "a", "includeTurns": true}));
+        assert_eq!(v(out::thread_list_page(5, None, 10, Some("n"), Some("fix")))["params"], json!({"limit": 10, "cursor": "n", "searchTerm": "fix"}));
+        assert_eq!(v(out::thread_list_page(6, None, 10, None, Some("")))["params"], json!({"limit": 10}));
     }
 
     #[test]
