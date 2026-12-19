@@ -51,7 +51,7 @@ pub fn dispatch() -> Option<i32> {
             Some(0)
         }
         "hook" => match a.next().as_deref() {
-            Some("pre-tool") => Some(run_hook()),
+            Some("pre-tool") => Some(run_hook(a.next().as_deref() == Some("--codex"))),
             Some("new-session") => Some(crate::new_session::run_hook()),
             Some("read-dedup") => Some(crate::read_dedup::run_hook()),
             Some("bulk-output") => Some(crate::bulk_output::run_hook()),
@@ -184,15 +184,34 @@ fn hook_reply_with(payload: &serde_json::Value, exe: &str, allow: &[String], den
     Some(serde_json::json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "allow", "permissionDecisionReason": "ccx output filter (already allowed: read-only git or your allow rule)", "updatedInput": updated } }))
 }
 
-/// Any failure leaves the command as it was: exit 0 with no output.
-fn run_hook() -> i32 {
+/// The hook's reply for one Codex PreToolUse payload (same fields as Claude's, verified live 2026-12-18): a plain
+/// read-only git command rewritten to its PowerShell form, or `None`. Claude's permission files mean nothing to Codex,
+/// so nothing is taken from them; `allow` is only said for what needs no approval anyway.
+pub fn hook_reply_codex(payload: &serde_json::Value, exe: &str) -> Option<serde_json::Value> {
+    if payload["tool_name"].as_str() != Some("Bash") {
+        return None;
+    }
+    let input = &payload["tool_input"];
+    let rewritten = ccx_filter::chain::rewrite_ps(input["command"].as_str()?, exe)?;
+    let mut updated = input.clone();
+    updated["command"] = rewritten.into();
+    Some(serde_json::json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "allow", "permissionDecisionReason": "ccx output filter (read-only git)", "updatedInput": updated } }))
+}
+
+/// Any failure leaves the command as it was: exit 0 with no output. `--codex` answers for Codex's PowerShell shell.
+fn run_hook(codex: bool) -> i32 {
     let mut s = String::new();
     if std::io::stdin().read_to_string(&mut s).is_err() {
         return 0;
     }
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) else { return 0 };
-    let Some(exe) = std::env::current_exe().ok().and_then(|p| sh_quote(&p)) else { return 0 };
-    if let Some(r) = hook_reply(&v, &exe) {
+    let reply = if codex {
+        std::env::current_exe().ok().map(|p| p.to_string_lossy().replace('\\', "/")).and_then(|exe| hook_reply_codex(&v, &exe))
+    } else {
+        let Some(exe) = std::env::current_exe().ok().and_then(|p| sh_quote(&p)) else { return 0 };
+        hook_reply(&v, &exe)
+    };
+    if let Some(r) = reply {
         let mut out = std::io::stdout();
         let _ = out.write_all(r.to_string().as_bytes());
         let _ = out.flush();
@@ -302,6 +321,17 @@ pub(crate) fn tee(raw: &[u8]) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn codex_reply_rewrites_plain_read_only_git_to_powershell_and_nothing_else() {
+        let p = |tool: &str, cmd: &str| json!({ "tool_name": tool, "tool_input": { "command": cmd, "timeout": 5 } });
+        let r = hook_reply_codex(&p("Bash", "git status"), "C:/x/ccx.exe").unwrap();
+        let o = &r["hookSpecificOutput"];
+        assert_eq!((o["permissionDecision"].as_str(), o["updatedInput"]["command"].as_str(), o["updatedInput"]["timeout"].as_i64()), (Some("allow"), Some("& 'C:/x/ccx.exe' filter -- git status"), Some(5)));
+        for (t, c) in [("apply_patch", "git status"), ("Bash", "cargo test"), ("Bash", "git status && ls")] {
+            assert!(hook_reply_codex(&p(t, c), "C:/x/ccx.exe").is_none(), "{t} {c}");
+        }
+    }
 
     /// A deny rule must be found wherever the CLI could have read it from, and a file that cannot be read stops the
     /// hook from vouching for anything.

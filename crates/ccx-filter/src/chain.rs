@@ -106,6 +106,20 @@ pub fn rewrite(cmd: &str, exe: &str, allow: &[String], deny_or_ask: &[String]) -
     wrapped.then_some(out)
 }
 
+/// The PowerShell form, for Codex: its shell tool runs a hook's rewritten command through `powershell.exe -Command`,
+/// where `'<exe>' filter -- ...` would be text and `&&` does not exist. Only a single plain command is taken
+/// (no chain, pipe, quote, variable, comma or splat), as `& <exe> filter -- <cmd>`. `exe` is the path with forward
+/// slashes and no quote. No allow rules are read: only what is allowed anyway (read-only git) is wrapped, because
+/// the hook may answer `allow` for it.
+pub fn rewrite_ps(cmd: &str, exe: &str) -> Option<String> {
+    let cmd = cmd.trim();
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | '/' | '\\' | ':' | '=' | '~');
+    if cmd.is_empty() || exe.contains('\'') || !cmd.chars().all(plain) || split_chain(cmd)?.len() != 1 {
+        return None;
+    }
+    part(cmd, &[], &[])?.then(|| format!("& '{exe}' filter -- {cmd}"))
+}
+
 /// `Some(true)` to wrap the part, `Some(false)` to keep it as it is (allowed, not filterable), `None` if it would
 /// not be allowed anyway. A trailing `2>&1` is allowed: the filter merges both streams already.
 fn part(seg: &str, allow: &[String], deny_or_ask: &[String]) -> Option<bool> {
@@ -215,6 +229,18 @@ mod tests {
             assert_eq!(split_chain(c), None, "{c}");
         }
         assert_eq!(split_chain("a 2>&1 | tail -5 && b").unwrap(), vec![("a 2>&1 | tail -5", Some(Sep::And)), ("b", None)]);
+    }
+
+    #[test]
+    fn powershell_form_wraps_only_a_plain_read_only_command() {
+        let r = |c: &str| rewrite_ps(c, "C:/x/ccx.exe");
+        assert_eq!(r("git status").as_deref(), Some("& 'C:/x/ccx.exe' filter -- git status"));
+        assert_eq!(r("  git log -n 5 --stat ").as_deref(), Some("& 'C:/x/ccx.exe' filter -- git log -n 5 --stat"));
+        // Not read-only git, so not allowed on ccx's own judgement; chains, pipes, quotes and variables stay alone.
+        for c in ["cargo test", "git push", "git status && git log", "git status; git log", "git log | head", "git log --format='%h'", "git log $x", "git status 2>&1", "git log a,b", "", "echo hi"] {
+            assert_eq!(r(c), None, "{c}");
+        }
+        assert_eq!(rewrite_ps("git status", "C:/it's/ccx.exe"), None);
     }
 
     #[test]
