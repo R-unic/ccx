@@ -1064,6 +1064,72 @@ pub fn decide(store: &Store, payload: &Value, now: u64) -> (&'static str, Option
     }
 }
 
+/// The files a Codex `apply_patch` text touches (`*** Add File:`, `*** Update File:`, `*** Delete File:`, `*** Move to:`),
+/// with whether each is a new file.
+pub fn patch_paths(patch: &str) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = Vec::new();
+    for line in patch.lines() {
+        let line = line.trim_end_matches('\r');
+        let hit = [("*** Add File: ", true), ("*** Update File: ", false), ("*** Delete File: ", false), ("*** Move to: ", false)].into_iter().find_map(|(p, new)| line.strip_prefix(p).map(|r| (r.trim().to_owned(), new)));
+        if let Some((p, new)) = hit.filter(|(p, _)| !p.is_empty()) {
+            if !out.iter().any(|(q, _)| *q == p) {
+                out.push((p, new));
+            }
+        }
+    }
+    out
+}
+
+/// Codex names its edit tool `apply_patch` and puts the patch text in `tool_input.command` (live 2026-12-18): one call
+/// can touch several files, so it becomes one Claude-shaped `Edit` payload per file. Any other payload stays as it is.
+/// Each file gets its own `tool_use_id` so the before-copies of one call do not overwrite each other.
+pub fn codex_payloads(payload: &Value) -> Vec<Value> {
+    if payload["tool_name"].as_str() != Some("apply_patch") {
+        return vec![payload.clone()];
+    }
+    let files = patch_paths(payload["tool_input"]["command"].as_str().unwrap_or(""));
+    let id = payload["tool_use_id"].as_str().unwrap_or("");
+    files
+        .into_iter()
+        .enumerate()
+        .map(|(i, (path, new))| {
+            let mut p = payload.clone();
+            p["tool_name"] = json!("Edit");
+            p["tool_input"] = json!({ "file_path": path });
+            if new {
+                p["tool_response"] = json!({ "type": "create" });
+            }
+            if !id.is_empty() {
+                p["tool_use_id"] = json!(format!("{id}#{i}"));
+            }
+            p
+        })
+        .collect()
+}
+
+/// [`decide`] over [`codex_payloads`]: the notes of every file's check, joined into one reply.
+fn decide_all(store: &Store, payload: &Value, now: u64) -> (&'static str, Option<Value>) {
+    let mut name = "other";
+    let mut notes: Vec<Value> = Vec::new();
+    for p in codex_payloads(payload) {
+        let (n, out) = decide(store, &p, now);
+        name = n;
+        notes.extend(out);
+    }
+    match notes.len() {
+        0 => (name, None),
+        1 => (name, notes.pop()),
+        _ => {
+            let mut first = notes.remove(0);
+            let more: Vec<String> = notes.iter().filter_map(|n| n["hookSpecificOutput"]["additionalContext"].as_str().map(str::to_owned)).collect();
+            if let Some(c) = first["hookSpecificOutput"]["additionalContext"].as_str().map(str::to_owned) {
+                first["hookSpecificOutput"]["additionalContext"] = json!(format!("{c}\n{}", more.join("\n")));
+            }
+            (name, Some(first))
+        }
+    }
+}
+
 fn outcome(v: &Option<Value>) -> (&'static str, usize) {
     match v {
         None => ("pass", 0),
@@ -1095,7 +1161,7 @@ pub fn run_hook() -> i32 {
     let Some(dir) = Store::default_dir() else { return 0 };
     let mut store = Store::new(dir);
     store.wait_advice = std::env::args().any(|a| a == WAIT_ARG);
-    let (hook, out) = std::panic::catch_unwind(|| decide(&store, &v, now())).unwrap_or(("panic", None));
+    let (hook, out) = std::panic::catch_unwind(|| decide_all(&store, &v, now())).unwrap_or(("panic", None));
     let said = out.is_some();
     let out = out.filter(|_| first_to_say(&store, &v));
     if let Some(o) = &out {
@@ -1142,6 +1208,18 @@ fn sweep_said(dir: &Path) {
             let _ = std::fs::remove_file(e.path());
         }
     }
+}
+
+/// The conflict guard's edit hooks for a Codex process: before and after `apply_patch`, with no `if` (Codex refuses the
+/// field and would not start) and the matcher doing the selection. `command` is the PowerShell form
+/// (`& "<exe>" hook guard`). Shell commands are not covered: the commit guard and failed-build notes would need a hook
+/// process on every Codex command.
+pub fn codex_hook_groups(command: &str) -> Vec<(String, Value)> {
+    let h = |is_async: bool| json!({ "type": "command", "command": command, "async": is_async, "timeout": 10 });
+    vec![
+        ("PreToolUse".into(), json!({ "matcher": "apply_patch", "hooks": [h(false)] })),
+        ("PostToolUse".into(), json!({ "matcher": "apply_patch", "hooks": [h(true)] })),
+    ]
 }
 
 /// The inline `--settings` hook groups for the guard and the build lock (`None` = that one is off). The shell entries
@@ -1234,6 +1312,45 @@ mod tests {
     fn text(v: &Value) -> String {
         let h = &v["hookSpecificOutput"];
         h["additionalContext"].as_str().or(h["permissionDecisionReason"].as_str()).unwrap().to_owned()
+    }
+
+    #[test]
+    fn apply_patch_text_names_its_files() {
+        let patch = "*** Begin Patch\n*** Add File: new.txt\n+hi\n*** Update File: a.rs\n*** Move to: b.rs\n@@\n-one\n+two\n*** Delete File: sub/c.rs\n*** Update File: a.rs\n*** End Patch";
+        assert_eq!(patch_paths(patch), vec![("new.txt".to_owned(), true), ("a.rs".to_owned(), false), ("b.rs".to_owned(), false), ("sub/c.rs".to_owned(), false)]);
+        assert!(patch_paths("echo hi").is_empty());
+    }
+
+    #[test]
+    fn a_codex_patch_is_recorded_per_file_and_warns_a_claude_edit() {
+        let repo = repo();
+        let state = tempfile::tempdir().unwrap();
+        let store = Store::new(state.path());
+        std::fs::write(repo.path().join("a.rs"), "two\n").unwrap();
+        std::fs::write(repo.path().join("sub/c.rs"), "two\n").unwrap();
+        let patch = json!({ "session_id": "codex1", "cwd": repo.path().to_string_lossy(), "hook_event_name": "PostToolUse", "tool_name": "apply_patch", "tool_use_id": "call1",
+            "tool_input": { "command": "*** Begin Patch\n*** Update File: a.rs\n@@\n-one\n+two\n*** Update File: sub/c.rs\n@@\n-one\n+two\n*** End Patch" } });
+        let ps = codex_payloads(&patch);
+        assert_eq!(ps.len(), 2);
+        assert_eq!(ps[1]["tool_use_id"], "call1#1");
+        assert_eq!(ps[0]["tool_name"], "Edit");
+        let t0 = 1_000_000_000_000;
+        decide_all(&store, &patch, t0);
+        for f in ["a.rs", "sub/c.rs"] {
+            let warn = check_edit(&store, &edit("claude1", repo.path(), f, "PreToolUse"), t0 + 240);
+            assert!(warn.is_some(), "no warning for {f}");
+        }
+        assert!(check_edit(&store, &edit("claude1", repo.path(), "b.rs", "PreToolUse"), t0 + 240).is_none());
+        // Claude's own tools pass through unchanged.
+        assert_eq!(codex_payloads(&edit("s", repo.path(), "a.rs", "PreToolUse")).len(), 1);
+    }
+
+    #[test]
+    fn codex_gets_the_guard_on_apply_patch_without_an_if_field() {
+        let g = codex_hook_groups("& \"x\" hook guard");
+        assert_eq!(g.len(), 2);
+        assert!(g.iter().all(|(_, v)| v["matcher"] == "apply_patch" && v["hooks"][0].get("if").is_none()));
+        assert_eq!(g[1].1["hooks"][0]["async"], true);
     }
 
     #[test]

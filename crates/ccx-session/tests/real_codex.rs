@@ -226,3 +226,33 @@ fn real_codex_patch_existing_file_and_image() {
     println!("turn 2 (image): {} answer={}", r.subtype, answer(&t));
     assert_eq!(r.subtype, "success", "{:?}", r.result);
 }
+
+/// The conflict guard's `apply_patch` hooks on a real Codex turn. Needs `CCX_EXE` (a built `ccx.exe`) and `CCX_GUARD_APPDATA`
+/// (a scratch folder the hook uses as `%APPDATA%`, so the real ledger is untouched). One turn.
+#[test]
+#[ignore]
+fn real_codex_apply_patch_reaches_the_guard_ledger() {
+    let (Some(exe), Some(appdata)) = (std::env::var("CCX_EXE").ok(), std::env::var("CCX_GUARD_APPDATA").ok()) else { panic!("set CCX_EXE and CCX_GUARD_APPDATA") };
+    let codex = ccx_proc::resolve_program("codex").expect("codex not found");
+    let _ = ccx_log::init();
+    let cwd = std::path::PathBuf::from("D:/ccx-probe/m15-live3");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(cwd.join("notes.txt"), "alpha\nbeta\n").unwrap();
+    let command = format!("$env:APPDATA='{appdata}'; & \"{exe}\" hook guard");
+    let h = |a: bool| serde_json::json!({ "matcher": "apply_patch", "hooks": [{ "type": "command", "command": command, "async": a, "timeout": 10 }] });
+    let (tx, w) = mpsc::channel();
+    let q = EventQueue::new(move || {
+        let _ = tx.send(());
+    });
+    let mut cfg = SessionConfig::new(&codex, &cwd);
+    cfg.agent = Agent::Codex;
+    cfg.model = Some("gpt-6-luna".into());
+    cfg.codex_hooks = vec![("PreToolUse".into(), h(false)), ("PostToolUse".into(), h(true))];
+    let s = Session::start(cfg, q.clone()).unwrap();
+    let mut t = Transcript::new(None);
+    let a = turn_deciding(&s, &q, &w, &mut t, "Use the apply_patch tool (not the shell) to change the line `beta` to `BETA` in notes.txt. Reply: done", &|_| true, None);
+    std::thread::sleep(Duration::from_secs(4));
+    let ledger = std::fs::read_to_string(std::path::Path::new(&appdata).join("ccx").join("guard").join("edits.jsonl")).unwrap_or_default();
+    println!("asked={a:?} ledger={ledger}");
+    assert!(ledger.contains("notes.txt"), "the patch did not reach the ledger");
+}

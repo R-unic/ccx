@@ -80,13 +80,20 @@ pub fn hook_command(s: &crate::settings::Settings) -> Option<String> {
 /// The hook groups for a Codex process (`ccx_session::codex_hooks`): the output filter on its `Bash` tool, in the
 /// PowerShell form. The global `rtk` hook is Claude's, so it does not matter here. Empty when the filter is off.
 pub fn codex_hook_groups(s: &crate::settings::Settings) -> Vec<(String, serde_json::Value)> {
-    if !s.output_filter {
+    if !s.output_filter && !s.conflict_guard {
         return Vec::new();
     }
     let Some(exe) = crate::hot::exe_path().map(|p| p.to_string_lossy().replace('\\', "/")).filter(|p| !p.contains(['"', '$', '`'])) else { return Vec::new() };
+    let mut out = Vec::new();
     // Codex runs a hook command in PowerShell, where a leading quoted string alone is a parse error (live 2026-12-18).
-    let command = format!("& \"{exe}\" hook pre-tool --codex");
-    vec![("PreToolUse".into(), serde_json::json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": command, "async": false, "timeout": 10 }] }))]
+    if s.output_filter {
+        let command = format!("& \"{exe}\" hook pre-tool --codex");
+        out.push(("PreToolUse".into(), serde_json::json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": command, "async": false, "timeout": 10 }] })));
+    }
+    if s.conflict_guard {
+        out.extend(crate::guard::codex_hook_groups(&format!("& \"{exe}\" hook guard")));
+    }
+    out
 }
 
 /// The filter state shown in the UI.
@@ -336,11 +343,14 @@ mod tests {
 
     #[test]
     fn codex_hook_group_is_a_powershell_call_with_a_timeout_key_codex_accepts() {
-        let g = codex_hook_groups(&crate::settings::Settings { output_filter: true, ..Default::default() });
+        let g = codex_hook_groups(&crate::settings::Settings { output_filter: true, conflict_guard: false, ..Default::default() });
+        assert_eq!(g.len(), 1);
         let h = &g[0].1["hooks"][0];
         assert!(h["command"].as_str().unwrap().starts_with("& \"") && h["command"].as_str().unwrap().ends_with("\" hook pre-tool --codex"));
         assert!(h.get("timeout").is_some() && h.get("timeoutSec").is_none() && h.get("if").is_none());
-        assert!(codex_hook_groups(&crate::settings::Settings { output_filter: false, ..Default::default() }).is_empty());
+        assert!(codex_hook_groups(&crate::settings::Settings { output_filter: false, conflict_guard: false, ..Default::default() }).is_empty());
+        let both = codex_hook_groups(&crate::settings::Settings { output_filter: true, conflict_guard: true, ..Default::default() });
+        assert!(both.len() == 3 && both[1].1["matcher"] == "apply_patch");
     }
 
     #[test]
