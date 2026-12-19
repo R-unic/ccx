@@ -63,10 +63,24 @@ shapes work unchanged:
 - The filter also decides "already allowed" from Claude's permission files and answers `permissionDecision: allow`;
   for Codex the allow rules would have to come from Codex's own approval policy.
 - The conflict guard, build lock and bulk-output hooks select calls with Claude's `if` rules and edit tool names, and
-  the guard-bash and ledger hooks are `async`. Whether Codex honours `if` or `async` was not tested, and its file-edit
-  tool name is not known (the shell tool is `Bash`).
+  the guard-bash and ledger hooks are `async`. Codex rejects `if` (see below), accepts `async`, and names its file-edit
+  tool `apply_patch`, so those hooks need Codex-specific groups and parsing.
 - A launch also needs the trust hash: a no-turn `hooks/list` round trip per distinct hook definition (about one
   process start), to be cached per definition and Codex version.
+
+## `if`, `async`, tool names (same day, `tools/spike_codex_hooks2.py`, 2 turns, `gpt-6-luna`, `on-request`, workspace-write)
+
+- **`if` is not a Codex hook field.** `-c 'hooks.PreToolUse=[{...,if="Bash(echo IFHIT*)"}]'` makes `codex app-server` exit at
+  once with `unknown configuration field hooks.PreToolUse.hooks.if` (no turn needed to see it). So a Claude hook group
+  carrying `if` must never be passed to Codex: the whole process fails to start. Selection by command has to be done
+  inside the hook command (read `tool_input.command` from stdin and exit 0 with no output to leave a call alone).
+- **`async=true` is accepted and the hook runs** (a `PostToolUse` async hook logged both Bash calls, a few seconds after
+  the call), but no `hook/completed` notification was seen for it.
+- **A group with no `matcher` runs for every tool.** The shell tool is `Bash` (`tool_input.command`, the raw command
+  before Codex wraps it in `powershell.exe -Command`); a file edit is **`apply_patch`**, with `tool_input.command` holding
+  the whole patch text (`*** Begin Patch` / `*** Add File: hello.txt` / `+hi`). There is no `file_path` field, so the
+  conflict guard must parse paths out of the patch.
+- A hook with no output and exit 0 leaves the call alone (`hook/completed` status `completed`, no entries).
 
 Consequence: the guards can be carried by `-c hooks.*` plus `hooks.state` on the spawn line, with the same payload
 fields. What is left is wiring ccx's guard commands into the Codex spawn (with the no-turn `hooks/list` round trip for the hash)
