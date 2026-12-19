@@ -54,6 +54,20 @@ shapes work unchanged:
 - A hook run took 0.4 to 1 s for a small `python -I` script (5 s once), so a guard hook pays process start per command.
 - The `hooks/list` result is `result.data[].hooks[]` with `source: "sessionFlags"`, `key`, `currentHash`, `trustStatus`.
 
+## Why none of ccx's current hooks can go onto Codex as they are (checked by reading the code, plus one local PowerShell run)
+
+- The output filter (`filter_cmd.rs`) rewrites a command to `'<ccx.exe>' filter -- <cmd>`, written for Claude's Bash tool.
+  Codex runs the hook's command through `powershell.exe -Command`, where a leading quoted string is text, not a call:
+  `powershell -NoProfile -Command "'C:/Windows/System32/whoami.exe' /all"` fails to parse. Wiring it unchanged would
+  break every Codex shell command. It needs a PowerShell form (`& '<exe>' filter -- ...`) first.
+- The filter also decides "already allowed" from Claude's permission files and answers `permissionDecision: allow`;
+  for Codex the allow rules would have to come from Codex's own approval policy.
+- The conflict guard, build lock and bulk-output hooks select calls with Claude's `if` rules and edit tool names, and
+  the guard-bash and ledger hooks are `async`. Whether Codex honours `if` or `async` was not tested, and its file-edit
+  tool name is not known (the shell tool is `Bash`).
+- A launch also needs the trust hash: a no-turn `hooks/list` round trip per distinct hook definition (about one
+  process start), to be cached per definition and Codex version.
+
 Consequence: the guards can be carried by `-c hooks.*` plus `hooks.state` on the spawn line, with the same payload
 fields. What is left is wiring ccx's guard commands into the Codex spawn (with the no-turn `hooks/list` round trip for the hash)
 and a guard run end to end.
