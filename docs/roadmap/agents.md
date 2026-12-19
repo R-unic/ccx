@@ -45,7 +45,7 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    ([design](../design/automation.md)); still open: the same through the app's own buttons, and a Codex workflow that
    needs approvals).** `ccx-workflow` builds its retro and workflow prompts with Claude wording and runs
    `claude`: make the prompt text and the runner agent-aware, and read signals from either history.
-6. **Messaging between sessions (built 2026-12-18 on mocks and a no-turn Codex check; a live Codex `send_message` run is still open;
+6. **Messaging between sessions (built 2026-12-18 on mocks and a no-turn Codex check; a live Codex `send_message` call through the real peers server passed 2026-12-19 with a stand-in broker ([findings](../findings/codex-mcp-send-message-2026-12-19.md)); still open: the same inside a real ccx window;
    [design](../design/agents.md#messages-between-sessions-of-any-agent-built-2026-12-18))** (plan: [agent-accounts-and-messaging.md](agent-accounts-and-messaging.md#b-messaging-broker)). Codex has no `SendMessage`. Build a ccx-side broker: a session's outgoing
    message becomes a user turn (or a steer, `turn/steer`) in the target session, with the same sender rows, held-message
    cards and idle subscriptions as today. Mixed Claude and Codex rooms then work too.

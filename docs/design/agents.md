@@ -156,7 +156,9 @@ message each other (`ccx_session::broker`, wired in `chat/peers_broker.rs`; tool
 - **Not done.** Claude to Claude still uses the CLI's own mechanism, and the "Waiting for" row and idle-exit rules read only that,
   so a Codex waiter is not kept alive by its subscription. The build lock and the conflict guard's commit and failed-build notes stay Claude-only (they are hooks that
   select shell commands with `if`), so their wording keeps naming `SendMessage`. The guard's edit hooks do run on Codex, see the
-  next section. A live run of a Codex model calling `send_message` has not been done.
+  next section. A live run of a Codex model calling `send_message` through the real `ccx mcp peers` server, with a stand-in broker, passed
+2026-12-19 ([findings](../findings/codex-mcp-send-message-2026-12-19.md)); it found that Codex asks for an MCP tool's approval
+with `mcpServer/elicitation/request`, which is now a permission card (`mcp__<server>__<tool>`, answered with `action`).
 
 ## Conflict guard on Codex edits (built 2026-12-19)
 
