@@ -2,6 +2,20 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.52.0] - 2026-12-19
+
+### Features
+
+- agents: Run ccx's output filter as a hook on Codex sessions (`194d06d`)
+- agents: Give the output filter a PowerShell form for Codex's shell (`7d52adc`)
+- agents: Name the session's agent on the start screen, git panel and notices (`081a4a7`)
+- agents: Show a ChatGPT session's own plan windows in the usage meter (`2891c3e`)
+
+### Fixes
+
+- agents: Name ChatGPT plan windows by their length instead of calling them 5h and 7d (`abd7fc6`)
+- agents: Keep ChatGPT rate limits out of the active Claude account's meter (`d75459b`)
+
 ## [0.51.0] - 2026-12-18
 
 ### Features
