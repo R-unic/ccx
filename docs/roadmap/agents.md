@@ -35,7 +35,7 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    a unit test for the glyph and name pick, a GPUI test that a Codex live row renders the Codex mark, and a mock-scenario
    screenshot. (Built: the recent-row record is `State::set_agent_key`, written once a live session reports its id; the
    mark shows under the same `show_agent_marks` rule. Not yet done: the screenshot.)
-4. **History (list and reopen built 2026-12-18, mock only: [design](../design/agents.md#saved-chatgpt-threads-built-2026-12-18-checked-against-the-mock-only); still open: search, paging, a live `thread/list` run).** List, search and reopen Codex threads through `thread/list` and `thread/read`, not by reading
+4. **History (list and reopen built 2026-12-18, mock only: [design](../design/agents.md#saved-chatgpt-threads-built-2026-12-18-checked-against-the-mock-only); paging (`cursor`) and a server-side title search (`searchTerm`) built in `codex_history::list_threads_page`, tested on the mock; still open: showing them in the sidebar and search box, and a live `thread/list` run).** List, search and reopen Codex threads through `thread/list` and `thread/read`, not by reading
    `~/.codex` files, and feed the search index.
 5. **Retros and workflows (started 2026-12-18: the retro prompt names the reviewed session's product through
    `RetroInput.product`; `signals::from_thread` and `improve::retro_thread` turn a `thread/read` result into the same
@@ -69,7 +69,7 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    whether Codex's hook configuration can carry them (`hooks/list`, `hook/started`); otherwise do them from approval
    interception, or mark them Claude-only.
 8. **Usage and accounts (started 2026-12-18: a ChatGPT session is no longer filed under the active Claude account, so its
-   rate-limit windows cannot overwrite that account's meter; the plan-usage chip and Context card now show a ChatGPT session's own windows named by their length (`windowDurationMins`; a free plan has one 30-day window, live 2026-12-18), checked on injected windows and a live run; built: one `account/rateLimits/read` once the thread is ready, so the meter shows before the first turn (mock and unit test only; a failed read is only logged); still open: the ledger, a read repeated while idle, a live check of the first read).** Map `account/rateLimits/read` and `thread/tokenUsage/updated` to the usage meter and
+   rate-limit windows cannot overwrite that account's meter; the plan-usage chip and Context card now show a ChatGPT session's own windows named by their length (`windowDurationMins`; a free plan has one 30-day window, live 2026-12-18), checked on injected windows and a live run; built: one `account/rateLimits/read` once the thread is ready, so the meter shows before the first turn (mock and unit test only; a failed read is only logged); the ledger gets one `Turn` line per ChatGPT turn from the change in token totals (design/agents.md); still open: a read repeated while idle, a live check of the first read).** Map `account/rateLimits/read` and `thread/tokenUsage/updated` to the usage meter and
    ledger. `cswap` stays Claude-only; Codex accounts are ccx-owned `CODEX_HOME` profiles, planned in
    [agent-accounts-and-messaging.md](agent-accounts-and-messaging.md#a-accounts-behind-a-trait).
 9. **Reword the rest (started 2026-12-18: the permission, question and plan cards, the tray notifications, the "always allow" and permission-mode notices and the follow-up notice use the session's
