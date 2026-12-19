@@ -414,6 +414,8 @@ enum Wait {
     Initialize,
     Thread,
     Turn,
+    /// `account/rateLimits/read`, asked once the thread is ready so the meter shows before the first turn.
+    Limits,
 }
 
 /// A Codex session's connection state. Lock order: this, then `Shared::stdin`.
@@ -467,6 +469,10 @@ impl CodexState {
             Ok(v) => v,
             Err(message) => {
                 ccx_log::warn!("pid={pid} codex request {} failed: {message}", r.id);
+                if matches!(wait, Some(Wait::Limits)) {
+                    // Only the meter is missing: the session goes on without a notice.
+                    return;
+                }
                 if wait.is_some() {
                     // The turn (or the whole start) cannot go on: free the composer.
                     self.queued.clear();
@@ -494,11 +500,20 @@ impl CodexState {
                     self.tr.thread_id = result["thread"]["id"].as_str().map(str::to_owned);
                 }
                 self.ready = true;
+                let id = sh.next_id.fetch_add(1, Ordering::SeqCst);
+                if let Err(e) = self.send(sh, pid, id, Some(Wait::Limits), &out::rate_limits(id)) {
+                    ccx_log::warn!("pid={pid} codex rate-limit read failed: {e}");
+                }
                 for (text, images) in std::mem::take(&mut self.queued) {
                     if let Err(e) = self.start_turn(sh, pid, &text, &images) {
                         ccx_log::warn!("pid={pid} queued codex turn failed: {e}");
                         sh.busy.store(false, Ordering::SeqCst);
                     }
+                }
+            }
+            Some(Wait::Limits) => {
+                if let Some(limit) = ccx_proto::codex::rate_limits_result(&result) {
+                    sh.queue.push(SessionEvent::Proto(Parsed { parent_tool_use_id: None, uuid: None, event: Event::RateLimit(limit) }));
                 }
             }
             Some(Wait::Turn) | None => {}

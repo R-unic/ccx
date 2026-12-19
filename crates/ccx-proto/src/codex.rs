@@ -323,6 +323,13 @@ fn tool_result(item: &Value) -> (bool, String) {
     }
 }
 
+/// The answer to `account/rateLimits/read`, as the same event the `account/rateLimits/updated` notification makes.
+/// `None` when it carries no window (an API-key login has none).
+pub fn rate_limits_result(result: &Value) -> Option<RateLimit> {
+    let r = rate_limit(&result["rateLimits"]);
+    (!r.windows.is_empty()).then_some(r)
+}
+
 fn rate_limit(r: &Value) -> RateLimit {
     let window = |kind: &str, w: &Value| {
         w["usedPercent"].as_f64().map(|used| RateLimit {
@@ -617,6 +624,13 @@ mod tests {
         assert_eq!(r.utilization, Some(0.01));
         assert_eq!(r.resets_at, Some(1_799_314_941));
         assert_eq!(r.windows.len(), 1);
+    }
+
+    #[test]
+    fn a_rate_limits_read_answer_maps_like_the_notification() {
+        let r = rate_limits_result(&json!({"rateLimits": {"primary": {"usedPercent": 40, "windowDurationMins": 300, "resetsAt": 9}, "secondary": null}})).unwrap();
+        assert_eq!((r.kind.as_str(), r.utilization, r.windows.len()), ("five_hour", Some(0.4), 1));
+        assert!(rate_limits_result(&json!({"rateLimits": null})).is_none(), "an API-key login has no windows");
     }
 
     #[test]
