@@ -21,11 +21,11 @@ comment at the top of each source file, so to change a line here, change the doc
 | [`ccx-md`](#ccx-md) | `crates/ccx-md` | - |
 | [`ccx-proc`](#ccx-proc) | `crates/ccx-proc` | - |
 | [`ccx-proto`](#ccx-proto) | `crates/ccx-proto` | - |
-| [`ccx-session`](#ccx-session) | `crates/ccx-session` | `ccx-checkpoint`, `ccx-log`, `ccx-md`, `ccx-proc`, `ccx-proto`, `ccx-usage` |
+| [`ccx-session`](#ccx-session) | `crates/ccx-session` | `ccx-checkpoint`, `ccx-log`, `ccx-md`, `ccx-proc`, `ccx-proto`, `ccx-usage`, `ccx-workflow` |
 | [`ccx-term`](#ccx-term) | `crates/ccx-term` | `ccx-proc` |
 | [`ccx-tray`](#ccx-tray) | `crates/ccx-tray` | - |
 | [`ccx-usage`](#ccx-usage) | `crates/ccx-usage` | - |
-| [`ccx-workflow`](#ccx-workflow) | `crates/ccx-workflow` | `ccx-config`, `ccx-git`, `ccx-history`, `ccx-proc`, `ccx-usage` |
+| [`ccx-workflow`](#ccx-workflow) | `crates/ccx-workflow` | `ccx-config`, `ccx-git`, `ccx-history`, `ccx-proc`, `ccx-proto`, `ccx-usage` |
 | [`ccx-bench`](#ccx-bench) | `tools/bench` | `ccx-proc` |
 | [`mock-claude`](#mock-claude) | `tools/mock-claude` | - |
 | [`mock-cswap`](#mock-cswap) | `tools/mock-cswap` | - |
@@ -80,6 +80,7 @@ _No crate doc comment._
 | `new_session` | M7: start a new session from a Remote Control session, without spending tokens in the parent. |
 | `no_folder` | "No folder" sessions: chat with Claude without a project, in an empty folder ccx owns (`%APPDATA%\ccx\chat`). |
 | `paste_filter` | Clean text pasted into the composer: strip terminal escape codes and carriage-return progress redraws, and mask well-known secret shapes (API keys, tokens, private keys, `NAME_SECRET=value` lines). Pure and deterministic, no I/O. Applied at paste time (`Composer::paste`) so the user sees exactly what will be sent; typed text is never touched. |
+| `peers_mcp` | M15 step 6: messages between sessions of any agent, as two MCP tools (`send_message`, `list_sessions`). |
 | `prompts` | X1 prompt library: one markdown file per prompt in `%APPDATA%\ccx\prompts\`, with a small front matter (`name`, `description`, `tags`, `scope`, `heavy`). Pure logic: parsing, `{{variables}}`, `---` step separators and ranking. Expansion is client-side; the CLI only ever sees the resulting text. |
 | `read_dedup` | Read-dedup hook (docs/design/features.md, X9.1): `ccx hook read-dedup` runs before each `Read`. When the model has already been shown exactly the lines it asks for, and they are still in its context, the read is refused with a short note instead of paying for the same file twice. |
 | `select` | Read-only text selection for the transcript. Every piece of text (a paragraph, code block, table cell, user message, thought) is wrapped in [`Selectable`] with a key `(list row, piece number)`; keys order the pieces in document order, so a drag can run across paragraphs and messages. Double-click selects a word, triple-click the whole piece, Shift+click extends. Ctrl+C copies (see `ChatView`). |
@@ -251,6 +252,9 @@ One live agent process (`Session`, `claude` today) and the pure reducer that tur
 | Module | Purpose |
 |---|---|
 | `agent` | Which coding agent a session drives (`Agent`), what each one can do (`Capabilities`) and the wording for it. |
+| `broker` | Messaging broker core: who may message whom, what is delivered now, queued, held or refused, and idle subscriptions. Pure state machine (no process, no UI); the app feeds it session state and carries out the [`Action`]s it returns. |
+| `codex_history` | Saved Codex threads through `codex app-server` (`thread/list`, `thread/read`), not by reading `~/.codex`. Each call starts a short-lived hidden process, asks once and ends it, so it blocks: call it from a worker thread. |
+| `codex_hooks` | Hooks for a Codex process, passed as `-c hooks.<Event>=[...]` so the user's `config.toml` is never written (docs/findings/codex-hooks-2026-12-18.md). Codex runs such a hook only once it is trusted, with `-c hooks.state={"<key>"={trusted_hash="<hash>"}}`; key and hash come from a no-turn `hooks/list` run of the same overrides, which [`trust_state`] does once per distinct hook set and caches. |
 | `instructions` | Instruction-file counterparts: when a folder (or the user's home) has `CLAUDE.md` but no `AGENTS.md`, or the other way round, a session of the agent that lacks its file gets one made from the other's, so both read the same rules. |
 | `session` | `Session`: owns one `claude` child, a reader thread that parses its stdout, and the stdin writer. |
 | `timing` | Live turn breakdown (V0.3): where one turn's time goes, from send to result. Transcripts cannot say this, because they have no record of a permission request or of the first token. |
