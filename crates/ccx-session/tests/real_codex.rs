@@ -185,3 +185,44 @@ fn real_codex_approvals_file_change_interrupt_and_mode_change() {
     println!("turn 5 (plan mode): asked={a:?} wrote={} answer={}", cwd.join("plan-mode.txt").exists(), answer(&t));
     assert!(!cwd.join("plan-mode.txt").exists(), "read-only mode still let a file be written");
 }
+
+/// A patch of an existing file (to see whether a `fileChange` item shows up) and one image turn: three short turns.
+#[test]
+#[ignore]
+fn real_codex_patch_existing_file_and_image() {
+    let codex = ccx_proc::resolve_program("codex").expect("codex not found");
+    let _ = ccx_log::init();
+    let cwd = std::path::PathBuf::from("D:/ccx-probe/m15-live2");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(cwd.join("notes.txt"), "alpha\nbeta\ngamma\n").unwrap();
+    let (tx, w) = mpsc::channel();
+    let q = EventQueue::new(move || {
+        let _ = tx.send(());
+    });
+    let mut cfg = SessionConfig::new(&codex, &cwd);
+    cfg.agent = Agent::Codex;
+    cfg.model = Some("gpt-6-luna".into());
+    let s = Session::start(cfg, q.clone()).unwrap();
+    let mut t = Transcript::new(None);
+
+    let a = turn_deciding(&s, &q, &w, &mut t, "Use the apply_patch tool (not the shell) to change the line `beta` to `BETA` in notes.txt. Reply: done", &|_| true, None);
+    let cards: Vec<_> = t.items.iter().filter_map(|i| if let Item::Tool(c) = i { Some(format!("{:?}", c.name)) } else { None }).collect();
+    println!("turn 1 (patch): asked={a:?} cards={cards:?} file={:?} answer={}", std::fs::read_to_string(cwd.join("notes.txt")).unwrap_or_default(), answer(&t));
+
+    // A 1x1 PNG.
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    t.last_result = None;
+    s.send_user_with_images("This image is one pixel. Say only: seen", &[("image/png".into(), png.into())]).unwrap();
+    let end = Instant::now() + Duration::from_secs(90);
+    while t.last_result.is_none() {
+        assert!(Instant::now() < end, "timeout; stderr={:?}", s.stderr_tail());
+        let _ = w.recv_timeout(Duration::from_millis(100));
+        for e in q.drain() {
+            t.apply(&e);
+        }
+        t.end_frame();
+    }
+    let r = t.last_result.clone().unwrap();
+    println!("turn 2 (image): {} answer={}", r.subtype, answer(&t));
+    assert_eq!(r.subtype, "success", "{:?}", r.result);
+}

@@ -44,6 +44,8 @@ pub struct Translator {
     /// `last.inputTokens` of the latest model call: the size of the context now.
     context_tokens: u64,
     started: bool,
+    /// Input of each `fileChange` item as it started: its approval request names only the item (live 2026-12-19).
+    file_inputs: HashMap<String, Value>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -115,7 +117,10 @@ impl Translator {
         let item = s(&p["itemId"]);
         let (tool_name, input, description) = match method {
             "item/commandExecution/requestApproval" => ("Bash", json!({"command": command_text(p)}), p["reason"].as_str().map(str::to_owned)),
-            "item/fileChange/requestApproval" => ("Edit", json!({"file_path": first_path(p), "changes": p["changes"]}), p["reason"].as_str().map(str::to_owned)),
+            "item/fileChange/requestApproval" => {
+                let input = if p["changes"].is_null() { self.file_inputs.get(&item).cloned() } else { None };
+                ("Edit", input.unwrap_or_else(|| json!({"file_path": first_path(p), "changes": p["changes"]})), p["reason"].as_str().map(str::to_owned))
+            }
             "item/permissions/requestApproval" => ("Permissions", p["permissions"].clone(), p["reason"].as_str().map(str::to_owned)),
             _ => return Some(Event::ControlRequest(ControlRequest { request_id, kind: ControlKind::Other(method.to_owned()) })),
         };
@@ -214,6 +219,9 @@ impl Translator {
             }
             kind @ ("commandExecution" | "fileChange" | "mcpToolCall" | "webSearch") => {
                 let (name, input) = tool_call(kind, item);
+                if kind == "fileChange" {
+                    self.file_inputs.insert(id.clone(), input.clone());
+                }
                 let index = self.open_block(&id, BlockStart::ToolUse { id: id.clone(), name }, ev);
                 ev.push(parsed(Event::InputJsonDelta { index, partial: input.to_string() }));
                 ev.push(parsed(Event::BlockStop { index }));
@@ -597,6 +605,20 @@ mod tests {
         assert_eq!(p.input["command"], "echo hi");
         assert!(p.tool_use_id.starts_with("exec-"));
         assert_eq!(out::approval_response(&req.request_id, out::decision(true, false, &p.permission_suggestions)), r#"{"id":0,"result":{"decision":"accept"}}"#);
+    }
+
+    #[test]
+    fn a_file_change_approval_takes_its_paths_from_the_started_item() {
+        // Live 2026-12-19: the request carries only `itemId`; the paths came with `item/started`.
+        let mut t = Translator::default();
+        let started = r#"{"method":"item/started","params":{"item":{"type":"fileChange","id":"p1","changes":[{"path":"notes.txt","kind":{"type":"update"},"diff":"x"}],"status":"inProgress"}}}"#;
+        t.feed(started).unwrap();
+        let req = r#"{"id":0,"method":"item/fileChange/requestApproval","params":{"itemId":"p1","threadId":"t","turnId":"u"}}"#;
+        let inbound = t.feed(req).unwrap().unwrap();
+        let Event::ControlRequest(c) = &inbound.events[0].event else { panic!("not a request") };
+        let ControlKind::CanUseTool(p) = &c.kind else { panic!("not a tool request") };
+        assert_eq!(p.tool_name, "Edit");
+        assert_eq!(p.input["file_path"], "notes.txt");
     }
 
     #[test]
