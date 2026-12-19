@@ -44,6 +44,7 @@ into `target-shot\` the first time. `shots\` is gitignored.
 | [findings/m15-spikes-2026-12-18.md](findings/m15-spikes-2026-12-18.md) | Live Codex app-server run and Claude Code on Ollama (blocked by chat template) |
 | [findings/codex-live-approvals-2026-12-18.md](findings/codex-live-approvals-2026-12-18.md) | Live Codex approvals, deny, interrupt and mode change |
 | [findings/codex-live-patch-image-2026-12-19.md](findings/codex-live-patch-image-2026-12-19.md) | Live Codex file patch (`fileChange` approval carries no paths) and image turn |
+| [findings/codex-commit-guard-2026-12-19.md](findings/codex-commit-guard-2026-12-19.md) | The commit guard on Codex's shell tool: fires, warns, costs about 4 ms per call |
 | [findings/big-reads-2026-12-10.md](findings/big-reads-2026-12-10.md) | What big whole-file reads cost (M10.5 replay) |
 | [findings/test-wait-2026-12-12.md](findings/test-wait-2026-12-12.md) | Where the wait for `cargo test --workspace` goes |
 | [findings/commit-mine-real-claude-2026-12-11.md](findings/commit-mine-real-claude-2026-12-11.md) | `ccx commit-mine` partial commits and shell-edit splits with a real `claude` |

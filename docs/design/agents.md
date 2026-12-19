@@ -165,9 +165,14 @@ joined in `filter_cmd::codex_hook_groups`): `PreToolUse` and an async `PostToolU
 `& "<exe>" hook guard` (PowerShell form, no `if`). `guard::codex_payloads` turns the patch text in `tool_input.command` into one
 Claude-shaped `Edit` payload per file (`*** Add/Update/Delete File:` and `*** Move to:` lines; its own `tool_use_id` per file), and
 `decide_all` joins the notes. So a Codex edit lands in the same ledger as Claude's (other sessions are warned, `ccx commit-mine`
-sees it) and a Codex session is warned about a file another session left uncommitted. Not covered: shell edits and the commit
-and failed-build notes (they need a hook process on every Codex command), and the build lock and read dedup. Verified live once
-([findings](../findings/codex-live-patch-image-2026-12-19.md)); no gain is measured.
+sees it) and a Codex session is warned about a file another session left uncommitted. The commit guard is a third group,
+`PreToolUse` on `Bash` running the same command: `check_commit` reads the command and prints nothing unless it holds a
+`git add`/`commit`, so no `if` rule is needed (about 4 ms warm per call, debug build). Verified live: a Codex `git add b.rs;
+git commit` of a file another session edited produced a `commit` warning in the guard's log
+([findings](../findings/codex-commit-guard-2026-12-19.md)). Not covered, and staying Claude-only: shell edits, the
+failed-build note and the build lock (Codex has no failed-tool event, only `postToolUse`), read dedup and the bulk-output
+hook (they act on Claude's `Read` and result shapes; Codex reads files through the shell). Verified live once for
+`apply_patch` ([findings](../findings/codex-live-patch-image-2026-12-19.md)); no gain is measured.
 
 ## Rules for later work
 
