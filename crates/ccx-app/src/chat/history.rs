@@ -233,20 +233,24 @@ impl ChatView {
         self.swap_saved();
         let archived = self.state.archived.clone();
         let codex = self.codex_program();
+        let limit = self.codex_limit;
         cx.spawn(async move |this, cx| {
-            let found = cx
+            let (found, more) = cx
                 .background_executor()
                 .spawn(async move {
                     let envs: Vec<_> = folders.iter().map(ccx_history::Environment::from_path).collect();
                     // 30 recent and up to 30 archived, so archiving never empties the recent list.
                     let lists = ccx_history::LocalBackend::default_dir().map(|d| ccx_history::recent_sessions(&d, &envs, 30, |id| archived.contains(id))).unwrap_or_default();
                     let mut found = folders.into_iter().zip(lists).collect::<Vec<_>>();
+                    let mut more = Vec::new();
                     if let Some(program) = codex {
                         for (folder, list) in &mut found {
-                            merge_codex_threads(list, codex_saved(&program, folder), |id| archived.contains(id));
+                            let (rows, has_more) = codex_saved(&program, folder, limit);
+                            more.push((folder.clone(), has_more));
+                            merge_codex_threads(list, rows, |id| archived.contains(id));
                         }
                     }
-                    found
+                    (found, more)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -256,6 +260,9 @@ impl ChatView {
                 }
                 if changed {
                     this.save_state();
+                }
+                if let Some((_, m)) = more.iter().find(|(f, _)| *f == this.saved_for) {
+                    this.codex_more = *m;
                 }
                 for (folder, list) in found {
                     if folder == this.saved_for {
@@ -414,6 +421,9 @@ impl ChatView {
     }
 }
 
+/// Saved ChatGPT threads listed per folder at first, and added by each "More ChatGPT" click.
+pub(super) const CODEX_PAGE: u32 = 30;
+
 /// A saved Codex thread has no file: its `SessionInfo::path` is this prefix and the thread id.
 const CODEX_PATH_PREFIX: &str = "codex-thread:";
 
@@ -422,13 +432,13 @@ fn is_codex_thread(path: &std::path::Path) -> bool {
 }
 
 /// The saved Codex threads started in `folder`, as sidebar rows. Empty when `codex` cannot be asked.
-fn codex_saved(program: &std::path::Path, folder: &std::path::Path) -> Vec<ccx_history::SessionInfo> {
-    let threads = ccx_session::codex_history::list_threads(program, Some(folder), 30).unwrap_or_else(|e| {
+fn codex_saved(program: &std::path::Path, folder: &std::path::Path, limit: u32) -> (Vec<ccx_history::SessionInfo>, bool) {
+    let (threads, next) = ccx_session::codex_history::list_threads_page(program, Some(folder), limit, None, None).unwrap_or_else(|e| {
         ccx_log::warn!("codex thread list failed: {e}");
-        Vec::new()
+        (Vec::new(), None)
     });
     let env = ccx_history::Environment::from_path(folder);
-    threads.into_iter().map(|t| thread_info(t, env.clone())).collect()
+    (threads.into_iter().map(|t| thread_info(t, env.clone())).collect(), next.is_some())
 }
 
 /// A saved thread as a session row.
