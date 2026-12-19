@@ -2,6 +2,51 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.51.0] - 2026-12-18
+
+### Features
+
+- messaging: Sessions of any agent can message each other through the broker (`79c893e`)
+- messaging: Ccx mcp peers server with send_message and list_sessions (`0d9e16b`)
+- agents: Pass MCP servers to Codex as config overrides, not config.toml edits (`cf8a9b2`)
+- messaging: Idle notices ride the broker's own delivery path (`a5a14c7`)
+- messaging: Broker core for messages between any two sessions (`37bd870`)
+- agents: Choose the agent that runs retros and workflows (`1cd398f`)
+- retro: Pick the retro runner and let a workflow name its agent (`b2c5f71`)
+- retro: Run the retro through codex exec with a strict output schema (`51ca835`)
+- retro: Review saved ChatGPT threads with the same friction signals (`26c5543`)
+- retro: Name the reviewed session's product in the retro prompt (`0dc00de`)
+- agents: List saved ChatGPT threads in the sidebar and reopen them (`a5dc76a`)
+- agents: List and read saved Codex threads through a short-lived app-server (`9373731`)
+- agents: Read Codex thread lists and saved threads from app-server results (`03b017d`)
+- agents: Name the session's agent on permission, question and plan cards and in notifications (`e585244`)
+- agents: Choose ChatGPT in the model list, label replies by agent and mark recent rows (`c22adff`)
+- agents: Pick the coding agent in Settings, keep it per session and mark live rows (`8faa05c`)
+- git: Ask before merging a separate copy, on by default (`c10fe43`)
+- model-picker: Collapse and expand the model groups by clicking their headings (`60942da`)
+- local-models: Hide context meter, plan limits, tips and cost rows for local models (`dae4243`)
+- agents: Send images and live mode changes to Codex, test file-change cards (`6739a6f`)
+- agents: Run a Codex session through codex app-server (`2dfcb01`)
+- agents: Make CLAUDE.md for Claude from AGENTS.md when a folder has none (`6979a20`)
+- agents: Make AGENTS.md for Codex from CLAUDE.md when a folder has none (`4a022c4`)
+- agents: Translate Codex app-server lines into the shared event stream (`0104ca9`)
+- agents: Grouped model list with installed Ollama models, local spawn and first-run agent card (`a97b427`)
+- chat: Show a message's token count under it on hover (`be71b46`)
+
+### Fixes
+
+- agents: Name the session's agent in the allow-rule, mode and follow-up notices (`f7692fe`)
+- retro: File a ChatGPT thread's proposals under the thread's own folder (`2f9fa59`)
+- agents: Show ChatGPT on the model chip when the session runs on it, not a leftover Local pick (`13c34c1`)
+- chat: Overlay the hover token count so replies keep no blank padding (`f5d623d`)
+- model-picker: Probe Ollama off the UI thread, auto-start it and refresh the local list live (`ab5f45e`)
+- model-picker: Show the cache re-read warning once under the Claude heading (`c7ff54b`)
+- accounts: Paste the authentication code a sign-in page asks for (`6414642`)
+
+### Other changes
+
+- efficiency: Merge overlapping rules in the efficiency prompt (`808d29e`)
+
 ## [0.50.0] - 2026-12-18
 
 ### Features
