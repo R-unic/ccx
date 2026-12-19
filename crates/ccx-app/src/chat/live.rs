@@ -418,7 +418,7 @@ impl ChatView {
 
     /// True while the session on screen has no conversation, so a different agent can still be chosen for it.
     pub(super) fn blank_session(&self) -> bool {
-        self.turns == 0 && self.resume.is_none() && self.transcript.items.is_empty() && self.outbox.items.is_empty()
+        self.turns == 0 && self.resume.is_none() && self.transcript.items.iter().all(|i| matches!(i, ccx_session::Item::Notice(_))) && self.outbox.items.is_empty()
     }
 
     /// Choosing a Claude or local model also means the Claude driver, when the default had been ChatGPT.
