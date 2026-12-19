@@ -2,6 +2,20 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.53.0] - 2026-12-19
+
+### Features
+
+- agents: Run the conflict guard's edit hooks on ChatGPT apply_patch edits (`d22c121`)
+- agents: Read ChatGPT's plan usage as soon as a thread is ready (`e9cd3df`)
+
+### Fixes
+
+- agents: Fill a ChatGPT file-change approval card with the paths from its started item (`b746be7`)
+- chat: Count a session with only notices as not started when switching agent (`46429b9`)
+- chat: Leave a ChatGPT session from the model menu by opening a new one (`29e24fd`)
+- chat: Keep the hover token count clear of a notice right under the reply (`8fffe42`)
+
 ## [0.52.0] - 2026-12-19
 
 ### Features
