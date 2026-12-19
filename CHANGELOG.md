@@ -2,6 +2,14 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.54.0] - 2026-12-19
+
+### Features
+
+- agents: Steer a running ChatGPT turn with turn/steer (`1b073f0`)
+- agents: Add saved ChatGPT threads to the sidebar search by title (`5f34124`)
+- agents: Page and search saved ChatGPT threads through thread/list (`67d0708`)
+
 ## [0.53.0] - 2026-12-19
 
 ### Features
