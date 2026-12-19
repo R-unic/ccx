@@ -23,6 +23,7 @@ ChatGPT account, shown as "ChatGPT") has a driver in `Session` but no way to pic
   and show the Remote Control switch dimmed (`Capabilities::remote_control`). Sidebar live rows carry a generic mark
   (diamond Claude, triangle ChatGPT; tooltip `Agent::name()`) once the first-run picks name both agents or a live row
   is not Claude's (`show_agent_marks`).
+- **ChatGPT models.** Opening the model list reads `model/list` once on a worker thread (`codex_history::list_models`) and shows one row per model the login can use under *GPT*; picking one runs Codex on it (`ChatView::codex_model`, kept for the app run; a started thread keeps its model, so a new pick after the first message opens a new session). With no pick, a Codex session asks `model/list` itself before `thread/start` and uses the login's default: without it Codex takes the model named in the user's own `config.toml`, which a ChatGPT login may not be allowed to use. Stopping a warm process on purpose (changing agent) no longer reports its exit as "Session process exited with code 1".
 - **Picking in the session.** The model list's "ChatGPT (Codex)" row sets the agent like the setting does (same rules: a
   blank session follows, a started one keeps its own); picking a Claude or local model while ChatGPT is the default goes
   back to Claude. Reply bylines read `Agent::name()` with a generic glyph (sparkle Claude, triangle ChatGPT). The agent of
