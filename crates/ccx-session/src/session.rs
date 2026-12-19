@@ -430,6 +430,8 @@ struct CodexState {
     waiting: std::collections::HashMap<u64, Wait>,
     /// `availableDecisions` of each open approval request, by request id.
     decisions: std::collections::HashMap<String, Vec<serde_json::Value>>,
+    /// Open requests that are MCP tool approvals (`mcpServer/elicitation/request`), answered with `action`.
+    elicitations: std::collections::HashSet<String>,
     cwd: String,
     model: Option<String>,
     policy: (&'static str, &'static str),
@@ -438,7 +440,7 @@ struct CodexState {
 
 impl CodexState {
     fn new(c: &SessionConfig) -> Self {
-        CodexState { tr: Default::default(), ready: false, queued: Vec::new(), policy_dirty: false, waiting: Default::default(), decisions: Default::default(), cwd: c.cwd.display().to_string(), model: c.model.clone(), policy: c.codex_policy(), resume: c.resume.clone() }
+        CodexState { tr: Default::default(), ready: false, queued: Vec::new(), policy_dirty: false, waiting: Default::default(), decisions: Default::default(), elicitations: Default::default(), cwd: c.cwd.display().to_string(), model: c.model.clone(), policy: c.codex_policy(), resume: c.resume.clone() }
     }
 
     /// Write one line and remember what its answer is for.
@@ -543,6 +545,17 @@ fn on_codex_line(sh: &Shared, cx: &Mutex<CodexState>, pid: u32, ledger: Option<&
             Event::Init(i) => *sh.identity.lock().unwrap() = (i.session_id.clone(), i.model.clone()),
             Event::ControlRequest(ccx_proto::ControlRequest { request_id, kind: ccx_proto::ControlKind::CanUseTool(t) }) => {
                 g.decisions.insert(request_id.clone(), t.permission_suggestions.clone());
+                // An MCP tool approval is an elicitation: it is answered with `action`, not `decision`.
+                if t.tool_name.starts_with("mcp__") {
+                    g.elicitations.insert(request_id.clone());
+                }
+            }
+            Event::ControlRequest(ccx_proto::ControlRequest { request_id, kind: ccx_proto::ControlKind::Other(m) }) if m == "mcpServer/elicitation/request" => {
+                // A form we have no card for: cancel it so the turn is not left waiting.
+                let line = serde_json::json!({"id": request_id.parse::<u64>().map_or_else(|_| serde_json::json!(request_id), |n| serde_json::json!(n)), "result": {"action": "cancel"}}).to_string();
+                if let Err(e) = sh.write_raw(pid, &line) {
+                    ccx_log::warn!("pid={pid} codex elicitation cancel failed: {e}");
+                }
             }
             Event::Result(r) => {
                 if let Some(path) = ledger {
@@ -1045,7 +1058,13 @@ impl Session {
     /// Answer a Codex approval request. `false`: decline, so the turn goes on and the model sees the refusal.
     fn codex_decide(&self, cx: &Mutex<CodexState>, request_id: &str, allow: bool, for_session: bool) -> std::io::Result<()> {
         use ccx_proto::codex::out as cout;
-        let available = cx.lock().unwrap().decisions.remove(request_id).unwrap_or_default();
+        let (available, elicitation) = {
+            let mut g = cx.lock().unwrap();
+            (g.decisions.remove(request_id).unwrap_or_default(), g.elicitations.remove(request_id))
+        };
+        if elicitation {
+            return self.shared.write_raw(self.pid, &cout::elicitation_response(request_id, allow, for_session && available.iter().any(|d| d == "acceptForSession")));
+        }
         self.shared.write_raw(self.pid, &cout::approval_response(request_id, cout::decision(allow, for_session, &available)))
     }
 

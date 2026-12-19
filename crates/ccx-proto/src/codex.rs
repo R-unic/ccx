@@ -115,6 +115,22 @@ impl Translator {
             other => other.to_string(),
         };
         let item = s(&p["itemId"]);
+        if method == "mcpServer/elicitation/request" && p["_meta"]["codex_approval_kind"] == "mcp_tool_call" {
+            // Codex asks before an MCP tool runs: the same card as a Claude permission for `mcp__<server>__<tool>`.
+            let meta = &p["_meta"];
+            let persist = meta["persist"].as_array().is_some_and(|a| a.iter().any(|v| v == "session"));
+            return Some(Event::ControlRequest(ControlRequest {
+                request_id,
+                kind: ControlKind::CanUseTool(ToolPermissionRequest {
+                    tool_name: format!("mcp__{}__{}", s(&p["serverName"]), s(&meta["tool_name"])),
+                    tool_use_id: item,
+                    input: meta["tool_params"].clone(),
+                    description: p["message"].as_str().map(str::to_owned),
+                    decision_reason: None,
+                    permission_suggestions: if persist { vec![json!("acceptForSession")] } else { Vec::new() },
+                }),
+            }));
+        }
         let (tool_name, input, description) = match method {
             "item/commandExecution/requestApproval" => ("Bash", json!({"command": command_text(p)}), p["reason"].as_str().map(str::to_owned)),
             "item/fileChange/requestApproval" => {
@@ -462,6 +478,17 @@ pub mod out {
         json!(pick)
     }
 
+    /// Answer an `mcpServer/elicitation/request`: `accept`, or `decline` (the model is told it was refused). `for_session`
+    /// asks Codex to remember the choice for the session (`_meta.persist`, offered by the request).
+    pub fn elicitation_response(request_id: &str, allow: bool, for_session: bool) -> String {
+        let id: Value = request_id.parse::<u64>().map_or_else(|_| json!(request_id), |n| json!(n));
+        let mut result = json!({"action": if allow { "accept" } else { "decline" }});
+        if allow && for_session {
+            result["_meta"] = json!({"persist": "session"});
+        }
+        json!({"id": id, "result": result}).to_string()
+    }
+
     /// Answer a server request. A numeric `request_id` goes back as a number, as it came.
     pub fn approval_response(request_id: &str, decision: Value) -> String {
         let id: Value = request_id.parse::<u64>().map_or_else(|_| json!(request_id), |n| json!(n));
@@ -617,6 +644,21 @@ mod tests {
         assert_eq!(p.input["command"], "echo hi");
         assert!(p.tool_use_id.starts_with("exec-"));
         assert_eq!(out::approval_response(&req.request_id, out::decision(true, false, &p.permission_suggestions)), r#"{"id":0,"result":{"decision":"accept"}}"#);
+    }
+
+    #[test]
+    fn an_mcp_tool_approval_is_a_permission_card() {
+        // Live 2026-12-19 (codex 0.179.0): the approval for an MCP tool call is an elicitation request.
+        let req = r#"{"method":"mcpServer/elicitation/request","id":0,"params":{"threadId":"t","turnId":"u","serverName":"ccx-peers","mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session","always"],"tool_name":"send_message","tool_params":{"to":"other","text":"hi"}},"message":"Allow the ccx-peers MCP server to run tool \"send_message\"?","requestedSchema":{"type":"object","properties":{}}}}"#;
+        let inbound = Translator::default().feed(req).unwrap().unwrap();
+        let Event::ControlRequest(c) = &inbound.events[0].event else { panic!("not a request") };
+        let ControlKind::CanUseTool(p) = &c.kind else { panic!("not a tool request") };
+        assert_eq!(p.tool_name, "mcp__ccx-peers__send_message");
+        assert_eq!(p.input["to"], "other");
+        assert_eq!(out::elicitation_response("0", true, false), r#"{"id":0,"result":{"action":"accept"}}"#);
+        let session: Value = serde_json::from_str(&out::elicitation_response("0", true, true)).unwrap();
+        assert_eq!(session["result"], json!({"action": "accept", "_meta": {"persist": "session"}}));
+        assert_eq!(out::elicitation_response("0", false, false), r#"{"id":0,"result":{"action":"decline"}}"#);
     }
 
     #[test]
