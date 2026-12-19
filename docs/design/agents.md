@@ -154,8 +154,20 @@ message each other (`ccx_session::broker`, wired in `chat/peers_broker.rs`; tool
 - **Idle subscriptions.** `notify_when_idle` makes the broker send the waiter a notice turn ("<name> is idle now") when the target
   next goes idle, once; it is queued if the waiter is busy then. Closing either session drops the subscription.
 - **Not done.** Claude to Claude still uses the CLI's own mechanism, and the "Waiting for" row and idle-exit rules read only that,
-  so a Codex waiter is not kept alive by its subscription. The conflict guard and build lock stay Claude-only (they are hooks), so
-  their wording keeps naming `SendMessage`. A live run of a Codex model calling `send_message` has not been done.
+  so a Codex waiter is not kept alive by its subscription. The build lock and the conflict guard's commit and failed-build notes stay Claude-only (they are hooks that
+  select shell commands with `if`), so their wording keeps naming `SendMessage`. The guard's edit hooks do run on Codex, see the
+  next section. A live run of a Codex model calling `send_message` has not been done.
+
+## Conflict guard on Codex edits (built 2026-12-19)
+
+With "Conflict guard" on, a Codex process gets two more hooks beside the output filter (`ccx_app::guard::codex_hook_groups`,
+joined in `filter_cmd::codex_hook_groups`): `PreToolUse` and an async `PostToolUse` on the matcher `apply_patch`, both running
+`& "<exe>" hook guard` (PowerShell form, no `if`). `guard::codex_payloads` turns the patch text in `tool_input.command` into one
+Claude-shaped `Edit` payload per file (`*** Add/Update/Delete File:` and `*** Move to:` lines; its own `tool_use_id` per file), and
+`decide_all` joins the notes. So a Codex edit lands in the same ledger as Claude's (other sessions are warned, `ccx commit-mine`
+sees it) and a Codex session is warned about a file another session left uncommitted. Not covered: shell edits and the commit
+and failed-build notes (they need a hook process on every Codex command), and the build lock and read dedup. Verified live once
+([findings](../findings/codex-live-patch-image-2026-12-19.md)); no gain is measured.
 
 ## Rules for later work
 

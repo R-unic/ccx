@@ -59,8 +59,10 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    overrides plus a cached no-turn `hooks/list` trust lookup in `Session::start`; run live once, the filter rewrote
    `git status`; the hook command must be `& "<exe>" ...` because Codex runs hooks in PowerShell, and the timeout key
    is `timeout`);
-   still open: Codex forms of the conflict guard, build lock, read dedup and bulk-output hooks (`apply_patch` path
-   parsing, selection inside the command since `if` is refused), and a measured gain from the filter on Codex; Codex rejects the
+   built 2026-12-19: the conflict guard's edit hooks on `apply_patch` (path parsing from the patch text, one live turn,
+   [findings](../findings/codex-live-patch-image-2026-12-19.md)); still open: Codex forms of the guard's commit and
+   failed-build notes, build lock, read dedup and bulk-output hooks (selection inside the command since `if` is refused),
+   and a measured gain from the filter on Codex; Codex rejects the
    `if` hook field (the process fails to start), accepts `async`, and names its edit tool `apply_patch` with the patch
    text in `tool_input.command`; see the findings; none of the current hooks is safe on Codex as it is, so the guards
    stay Claude-only until then).** The conflict guard, build lock, output filter and read dedup are hooks in Claude's inline settings. Check
