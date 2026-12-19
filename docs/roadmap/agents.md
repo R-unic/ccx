@@ -53,7 +53,8 @@ Built so far: the grouped model list with installed Ollama models, the local spa
 7. **Guards (spiked 2026-12-18, no turn: a host can register hooks per process with `-c hooks.<Event>=[...]`, shown as
    `sessionFlags`; they run only once trusted per process with `-c hooks.state=...` (hash from a no-turn `hooks/list`),
    and then get Claude's payload shape on stdin, verified live; [findings](../findings/codex-hooks-2026-12-18.md);
-   next: the reply format for block/rewrite, then wire the guard commands into the Codex spawn).** The conflict guard, build lock, output filter and read dedup are hooks in Claude's inline settings. Check
+   reply formats verified live the same day, Claude's JSON deny, rewrite plus context and exit 2 all work;
+   next: wire the guard commands into the Codex spawn).** The conflict guard, build lock, output filter and read dedup are hooks in Claude's inline settings. Check
    whether Codex's hook configuration can carry them (`hooks/list`, `hook/started`); otherwise do them from approval
    interception, or mark them Claude-only.
 8. **Usage and accounts (started 2026-12-18: a ChatGPT session is no longer filed under the active Claude account, so its

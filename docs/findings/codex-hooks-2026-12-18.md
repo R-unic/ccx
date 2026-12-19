@@ -37,5 +37,23 @@ second and third ran the command.
   (30 days, `usedPercent 2`) and `secondary: null`. The windows are not "5h and weekly", so the usage meter must read
   `windowDurationMins`.
 
+## Reply formats (same day, `tools/spike_codex_hooks.py`, 3 turns, model `gpt-6-luna`, `approvalPolicy never`, read-only sandbox)
+
+A no-turn `hooks/list` first gave the key and `currentHash`; a second process launched with `hooks.state` trusting that
+hash, then three turns each ran `echo <WORD>` and the hook picked its reply from the word. All three of Claude's reply
+shapes work unchanged:
+
+- **JSON deny** on stdout, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"..."}}`:
+  the command did not run, `hook/completed` had `status: "blocked"` and a `feedback` entry holding the reason, and the model
+  saw and repeated the reason.
+- **Rewrite plus context**, `permissionDecision: "allow"` with `updatedInput: {"command": "..."}` and `additionalContext`:
+  the shell ran the rewritten command (output `rewritten-by-hook`; Codex wraps it as `powershell.exe -Command '...'`),
+  `hook/completed` had `status: "completed"` and a `context` entry, and the model knew its command was rewritten.
+- **Exit code 2 with a message on stderr**: blocked (`status: "blocked"`, `feedback` entry holding the stderr text); the
+  model saw the message.
+- A hook run took 0.4 to 1 s for a small `python -I` script (5 s once), so a guard hook pays process start per command.
+- The `hooks/list` result is `result.data[].hooks[]` with `source: "sessionFlags"`, `key`, `currentHash`, `trustStatus`.
+
 Consequence: the guards can be carried by `-c hooks.*` plus `hooks.state` on the spawn line, with the same payload
-fields. What is left is the reply format and a guard run end to end.
+fields. What is left is wiring ccx's guard commands into the Codex spawn (with the no-turn `hooks/list` round trip for the hash)
+and a guard run end to end.
