@@ -1,7 +1,7 @@
 //! A stand-in for `codex app-server` (JSON-RPC over stdio), started as `mock-claude app-server`.
 //!
 //! One thread, one turn at a time. A turn's text picks the behaviour: containing `approve`, it asks for approval of a
-//! command and answers with what was decided; containing `wait`, it streams and waits for `turn/interrupt`; anything else
+//! command and answers with what was decided; containing `wait`, it streams and waits for `turn/interrupt` (or ends with "steered" on `turn/steer`); anything else
 //! answers `pong`; containing `patch`, it reports one file change. `MOCK_CLAUDE_RESPONSES_LOG` receives every approval reply
 //! the client sends, and `MOCK_CLAUDE_TURNS_LOG` the params of every `turn/start`, one JSON object per line.
 
@@ -119,6 +119,17 @@ fn wait_for_interrupt(lines: &mut impl Iterator<Item = Value>) -> &'static str {
         if msg["method"] == "turn/interrupt" {
             send(json!({"id": msg["id"], "result": {}}));
             return "interrupted";
+        }
+        // A steer joins the turn: log its params (to the responses log), answer it and let the turn finish.
+        if msg["method"] == "turn/steer" {
+            if let Ok(p) = std::env::var("MOCK_CLAUDE_RESPONSES_LOG") {
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+                    let _ = writeln!(f, "{}", msg["params"]);
+                }
+            }
+            send(json!({"id": msg["id"], "result": {"turnId": msg["params"]["expectedTurnId"]}}));
+            reply("steer1", "steered");
+            return "completed";
         }
     }
     "interrupted"

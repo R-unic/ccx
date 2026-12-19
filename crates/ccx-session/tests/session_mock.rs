@@ -554,6 +554,18 @@ fn codex_interrupt_ends_the_turn_and_keeps_the_process() {
 }
 
 #[test]
+fn codex_steer_joins_the_running_turn_and_is_not_a_new_turn() {
+    let mut h = codex(&[]);
+    assert!(!h.s.steer_text("nothing is running").unwrap(), "no turn: the caller sends a normal turn");
+    h.s.send_user_text("wait for me").unwrap();
+    h.until("streaming", |t| dump(&t.items).contains("working"));
+    assert!(h.s.steer_text("also say hi").unwrap());
+    h.until("result", |t| t.last_result.is_some());
+    assert_eq!(h.t.last_result.take().unwrap().subtype, "success");
+    assert!(dump(&h.t.items).contains("steered") && !h.s.is_busy() && h.s.is_alive());
+}
+
+#[test]
 fn codex_file_change_becomes_an_edit_card() {
     let mut h = codex(&[]);
     h.s.send_user_text("make a patch").unwrap();

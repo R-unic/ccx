@@ -275,3 +275,45 @@ fn real_codex_thread_list_pages_and_searches_with_no_turn() {
         assert!(hits.iter().any(|h| h.id == t.id), "the thread's own title word did not find it");
     }
 }
+
+/// One turn that is steered while it runs: ask for a long count, then add an instruction with `turn/steer` after 3 s.
+/// Passes when the steer is accepted (no `error:` status), the turn ends normally and the answer shows the new
+/// instruction was seen. One turn on the real Codex.
+#[test]
+#[ignore]
+fn real_codex_steer_joins_a_running_turn() {
+    let codex = ccx_proc::resolve_program("codex").expect("codex not found");
+    let _ = ccx_log::init();
+    let cwd = std::path::PathBuf::from("D:/ccx-probe/m15-steer");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let (tx, w) = mpsc::channel();
+    let q = EventQueue::new(move || {
+        let _ = tx.send(());
+    });
+    let mut cfg = SessionConfig::new(&codex, &cwd);
+    cfg.agent = Agent::Codex;
+    cfg.model = Some("gpt-6-luna".into());
+    let s = Session::start(cfg, q.clone()).unwrap();
+    let mut t = Transcript::new(None);
+    t.last_result = None;
+    s.send_user_text("Count from 1 to 300, one number per line, with no tools. When done, say: counted").unwrap();
+    let start = Instant::now();
+    let mut steered = false;
+    while t.last_result.is_none() {
+        assert!(start.elapsed() < Duration::from_secs(120), "timeout; stderr={:?}", s.stderr_tail());
+        let _ = w.recv_timeout(Duration::from_millis(100));
+        for e in q.drain() {
+            t.apply(&e);
+        }
+        t.end_frame();
+        if !steered && start.elapsed() > Duration::from_secs(3) {
+            steered = s.steer_text("New instruction: end your final message with the word STEERED-OK.").unwrap();
+            println!("steer sent: {steered}");
+        }
+    }
+    let r = t.last_result.clone().unwrap();
+    println!("subtype={} answer_tail={}", r.subtype, answer(&t).chars().rev().take(80).collect::<String>().chars().rev().collect::<String>());
+    assert!(steered, "the turn ended before the steer could be sent; use a longer task");
+    assert_eq!(r.subtype, "success");
+    assert!(answer(&t).contains("steered-ok"), "the steer was not followed");
+}

@@ -1013,6 +1013,18 @@ impl Session {
         self.write_line(&out::user_message_with_images(text, images)).inspect_err(|_| self.shared.busy.store(false, Ordering::SeqCst))
     }
 
+    /// Add `text` to the turn in progress without ending it (`turn/steer`). Returns `false` when there is nothing to
+    /// steer (Claude, or no Codex turn running): the caller sends a normal turn instead. A refused steer only adds a
+    /// status line; the turn goes on.
+    pub fn steer_text(&self, text: &str) -> std::io::Result<bool> {
+        let Some(cx) = &self.shared.codex else { return Ok(false) };
+        let mut g = cx.lock().unwrap();
+        let (Some(thread), Some(turn)) = (g.tr.thread_id.clone(), g.tr.turn_id.clone()) else { return Ok(false) };
+        let id = self.shared.next_id.fetch_add(1, Ordering::SeqCst);
+        g.send(&self.shared, self.pid, id, None, &ccx_proto::codex::out::turn_steer(id, &thread, &turn, text))?;
+        Ok(true)
+    }
+
     pub fn interrupt(&self) -> std::io::Result<()> {
         ccx_log::info!("pid={} interrupt", self.pid);
         if let Some(cx) = &self.shared.codex {
