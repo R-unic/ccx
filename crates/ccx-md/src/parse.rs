@@ -1,7 +1,7 @@
 //! pulldown-cmark events -> [`Block`]s.
 
 use crate::block::*;
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::sync::Arc;
 
 enum Frame {
@@ -36,6 +36,7 @@ struct TableState {
     rows: Vec<Vec<Inline>>,
     row: Vec<Inline>,
     in_head: bool,
+    aligns: Vec<Align>,
 }
 
 pub fn parse_blocks(src: &str) -> Vec<Block> {
@@ -53,7 +54,7 @@ pub fn parse_blocks(src: &str) -> Vec<Block> {
         table: None,
         too_deep: 0,
     };
-    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_SMART_PUNCTUATION;
     for ev in Parser::new_ext(src, opts) {
         b.event(ev);
     }
@@ -124,7 +125,12 @@ impl Builder {
                 st.code = true;
                 self.inline().push(&c, &st);
             }
-            Event::InlineHtml(h) | Event::Html(h) => self.text(&h),
+            // Comments are invisible in rendered markdown; other raw HTML shows as text.
+            Event::InlineHtml(h) | Event::Html(h) => {
+                if !h.trim_start().starts_with("<!--") {
+                    self.text(&h)
+                }
+            }
             Event::SoftBreak => self.text(" "),
             Event::HardBreak => self.text("\n"),
             Event::Rule => {
@@ -197,9 +203,23 @@ impl Builder {
                 self.links.push(Arc::from(&*dest_url));
                 self.sync_style();
             }
-            Tag::Table(_) => {
+            Tag::Image { dest_url, .. } => {
+                // No inline images: show the alt text as a link to the source, behind a picture mark.
+                self.links.push(Arc::from(&*dest_url));
+                self.sync_style();
+                self.text("🖼 ");
+            }
+            Tag::Table(aligns) => {
                 self.flush_inline();
-                self.table = Some(TableState::default());
+                let aligns = aligns
+                    .iter()
+                    .map(|a| match a {
+                        Alignment::Center => Align::Center,
+                        Alignment::Right => Align::Right,
+                        _ => Align::Left,
+                    })
+                    .collect();
+                self.table = Some(TableState { aligns, ..Default::default() });
             }
             Tag::TableHead => {
                 if let Some(t) = self.table.as_mut() {
@@ -268,7 +288,7 @@ impl Builder {
                 self.strike = self.strike.saturating_sub(1);
                 self.sync_style();
             }
-            TagEnd::Link => {
+            TagEnd::Link | TagEnd::Image => {
                 self.links.pop();
                 self.sync_style();
             }
@@ -292,7 +312,7 @@ impl Builder {
             }
             TagEnd::Table => {
                 if let Some(t) = self.table.take() {
-                    self.push_block(Block::Table { head: t.head, rows: t.rows });
+                    self.push_block(Block::Table { head: t.head, rows: t.rows, aligns: t.aligns });
                 }
             }
             _ => {}

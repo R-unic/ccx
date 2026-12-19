@@ -106,7 +106,16 @@ pub enum Block {
     List { start: Option<u64>, items: Vec<Vec<Block>> },
     Quote(Vec<Block>),
     Rule,
-    Table { head: Vec<Inline>, rows: Vec<Vec<Inline>> },
+    Table { head: Vec<Inline>, rows: Vec<Vec<Inline>>, aligns: Vec<Align> },
+}
+
+/// A table column's alignment, from the `:---:` row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
 }
 
 impl Block {

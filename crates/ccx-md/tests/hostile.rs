@@ -163,7 +163,7 @@ fn garbage_never_panics_and_runs_stay_on_char_boundaries() {
             Block::Heading { text, .. } | Block::Paragraph(text) => inline(text),
             Block::List { items, .. } => items.iter().flatten().for_each(check),
             Block::Quote(v) => v.iter().for_each(check),
-            Block::Table { head, rows } => head.iter().chain(rows.iter().flatten()).for_each(inline),
+            Block::Table { head, rows, .. } => head.iter().chain(rows.iter().flatten()).for_each(inline),
             Block::Code(_) | Block::Rule => {}
         }
     }
