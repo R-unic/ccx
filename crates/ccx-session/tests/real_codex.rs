@@ -256,3 +256,22 @@ fn real_codex_apply_patch_reaches_the_guard_ledger() {
     println!("asked={a:?} ledger={ledger}");
     assert!(ledger.contains("notes.txt"), "the patch did not reach the ledger");
 }
+
+#[test]
+#[ignore]
+fn real_codex_thread_list_pages_and_searches_with_no_turn() {
+    let codex = ccx_proc::resolve_program("codex").expect("codex not found");
+    let (first, next) = codex_history::list_threads_page(&codex, None, 2, None, None).unwrap();
+    println!("page 1: {} threads, next cursor: {}", first.len(), next.is_some());
+    if let Some(c) = next {
+        let (second, _) = codex_history::list_threads_page(&codex, None, 2, Some(&c), None).unwrap();
+        println!("page 2: {} threads", second.len());
+        assert!(second.iter().all(|t| first.iter().all(|f| f.id != t.id)), "pages overlap");
+    }
+    if let Some(t) = first.first() {
+        let word = t.title().split_whitespace().next().unwrap_or("").to_owned();
+        let (hits, _) = codex_history::list_threads_page(&codex, None, 50, None, Some(&word)).unwrap();
+        println!("search {word:?}: {} hits", hits.len());
+        assert!(hits.iter().any(|h| h.id == t.id), "the thread's own title word did not find it");
+    }
+}

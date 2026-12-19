@@ -35,7 +35,7 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    a unit test for the glyph and name pick, a GPUI test that a Codex live row renders the Codex mark, and a mock-scenario
    screenshot. (Built: the recent-row record is `State::set_agent_key`, written once a live session reports its id; the
    mark shows under the same `show_agent_marks` rule. Not yet done: the screenshot.)
-4. **History (list and reopen built 2026-12-18, mock only: [design](../design/agents.md#saved-chatgpt-threads-built-2026-12-18-checked-against-the-mock-only); paging (`cursor`) and a server-side title search (`searchTerm`) built in `codex_history::list_threads_page`, tested on the mock; still open: showing them in the sidebar and search box, and a live `thread/list` run).** List, search and reopen Codex threads through `thread/list` and `thread/read`, not by reading
+4. **History (list and reopen built 2026-12-18, mock only: [design](../design/agents.md#saved-chatgpt-threads-built-2026-12-18-checked-against-the-mock-only); paging (`cursor`) and a server-side title search (`searchTerm`) built in `codex_history::list_threads_page`, tested on the mock and run live 2026-12-19 with no turn: two pages of 2 threads without overlap, and a title word found its thread (`real_codex_thread_list_pages_and_searches_with_no_turn`); still open: showing them in the sidebar and search box).** List, search and reopen Codex threads through `thread/list` and `thread/read`, not by reading
    `~/.codex` files, and feed the search index.
 5. **Retros and workflows (started 2026-12-18: the retro prompt names the reviewed session's product through
    `RetroInput.product`; `signals::from_thread` and `improve::retro_thread` turn a `thread/read` result into the same
