@@ -559,6 +559,11 @@ fn on_codex_line(sh: &Shared, cx: &Mutex<CodexState>, pid: u32, ledger: Option<&
         sh.queue.push(SessionEvent::Proto(p));
         if ended {
             sh.busy.store(false, Ordering::SeqCst);
+            // The windows moved during the turn: read them again so the meter is right while the session idles.
+            let id = sh.next_id.fetch_add(1, Ordering::SeqCst);
+            if let Err(e) = g.send(sh, pid, id, Some(Wait::Limits), &ccx_proto::codex::out::rate_limits(id)) {
+                ccx_log::warn!("pid={pid} codex rate-limit read failed: {e}");
+            }
         }
     }
 }
