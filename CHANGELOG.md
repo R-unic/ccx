@@ -2,6 +2,18 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.55.0] - 2026-12-19
+
+### Features
+
+- agents: Re-read ChatGPT rate limits when each turn ends (`ac24d7f`)
+- agents: Run the commit guard on ChatGPT shell commands (`d7f6e44`)
+- agents: Add a More ChatGPT link to the sidebar's saved-thread list (`eb91df4`)
+
+### Fixes
+
+- agents: Show a permission card for ChatGPT's MCP tool approvals (`16290bd`)
+
 ## [0.54.0] - 2026-12-19
 
 ### Features
