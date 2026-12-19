@@ -80,8 +80,8 @@ the protocol layer on the reader thread. Tested end to end against `mock-claude 
 2026-12-18, against the real `codex` 0.179.0 on the ChatGPT login: two turns on `gpt-6-luna`, the second in a new process
 through `thread/resume`, answered correctly (`tests/real_codex.rs`, opt-in). Approval allow and deny, interrupt and a live mode
 change were also run live ([findings](../findings/codex-live-approvals-2026-12-18.md)): a deny ends the turn as interrupted, and
-the first sandboxed command can take about a minute. `fileChange` items and images have only run on the mock (Codex wrote the
-test file through a shell command).
+the first sandboxed command can take about a minute. a `fileChange` item and an image turn ran live on 2026-12-19, see
+[findings](../findings/codex-live-patch-image-2026-12-19.md).
 
 - **Handshake.** `initialize` is written at start; its answer triggers `initialized` and `thread/start` (or `thread/resume` when
   `resume` holds a thread id). A text sent earlier waits in a queue and goes out as a `turn/start` when the thread answers. A
@@ -98,7 +98,8 @@ test file through a shell command).
 - **Live mode changes.** `set_permission_mode` remembers the new `(approvalPolicy, sandboxPolicy)`; the next `turn/start`
   carries it once (`turn/start` overrides apply to that turn and later ones). Plan maps to `readOnly`, the rest to `workspaceWrite`.
 - **File changes.** `fileChange` items are `Edit` cards: `file_path` is the first change's `path`, `changes` holds the real
-  `[{path, kind: {type: add|delete|update, move_path}, diff}]` list (schema `FileUpdateChange`).
+  `[{path, kind: {type: add|delete|update, move_path}, diff}]` list (schema `FileUpdateChange`). The approval request
+  names only `itemId`, so the translator keeps each item's input from `item/started` and fills the permission card from it.
 - **Dropped for Codex.** The Claude control lines (context usage, MCP status, model switches, held-message calls,
   Remote Control) are not written; a cswap pin is ignored; `detach` returns `None`, so a
   rebuild restarts a Codex session instead of handing its process over.
