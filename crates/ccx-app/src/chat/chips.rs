@@ -359,9 +359,9 @@ impl ChatView {
                     Some(why) => why,
                     None if self.agent == ccx_session::Agent::Codex => "This session runs on ChatGPT; the model is the one your Codex login picks".to_owned(),
                     None if self.blank_session() => "Start this session on ChatGPT through the Codex CLI".to_owned(),
-                    None => "Applies to new sessions; this one keeps its agent".to_owned(),
+                    None => "This session keeps its agent; picking this opens a new ChatGPT session in the same folder".to_owned(),
                 };
-                rows.push(("◈", theme::dim(), "ChatGPT (Codex)".to_owned(), Some(codex_sub), self.agent == ccx_session::Agent::Codex, Some(Box::new(|t: &mut Self, cx: &mut Context<Self>| t.set_agent(ccx_session::Agent::Codex, cx)) as Act)));
+                rows.push(("◈", theme::dim(), "ChatGPT (Codex)".to_owned(), Some(codex_sub), self.agent == ccx_session::Agent::Codex, Some(Box::new(|t: &mut Self, cx: &mut Context<Self>| t.use_agent_here(ccx_session::Agent::Codex, cx)) as Act)));
                 rows.push(head("Local", Some("Run on this computer through Ollama: no account, no usage cost")));
                 match &self.local_probe {
                     None => rows.push(("◈", theme::dim(), "Looking for Ollama…".to_owned(), None, false, None)),

@@ -423,8 +423,17 @@ impl ChatView {
 
     /// Choosing a Claude or local model also means the Claude driver, when the default had been ChatGPT.
     pub(super) fn pick_claude(&mut self, cx: &mut Context<Self>) {
-        if self.settings.agent != ccx_session::Agent::Claude {
-            self.set_agent(ccx_session::Agent::Claude, cx);
+        if self.settings.agent != ccx_session::Agent::Claude || self.agent != ccx_session::Agent::Claude {
+            self.use_agent_here(ccx_session::Agent::Claude, cx);
+        }
+    }
+
+    /// Pick an agent from the model menu: like `set_agent`, but a session that already has a conversation cannot change
+    /// agent, so the pick opens a fresh session in the same folder instead of doing nothing.
+    pub(super) fn use_agent_here(&mut self, a: ccx_session::Agent, cx: &mut Context<Self>) {
+        self.set_agent(a, cx);
+        if self.agent != a && self.settings.agent == a {
+            self.new_session(self.cwd.clone(), cx);
         }
     }
 

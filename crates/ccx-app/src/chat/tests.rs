@@ -618,6 +618,23 @@ fn claude_model_pick_leaves_chatgpt_and_codex_has_no_rewind(cx: &mut TestAppCont
     });
 }
 
+/// A started ChatGPT session cannot change agent, so picking a Claude model opens a new Claude session in its folder.
+#[gpui::test]
+fn claude_pick_in_started_chatgpt_session_opens_new_session(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    view.update(cx, |v, cx| v.set_agent(ccx_session::Agent::Codex, cx));
+    view.update(cx, |v, cx| v.submit("hi".into(), cx));
+    wait_for(&view, cx, "turn", |v| v.turns == 1 && !v.turn_active && !v.busy());
+    let first = view.read_with(cx, |v, _| v.uid);
+    view.update(cx, |v, cx| v.pick_claude(cx));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.agent, ccx_session::Agent::Claude);
+        assert_ne!(v.uid, first, "a new session, not the ChatGPT one");
+        assert_eq!(v.live_agent(first), ccx_session::Agent::Codex);
+    });
+}
+
 /// A ChatGPT process is not an account of cswap's: it is not filed under the active Claude account, so its plan windows
 /// cannot overwrite that account's meter.
 #[gpui::test]
