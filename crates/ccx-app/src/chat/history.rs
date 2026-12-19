@@ -174,6 +174,7 @@ impl ChatView {
         let cancel = Arc::new(AtomicBool::new(false));
         self.search_cancel = cancel.clone();
         let cached = self.all_sessions.clone();
+        let codex = self.codex_program();
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(250)).await;
@@ -184,7 +185,11 @@ impl ChatView {
                 .background_executor()
                 .spawn(async move {
                     let all = cached.unwrap_or_else(|| Arc::new(ccx_history::LocalBackend::default_dir().map(|d| ccx_history::scan_dir(&d)).unwrap_or_default()));
-                    (ccx_history::search(&all, &q, &cancel), all)
+                    let mut hits = ccx_history::search(&all, &q, &cancel);
+                    if let Some(program) = codex.filter(|_| !cancel.load(Ordering::Relaxed)) {
+                        hits.extend(codex_search(&program, &q));
+                    }
+                    (hits, all)
                 })
                 .await;
             let _ = this.update(cx, |t, cx| {
@@ -422,17 +427,37 @@ fn codex_saved(program: &std::path::Path, folder: &std::path::Path) -> Vec<ccx_h
         ccx_log::warn!("codex thread list failed: {e}");
         Vec::new()
     });
+    let env = ccx_history::Environment::from_path(folder);
+    threads.into_iter().map(|t| thread_info(t, env.clone())).collect()
+}
+
+/// A saved thread as a session row.
+fn thread_info(t: ccx_proto::codex::ThreadSummary, env: ccx_history::Environment) -> ccx_history::SessionInfo {
+    ccx_history::SessionInfo {
+        path: PathBuf::from(format!("{CODEX_PATH_PREFIX}{}", t.id)),
+        env,
+        title: t.title(),
+        renamed: t.name.as_deref().is_some_and(|n| !n.trim().is_empty()),
+        last_prompt: Some(t.preview.clone()).filter(|p| !p.is_empty()),
+        modified: std::time::UNIX_EPOCH + Duration::from_secs(t.updated_at.max(0) as u64),
+        bytes: 0,
+        id: t.id,
+    }
+}
+
+/// Saved ChatGPT threads (any folder) whose title contains `query`, as search hits: the server filters, so there is no
+/// local index. Empty when `codex` cannot be asked.
+fn codex_search(program: &std::path::Path, query: &str) -> Vec<ccx_history::SearchHit> {
+    let (threads, _) = ccx_session::codex_history::list_threads_page(program, None, 50, None, Some(query)).unwrap_or_else(|e| {
+        ccx_log::warn!("codex thread search failed: {e}");
+        (Vec::new(), None)
+    });
     threads
         .into_iter()
-        .map(|t| ccx_history::SessionInfo {
-            path: PathBuf::from(format!("{CODEX_PATH_PREFIX}{}", t.id)),
-            env: ccx_history::Environment::from_path(folder),
-            title: t.title(),
-            renamed: t.name.as_deref().is_some_and(|n| !n.trim().is_empty()),
-            last_prompt: Some(t.preview.clone()).filter(|p| !p.is_empty()),
-            modified: std::time::UNIX_EPOCH + Duration::from_secs(t.updated_at.max(0) as u64),
-            bytes: 0,
-            id: t.id,
+        .map(|t| {
+            let snippet = t.preview.clone();
+            let env = ccx_history::Environment::from_path(std::path::Path::new(&t.cwd));
+            ccx_history::SearchHit { session: thread_info(t, env), snippet }
         })
         .collect()
 }
@@ -487,5 +512,15 @@ mod codex_tests {
             push_thread_entry(&mut t, e);
         }
         assert_eq!(t.items.len(), 2);
+    }
+
+    #[test]
+    fn a_thread_summary_becomes_a_session_row_that_opens_as_a_codex_thread() {
+        let r = serde_json::json!({"data": [{"id": "t9", "name": "Fix build", "preview": "why does it fail", "cwd": "C:\\p", "createdAt": 5, "updatedAt": 7}]});
+        let t = ccx_proto::codex::parse_thread_list(&r).0.remove(0);
+        let info = thread_info(t, ccx_history::Environment::from_path("C:\\p"));
+        assert!(is_codex_thread(&info.path));
+        assert_eq!((info.id.as_str(), info.title.as_str(), info.renamed), ("t9", "Fix build", true));
+        assert_eq!(info.last_prompt.as_deref(), Some("why does it fail"));
     }
 }
