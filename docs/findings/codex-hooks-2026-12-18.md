@@ -82,6 +82,22 @@ shapes work unchanged:
   conflict guard must parse paths out of the patch.
 - A hook with no output and exit 0 leaves the call alone (`hook/completed` status `completed`, no entries).
 
+## Hook shell, timeout key and the wired filter (same day, `tools/spike_codex_hooks3.py`, 1 turn, `gpt-6-luna`, `untrusted`, workspace-write; plus no-turn runs)
+
+- **A hook command runs in Windows PowerShell 5.1.** A probe `echo shell=$PSVersionTable.PSVersion.Major` expanded the
+  variable. `"C:/x/ccx.exe" hook pre-tool --codex` (a leading quoted string) **failed** (`hook exited with code 1`, a
+  parse error); `& "C:/x/ccx.exe" hook pre-tool --codex` **completed** and its reply took effect: Codex ran
+  `powershell.exe -Command "& 'D:/ccx-target/debug/ccx.exe' filter -- git status"`.
+- The rewrite with `permissionDecision: allow` did **not** skip Codex's own approval: under `untrusted` the rewritten
+  command still came as `item/commandExecution/requestApproval`, so the hook cannot widen what runs unasked.
+- **The timeout key in `-c hooks...` is `timeout` (seconds).** `timeoutSec` (the app-server schema name) and
+  `timeout_sec` make `codex app-server` exit with `unknown configuration field` (checked without a turn).
+- `ccx_session::codex_hooks::trust_state` (a no-turn `hooks/list` run of the same overrides, then `hooks.state`) works
+  against the real `codex`: `cargo test -p ccx-session codex_hooks -- --ignored` (about 1 to 3 s, no login needed).
+- An earlier `cargo nextest ... --run-ignored all -E 'test(codex)'` by mistake also ran the opt-in `real_codex` tests
+  (about nine real turns on the same login; the interrupt check of the approvals test failed at `real_codex.rs:181`,
+  not investigated).
+
 Consequence: the guards can be carried by `-c hooks.*` plus `hooks.state` on the spawn line, with the same payload
 fields. What is left is wiring ccx's guard commands into the Codex spawn (with the no-turn `hooks/list` round trip for the hash)
 and a guard run end to end.
