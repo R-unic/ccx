@@ -132,6 +132,68 @@ impl ChatView {
         }
     }
 
+    /// What the CLIs said when last asked (starting the question once), for the Accounts page. `None` while asking.
+    pub(super) fn provider_tools(&self) -> Option<Detected> {
+        self.onboard_detect();
+        self.onboard_settle();
+        self.onboard.detected.lock().unwrap().clone()
+    }
+
+    /// Asks the CLIs again the next time they are read (a page was opened, or a sign-in ended).
+    pub(super) fn provider_recheck(&self) {
+        self.onboard.asked.store(false, Ordering::SeqCst);
+    }
+
+    /// The last sign-in failure, if any.
+    pub(super) fn provider_error(&self) -> Option<String> {
+        self.onboard.error.lock().unwrap().clone()
+    }
+
+    /// Sign in / Cancel (and Paste code while waiting) buttons for one CLI's own login, shared by the first-run card
+    /// and the Accounts page. `which` is `claude` or `codex`.
+    pub(super) fn provider_sign_in_buttons(&self, which: &'static str, label: &'static str, id: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let signing = self.onboard.signing.lock().unwrap().as_ref().map(|(w, c)| (*w, c.clone()));
+        let busy_here = signing.as_ref().is_some_and(|(w, _)| *w == which);
+        if busy_here {
+            let cancel = signing.map(|(_, c)| c);
+            return vec![
+                ui::button(("prov-paste", id), "Paste code", ui::Kind::Secondary)
+                    .tooltip(ui::tip("If the sign-in page shows an authentication code, copy it and click here to send it to the sign-in."))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(code) = cx.read_from_clipboard().and_then(|i| i.text()).filter(|t| !t.trim().is_empty()) {
+                            if let Some(tx) = this.onboard.code.lock().unwrap().as_ref() {
+                                let _ = tx.send(code);
+                            }
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                ui::button(("prov-cancel", id), "Cancel", ui::Kind::Ghost)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        if let Some(c) = &cancel {
+                            c.store(true, Ordering::SeqCst);
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            ];
+        }
+        // Another provider's sign-in is running: one at a time.
+        let other = signing.is_some();
+        vec![ui::button(("prov-signin", id), label, ui::Kind::Secondary)
+            .when(other, |b| b.opacity(0.5))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.onboard_sign_in(which);
+                cx.notify();
+            }))
+            .into_any_element()]
+    }
+
+    /// Whether the sign-in of `which` is waiting for the browser.
+    pub(super) fn provider_signing(&self, which: &str) -> bool {
+        self.onboard.signing.lock().unwrap().as_ref().is_some_and(|(w, _)| *w == which)
+    }
+
     fn onboard_picked(&self, d: Option<&Detected>) -> Vec<&'static str> {
         if let Some(p) = self.onboard.picks.lock().unwrap().clone() {
             return p;
@@ -260,7 +322,7 @@ impl ChatView {
     }
 }
 
-fn tool_status(t: Tool, missing: &str) -> String {
+pub(super) fn tool_status(t: Tool, missing: &str) -> String {
     match (t.installed, t.signed_in) {
         (false, _) => missing.to_owned(),
         (true, true) => "Installed and signed in".to_owned(),

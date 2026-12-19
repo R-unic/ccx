@@ -131,6 +131,9 @@ impl ChatView {
 
     pub(super) fn toggle_accounts_page(&mut self, cx: &mut Context<Self>) {
         self.accounts.open = !self.accounts.open;
+        if self.accounts.open {
+            self.accounts_page_opened();
+        }
         cx.notify();
     }
 
@@ -138,12 +141,8 @@ impl ChatView {
         if !self.accounts.open {
             return None;
         }
-        let body = self.accounts_card(cx).map_or_else(|| empty("ℹ", theme::dim(), "No account manager found", "Install cswap to see plan usage and switch between accounts."), |c| div().child(c));
-        let sub = match self.accounts.account_count() {
-            0 => String::new(),
-            1 => "1 account".to_owned(),
-            n => format!("{n} accounts"),
-        };
+        let body = self.accounts_page_body(cx);
+        let sub = self.accounts_page_sub();
         Some(page_frame(cx, "accounts-page", "Accounts", sub, body, |t, cx| t.toggle_accounts_page(cx)))
     }
 

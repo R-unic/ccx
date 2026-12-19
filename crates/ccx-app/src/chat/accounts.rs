@@ -735,6 +735,7 @@ fn age_label(secs: f64) -> String {
 
 mod chip;
 mod pin;
+mod providers;
 mod route_ui;
 mod view;
 

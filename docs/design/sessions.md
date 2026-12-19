@@ -328,6 +328,10 @@ environment variables are in `state.json`. Renames are ccx's own; CLI `custom-ti
 
 - `ccx-accounts` wraps `cswap list/status --json`. The Accounts page and composer chip show 5-hour and weekly bars,
   plan, and a stale marker with the cached age.
+- The Accounts page has one section per provider (`chat/accounts/providers.rs`): **Claude** (cswap accounts, auto-switch;
+  without cswap, the one login `claude` holds with a Sign in button) and **ChatGPT** (the one login Codex holds: yes/no
+  status from `codex login status`, Sign in through `codex login`, no list or switching). Each heading has a state chip.
+  Opening the page re-asks both CLIs. ccx never reads either login.
 - **Switch** always asks first and shows the exact command.
 - **Remove** (✕ on a non-active account) asks first, then runs `cswap remove <n>` and answers its `[y/N]` prompt. cswap
   exits 0 when it cancels, so success is checked by re-listing. The active account has no remove button: switch away
