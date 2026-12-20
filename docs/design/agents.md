@@ -64,7 +64,10 @@ ChatGPT account, shown as "ChatGPT") has a driver in `Session` but no way to pic
   `commandExecution` as a `Bash` tool (input at start, output and exit code as the result), `fileChange` as `Edit`,
   `mcpToolCall` as `mcp__<server>__<tool>`, approval server requests as `can_use_tool` control requests (the raw
   `availableDecisions` ride in `permission_suggestions`), `turn/completed` as a `result` (`success`, `interrupted`, `error_*`)
-  and `account/rateLimits/updated` as a rate-limit event with `primary`/`secondary` windows. Responses to our requests come
+  and `account/rateLimits/updated` as a rate-limit event with `primary`/`secondary` windows. Every `turn/start` carries
+  `summary: "auto"`, since Codex sends no reasoning summaries otherwise; an item that finishes with no start or no delta
+  (a reasoning summary, a reply, a tool call) is shown whole from its `item/completed`, and `thread/name/updated` becomes
+  the session title. Responses to our requests come
   back as `Inbound::response` with their id.
 - **Tokens.** A turn's usage is the change in `tokenUsage.total` since `turn/started`. Codex counts cached tokens inside
   `inputTokens`; the result splits them out (`cache_read_tokens`) like Claude's, so the ledger reads both alike.
