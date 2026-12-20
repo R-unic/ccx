@@ -195,6 +195,16 @@ mod tests {
     }
 
     #[test]
+    fn every_tool_and_property_has_a_description() {
+        for t in tools().as_array().unwrap() {
+            assert!(t["description"].as_str().is_some_and(|d| !d.trim().is_empty()), "tool {} lacks a description", t["name"]);
+            for (k, p) in t["inputSchema"]["properties"].as_object().into_iter().flatten() {
+                assert!(p["description"].as_str().is_some_and(|d| !d.trim().is_empty()), "{}.{k} lacks a description", t["name"]);
+            }
+        }
+    }
+
+    #[test]
     fn handshake_lists_both_tools() {
         let echo = |t: &str, a: &Value| Ok::<String, String>(format!("{t} {a}"));
         let list: Value = serde_json::from_str(&respond_as(SERVER, &tools(), r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#, &echo).unwrap()).unwrap();

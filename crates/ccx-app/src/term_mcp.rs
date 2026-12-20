@@ -281,6 +281,16 @@ mod tests {
     }
 
     #[test]
+    fn every_tool_and_property_has_a_description() {
+        for t in tools().as_array().unwrap() {
+            assert!(t["description"].as_str().is_some_and(|d| !d.trim().is_empty()), "tool {} lacks a description", t["name"]);
+            for (k, p) in t["inputSchema"]["properties"].as_object().into_iter().flatten() {
+                assert!(p["description"].as_str().is_some_and(|d| !d.trim().is_empty()), "{}.{k} lacks a description", t["name"]);
+            }
+        }
+    }
+
+    #[test]
     fn handshake_lists_both_tools_and_answers_calls() {
         let init = respond(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#, &echo).unwrap();
         let v: Value = serde_json::from_str(&init).unwrap();
