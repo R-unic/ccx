@@ -192,7 +192,7 @@ impl ChatView {
             ("Token history", "Tokens per day, by model, environment and session, and your heaviest API messages. Ctrl+Shift+U.", history_ctl.into_any_element()),
             ("Search index", "One local file (index.db in the data folder) that powers Ctrl+Shift+F search and the token history. Derived from the CLI's history, safe to delete, never uploaded.", rebuild_ctl.into_any_element()),
             ("Index tool results", "Include what tools returned (cut to 4 KB each) in search. Turning this off rebuilds the index.", tool_results_ctl.into_any_element()),
-            ("Plan limits", "The active account's 5-hour and weekly windows, updated live from any running session.", div().w(px(300.)).child(self.plan_usage()).into_any_element()),
+            ("Plan limits", "The active account's plan usage windows (such as 5h and 7d, or 30d), updated live from any running session.", div().w(px(300.)).child(self.plan_usage()).into_any_element()),
             ("Context window", "How full the current session's context is. {product} compacts it near the limit.", Self::info(vec![ctx])),
             ("Last turn", "Cost as the CLI reports it (an API-price estimate; plan usage is not billed per turn), time, and tokens.", Self::info(last)),
             ("Messages sent", "User messages sent in the current session from this window.", Self::info(vec![self.turns.to_string()])),
