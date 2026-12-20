@@ -293,8 +293,20 @@ impl ChatView {
         self.workflows.errors = errors;
         self.workflows.loaded_for = Some(self.cwd.clone());
         let cwd = self.cwd.clone();
-        if !self.workflows.heads.contains_key(&ccx_history::canonical(&cwd)) {
-            self.workflows.note_head(&cwd);
+        let key = ccx_history::canonical(&cwd);
+        if !self.workflows.heads.contains_key(&key) {
+            if cfg!(test) {
+                self.workflows.note_head(&cwd);
+            } else {
+                // `git rev-parse` is a process spawn: never on the UI thread, which a session switch or close runs on.
+                cx.spawn(async move |this, cx| {
+                    let head = cx.background_executor().spawn({ let key = key.clone(); async move { ccx_git::head_sha(&key) } }).await;
+                    let _ = this.update(cx, |t, _| {
+                        t.workflows.heads.entry(key).or_insert(head);
+                    });
+                })
+                .detach();
+            }
         }
         self.arm_schedules(cx);
     }
