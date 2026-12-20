@@ -37,6 +37,8 @@ pub(super) struct Outbox {
     pub hold_until: Option<u64>,
     /// V3.1: `prewarm` has looked at this session once (it never retries on its own).
     pub prewarm_seen: bool,
+    /// `prewarm` handed a Codex hook-trust lookup to a worker and retries when it ends.
+    pub trust_wait: bool,
     /// Auto-merge has asked Claude to resolve the current conflict (cleared by the next merge that works).
     pub merge_conflict_sent: bool,
     /// Why the last auto-merge was skipped, so the same notice is not repeated after every turn.

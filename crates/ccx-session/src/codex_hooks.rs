@@ -70,6 +70,40 @@ pub fn trust_state(spec: &SpawnSpec, cwd: &std::path::Path) -> Option<String> {
     v
 }
 
+/// Whether [`trust_state`] would answer from its cache, without starting a process.
+pub fn is_cached(spec: &SpawnSpec) -> bool {
+    CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|c| c.contains_key(&format!("{spec:?}")))
+}
+
+/// Specs whose lookup is running on a worker (see [`trust_in_background`]).
+static RUNNING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// True while any [`trust_in_background`] lookup is still running.
+pub fn lookups_running() -> bool {
+    !RUNNING.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+}
+
+/// Fill the cache for `spec` on a worker thread so a caller on the UI thread never waits for the process start, then
+/// run `done` (wake the window). Does nothing when cached or already running, and then never calls `done`.
+pub fn trust_in_background(spec: SpawnSpec, cwd: std::path::PathBuf, done: impl FnOnce() + Send + 'static) {
+    let key = format!("{spec:?}");
+    {
+        let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+        if running.contains(&key) || is_cached(&spec) {
+            return;
+        }
+        running.push(key.clone());
+    }
+    let work = move || {
+        trust_state(&spec, &cwd);
+        RUNNING.lock().unwrap_or_else(|e| e.into_inner()).retain(|k| k != &key);
+        done();
+    };
+    if std::thread::Builder::new().name("ccx-codex-trust".into()).spawn(work).is_err() {
+        RUNNING.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,6 +135,21 @@ mod tests {
         let spec = SpawnSpec::new(&program).arg("app-server").args(overrides(&[("PreToolUse".into(), g)]));
         let t =trust_state(&spec, std::path::Path::new(".")).expect("hooks/list answered with a session hook");
         assert!(t.starts_with("hooks.state={ \"") && t.contains("trusted_hash"), "{t}");
+    }
+
+    #[test]
+    fn a_background_lookup_fills_the_cache_and_wakes_the_caller_once() {
+        // No such program: the lookup fails, and a failure is cached too.
+        let spec = SpawnSpec::new(std::path::Path::new("ccx-no-such-codex-for-test")).arg("app-server");
+        assert!(!is_cached(&spec));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx2 = tx.clone();
+        trust_in_background(spec.clone(), ".".into(), move || tx.send(()).unwrap());
+        trust_in_background(spec.clone(), ".".into(), move || tx2.send(()).unwrap());
+        rx.recv_timeout(std::time::Duration::from_secs(30)).expect("the lookup ended");
+        assert!(is_cached(&spec));
+        assert_eq!(trust_state(&spec, std::path::Path::new(".")), None);
+        trust_in_background(spec, ".".into(), || panic!("cached: nothing to wait for"));
     }
 
     #[test]
