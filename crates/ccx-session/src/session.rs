@@ -1142,6 +1142,19 @@ impl Session {
     /// Ask the CLI to generate (and save) the session's name from `description`, normally the first prompt. The answer
     /// arrives as an `Event::ControlResponse` carrying `title`.
     pub fn generate_title(&self, description: &str) -> std::io::Result<()> {
+        if let Some(cx) = &self.shared.codex {
+            // Codex names no thread itself: take a short title from the prompt, show it and save it as the thread's name.
+            let title = ccx_proto::codex::tidy_title(description);
+            let mut g = cx.lock().unwrap();
+            let Some(thread) = g.tr.thread_id.clone() else { return Err(std::io::Error::new(std::io::ErrorKind::NotConnected, "no Codex thread yet")) };
+            if title.is_empty() {
+                return Ok(());
+            }
+            let id = self.shared.next_id.fetch_add(1, Ordering::SeqCst);
+            g.send(&self.shared, self.pid, id, None, &ccx_proto::codex::out::thread_name_set(id, &thread, &title))?;
+            self.shared.queue.push(SessionEvent::Proto(Parsed { parent_tool_use_id: None, uuid: None, event: Event::ControlResponse { request_id: "thread-name".into(), success: true, response: serde_json::json!({"title": title}) } }));
+            return Ok(());
+        }
         let description: String = description.chars().take(1000).collect();
         self.write_line(&out::generate_session_title(&self.next_request_id("title"), &description, true))
     }

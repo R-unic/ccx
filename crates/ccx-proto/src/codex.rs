@@ -367,6 +367,30 @@ fn tool_call(kind: &str, item: &Value) -> (String, Value) {
     }
 }
 
+/// A short session name from the first prompt, since Codex does not name threads: its first sentence or line, cut at a
+/// word boundary to about 60 characters. Empty when the prompt has no text.
+pub fn tidy_title(prompt: &str) -> String {
+    let line = prompt.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let mut end = line.len();
+    for (i, c) in line.char_indices() {
+        let next = line[i + c.len_utf8()..].chars().next();
+        if matches!(c, '.' | '!' | '?') && next.is_none_or(char::is_whitespace) && i > 0 {
+            end = i;
+            break;
+        }
+    }
+    let sentence = line[..end].trim();
+    if sentence.chars().count() <= 60 {
+        return sentence.to_owned();
+    }
+    let cut: String = sentence.chars().take(60).collect();
+    let cut = match cut.rfind(' ') {
+        Some(i) if i >= 30 => cut[..i].to_owned(),
+        _ => cut,
+    };
+    format!("{}…", cut.trim_end_matches([',', ';', ':', ' ']))
+}
+
 /// The reasoning a finished `reasoning` item carries: its summary paragraphs, else its raw content.
 fn reasoning_text(item: &Value) -> String {
     let part = |k: &str| item[k].as_array().map(|a| a.iter().filter_map(Value::as_str).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n")).unwrap_or_default();
@@ -479,6 +503,11 @@ pub mod out {
 
     pub fn interrupt(id: u64, thread: &str, turn: &str) -> String {
         json!({"id": id, "method": "turn/interrupt", "params": {"threadId": thread, "turnId": turn}}).to_string()
+    }
+
+    /// Name a thread (`thread/name/set`); Codex never names one itself over app-server.
+    pub fn thread_name_set(id: u64, thread: &str, name: &str) -> String {
+        json!({"id": id, "method": "thread/name/set", "params": {"threadId": thread, "name": name}}).to_string()
     }
 
     pub fn rate_limits(id: u64) -> String {
@@ -833,6 +862,16 @@ mod tests {
         assert_eq!(v(out::turn_start(6, "t", "hi")),json!({"id": 6, "method": "turn/start", "params": {"threadId": "t", "input": [{"type": "text", "text": "hi"}], "summary": "auto"}}));
         assert_eq!(out::initialized(), r#"{"method":"initialized"}"#);
         assert_eq!(v(out::approval_response("abc", json!("cancel"))), json!({"id": "abc", "result": {"decision": "cancel"}}));
+    }
+
+    #[test]
+    fn tidy_title_takes_the_first_sentence_and_cuts_at_a_word() {
+        assert_eq!(tidy_title("Fix the build. Then run tests."), "Fix the build");
+        assert_eq!(tidy_title("\n  Add a flag\nmore detail"), "Add a flag");
+        assert_eq!(tidy_title("see src/main.rs now"), "see src/main.rs now");
+        assert_eq!(tidy_title("   "), "");
+        let t = tidy_title("Please refactor the session reducer so that every notification is handled in one place");
+        assert_eq!(t, "Please refactor the session reducer so that every…");
     }
 
     #[test]
