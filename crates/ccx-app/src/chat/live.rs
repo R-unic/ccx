@@ -452,6 +452,8 @@ impl ChatView {
             // On purpose: the old process's exit must not reach the transcript as "exited with code 1".
             self.stop_session();
             self.agent = a;
+            // Warm a process for the new agent, or the first send spawns it on the UI thread (a visible freeze).
+            self.outbox.prewarm_seen = false;
         }
         cx.notify();
     }
