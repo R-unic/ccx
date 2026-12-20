@@ -134,6 +134,8 @@ pub struct Prepared {
     pub images: Vec<(String, String)>,
     /// The same images as sent (mime, bytes), for showing them in the transcript.
     pub previews: Vec<(String, Vec<u8>)>,
+    /// One per preview: the file's full path, or the pasted image's name.
+    pub preview_labels: Vec<String>,
     pub text: String,
     /// Attachments that could not be used, with the reason (shown as a notice).
     pub skipped: Vec<String>,
@@ -149,6 +151,7 @@ pub fn prepare(text: &str, items: &[Attachment]) -> Prepared {
                 Ok((mt, b)) => {
                     p.images.push((mt.clone(), ccx_proto::base64_encode(&b)));
                     p.previews.push((mt, b));
+                    p.preview_labels.push(name);
                 }
                 Err(e) => p.skipped.push(format!("{name}: {e}")),
             },
@@ -157,6 +160,7 @@ pub fn prepare(text: &str, items: &[Attachment]) -> Prepared {
                     Ok((mt, b)) => {
                         p.images.push((mt.clone(), ccx_proto::base64_encode(&b)));
                         p.previews.push((mt, b));
+                        p.preview_labels.push(path.display().to_string());
                     }
                     Err(e) => p.skipped.push(format!("{name}: {e}")),
                 },

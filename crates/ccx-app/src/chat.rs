@@ -987,7 +987,7 @@ impl ChatView {
             ComposerEvent::PasteImage(mime, bytes) => {
                 this.pasted += 1;
                 let n = this.pasted;
-                let thumb = images::attached(mime, bytes.clone()).map(|s| (s.image, s.w, s.h));
+                let thumb = images::attached(mime, bytes.clone(), None).map(|s| (s.image, s.w, s.h));
                 this.attachments.push(Attachment::pasted(mime, bytes.clone(), n, thumb));
                 cx.notify();
             }

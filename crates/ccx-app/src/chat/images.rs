@@ -14,6 +14,8 @@ pub(super) struct Shown {
     pub image: Arc<Image>,
     pub w: u32,
     pub h: u32,
+    /// Where it came from: the file's full path, or a name for pasted images. `None` when unknown (MCP screenshots).
+    pub label: Option<String>,
 }
 
 /// Image open in the lightbox.
@@ -21,6 +23,7 @@ pub(super) struct Lightbox {
     image: Arc<Image>,
     w: u32,
     h: u32,
+    label: Option<String>,
     /// Shown size over actual size; `None` fits the window (and follows its size).
     scale: Option<f32>,
     /// Offset of the image's centre from the stage's centre (window px).
@@ -70,7 +73,12 @@ fn clamp_pan(pan: (f32, f32), shown: (f32, f32), stage: Stage) -> (f32, f32) {
 
 impl Lightbox {
     pub(super) fn new(image: Arc<Image>, w: u32, h: u32) -> Self {
-        Lightbox { image, w, h, scale: None, pan: (0., 0.), drag: None }
+        Lightbox { image, w, h, label: None, scale: None, pan: (0., 0.), drag: None }
+    }
+
+    fn labelled(mut self, label: Option<String>) -> Self {
+        self.label = label;
+        self
     }
 
     pub(super) fn image(&self) -> Arc<Image> {
@@ -133,11 +141,11 @@ const THUMB_H: f32 = 220.;
 const THUMB_W: f32 = 420.;
 
 impl ImageCache {
-    pub(super) fn get(&self, tool_id: &str, images: &[ResultImage]) -> Rc<Vec<Shown>> {
+    pub(super) fn get(&self, tool_id: &str, images: &[ResultImage], label: Option<String>) -> Rc<Vec<Shown>> {
         if let Some(v) = self.0.borrow().get(tool_id) {
             return v.clone();
         }
-        let v = Rc::new(images.iter().filter_map(shown).collect::<Vec<_>>());
+        let v = Rc::new(images.iter().filter_map(|r| shown(r, label.clone())).collect::<Vec<_>>());
         let mut m = self.0.borrow_mut();
         if m.len() >= CACHE_CAP {
             m.clear();
@@ -148,15 +156,15 @@ impl ImageCache {
 }
 
 /// Header-only size read (no full decode) plus the gpui image. `None` for formats gpui cannot draw or broken data.
-fn shown(r: &ResultImage) -> Option<Shown> {
+fn shown(r: &ResultImage, label: Option<String>) -> Option<Shown> {
     let format = ImageFormat::from_mime_type(&r.media_type)?;
     let (w, h) = ::image::ImageReader::new(std::io::Cursor::new(&r.data[..])).with_guessed_format().ok()?.into_dimensions().ok()?;
-    (w > 0 && h > 0).then(|| Shown { image: Arc::new(Image::from_bytes(format, r.data.to_vec())), w, h })
+    (w > 0 && h > 0).then(|| Shown { image: Arc::new(Image::from_bytes(format, r.data.to_vec())), w, h, label })
 }
 
-/// An image the user attached, ready to draw in their message.
-pub(super) fn attached(mime: &str, bytes: Vec<u8>) -> Option<Shown> {
-    shown(&ResultImage { media_type: mime.to_owned(), data: bytes.into() })
+/// An image the user attached, ready to draw in their message. `label` is its path or pasted name.
+pub(super) fn attached(mime: &str, bytes: Vec<u8>, label: Option<String>) -> Option<Shown> {
+    shown(&ResultImage { media_type: mime.to_owned(), data: bytes.into() }, label)
 }
 
 /// Thumbnail size for a `w`×`h` image: never upscaled, fits [`THUMB_W`]×[`THUMB_H`], aspect kept.
@@ -216,7 +224,11 @@ impl ChatView {
 
     /// A clickable thumbnail `size` big: a click opens it full size, its corner button or a right click copies it.
     pub(super) fn thumbnail(&self, id: String, s: &Shown, size: (f32, f32), cx: &mut Context<Self>) -> Stateful<Div> {
-        let (image, w, h) = (s.image.clone(), s.w, s.h);
+        let (image, w, h, label) = (s.image.clone(), s.w, s.h, s.label.clone());
+        let tip = match &label {
+            Some(l) => format!("{l}\nClick to open full size"),
+            None => "Open full size".to_owned(),
+        };
         let (copy, right_copy) = (image.clone(), image.clone());
         let group = SharedString::from(id.clone());
         div()
@@ -234,7 +246,7 @@ impl ChatView {
             .cursor_pointer()
             .hover(|st| st.border_color(theme::accent()))
             .active(|st| st.opacity(0.85))
-            .tooltip(ui::tip("Open full size"))
+            .tooltip(ui::tip_owned(tip))
             .child(img(s.image.clone()).size_full().object_fit(ObjectFit::Contain))
             .child(
                 div().absolute().top_1().right_1().invisible().group_hover(group, |st| st.visible()).child(
@@ -253,14 +265,16 @@ impl ChatView {
                 this.copy_image(right_copy.clone(), cx);
             }))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.lightbox = Some(Lightbox::new(image.clone(), w, h));
+                this.lightbox = Some(Lightbox::new(image.clone(), w, h).labelled(label.clone()));
                 cx.notify();
             }))
     }
 
     /// Thumbnails for the images of `tools`, in order; `None` when there are none. `key` keeps element ids unique.
     pub(super) fn image_strip<'a>(&self, key: usize, tools: impl IntoIterator<Item = &'a ToolItem>, indent: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let all: Vec<Rc<Vec<Shown>>> = tools.into_iter().filter(|t| !t.images.is_empty()).map(|t| self.images.get(&t.id, &t.images)).collect();
+        // A Read of an image names its file in the call's input; other sources (MCP screenshots) have none.
+        let path = |t: &ToolItem| t.input.as_ref().and_then(|v| v.get("file_path")).and_then(|p| p.as_str()).map(str::to_owned);
+        let all: Vec<Rc<Vec<Shown>>> = tools.into_iter().filter(|t| !t.images.is_empty()).map(|t| self.images.get(&t.id, &t.images, path(t))).collect();
         let mut strip = div().flex().flex_wrap().gap_2().pl(px(indent)).pt_1().pb_1();
         let mut n = 0usize;
         for set in &all {
@@ -376,6 +390,7 @@ impl ChatView {
                             .bg(hsla(0., 0., 0., 0.55))
                             .text_xs()
                             .text_color(hsla(0., 0., 1., 0.85))
+                            .children(lb.label.clone().map(|l| div().max_w(gpui::px(st.w * 0.6)).truncate().child(l)))
                             .child(format!("{} × {}  ·  {:.0}%", lb.w, lb.h, scale * 100.))
                             .child(div().opacity(0.6).child("·  Ctrl+scroll to zoom  ·  scroll or drag to move  ·  Esc to close"))
                             // The wrapper keeps the press from reaching the scrim, which would close the lightbox.

@@ -939,14 +939,14 @@ fn tool_result_images_are_shown(cx: &mut TestAppContext) {
     wait_for(&view, cx, "image tool result", |v| has_image(v) && !v.busy());
     let (w, h) = view.read_with(cx, |v, _| {
         let t = v.transcript.items.iter().find_map(|i| if let Item::Tool(t) = i { Some(t) } else { None }).unwrap();
-        let shown = v.images.get(&t.id, &t.images);
+        let shown = v.images.get(&t.id, &t.images, None);
         assert_eq!(shown.len(), 1);
         (shown[0].w, shown[0].h)
     });
     assert_eq!((w, h), (240, 150));
     view.update(cx, |v, cx| {
         let t = v.transcript.items.iter().find_map(|i| if let Item::Tool(t) = i { Some(t) } else { None }).unwrap();
-        let s = v.images.get(&t.id, &t.images);
+        let s = v.images.get(&t.id, &t.images, None);
         v.lightbox = Some(images::Lightbox::new(s[0].image.clone(), w, h));
         cx.notify();
     });

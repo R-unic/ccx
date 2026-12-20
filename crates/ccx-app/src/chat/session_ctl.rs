@@ -274,7 +274,7 @@ impl ChatView {
         let listed: Vec<String> = paths.iter().filter(|a| !matches!(a, Attachment::Pasted { .. })).map(Attachment::name).collect();
         let shown = if listed.is_empty() { text.clone() } else { format!("{text}\n📎 {}", listed.join(", ")) };
         self.user_anchors.insert(self.transcript.items.len(), format!("u{}", self.turns));
-        let thumbs: Vec<_> = prepared.previews.iter().filter_map(|(m, b)| super::images::attached(m, b.clone())).collect();
+        let thumbs: Vec<_> = prepared.previews.iter().zip(&prepared.preview_labels).filter_map(|((m, b), l)| super::images::attached(m, b.clone(), Some(l.clone()))).collect();
         if !thumbs.is_empty() {
             self.user_images.insert(self.transcript.items.len(), Rc::new(thumbs));
         }
