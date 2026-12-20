@@ -38,6 +38,49 @@ struct TableState {
     in_head: bool,
 }
 
+/// Agents (Codex especially) emit links to Windows paths with spaces, `[f](C:\Users\A B\f.rs:9)`, which CommonMark
+/// does not treat as a link. Wrap such destinations in `<...>` (outside fenced code) so they render as links.
+fn bracket_spaced_destinations(src: &str) -> std::borrow::Cow<'_, str> {
+    if !src.contains("](") {
+        return src.into();
+    }
+    let mut out = String::with_capacity(src.len() + 8);
+    let mut changed = false;
+    let mut fence = false;
+    for line in src.split_inclusive('\n') {
+        let t = line.trim_start();
+        if t.starts_with("```") || t.starts_with("~~~") {
+            fence = !fence;
+        }
+        if fence || !line.contains("](") {
+            out.push_str(line);
+            continue;
+        }
+        let mut rest = line;
+        while let Some(i) = rest.find("](") {
+            let (head, tail) = rest.split_at(i + 2);
+            out.push_str(head);
+            let dest_end = tail.find(')');
+            match dest_end {
+                Some(e)
+                    if tail[..e].contains(' ')
+                        && !tail.starts_with('<')
+                        && !tail[..e].contains(['"', '\'', '<', '>', '\r', '\n']) =>
+                {
+                    out.push('<');
+                    out.push_str(&tail[..e]);
+                    out.push('>');
+                    changed = true;
+                    rest = &tail[e..];
+                }
+                _ => rest = tail,
+            }
+        }
+        out.push_str(rest);
+    }
+    if changed { out.into() } else { src.into() }
+}
+
 pub fn parse_blocks(src: &str) -> Vec<Block> {
     let mut b = Builder {
         root: Vec::new(),
@@ -54,7 +97,8 @@ pub fn parse_blocks(src: &str) -> Vec<Block> {
         too_deep: 0,
     };
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    for ev in Parser::new_ext(src, opts) {
+    let fixed = bracket_spaced_destinations(src);
+    for ev in Parser::new_ext(&fixed, opts) {
         b.event(ev);
     }
     b.flush_inline();

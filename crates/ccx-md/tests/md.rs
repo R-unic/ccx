@@ -32,6 +32,16 @@ fn parses_the_basic_blocks() {
 }
 
 #[test]
+fn link_to_a_path_with_spaces_is_still_a_link() {
+    let b = parse_blocks("In [rows.rs](C:\\Users\\A B\\dev\\rows.rs:893). Next.\n\n```\n[x](a b)\n```\n");
+    let Block::Paragraph(p) = &b[0] else { panic!("{:?}", b[0]) };
+    assert_eq!(p.text, "In rows.rs. Next.");
+    assert!(p.runs.iter().any(|(_, s)| s.link.as_deref() == Some("C:\\Users\\A B\\dev\\rows.rs:893")));
+    let Block::Code(c) = &b[1] else { panic!() };
+    assert_eq!(c.text.trim(), "[x](a b)");
+}
+
+#[test]
 fn nested_lists_and_code_in_items() {
     let b = parse_blocks("- a\n  - b\n  - c\n- d\n\n  ```py\n  x = 1\n  ```\n");
     let Block::List { items, .. } = &b[0] else { panic!("{b:?}") };
