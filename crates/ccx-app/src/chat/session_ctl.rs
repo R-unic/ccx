@@ -224,6 +224,9 @@ impl ChatView {
         // Carrying on makes an offer or a written note out of date.
         self.offer.stage = crate::handoff::Stage::Idle;
         self.drafts_on_send();
+        // Sending empties the composer without a `Changed` event, so a stored draft of an existing session would
+        // linger (and show as a draft in the sidebar) until the next edit: refresh the store.
+        self.schedule_flush(cx);
         self.outbox.result_ok = None;
         ccx_log::info!("submit uid={} chars={} attachments={} turn={}", self.uid, text.chars().count(), self.attachments.len(), self.turns + 1);
         self.turns += 1;
