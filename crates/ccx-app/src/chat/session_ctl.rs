@@ -86,7 +86,7 @@ impl ChatView {
             (cfg.model, cfg.effort, cfg.ultracode, cfg.fast) = (self.codex_model_for_spawn(), self.codex_effort_for_spawn(), false, None);
         }
         cfg.thinking_display = self.settings.thinking_summaries.then(|| "summarized".to_owned());
-        cfg.append_system_prompt = crate::customize::system_prompt(self.settings.efficiency, self.settings.terse_output, self.settings.claude_customize, crate::filter_cmd::rtk_hook_present(), &self.settings.system_prompt);
+        cfg.append_system_prompt = crate::customize::system_prompt(self.settings.efficiency, self.settings.terse_output, self.settings.claude_customize, self.agent == ccx_session::Agent::Claude && crate::filter_cmd::rtk_hook_present(), &self.settings.system_prompt);
         if self.settings.auto_merge_worktree {
             let rest = cfg.append_system_prompt.take().unwrap_or_default();
             cfg.append_system_prompt = Some(format!("{}\n{rest}", crate::customize::AUTO_MERGE));

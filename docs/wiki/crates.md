@@ -63,7 +63,7 @@ _No crate doc comment._
 | `customize` | What Claude is told about ccx itself, so "make my theme pink" and "add X, then hot reload ccx" just work. |
 | `discord` | Discord Rich Presence ("Playing ccx"), on by default, switch off in Settings > Window (`discord_rpc`). |
 | `editor` | Pure text-editing helpers on `&str` + byte offsets (no UI types), so they can be unit tested. |
-| `efficiency` | Efficiency guidance appended to Claude's system prompt (`--append-system-prompt`, verified on CLI 2.1.336). |
+| `efficiency` | Efficiency guidance appended to Claude's system prompt (`--append-system-prompt`, verified on CLI 2.1.336) and sent to Codex as the thread's `developerInstructions`. |
 | `effort_hint` | Effort steering (docs/roadmap/speed.md V2.2): a one-line suggestion in the effort picker, from the last few turns. |
 | `filter_cmd` | Built-in output filter (docs/design/token-saving.md, section 2): `ccx.exe` doubles as the PreToolUse hook and the filter runner, so nothing else needs installing. |
 | `guard` | Conflict guard (docs/design/sessions.md#conflict-guard): tell a session about another session's uncommitted work before it collides with it. `ccx hook guard` runs as three hooks, all in the inline `--settings`: |

@@ -65,7 +65,9 @@ ChatGPT account, shown as "ChatGPT") has a driver in `Session` but no way to pic
   `mcpToolCall` as `mcp__<server>__<tool>`, approval server requests as `can_use_tool` control requests (the raw
   `availableDecisions` ride in `permission_suggestions`), `turn/completed` as a `result` (`success`, `interrupted`, `error_*`)
   and `account/rateLimits/updated` as a rate-limit event with `primary`/`secondary` windows. Every `turn/start` carries
-  `summary: "auto"`, since Codex sends no reasoning summaries otherwise; an item that finishes with no start or no delta
+  `summary: "auto"`, since Codex sends no reasoning summaries otherwise (`gpt-6-luna` sends none even then, see
+  [findings](../findings/codex-reasoning-summary-2026-12-20.md)); `thread/start` and `thread/resume` carry ccx's guidance
+  (efficiency guide, terse mode, your own system prompt; not the Claude-only rtk paragraph) as `developerInstructions`; an item that finishes with no start or no delta
   (a reasoning summary, a reply, a tool call) is shown whole from its `item/completed`, and `thread/name/updated` becomes
   the session title. Codex never sends that for a plain session (see
   [findings](../findings/codex-title-progress-2026-12-20.md)), so on the first message ccx takes the first sentence of

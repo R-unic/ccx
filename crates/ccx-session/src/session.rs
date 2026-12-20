@@ -452,11 +452,13 @@ struct CodexState {
     effort: Option<String>,
     policy: (&'static str, &'static str),
     resume: Option<String>,
+    /// ccx's own guidance (`SessionConfig::append_system_prompt`), sent as the thread's `developerInstructions`.
+    instructions: Option<String>,
 }
 
 impl CodexState {
     fn new(c: &SessionConfig) -> Self {
-        CodexState { tr: Default::default(), ready: false, queued: Vec::new(), policy_dirty: false, waiting: Default::default(), decisions: Default::default(), elicitations: Default::default(), cwd: c.cwd.display().to_string(), model: c.model.clone(), effort: c.effort.clone(), policy: c.codex_policy(), resume: c.resume.clone() }
+        CodexState { tr: Default::default(), ready: false, queued: Vec::new(), policy_dirty: false, waiting: Default::default(), decisions: Default::default(), elicitations: Default::default(), cwd: c.cwd.display().to_string(), model: c.model.clone(), effort: c.effort.clone(), policy: c.codex_policy(), resume: c.resume.clone(), instructions: c.append_system_prompt.clone().filter(|p| !p.trim().is_empty()) }
     }
 
     /// Write one line and remember what its answer is for.
@@ -473,8 +475,8 @@ impl CodexState {
     fn start_thread(&mut self, sh: &Shared, pid: u32, id: u64) -> std::io::Result<()> {
         use ccx_proto::codex::out;
         let start = match &self.resume {
-            Some(t) => out::thread_resume(id, t),
-            None => out::thread_start(id, &self.cwd, self.model.as_deref(), self.policy.0, self.policy.1),
+            Some(t) => out::thread_resume(id, t, self.instructions.as_deref()),
+            None => out::thread_start(id, &self.cwd, self.model.as_deref(), self.policy.0, self.policy.1, self.instructions.as_deref()),
         };
         self.send(sh, pid, id, Some(Wait::Thread), &start)
     }

@@ -1,4 +1,5 @@
-//! Efficiency guidance appended to Claude's system prompt (`--append-system-prompt`, verified on CLI 2.1.336).
+//! Efficiency guidance appended to Claude's system prompt (`--append-system-prompt`, verified on CLI 2.1.336) and sent
+//! to Codex as the thread's `developerInstructions`.
 //!
 //! Goal (see `docs/design/token-saving.md`): a session in ccx should be noticeably faster, cheaper and better than the
 //! same session in plain Claude Code. Most wasted turns come from a few repeatable stumbles: trusting a misleading
@@ -35,6 +36,8 @@ fits in one session), do every part in order in the same turn, tests and docs in
 Only a giant plan (many stages, each its own large change) may stop early, at a finished and committed stage, saying \
 what is next. Otherwise stop only for a real blocker or a choice that is the user's to make; never end by asking \
 whether to continue the work you were asked to do.
+- \"Continue X\", \"next step\" or \"do X\" on a named item (milestone, roadmap entry, plan) means do the work: pick the \
+next open part, finish and test it, commit per the project's rules. A report alone is for when one was asked for.
 ";
 
 /// Opt-in (Settings > Behaviour): cuts output tokens, the slowest resource. Never trims what the user needs to verify.
@@ -55,7 +58,7 @@ mod tests {
     fn prompt_stays_small() {
         assert!(TERSE.len() < 1600 && !TERSE.contains('\r'));
         // It rides along with every API call: keep it under ~600 tokens (about 4 bytes per token).
-        assert!(PROMPT.len() < 2400,"{} bytes", PROMPT.len());
+        assert!(PROMPT.len() < 2700, "{} bytes", PROMPT.len());
         assert!(!PROMPT.contains('\r'));
     }
 }

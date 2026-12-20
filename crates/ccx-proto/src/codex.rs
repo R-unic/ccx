@@ -460,16 +460,25 @@ pub mod out {
     }
 
     /// `approval_policy`: `untrusted`, `on-request`, `never`; `sandbox`: `read-only`, `workspace-write`, `danger-full-access`.
-    pub fn thread_start(id: u64, cwd: &str, model: Option<&str>, approval_policy: &str, sandbox: &str) -> String {
+    /// `instructions` becomes the thread's `developerInstructions`: extra rules the model sees ahead of AGENTS.md.
+    pub fn thread_start(id: u64, cwd: &str, model: Option<&str>, approval_policy: &str, sandbox: &str, instructions: Option<&str>) -> String {
         let mut p = json!({"cwd": cwd, "approvalPolicy": approval_policy, "sandbox": sandbox});
         if let Some(m) = model {
             p["model"] = m.into();
         }
+        if let Some(i) = instructions {
+            p["developerInstructions"] = i.into();
+        }
         json!({"id": id, "method": "thread/start", "params": p}).to_string()
     }
 
-    pub fn thread_resume(id: u64, thread: &str) -> String {
-        json!({"id": id, "method": "thread/resume", "params": {"threadId": thread}}).to_string()
+    /// Resuming sends the instructions again, so a resumed thread follows the current settings.
+    pub fn thread_resume(id: u64, thread: &str, instructions: Option<&str>) -> String {
+        let mut p = json!({"threadId": thread});
+        if let Some(i) = instructions {
+            p["developerInstructions"] = i.into();
+        }
+        json!({"id": id, "method": "thread/resume", "params": p}).to_string()
     }
 
     pub fn turn_start(id: u64, thread: &str, text: &str) -> String {
@@ -902,6 +911,15 @@ mod tests {
         assert_eq!(v(out::turn_start(6, "t", "hi")),json!({"id": 6, "method": "turn/start", "params": {"threadId": "t", "input": [{"type": "text", "text": "hi"}], "summary": "auto"}}));
         assert_eq!(out::initialized(), r#"{"method":"initialized"}"#);
         assert_eq!(v(out::approval_response("abc", json!("cancel"))), json!({"id": "abc", "result": {"decision": "cancel"}}));
+    }
+
+    #[test]
+    fn threads_carry_developer_instructions_when_given() {
+        let v = |s: String| serde_json::from_str::<Value>(&s).unwrap();
+        assert_eq!(v(out::thread_start(1, "C:/x", None, "never", "read-only", Some("be thorough")))["params"]["developerInstructions"], json!("be thorough"));
+        assert_eq!(v(out::thread_resume(2, "t", Some("be thorough"))), json!({"id": 2, "method": "thread/resume", "params": {"threadId": "t", "developerInstructions": "be thorough"}}));
+        assert!(v(out::thread_start(1, "C:/x", None, "never", "read-only", None))["params"].get("developerInstructions").is_none());
+        assert_eq!(v(out::thread_resume(3, "t", None))["params"], json!({"threadId": "t"}));
     }
 
     #[test]

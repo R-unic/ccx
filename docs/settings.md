@@ -62,7 +62,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `discord_details` | bool | false | Window | Show the session on screen in the presence |
 | `discord_line1`, `discord_line2` | string, up to 128 characters | empty | Window | Your own text for the presence lines, see [Discord Rich Presence](#discord-rich-presence). Empty = the default line |
 | `discord_app_id` | 15 to 22 digits | empty | Window | Application id for the presence; pasted in the Window page. Invalid values are dropped |
-| `system_prompt` | text, up to 4000 characters | empty | Code | Your own text appended to Claude's system prompt (`--append-system-prompt`), after ccx's own parts; new sessions. Edited in a multi-line box in Settings > Code (saved as you type, Enter adds a line). Gated like `commit_trailer`: edits Claude makes to the file are refused |
+| `system_prompt` | text, up to 4000 characters | empty | Code | Your own text appended to Claude's system prompt (`--append-system-prompt`) or sent to Codex as its developer instructions, after ccx's own parts; new sessions. Edited in a multi-line box in Settings > Code (saved as you type, Enter adds a line). Gated like `commit_trailer`: edits Claude makes to the file are refused |
 | `commit_trailer` | one line, up to 200 characters | empty | settings.json only | Trailer line added to commits made from the Git page (for example `Co-Authored-By: Name <mail>`); shown in the confirmation |
 | `onboarded` | bool | `false` for a new install | settings.json | The first-run card (which agents you use, sign in) was answered or skipped. A file from before it counts as answered |
 | `agents_used` | list of `claude`, `codex`, `local` | `[]` | settings.json | What the first-run card recorded |
