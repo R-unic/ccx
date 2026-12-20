@@ -473,7 +473,7 @@ pub mod out {
     }
 
     pub fn turn_start(id: u64, thread: &str, text: &str) -> String {
-        turn_start_with(id, thread, text, &[], None)
+        turn_start_with(id, thread, text, &[], None, None)
     }
 
     /// The `sandboxPolicy` object of `turn/start` for a `thread/start` sandbox name. Never `dangerFullAccess`.
@@ -483,8 +483,9 @@ pub mod out {
 
     /// A turn with images (`(media_type, base64)` pairs, sent as data URLs in front of the text) and, when the
     /// permission mode changed since the last turn, the `(approvalPolicy, sandbox)` override that applies to this turn and
-    /// the ones after it.
-    pub fn turn_start_with(id: u64, thread: &str, text: &str, images: &[(String, String)], policy: Option<(&str, &str)>) -> String {
+    /// the ones after it. `effort` is the reasoning effort (`minimal`, `low`, `medium`, `high`, `xhigh`); `None` leaves
+    /// the model's own default.
+    pub fn turn_start_with(id: u64, thread: &str, text: &str, images: &[(String, String)], policy: Option<(&str, &str)>, effort: Option<&str>) -> String {
         let mut input: Vec<Value> = images.iter().map(|(mt, data)| json!({"type": "image", "url": format!("data:{mt};base64,{data}")})).collect();
         input.push(json!({"type": "text", "text": text}));
         // `summary: auto` makes the model share its reasoning; without it Codex sends none, and the turn looks idle.
@@ -492,6 +493,9 @@ pub mod out {
         if let Some((approval, sandbox)) = policy {
             p["approvalPolicy"] = approval.into();
             p["sandboxPolicy"] = sandbox_policy(sandbox);
+        }
+        if let Some(e) = effort {
+            p["effort"] = e.into();
         }
         json!({"id": id, "method": "turn/start", "params": p}).to_string()
     }
@@ -625,6 +629,10 @@ pub struct CodexModel {
     pub description: String,
     /// The one Codex picks when the user's own config names none that works.
     pub is_default: bool,
+    /// The reasoning efforts this model accepts (`supportedReasoningEfforts`) as (level, description), weakest first.
+    pub efforts: Vec<(String, String)>,
+    /// The effort Codex runs at when none is sent (`defaultReasoningEffort`).
+    pub default_effort: Option<String>,
 }
 
 /// The usable models of a `model/list` result, in the order given; hidden ones are left out.
@@ -635,7 +643,24 @@ pub fn parse_model_list(result: &Value) -> Vec<CodexModel> {
         .filter_map(|m| {
             let id = m["model"].as_str().or_else(|| m["id"].as_str())?.to_owned();
             let name = m["displayName"].as_str().filter(|n| !n.is_empty()).unwrap_or(&id).to_owned();
-            Some(CodexModel { id, name, description: m["description"].as_str().unwrap_or_default().to_owned(), is_default: m["isDefault"].as_bool() == Some(true) })
+            let efforts = m["supportedReasoningEfforts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| {
+                    // Either `{reasoningEffort, description}` or a bare level name.
+                    let level = e["reasoningEffort"].as_str().or_else(|| e.as_str())?;
+                    Some((level.to_owned(), e["description"].as_str().unwrap_or_default().to_owned()))
+                })
+                .collect();
+            Some(CodexModel {
+                id,
+                name,
+                description: m["description"].as_str().unwrap_or_default().to_owned(),
+                is_default: m["isDefault"].as_bool() == Some(true),
+                efforts,
+                default_effort: m["defaultReasoningEffort"].as_str().map(str::to_owned),
+            })
         })
         .collect()
 }
@@ -844,6 +869,20 @@ mod tests {
     }
 
     #[test]
+    fn model_list_carries_each_models_reasoning_efforts() {
+        let r = json!({"data": [
+            {"model": "gpt-x", "displayName": "GPT X", "isDefault": true, "defaultReasoningEffort": "medium",
+             "supportedReasoningEfforts": [{"reasoningEffort": "low", "description": "Fast"}, {"reasoningEffort": "medium", "description": "Balanced"}, {"reasoningEffort": "xhigh", "description": "Deep"}]},
+            {"model": "gpt-y"}
+        ]});
+        let l = parse_model_list(&r);
+        assert_eq!(l[0].efforts.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["low", "medium", "xhigh"]);
+        assert_eq!(l[0].efforts[0].1, "Fast");
+        assert_eq!(l[0].default_effort.as_deref(), Some("medium"));
+        assert!(l[1].efforts.is_empty() && l[1].default_effort.is_none());
+    }
+
+    #[test]
     fn deny_prefers_decline_then_cancel() {
         let only_cancel = [json!("accept"), json!("cancel")];
         assert_eq!(out::decision(false, false, &only_cancel), json!("cancel"));
@@ -855,7 +894,8 @@ mod tests {
     fn outgoing_lines_have_the_recorded_shape() {
         // Compared as values: key order depends on whether another crate turns on serde_json's `preserve_order`.
         let v = |s: String| serde_json::from_str::<Value>(&s).unwrap();
-        let with = v(out::turn_start_with(7, "t", "hi", &[("image/png".into(), "QQ==".into())], Some(("on-request", "workspace-write"))));
+        let with = v(out::turn_start_with(7, "t", "hi", &[("image/png".into(), "QQ==".into())], Some(("on-request", "workspace-write")), Some("xhigh")));
+        assert_eq!(with["params"]["effort"], json!("xhigh"));
         assert_eq!(with["params"]["input"], json!([{"type": "image", "url": "data:image/png;base64,QQ=="}, {"type": "text", "text": "hi"}]));
         assert_eq!((&with["params"]["approvalPolicy"], &with["params"]["sandboxPolicy"]), (&json!("on-request"), &json!({"type": "workspaceWrite"})));
         assert_eq!(out::sandbox_policy("read-only"), json!({"type": "readOnly"}));
