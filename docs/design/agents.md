@@ -180,6 +180,11 @@ failed-build note and the build lock (Codex has no failed-tool event, only `post
 hook (they act on Claude's `Read` and result shapes; Codex reads files through the shell). Verified live once for
 `apply_patch` ([findings](../findings/codex-live-patch-image-2026-12-19.md)); no gain is measured.
 
+The hooks need a trust hash from a hidden no-turn `hooks/list` run (about 3 s, cached per hook set). A warm-up never waits for
+it on the window thread: `prewarm` hands the lookup to a worker (`codex_hooks::trust_in_background`), which wakes the window
+when done, and the warm process starts on that frame. Only a message sent before the lookup finished still waits. A `submit`
+that waited over 50 ms for the process start logs a warning, to find any other freeze there.
+
 ## Rules for later work
 
 - Replies are attributed to `agent.name()`, never to ccx (hard rule 10 in [handoff.md](../handoff.md)).
