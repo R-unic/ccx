@@ -78,7 +78,8 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
   redirection) wrote are caught through git, in a git folder only: at the start of a turn every file git shows as
   changed is snapshotted; at its end any other file git shows as changed and modified during the turn is added, with
   HEAD's text as its "before" (none for a new file). So it joins the Edited-files card and Undo, but a binary file, a
-  folder outside git, and a file another session in the same checkout changed during the turn are not told apart.
+  folder outside git are not told apart; a file the guard ledger shows another session edited during the turn (and this
+  session did not) is left off the card, for Claude and ChatGPT alike.
   The run summary counts a shell call that looks like it writes (`sed -i`, `>`, `write_text(`, `Set-Content`...) as
   an edit, not a command: a text heuristic on the command.
 

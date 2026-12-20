@@ -106,9 +106,13 @@ impl ChatView {
         let Ok(Some(st)) = ccx_git::status_all(&self.cwd) else { return };
         let root = ccx_git::root_of(&self.cwd);
         let since = std::time::SystemTime::now().checked_sub(started.elapsed() + std::time::Duration::from_secs(2));
+        let foreign = self.foreign_edits();
         let Some(cp) = self.checkpoints.as_mut() else { return };
         for e in st.entries.iter().take(MAX_SHELL_FILES) {
             let path = root.join(&e.path);
+            if foreign.contains(&crate::guard::key(&path.to_string_lossy())) {
+                continue;
+            }
             if !std::fs::metadata(&path).ok().and_then(|m| m.modified().ok()).zip(since).is_some_and(|(m, s)| m >= s) {
                 continue;
             }
@@ -123,6 +127,22 @@ impl ChatView {
             };
             let _ = cp.record_external(&path, before.as_deref().map(str::as_bytes));
         }
+    }
+
+    /// Guard-ledger keys of files another session edited since this turn began and this session did not: in a shared
+    /// checkout git shows them changed too, but they are not this turn's work.
+    fn foreign_edits(&self) -> HashSet<String> {
+        let (Some(me), Some(started), Some(dir)) = (self.current_session_id(), self.turn_started, crate::guard::Store::default_dir()) else {
+            return HashSet::new();
+        };
+        let since = crate::guard::now().saturating_sub(started.elapsed().as_secs() + 2);
+        let recs = crate::guard::Store::new(dir).records();
+        let mine: HashSet<String> = recs.iter().filter(|r| r.kind == crate::guard::Kind::Edit && r.sid == me).map(|r| crate::guard::key(&r.path)).collect();
+        recs.iter()
+            .filter(|r| r.kind == crate::guard::Kind::Edit && r.sid != me && r.ts >= since)
+            .map(|r| crate::guard::key(&r.path))
+            .filter(|k| !mine.contains(k))
+            .collect()
     }
 
     /// What this turn's tool calls could have written: whether a shell command ran, and the files edit tools targeted.
@@ -169,11 +189,12 @@ impl ChatView {
         if ran_shell {
             self.record_shell_edits();
         }
+        let foreign = self.foreign_edits();
         let Some(cp) = self.checkpoints.as_ref() else { return };
         let (files, diffs): (Vec<(PathBuf, usize, usize)>, Vec<ccx_diff::EditPreview>) = cp
             .files_of(&anchor)
             .into_iter()
-            .filter(|f| ran_shell || edit_files.contains(&f.path))
+            .filter(|f| edit_files.contains(&f.path) || (ran_shell && !foreign.contains(&crate::guard::key(&f.path.to_string_lossy()))))
             .filter(|f| f.after.as_ref().is_some_and(|a| *a != f.before))
             .map(|f| {
                 let old = cp.read_text(&f.before).unwrap_or_default();
