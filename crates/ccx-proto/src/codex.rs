@@ -7,7 +7,7 @@
 
 use crate::{BlockStart, ControlKind, ControlRequest, Event, ParseError, Parsed, RateLimit, ToolPermissionRequest, ToolResult, TurnResult, UserMessage};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A reply to one of our requests: `Ok(result)` or `Err(message)`.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,6 +46,10 @@ pub struct Translator {
     started: bool,
     /// Input of each `fileChange` item as it started: its approval request names only the item (live 2026-12-19).
     file_inputs: HashMap<String, Value>,
+    /// Text and reasoning items that got a delta: one that finishes without any carries its whole text instead.
+    streamed: HashSet<String>,
+    /// Tool items shown as running: one that finishes without a start (none seen) is shown whole at its end.
+    tools_started: HashSet<String>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -179,13 +183,30 @@ impl Translator {
             "item/started" => self.item_started(&p["item"], ev),
             "item/completed" => self.item_completed(&p["item"], ev),
             "item/agentMessage/delta" => {
-                if let Some(o) = self.open.get(&s(&p["itemId"])) {
+                let id = s(&p["itemId"]);
+                if let Some(o) = self.open.get(&id) {
                     ev.push(parsed(Event::TextDelta { index: o.index, text: s(&p["delta"]) }));
+                    self.streamed.insert(id);
                 }
             }
             "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => {
-                if let Some(o) = self.open.get(&s(&p["itemId"])) {
+                let id = s(&p["itemId"]);
+                if let Some(o) = self.open.get(&id) {
                     ev.push(parsed(Event::ThinkingDelta { index: o.index, text: s(&p["delta"]) }));
+                    self.streamed.insert(id);
+                }
+            }
+            // A later summary paragraph starts: keep it apart from the one before.
+            "item/reasoning/summaryPartAdded" => {
+                let id = s(&p["itemId"]);
+                if let (Some(o), true) = (self.open.get(&id), p["summaryIndex"].as_u64().unwrap_or(0) > 0) {
+                    ev.push(parsed(Event::ThinkingDelta { index: o.index, text: "\n\n".into() }));
+                }
+            }
+            // Codex named the thread: shown as the session's title, as the CLI's generated title is.
+            "thread/name/updated" => {
+                if let Some(t) = p["threadName"].as_str().map(str::trim).filter(|t| !t.is_empty()) {
+                    ev.push(parsed(Event::ControlResponse { request_id: "thread-name".into(), success: true, response: json!({"title": t}) }));
                 }
             }
             "thread/tokenUsage/updated" => {
@@ -233,30 +254,48 @@ impl Translator {
             "reasoning" => {
                 self.open_block(&id, BlockStart::Thinking, ev);
             }
-            kind @ ("commandExecution" | "fileChange" | "mcpToolCall" | "webSearch") => {
-                let (name, input) = tool_call(kind, item);
-                if kind == "fileChange" {
-                    self.file_inputs.insert(id.clone(), input.clone());
-                }
-                let index = self.open_block(&id, BlockStart::ToolUse { id: id.clone(), name }, ev);
-                ev.push(parsed(Event::InputJsonDelta { index, partial: input.to_string() }));
-                ev.push(parsed(Event::BlockStop { index }));
-                // The tool block is complete; only its result is still to come.
-                self.open.remove(&id);
+            kind @ ("commandExecution" | "fileChange" | "mcpToolCall" | "webSearch" | "dynamicToolCall") => {
+                self.tool_started(kind, &id, item, ev);
             }
             _ => {}
         }
     }
 
+    /// Show a tool call: its block opens, takes its input and closes; only its result is still to come.
+    fn tool_started(&mut self, kind: &str, id: &str, item: &Value, ev: &mut Vec<Parsed>) {
+        let (name, input) = tool_call(kind, item);
+        if kind == "fileChange" {
+            self.file_inputs.insert(id.to_owned(), input.clone());
+        }
+        self.tools_started.insert(id.to_owned());
+        let index = self.open_block(id, BlockStart::ToolUse { id: id.to_owned(), name }, ev);
+        ev.push(parsed(Event::InputJsonDelta { index, partial: input.to_string() }));
+        ev.push(parsed(Event::BlockStop { index }));
+        self.open.remove(id);
+    }
+
     fn item_completed(&mut self, item: &Value, ev: &mut Vec<Parsed>) {
         let id = s(&item["id"]);
-        match item["type"].as_str().unwrap_or("") {
+        let kind = item["type"].as_str().unwrap_or("");
+        match kind {
             "agentMessage" | "reasoning" => {
+                // No start was seen, or no delta came (reasoning summaries are off unless asked for): show the whole item.
+                let whole = if kind == "agentMessage" { s(&item["text"]) } else { reasoning_text(item) };
+                if !self.streamed.remove(&id) && !whole.is_empty() {
+                    let index = match self.open.get(&id) {
+                        Some(o) => o.index,
+                        None => self.open_block(&id, if kind == "agentMessage" { BlockStart::Text } else { BlockStart::Thinking }, ev),
+                    };
+                    ev.push(parsed(if kind == "agentMessage" { Event::TextDelta { index, text: whole } } else { Event::ThinkingDelta { index, text: whole } }));
+                }
                 if let Some(o) = self.open.remove(&id) {
                     ev.push(parsed(Event::BlockStop { index: o.index }));
                 }
             }
-            "commandExecution" | "fileChange" | "mcpToolCall" | "webSearch" => {
+            "commandExecution" | "fileChange" | "mcpToolCall" | "webSearch" | "dynamicToolCall" => {
+                if !self.tools_started.remove(&id) {
+                    self.tool_started(kind, &id, item, ev);
+                }
                 self.open.remove(&id);
                 let (is_error, text) = tool_result(item);
                 ev.push(parsed(Event::User(UserMessage { tool_results: vec![ToolResult { tool_use_id: id, is_error, text, images: vec![] }], ..Default::default() })));
@@ -323,8 +362,15 @@ fn tool_call(kind: &str, item: &Value) -> (String, Value) {
         "commandExecution" => ("Bash".into(), json!({"command": command_text(item)})),
         "fileChange" => ("Edit".into(), json!({"file_path": first_path(item), "changes": item["changes"]})),
         "mcpToolCall" => (format!("mcp__{}__{}", s(&item["server"]), s(&item["tool"])), item["arguments"].clone()),
+        "dynamicToolCall" => (s(&item["tool"]), item["arguments"].clone()),
         _ => ("WebSearch".into(), json!({"query": s(&item["query"])})),
     }
+}
+
+/// The reasoning a finished `reasoning` item carries: its summary paragraphs, else its raw content.
+fn reasoning_text(item: &Value) -> String {
+    let part = |k: &str| item[k].as_array().map(|a| a.iter().filter_map(Value::as_str).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n")).unwrap_or_default();
+    Some(part("summary")).filter(|t| !t.is_empty()).unwrap_or_else(|| part("content"))
 }
 
 fn tool_result(item: &Value) -> (bool, String) {
@@ -417,7 +463,8 @@ pub mod out {
     pub fn turn_start_with(id: u64, thread: &str, text: &str, images: &[(String, String)], policy: Option<(&str, &str)>) -> String {
         let mut input: Vec<Value> = images.iter().map(|(mt, data)| json!({"type": "image", "url": format!("data:{mt};base64,{data}")})).collect();
         input.push(json!({"type": "text", "text": text}));
-        let mut p = json!({"threadId": thread, "input": input});
+        // `summary: auto` makes the model share its reasoning; without it Codex sends none, and the turn looks idle.
+        let mut p = json!({"threadId": thread, "input": input, "summary": "auto"});
         if let Some((approval, sandbox)) = policy {
             p["approvalPolicy"] = approval.into();
             p["sandboxPolicy"] = sandbox_policy(sandbox);
@@ -783,7 +830,7 @@ mod tests {
         assert_eq!(with["params"]["input"], json!([{"type": "image", "url": "data:image/png;base64,QQ=="}, {"type": "text", "text": "hi"}]));
         assert_eq!((&with["params"]["approvalPolicy"], &with["params"]["sandboxPolicy"]), (&json!("on-request"), &json!({"type": "workspaceWrite"})));
         assert_eq!(out::sandbox_policy("read-only"), json!({"type": "readOnly"}));
-        assert_eq!(v(out::turn_start(6, "t", "hi")),json!({"id": 6, "method": "turn/start", "params": {"threadId": "t", "input": [{"type": "text", "text": "hi"}]}}));
+        assert_eq!(v(out::turn_start(6, "t", "hi")),json!({"id": 6, "method": "turn/start", "params": {"threadId": "t", "input": [{"type": "text", "text": "hi"}], "summary": "auto"}}));
         assert_eq!(out::initialized(), r#"{"method":"initialized"}"#);
         assert_eq!(v(out::approval_response("abc", json!("cancel"))), json!({"id": "abc", "result": {"decision": "cancel"}}));
     }
@@ -832,6 +879,32 @@ mod tests {
         assert_eq!(v(out::thread_read(4, "a"))["params"], json!({"threadId": "a", "includeTurns": true}));
         assert_eq!(v(out::thread_list_page(5, None, 10, Some("n"), Some("fix")))["params"], json!({"limit": 10, "cursor": "n", "searchTerm": "fix"}));
         assert_eq!(v(out::thread_list_page(6, None, 10, None, Some("")))["params"], json!({"limit": 10}));
+    }
+
+    #[test]
+    fn items_that_finish_without_a_start_or_deltas_are_shown_whole() {
+        let feed = |t: &mut Translator, v: Value| t.feed(&v.to_string()).unwrap().unwrap().events.into_iter().map(|p| p.event).collect::<Vec<_>>();
+        let mut t = Translator::new();
+        // Started, no summary delta: the finished item's summary fills the block.
+        feed(&mut t, json!({"method": "item/started", "params": {"item": {"type": "reasoning", "id": "r1"}}}));
+        let done = feed(&mut t, json!({"method": "item/completed", "params": {"item": {"type": "reasoning", "id": "r1", "summary": ["a", "b"]}}}));
+        assert!(done.contains(&Event::ThinkingDelta { index: 0, text: "a\n\nb".into() }) && matches!(done.last(), Some(Event::BlockStop { index: 0 })));
+        // Never started: the tool shows with its result at the end.
+        let done = feed(&mut t, json!({"method": "item/completed", "params": {"item": {"type": "commandExecution", "id": "c1", "command": "ls", "status": "completed", "exitCode": 0, "aggregatedOutput": "x"}}}));
+        assert!(matches!(done.first(), Some(Event::MessageStart { .. }) | Some(Event::BlockStart { .. })));
+        assert!(matches!(done.last(), Some(Event::User(_))));
+        // With deltas the finished item adds nothing.
+        feed(&mut t, json!({"method": "item/started", "params": {"item": {"type": "agentMessage", "id": "m1"}}}));
+        feed(&mut t, json!({"method": "item/agentMessage/delta", "params": {"itemId": "m1", "delta": "hi"}}));
+        let done = feed(&mut t, json!({"method": "item/completed", "params": {"item": {"type": "agentMessage", "id": "m1", "text": "hi"}}}));
+        assert_eq!(done.len(), 1);
+    }
+
+    #[test]
+    fn a_thread_name_becomes_the_title() {
+        let mut t = Translator::new();
+        let e = t.feed(r#"{"method":"thread/name/updated","params":{"threadId":"t","threadName":" Fix the build "}}"#).unwrap().unwrap().events;
+        assert_eq!(e[0].event, Event::ControlResponse { request_id: "thread-name".into(), success: true, response: json!({"title": "Fix the build"}) });
     }
 
     #[test]
