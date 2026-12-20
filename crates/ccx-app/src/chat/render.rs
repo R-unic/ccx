@@ -126,7 +126,7 @@ impl Render for ChatView {
                 .cursor_pointer()
                 .text_xs()
                 .hover(|s| s.bg(theme::surface()))
-                .tooltip(ui::tip(if tip_count > 0 { "Usage tips are waiting in the context panel  ·  opens them" } else { "Context window used, and the account's 5-hour and weekly plan limits  ·  opens the panel" }))
+                .tooltip(ui::tip(if tip_count > 0 { "Usage tips are waiting in the context panel  ·  opens them" } else { "Context window used, and the account's plan usage limits (each named by its window length)  ·  opens the panel" }))
                 .children(ctx_frac.map(|f| {
                     div().flex().items_center().gap_1p5().text_color(tint(f > 0.9, f > 0.7)).child(div().w(px(36.)).child(ui::bar(f, 4.))).child(format!("{:.0}%", f * 100.0))
                 }))
