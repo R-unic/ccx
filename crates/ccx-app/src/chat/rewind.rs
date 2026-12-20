@@ -125,6 +125,25 @@ impl ChatView {
         }
     }
 
+    /// What this turn's tool calls could have written: whether a shell command ran, and the files edit tools targeted.
+    fn turn_tool_footprint(&self) -> (bool, HashSet<PathBuf>) {
+        let mut ran_shell = false;
+        let mut files = HashSet::new();
+        for it in self.transcript.items.iter().rev() {
+            match it {
+                Item::User { .. } | Item::Peer { .. } => break,
+                Item::Tool(t) if matches!(t.name.as_str(), "Bash" | "PowerShell") => ran_shell = true,
+                Item::Tool(t) => {
+                    if let Some(inp) = &t.input {
+                        files.extend(edit_paths(&t.name, inp, &self.cwd));
+                    }
+                }
+                _ => {}
+            }
+        }
+        (ran_shell, files)
+    }
+
     /// The turn ended: record final file states and, if any file really changed, add the Edited-files card.
     pub(super) fn finalize_turn(&mut self) {
         self.turn_active = false;
@@ -144,11 +163,17 @@ impl ChatView {
                 let _ = cp.finish(&p);
             }
         }
-        self.record_shell_edits();
+        // Without a shell command in this turn, only files an edit tool touched can be this session's work: any other
+        // change in a shared checkout came from somewhere else and must not show up as an edit here.
+        let (ran_shell, edit_files) = self.turn_tool_footprint();
+        if ran_shell {
+            self.record_shell_edits();
+        }
         let Some(cp) = self.checkpoints.as_ref() else { return };
         let (files, diffs): (Vec<(PathBuf, usize, usize)>, Vec<ccx_diff::EditPreview>) = cp
             .files_of(&anchor)
             .into_iter()
+            .filter(|f| ran_shell || edit_files.contains(&f.path))
             .filter(|f| f.after.as_ref().is_some_and(|a| *a != f.before))
             .map(|f| {
                 let old = cp.read_text(&f.before).unwrap_or_default();
