@@ -229,12 +229,15 @@ impl ChatView {
                 let open = open && !empty;
                 let tail: String = shown.chars().rev().take(120).collect::<Vec<_>>().into_iter().rev().collect();
                 let t = shown.clone();
+                // How long it took, when the stream was watched (not for rows loaded from history).
+                let took = self.transcript.think_secs.get(&item_ix).map(|s| if *s < 1.0 { format!("{s:.1}s") } else { super::cards::format_elapsed(Duration::from_secs_f32(*s)) });
                 let label: AnyElement = if live {
                     ui::breathing(div().flex_none().child("Thinking…"), ("think-live", item_ix)).into_any_element()
                 } else if empty {
-                    div().flex_none().child("Thought").into_any_element()
+                    div().flex_none().child(took.map_or("Thought".to_owned(), |t| format!("Thought  ·  {t}"))).into_any_element()
                 } else {
-                    div().flex_none().child(format!("Thought  ·  {words} word{}", if words == 1 { "" } else { "s" })).into_any_element()
+                    let words = format!("{words} word{}", if words == 1 { "" } else { "s" });
+                    div().flex_none().child(took.map_or(format!("Thought  ·  {words}"), |t| format!("Thought  ·  {words}  ·  {t}"))).into_any_element()
                 };
                 div()
                     .w_full()

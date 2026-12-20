@@ -238,3 +238,16 @@ fn a_classifier_denial_is_told_apart_from_other_errors() {
     let flags: Vec<bool> = t.items.iter().filter_map(|i| if let Item::Tool(x) = i { Some(x.denied_by_classifier()) } else { None }).collect();
     assert_eq!(flags, [true, false, false]);
 }
+
+#[test]
+fn a_thinking_row_remembers_how_long_its_block_was_open() {
+    let mut t = Transcript::new(None);
+    feed(&mut t, r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}}"#);
+    assert!(t.think_secs.is_empty(), "still open");
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    feed(&mut t, r#"{"type":"stream_event","event":{"type":"content_block_stop","index":0}}"#);
+    let ix = t.items.iter().position(|i| matches!(i, Item::Thinking { .. })).unwrap();
+    assert!(t.think_secs[&ix] >= 0.02, "{:?}", t.think_secs);
+    t.truncate_items(ix);
+    assert!(t.think_secs.is_empty(), "a trimmed row takes its time with it");
+}

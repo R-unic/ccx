@@ -145,6 +145,8 @@ pub struct Transcript {
     /// Tokens a message row used, by row index: a reply's output tokens (thinking and tool calls of the same API call
     /// included), on its last text row; a sent message's share of the prompt (an estimate until the next reply starts).
     pub tokens: HashMap<usize, u64>,
+    /// Seconds a thinking row took, by row index, once its block closed. Rows loaded from history have none.
+    pub think_secs: HashMap<usize, f32>,
     /// The sent message waiting for the next reply to measure its tokens.
     pending_user: Option<usize>,
     /// Last text row of the API message streaming now, and that message's output tokens so far.
@@ -242,6 +244,7 @@ impl Transcript {
             items: Vec::new(),
             times: Vec::new(),
             tokens: HashMap::new(),
+            think_secs: HashMap::new(),
             pending_user: None,
             msg_text: None,
             last_output: 0,
@@ -344,6 +347,7 @@ impl Transcript {
         self.items.truncate(len);
         self.times.truncate(len);
         self.tokens.retain(|ix, _| *ix < len);
+        self.think_secs.retain(|ix, _| *ix < len);
         self.pending_user = self.pending_user.filter(|ix| *ix < len);
         self.msg_text = None;
         self.tools.retain(|_, ix| *ix < len);
@@ -569,7 +573,10 @@ impl Transcript {
                     }
                     self.touch(ix);
                 }
-                Some(BlockRef::Thinking(ix)) => self.touch(ix),
+                Some(BlockRef::Thinking(ix)) => {
+                    self.close_thinking(ix);
+                    self.touch(ix);
+                }
                 _ => {}
             },
             Event::Assistant(m) => {
@@ -771,7 +778,18 @@ impl Transcript {
     }
 
     /// End a block the stream never stopped.
+    /// A thinking block closed: remember how long it was open (from its row's creation time).
+    fn close_thinking(&mut self, ix: usize) {
+        if let Some(t) = self.times.get(ix) {
+            let secs = SystemTime::now().duration_since(*t).map_or(0.0, |d| d.as_secs_f32());
+            self.think_secs.insert(ix, secs);
+        }
+    }
+
     fn close_block(&mut self, r: BlockRef) {
+        if let BlockRef::Thinking(ix) = r {
+            self.close_thinking(ix);
+        }
         if let BlockRef::Text(ix) = r {
             if let Some(Item::Text { md, streaming, .. }) = self.items.get_mut(ix) {
                 md.finish();
