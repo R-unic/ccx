@@ -65,6 +65,10 @@ pub(super) struct Onboard {
     code: Mutex<Option<std::sync::mpsc::Sender<String>>>,
     outcome: Arc<Mutex<Option<(&'static str, Result<(), String>)>>>,
     error: Mutex<Option<String>>,
+    /// The page and device code the running sign-in printed.
+    hint: Arc<Mutex<ccx_accounts::SignInHint>>,
+    /// `codex logout` is running.
+    signing_out: Arc<AtomicBool>,
     /// The toggles once touched; before that the installed agents are on.
     picks: Mutex<Option<Vec<&'static str>>>,
 }
@@ -93,7 +97,8 @@ impl ChatView {
             .ok();
     }
 
-    fn onboard_sign_in(&self, which: &'static str) {
+    /// `device`: Codex's device-code sign-in (`--device-auth`), for when the browser cannot reach this machine.
+    fn onboard_sign_in(&self, which: &'static str, device: bool) {
         let mut signing = self.onboard.signing.lock().unwrap();
         if signing.is_some() {
             return;
@@ -101,6 +106,7 @@ impl ChatView {
         let spec = match which {
             "claude" => SpawnSpec::new(&self.opts.claude).args(["auth", "login"]),
             _ => match ccx_proc::resolve_program("codex") {
+                Some(p) if device => SpawnSpec::new(p).args(["login", "--device-auth"]),
                 Some(p) => SpawnSpec::new(p).arg("login"),
                 None => return,
             },
@@ -108,13 +114,19 @@ impl ChatView {
         let cancel = Arc::new(AtomicBool::new(false));
         *signing = Some((which, cancel.clone()));
         *self.onboard.error.lock().unwrap() = None;
+        *self.onboard.hint.lock().unwrap() = Default::default();
         let (out, w) = (self.onboard.outcome.clone(), self.waker.clone());
+        let hint_sink: ccx_accounts::HintSink = {
+            let w = w.clone();
+            (self.onboard.hint.clone(), Arc::new(move || w.wake()), !device)
+        };
         let (code_tx, code_rx) = std::sync::mpsc::channel();
         *self.onboard.code.lock().unwrap() = Some(code_tx);
         std::thread::Builder::new()
             .name("ccx-onboard-login".into())
             .spawn(move || {
-                let r = ccx_accounts::sign_in(spec, if which == "claude" { "claude auth login" } else { "codex login" }, &cancel, &code_rx);
+                let what = if which == "claude" { "claude auth login" } else { "codex login" };
+                let r = ccx_accounts::sign_in_hinted(spec, what, &cancel, &code_rx, Some(hint_sink));
                 *out.lock().unwrap() = Some((which, r));
                 w.wake();
             })
@@ -137,6 +149,51 @@ impl ChatView {
         self.onboard_detect();
         self.onboard_settle();
         self.onboard.detected.lock().unwrap().clone()
+    }
+
+    /// Signs ChatGPT out through `codex logout` (the CLI removes its own login; ccx touches no file), then asks again.
+    pub(super) fn provider_sign_out(&self) {
+        if self.onboard.signing_out.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let Some(p) = ccx_proc::resolve_program("codex") else {
+            self.onboard.signing_out.store(false, Ordering::SeqCst);
+            return;
+        };
+        *self.onboard.error.lock().unwrap() = None;
+        let (flag, w, outcome) = (self.onboard.signing_out.clone(), self.waker.clone(), self.onboard.outcome.clone());
+        std::thread::Builder::new()
+            .name("ccx-codex-logout".into())
+            .spawn(move || {
+                let ok = ask(SpawnSpec::new(p).arg("logout")).is_some_and(|(ok, _)| ok);
+                // A failure is reported through the same slot a failed sign-in uses.
+                *outcome.lock().unwrap() = Some(("codex", if ok { Ok(()) } else { Err("codex logout failed. Run it in a terminal to see why.".to_owned()) }));
+                flag.store(false, Ordering::SeqCst);
+                w.wake();
+            })
+            .ok();
+    }
+
+    /// Starts one CLI's own sign-in (`device`: Codex's one-time-code variant).
+    pub(super) fn provider_sign_in(&self, which: &'static str, device: bool) {
+        if !self.provider_signing_out() {
+            self.onboard_sign_in(which, device);
+        }
+    }
+
+    /// The cancel flag of the running sign-in.
+    pub(super) fn provider_cancel_flag(&self) -> Option<Arc<AtomicBool>> {
+        self.onboard.signing.lock().unwrap().as_ref().map(|(_, c)| c.clone())
+    }
+
+    /// Whether `codex logout` is running.
+    pub(super) fn provider_signing_out(&self) -> bool {
+        self.onboard.signing_out.load(Ordering::SeqCst)
+    }
+
+    /// The page and device code the running sign-in printed.
+    pub(super) fn provider_hint(&self) -> ccx_accounts::SignInHint {
+        self.onboard.hint.lock().unwrap().clone()
     }
 
     /// Asks the CLIs again the next time they are read (a page was opened, or a sign-in ended).
@@ -183,7 +240,7 @@ impl ChatView {
         vec![ui::button(("prov-signin", id), label, ui::Kind::Secondary)
             .when(other, |b| b.opacity(0.5))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.onboard_sign_in(which);
+                this.onboard_sign_in(which, false);
                 cx.notify();
             }))
             .into_any_element()]
@@ -235,7 +292,7 @@ impl ChatView {
             let (status, tool) = match (&detected, key) {
                 (None, _) => ("Checking…".to_owned(), None),
                 (Some(d), "claude") => (tool_status(d.claude, "Install Claude Code to use it here"), Some(d.claude)),
-                (Some(d), "codex") => (format!("{} · ccx cannot run Codex sessions yet", tool_status(d.codex, "Not installed")), Some(d.codex)),
+                (Some(d), "codex") => (tool_status(d.codex, "Install Codex to use ChatGPT here"), Some(d.codex)),
                 (Some(d), _) => (
                     match &d.local {
                         Probe::NotRunning => "Ollama is not running. Start it with `ollama serve`".to_owned(),
@@ -258,7 +315,7 @@ impl ChatView {
                     }))
                 } else {
                     ui::button(("onb-signin", i), "Sign in", ui::Kind::Secondary).text_xs().on_click(cx.listener(move |this, _, _, cx| {
-                        this.onboard_sign_in(key);
+                        this.onboard_sign_in(key, false);
                         cx.notify();
                     }))
                 }

@@ -166,6 +166,23 @@ impl Cswap {
 /// Anything sent on `codes` is written to the child's stdin as one line: the authentication code the sign-in page
 /// shows when the browser cannot hand it back itself ("Paste code here if prompted").
 pub fn sign_in(spec: SpawnSpec, what: &str, cancel: &AtomicBool, codes: &std::sync::mpsc::Receiver<String>) -> Result<(), String> {
+    sign_in_hinted(spec, what, cancel, codes, None)
+}
+
+/// What a running sign-in has printed that the user may need: the page to open and, for a device sign-in, the one-time
+/// code to type there. Neither is a credential; the CLI shows both itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SignInHint {
+    pub url: Option<String>,
+    pub device_code: Option<String>,
+}
+
+/// Where [`sign_in_hinted`] reports: the shared hint, a callback run when it changes, and whether to open the page in
+/// the browser (a device sign-in is meant to be opened on any device, so the UI offers the link instead).
+pub type HintSink = (Arc<Mutex<SignInHint>>, Arc<dyn Fn() + Send + Sync>, bool);
+
+/// [`sign_in`] that also records the URL and device code it sees into `hint` and calls its callback on a change.
+pub fn sign_in_hinted(spec: SpawnSpec, what: &str, cancel: &AtomicBool, codes: &std::sync::mpsc::Receiver<String>, hint: Option<HintSink>) -> Result<(), String> {
         let mut child = spawn_hidden(&spec).map_err(|e| format!("{what}: {e}"))?;
         let mut stdin = child.stdin.take();
         let what: Arc<str> = Arc::from(what);
@@ -173,15 +190,25 @@ pub fn sign_in(spec: SpawnSpec, what: &str, cancel: &AtomicBool, codes: &std::sy
         let tail = Arc::new(Mutex::new(String::new()));
         let mut readers = Vec::new();
         for pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>), child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>)].into_iter().flatten() {
-            let (opened, tail, what) = (opened.clone(), tail.clone(), what.to_owned());
+            let (opened, tail, what, hint) = (opened.clone(), tail.clone(), what.to_owned(), hint.clone());
             readers.push(std::thread::spawn(move || {
                 for line in pipe_lines(pipe) {
+                    let line = strip_ansi(&line);
                     ccx_log::debug!("{what}: {}", ccx_log::clip(&line, 200));
                     if let Some(url) = find_url(&line) {
                         if !opened.swap(true, Ordering::SeqCst) {
-                            ccx_log::info!("{what}: opening sign-in page in the browser");
-                            open_in_browser(&url);
+                            if hint.as_ref().is_none_or(|h| h.2) {
+                                ccx_log::info!("{what}: opening sign-in page in the browser");
+                                open_in_browser(&url);
+                            }
+                            if let Some((h, changed, _)) = &hint {
+                                h.lock().unwrap().url = Some(url);
+                                changed();
+                            }
                         }
+                    } else if let (Some(code), Some((h, changed, _))) = (find_device_code(&line), &hint) {
+                        h.lock().unwrap().device_code = Some(code);
+                        changed();
                     }
                     let mut t = tail.lock().unwrap();
                     t.push_str(&line);
@@ -233,6 +260,34 @@ pub(crate) fn pipe_lines(pipe: impl Read) -> impl Iterator<Item = String> {
     BufReader::new(pipe).split(b'\n').map_while(Result::ok).map(|b| String::from_utf8_lossy(&b).trim_end_matches('\r').to_owned())
 }
 
+/// A line without its terminal colour escape sequences.
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '\x1b' {
+            out.push(c);
+        } else if it.peek() == Some(&'[') {
+            it.next();
+            for d in it.by_ref() {
+                if d.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A one-time device code standing alone on a line, like `ABCD-EFGH`: two or three dash-separated groups of four to
+/// six upper-case letters or digits.
+fn find_device_code(line: &str) -> Option<String> {
+    let t = line.trim();
+    let groups: Vec<&str> = t.split('-').collect();
+    let ok = (2..=3).contains(&groups.len()) && groups.iter().all(|g| (4..=6).contains(&g.len()) && g.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()));
+    ok.then(|| t.to_owned())
+}
+
 /// The first `http(s)://` URL in a line, trimmed of trailing punctuation.
 fn find_url(line: &str) -> Option<String> {
     let i = line.find("https://").or_else(|| line.find("http://"))?;
@@ -256,7 +311,15 @@ fn open_in_browser(url: &str) {
 
 #[cfg(test)]
 mod login_tests {
-    use super::{find_url, pipe_lines};
+    use super::{find_device_code, find_url, pipe_lines, strip_ansi};
+
+    #[test]
+    fn device_code_and_colours() {
+        assert_eq!(find_device_code(&strip_ansi("  \x1b[94mABCD-EFGH\x1b[0m")), Some("ABCD-EFGH".into()));
+        assert_eq!(find_device_code("Enter this one-time code"), None);
+        assert_eq!(find_device_code("https://auth.openai.com/codex/device"), None);
+        assert_eq!(strip_ansi("\x1b[1mhi\x1b[0m"), "hi");
+    }
 
     #[test]
     fn a_line_that_is_not_utf8_does_not_end_the_reading() {
