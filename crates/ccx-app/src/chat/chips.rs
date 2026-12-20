@@ -110,6 +110,41 @@ impl ChatView {
         }
     }
 
+    /// The ChatGPT model this session runs: the pick, else the login's default (once the list is known).
+    fn codex_model_info(&self) -> Option<&ccx_proto::codex::CodexModel> {
+        let list = self.codex_models.as_ref()?;
+        match self.codex_model_for_spawn() {
+            Some(id) => list.iter().find(|m| m.id == id),
+            None => list.iter().find(|m| m.is_default),
+        }
+    }
+
+    /// The reasoning efforts the session's ChatGPT model accepts, as (level, description); empty until the list is read.
+    pub(super) fn codex_efforts(&self) -> &[(String, String)] {
+        self.codex_model_info().map_or(&[], |m| m.efforts.as_slice())
+    }
+
+    /// The effort sent to Codex: the pick, only while the model lists it (a level of another model, or Claude's `max`,
+    /// would be rejected). `None` leaves the model's default.
+    pub(super) fn codex_effort_for_spawn(&self) -> Option<String> {
+        let pick = self.codex_effort.as_ref()?;
+        self.codex_efforts().iter().any(|(l, _)| l == pick).then(|| pick.clone())
+    }
+
+    /// The effort a ChatGPT session runs at: the valid pick, else the model's own default.
+    fn codex_effort_now(&self) -> Option<String> {
+        self.codex_effort_for_spawn().or_else(|| self.codex_model_info().and_then(|m| m.default_effort.clone()))
+    }
+
+    /// Pick a Codex reasoning effort (`None`: the model's default). Sent with every turn, so a respawn is enough.
+    fn set_codex_effort(&mut self, e: Option<String>, cx: &mut Context<Self>) {
+        if self.busy() || self.codex_effort == e {
+            return;
+        }
+        self.codex_effort = e;
+        self.restart_for_settings(cx);
+    }
+
     /// Pick a ChatGPT model: this session (or a new one in the same folder) runs on Codex with it.
     fn pick_codex_model(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.busy() {
@@ -182,6 +217,9 @@ impl ChatView {
 
     /// (effort the CLI runs at, forced by `CLAUDE_CODE_EFFORT_LEVEL`). None when it depends on a model not known yet.
     pub(super) fn effective_effort(&self) -> (Option<String>, bool) {
+        if self.agent == ccx_session::Agent::Codex {
+            return (self.codex_effort_now(), false);
+        }
         let model = self.effective_model();
         self.with_cli_defaults(|d| match (&d.effort_env, self.effort) {
             (Some(e), _) => (Some(e.clone()), true),
@@ -213,18 +251,21 @@ impl ChatView {
                 (format!("Default · {name}"), name)
             }),
         };
-        let effort_short = match (self.effective_effort().0, self.effort) {
+        let codex = self.agent == ccx_session::Agent::Codex;
+        // The level picked on this agent: Claude's own, or the Codex one (a Claude pick means nothing to Codex).
+        let picked: Option<String> = if codex { self.codex_effort_for_spawn() } else { self.effort.map(str::to_owned) };
+        let effort_short = match (self.effective_effort().0, &picked) {
             (Some(e), _) => effort_name(&e),
             (None, Some(e)) => effort_name(e),
             (None, None) => "Auto".into(),
         };
-        let effort_label = match (self.effective_effort(), self.effort) {
+        let effort_label = match (self.effective_effort(), &picked) {
             ((Some(e), true), _) => format!("{} · env", effort_name(&e)),
             (_, Some(e)) => effort_name(e),
             ((Some(e), false), None) => format!("Auto · {}", effort_name(&e)),
             ((None, _), None) => "Auto".into(),
         };
-        let effort_label = if self.ultracode { format!("{effort_label} · Ultracode") } else { effort_label };
+        let effort_label = if self.ultracode && !codex { format!("{effort_label} · Ultracode") } else { effort_label };
         let (mg, mc) = mode_glyph(self.mode);
         let toggle = |p: Pop| {
             move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
@@ -236,6 +277,9 @@ impl ChatView {
                 // Asked off the UI thread while the list is open, and refreshed until it closes.
                 if this.pop == Some(Pop::Model) {
                     this.poll_local_models(cx);
+                    this.load_codex_models(cx);
+                } else if this.pop == Some(Pop::Effort) && this.agent == ccx_session::Agent::Codex {
+                    // The levels come with the model list.
                     this.load_codex_models(cx);
                 }
                 cx.notify();
@@ -268,7 +312,7 @@ impl ChatView {
             .items_center()
             .gap_1()
             .child(shrink(self.chip("chip-model", "◈", theme::dim(), model_label, self.pop == Some(Pop::Model), !busy)).tooltip(model_tip).on_click(cx.listener(toggle(Pop::Model))))
-            .child(shrink(self.chip("chip-effort", "◔", if self.ultracode { theme::accent() } else { theme::dim() }, effort_label, self.pop == Some(Pop::Effort), !busy)).tooltip(effort_tip).on_click(cx.listener(toggle(Pop::Effort))))
+            .child(shrink(self.chip("chip-effort", "◔", if self.ultracode && !codex { theme::accent() } else { theme::dim() }, effort_label, self.pop == Some(Pop::Effort), !busy)).tooltip(effort_tip).on_click(cx.listener(toggle(Pop::Effort))))
             .child(shrink(self.chip("chip-mode", mg, mc, self.mode.label().to_owned(), self.pop == Some(Pop::Mode), true)).tooltip(ui::tip("Permission mode  ·  Shift+Tab")).on_click(cx.listener(toggle(Pop::Mode))))
             .children(self.fast_chip(cx).map(shrink))
             .children(self.worktree_chip(cx).map(shrink))
@@ -458,6 +502,24 @@ impl ChatView {
                 }
                 rows
             }
+            Pop::Effort if self.agent == ccx_session::Agent::Codex => {
+                // ChatGPT's own levels for the model in use, as the login lists them.
+                let levels = self.codex_efforts();
+                if levels.is_empty() {
+                    let why = if self.codex_listing { "Reading the levels your ChatGPT login offers…" } else { "The levels appear once the model list is read" };
+                    vec![("◔", theme::dim(), "Auto".to_owned(), Some(why.to_owned()), true, None::<Act>)]
+                } else {
+                    let default = self.codex_model_info().and_then(|m| m.default_effort.clone());
+                    let picked = self.codex_effort_for_spawn();
+                    let auto_sub = default.as_deref().map_or("The model's default".to_owned(), |d| format!("The model picks {}", effort_name(d)));
+                    let mut rows = vec![("◔", theme::dim(), "Auto".to_owned(), Some(auto_sub), picked.is_none(), Some(Box::new(|t: &mut Self, cx: &mut Context<Self>| t.set_codex_effort(None, cx)) as Act))];
+                    rows.extend(levels.iter().map(|(l, d)| {
+                        let level = l.clone();
+                        ("◔", theme::dim(), effort_name(l), Some(d.clone()).filter(|d| !d.is_empty()), picked.as_deref() == Some(l.as_str()), Some(Box::new(move |t: &mut Self, cx: &mut Context<Self>| t.set_codex_effort(Some(level.clone()), cx)) as Act))
+                    }));
+                    rows
+                }
+            }
             Pop::Effort => {
                 let model = self.effective_model();
                 let auto_now = self.with_cli_defaults(|d| d.effort(model.as_deref()));
@@ -554,7 +616,9 @@ impl ChatView {
                 .into_any_element())
         });
         // Ultracode is a switch next to the effort levels, not one of them (it stays on at any level).
-        let ultracode = (which == Pop::Effort).then(|| {
+        // Env override, hint, cache cost and Ultracode are Claude Code's; a ChatGPT session shows only its levels.
+        let claude_effort = which == Pop::Effort && self.agent != ccx_session::Agent::Codex;
+        let ultracode = claude_effort.then(|| {
             div()
                 .id("pop-ultracode")
                 .flex_none()
@@ -590,11 +654,11 @@ impl ChatView {
                         .border_color(theme::border())
                         .shadow(theme::elevation(2))
                         .child(div().flex_none().flex().items_center().justify_between().px_2().pb_1().child(ui::label(title)).children((which == Pop::Mode).then(|| ui::kbd("Shift+Tab"))))
-                        .children((which == Pop::Effort).then(|| self.with_cli_defaults(|d| d.effort_env.clone())).flatten().map(|e| {
+                        .children(claude_effort.then(|| self.with_cli_defaults(|d| d.effort_env.clone())).flatten().map(|e| {
                             div().flex_none().px_2().pb_1().text_xs().text_color(theme::warn()).child(format!("CLAUDE_CODE_EFFORT_LEVEL={e} is set and overrides the level picked here."))
                         }))
-                        .children((which == Pop::Effort && !self.busy()).then(|| self.effective_effort().0.and_then(|e| crate::effort_hint::suggest(&self.transcript.items, &e))).flatten().map(|h| div().flex_none().px_2().pb_1().text_xs().text_color(theme::dim()).child(h)))
-                        .children((which == Pop::Effort).then(|| crate::tips::cache_change_cost(crate::tips::CacheChange::Effort, self.transcript.context_tokens, self.idle_for())).flatten().map(|c| div().flex_none().px_2().pb_1().text_xs().text_color(theme::warn()).child(c)))
+                        .children((claude_effort && !self.busy()).then(|| self.effective_effort().0.and_then(|e| crate::effort_hint::suggest(&self.transcript.items, &e))).flatten().map(|h| div().flex_none().px_2().pb_1().text_xs().text_color(theme::dim()).child(h)))
+                        .children(claude_effort.then(|| crate::tips::cache_change_cost(crate::tips::CacheChange::Effort, self.transcript.context_tokens, self.idle_for())).flatten().map(|c| div().flex_none().px_2().pb_1().text_xs().text_color(theme::warn()).child(c)))
                         .child(div().relative().flex().flex_col().min_h_0().child(div().id("pop-scroll").track_scroll(&self.scrolls.pop).flex().flex_col().gap(px(2.)).min_h_0().overflow_y_scroll().children(items)).child(ui::scrollbar("pop", self.scrolls.pop.clone())))
                         .children(ultracode);
         let card = self.click_away(card, |t| t.pop, |t, _| t.pop = None, cx).with_animation(

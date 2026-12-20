@@ -141,8 +141,13 @@ const EFFORTS: [(&str, Option<&str>, &str); 6] = [
     ("Max", Some("max"), "No limit on thinking"),
 ];
 
-/// "xhigh" -> "Extra high"; unknown levels are shown as given.
+/// "xhigh" -> "Extra high"; unknown levels are shown as given (Codex's `minimal` and `none` get a capital).
 fn effort_name(e: &str) -> String {
+    match e {
+        "minimal" => return "Minimal".into(),
+        "none" => return "None".into(),
+        _ => {}
+    }
     EFFORTS.iter().find(|(_, v, _)| *v == Some(e)).map_or_else(|| e.to_owned(), |(l, _, _)| l.to_string())
 }
 
@@ -480,6 +485,9 @@ pub struct ChatView {
     codex_listing: bool,
     /// The ChatGPT model picked for Codex sessions (`None`: the login's default).
     codex_model: Option<String>,
+    /// The reasoning effort picked for Codex sessions (`None`: the model's default). Kept apart from the Claude
+    /// `effort`, whose levels (`max`) Codex rejects; only used while the model lists it.
+    codex_effort: Option<String>,
     /// The first-run card (`onboarding.rs`).
     onboard: onboarding::Onboard,
     /// What the CLI picks for model and effort when ccx leaves them unset: (read at, for cwd, result). Re-read every few seconds.
@@ -1275,6 +1283,7 @@ impl ChatView {
             codex_models: None,
             codex_listing: false,
             codex_model: None,
+            codex_effort: None,
             onboard: Default::default(),
             cli_defaults: Default::default(),
             chips_compact: Default::default(),

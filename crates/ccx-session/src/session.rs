@@ -437,13 +437,15 @@ struct CodexState {
     elicitations: std::collections::HashSet<String>,
     cwd: String,
     model: Option<String>,
+    /// Reasoning effort sent with every turn; `None` = the model's own default.
+    effort: Option<String>,
     policy: (&'static str, &'static str),
     resume: Option<String>,
 }
 
 impl CodexState {
     fn new(c: &SessionConfig) -> Self {
-        CodexState { tr: Default::default(), ready: false, queued: Vec::new(), policy_dirty: false, waiting: Default::default(), decisions: Default::default(), elicitations: Default::default(), cwd: c.cwd.display().to_string(), model: c.model.clone(), policy: c.codex_policy(), resume: c.resume.clone() }
+        CodexState { tr: Default::default(), ready: false, queued: Vec::new(), policy_dirty: false, waiting: Default::default(), decisions: Default::default(), elicitations: Default::default(), cwd: c.cwd.display().to_string(), model: c.model.clone(), effort: c.effort.clone(), policy: c.codex_policy(), resume: c.resume.clone() }
     }
 
     /// Write one line and remember what its answer is for.
@@ -470,7 +472,7 @@ impl CodexState {
         let Some(thread) = self.tr.thread_id.clone() else { return Err(std::io::Error::new(std::io::ErrorKind::NotConnected, "no Codex thread yet")) };
         let id = sh.next_id.fetch_add(1, Ordering::SeqCst);
         let policy = self.policy_dirty.then_some(self.policy);
-        let line = ccx_proto::codex::out::turn_start_with(id, &thread, text, images, policy);
+        let line = ccx_proto::codex::out::turn_start_with(id, &thread, text, images, policy, self.effort.as_deref());
         self.send(sh, pid, id, Some(Wait::Turn), &line)?;
         self.policy_dirty = false;
         Ok(())
