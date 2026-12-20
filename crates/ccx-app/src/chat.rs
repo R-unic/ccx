@@ -673,6 +673,7 @@ mod dictation;
 mod rewind;
 mod mention_tip;
 mod rows;
+mod shell_edit;
 mod slash_menu;
 mod prompt_lib;
 mod live;

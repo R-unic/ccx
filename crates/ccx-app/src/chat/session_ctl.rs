@@ -235,6 +235,7 @@ impl ChatView {
                 ccx_log::warn!("checkpoint begin failed: {e}");
             }
         }
+        self.snapshot_dirty();
         let paths = std::mem::take(&mut self.attachments);
         if paths.is_empty() {
             let prepared = crate::attach::prepare(&text, &paths);

@@ -55,7 +55,7 @@ pub fn status_all(dir: &Path) -> Result<Option<Status>, String> {
 }
 
 /// The repository root of `dir`, which [`status`] paths are relative to; `dir` itself outside a repository.
-fn root_of(dir: &Path) -> PathBuf {
+pub fn root_of(dir: &Path) -> PathBuf {
     run(dir, &["rev-parse", "--show-toplevel"]).ok().filter(|o| o.ok).map(|o| PathBuf::from(o.stdout.trim())).unwrap_or_else(|| dir.to_path_buf())
 }
 

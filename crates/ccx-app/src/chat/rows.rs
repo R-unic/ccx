@@ -455,6 +455,8 @@ impl ChatView {
             failed += usize::from(t.status == ToolStatus::Error);
             let k = if ccx_session::memory_op(&t.name, t.input.as_ref()).is_some() {
                 4
+            } else if super::shell_edit::writes_files(&t.name, t.input.as_ref()) {
+                3
             } else {
                 match t.name.as_str() {
                     "Read" => 0,

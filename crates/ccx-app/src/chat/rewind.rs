@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Most git-changed files looked at per turn for shell edits.
+const MAX_SHELL_FILES: usize = 200;
+
 impl ChatView {
     /// The session's checkpoint store, opened on first use under `%APPDATA%\ccx\checkpoints\<session id>`.
     /// `None` until the CLI has reported a session id (or when the store cannot be opened).
@@ -76,6 +79,52 @@ impl ChatView {
         }
     }
 
+    /// A turn starts: snapshot every file git already shows as changed, so a shell command that rewrites one of them
+    /// (Python, sed, a redirection) still has a "before" to diff and undo against. Capped; no git, nothing to do.
+    pub(super) fn snapshot_dirty(&mut self) {
+        // Tests run in this very checkout: its changed files are not theirs to look at.
+        if cfg!(test) {
+            return;
+        }
+        let Ok(Some(st)) = ccx_git::status_all(&self.cwd) else { return };
+        let root = ccx_git::root_of(&self.cwd);
+        if let Some(cp) = self.checkpoints_mut() {
+            for e in st.entries.iter().take(MAX_SHELL_FILES) {
+                let _ = cp.track(&root.join(&e.path));
+            }
+        }
+    }
+
+    /// The turn ended: files git shows as changed that no edit tool touched, modified during this turn, were written
+    /// by a shell command (or another session in the same checkout). Their "before" is what HEAD holds (none for a
+    /// new file); a file that was already changed when the turn began was snapshotted by [`Self::snapshot_dirty`].
+    fn record_shell_edits(&mut self) {
+        if cfg!(test) {
+            return;
+        }
+        let Some(started) = self.turn_started else { return };
+        let Ok(Some(st)) = ccx_git::status_all(&self.cwd) else { return };
+        let root = ccx_git::root_of(&self.cwd);
+        let since = std::time::SystemTime::now().checked_sub(started.elapsed() + std::time::Duration::from_secs(2));
+        let Some(cp) = self.checkpoints.as_mut() else { return };
+        for e in st.entries.iter().take(MAX_SHELL_FILES) {
+            let path = root.join(&e.path);
+            if !std::fs::metadata(&path).ok().and_then(|m| m.modified().ok()).zip(since).is_some_and(|(m, s)| m >= s) {
+                continue;
+            }
+            let before = if e.is_untracked() {
+                None
+            } else {
+                match ccx_git::run(&root, &["show", &format!("HEAD:{}", e.path)]) {
+                    Ok(o) if o.ok && !o.stdout.contains('\u{FFFD}') => Some(o.stdout),
+                    Ok(o) if o.ok => continue, // binary: cannot be shown as text or restored from here
+                    _ => None,
+                }
+            };
+            let _ = cp.record_external(&path, before.as_deref().map(str::as_bytes));
+        }
+    }
+
     /// The turn ended: record final file states and, if any file really changed, add the Edited-files card.
     pub(super) fn finalize_turn(&mut self) {
         self.turn_active = false;
@@ -88,6 +137,14 @@ impl ChatView {
                 }
             }
         }
+        // Files snapshotted at the turn's start (or by an edit tool) now get their final state, then shell edits join.
+        if let Some(cp) = self.checkpoints.as_mut() {
+            let paths: Vec<PathBuf> = cp.files_of(&anchor).into_iter().map(|f| f.path.clone()).collect();
+            for p in paths {
+                let _ = cp.finish(&p);
+            }
+        }
+        self.record_shell_edits();
         let Some(cp) = self.checkpoints.as_ref() else { return };
         let (files, diffs): (Vec<(PathBuf, usize, usize)>, Vec<ccx_diff::EditPreview>) = cp
             .files_of(&anchor)
@@ -534,7 +591,7 @@ impl ChatView {
                 .child(div().text_sm().child(summary))
                 .children((n > 0 && m.done.is_none()).then(|| div().text_xs().text_color(theme::warn()).child(format!("Changed since Claude wrote them: {}", m.conflicts.iter().map(&name).collect::<Vec<_>>().join(", ")))))
                 .children((m.cannot > 0).then(|| div().text_xs().text_color(theme::warn()).child(format!("{} file{} too large to snapshot and cannot be restored.", m.cannot, if m.cannot == 1 { " is" } else { "s are" }))))
-                .children(m.done.is_none().then(|| div().text_xs().text_color(theme::dim()).child("Restoring the conversation continues in a new forked session; the original stays in your history. Edits made by Bash commands are not tracked.")))
+                .children(m.done.is_none().then(|| div().text_xs().text_color(theme::dim()).child("Restoring the conversation continues in a new forked session; the original stays in your history. Edits made by Bash commands are tracked only in a git folder.")))
                 .child(row),
         ))
     }

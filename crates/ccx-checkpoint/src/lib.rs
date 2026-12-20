@@ -162,6 +162,24 @@ impl Checkpoints {
         self.save()
     }
 
+    /// Add a file that changed without being tracked first (a shell command wrote it), when its earlier content is
+    /// known from elsewhere: `before` is the bytes it had (`None`: it did not exist). Its "after" is the file now.
+    /// Ignored when the file is already in the checkpoint or no checkpoint has begun.
+    pub fn record_external(&mut self, path: &Path, before: Option<&[u8]>) -> io::Result<()> {
+        let Some(last) = self.index.checkpoints.last() else { return Ok(()) };
+        if last.files.iter().any(|f| same_path(&f.path, path)) {
+            return Ok(());
+        }
+        let before = match before {
+            None => FileState::Absent,
+            Some(b) if b.len() as u64 > MAX_FILE_BYTES => FileState::Untracked,
+            Some(b) => self.store(b)?,
+        };
+        let after = self.capture(path)?;
+        self.index.checkpoints.last_mut().unwrap().files.push(FileRecord { path: path.to_owned(), before, after: Some(after) });
+        self.save()
+    }
+
     /// Record what `path` looks like after the tool ran.
     pub fn finish(&mut self, path: &Path) -> io::Result<()> {
         let after = self.capture(path)?;
@@ -352,12 +370,17 @@ impl Checkpoints {
             Ok(b) => b,
             Err(_) => return Ok(FileState::Untracked),
         };
-        let hash = hash_of(&bytes);
+        self.store(&bytes)
+    }
+
+    /// Put `bytes` in the blob store (deduplicated).
+    fn store(&self, bytes: &[u8]) -> io::Result<FileState> {
+        let hash = hash_of(bytes);
         let blob = self.dir.join("blobs").join(&hash);
         // A blob of the wrong length was cut short. Writing aside and renaming leaves none half written.
         if !fs::metadata(&blob).is_ok_and(|m| m.len() == bytes.len() as u64) {
             let part = blob.with_extension("part");
-            fs::write(&part, &bytes)?;
+            fs::write(&part, bytes)?;
             fs::rename(&part, &blob)?;
         }
         Ok(FileState::Blob(hash))
@@ -414,6 +437,25 @@ mod tests {
         let out = e.cp.apply(&plan, &HashSet::new());
         assert_eq!(out.restored.len(), 2);
         assert_eq!(fs::read_to_string(&a).unwrap(), "one");
+        assert!(!b.exists());
+    }
+
+    #[test]
+    fn a_file_written_by_a_shell_command_can_be_added_afterwards_and_undone() {
+        let mut e = env();
+        e.cp.begin("m1").unwrap();
+        let a = e.work.join("a.txt");
+        let b = e.work.join("b.txt");
+        fs::write(&a, "changed").unwrap();
+        fs::write(&b, "new").unwrap();
+        e.cp.record_external(&a, Some(b"original")).unwrap();
+        e.cp.record_external(&b, None).unwrap();
+        e.cp.record_external(&a, Some(b"ignored: already recorded")).unwrap();
+        assert_eq!(e.cp.files_of("m1").len(), 2);
+        let plan = e.cp.plan_undo("m1", None);
+        assert!(plan.conflicts().is_empty());
+        e.cp.apply(&plan, &HashSet::new());
+        assert_eq!(fs::read_to_string(&a).unwrap(), "original");
         assert!(!b.exists());
     }
 
