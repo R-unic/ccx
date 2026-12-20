@@ -324,6 +324,17 @@ impl SessionConfig {
         self.pin.as_ref().filter(|_| self.wsl_distro().is_none() && self.agent == crate::agent::Agent::Claude)
     }
 
+    /// A Codex start would have to look up its hook trust first (a hidden process run, about 3 s). Nothing to wait for
+    /// when no hooks are set, trust is given, or the answer is cached.
+    pub fn needs_codex_trust_lookup(&self) -> bool {
+        self.agent == crate::agent::Agent::Codex && !self.codex_hooks.is_empty() && self.codex_trust.is_none() && !crate::codex_hooks::is_cached(&self.spec())
+    }
+
+    /// Start that lookup on a worker and run `done` when it ends, so a caller on the UI thread does not wait for it.
+    pub fn lookup_codex_trust_in_background(&self, done: impl FnOnce() + Send + 'static) {
+        crate::codex_hooks::trust_in_background(self.spec(), self.cwd.clone(), done);
+    }
+
     fn spec(&self) -> SpawnSpec {
         let mut s = match self.effective_pin() {
             Some(p) => {

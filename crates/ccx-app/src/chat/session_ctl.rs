@@ -40,6 +40,12 @@ impl ChatView {
     }
 
     pub(super) fn ensure_session(&mut self) -> bool {
+        self.start_session(false)
+    }
+
+    /// `warming`: no message waits for this process, so a Codex hook-trust lookup (a hidden process run of about 3 s)
+    /// goes to a worker instead of freezing the window; the start is then retried once it has finished.
+    fn start_session(&mut self, warming: bool) -> bool {
         self.avoid_busy_folder();
         if self.session.as_ref().is_some_and(|s| s.is_alive()) {
             return true;
@@ -131,6 +137,13 @@ impl ChatView {
         // Real Codex processes only: a mock stands in for the program and has no hooks to trust.
         if self.agent == ccx_session::Agent::Codex && !mock {
             cfg.codex_hooks = crate::filter_cmd::codex_hook_groups(&self.settings);
+            if warming && cfg.needs_codex_trust_lookup() {
+                let (w, uid) = (self.waker.clone(), self.uid);
+                cfg.lookup_codex_trust_in_background(move || w.wake_for(uid));
+                self.outbox.trust_wait = true;
+                self.outbox.prewarm_seen = false;
+                return false;
+            }
         }
         cfg.env = env.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
         if cfg.prompt_hook.is_some() {
@@ -175,6 +188,11 @@ impl ChatView {
     pub(super) fn prewarm(&mut self) {
         // Every frame, so the toggle shows as soon as another session here starts working, and before a process is warmed.
         self.avoid_busy_folder();
+        // A hook-trust lookup is running on a worker: look again once it has ended (it wakes the window).
+        if self.outbox.trust_wait && ccx_session::codex_hooks::lookups_running() {
+            return;
+        }
+        self.outbox.trust_wait = false;
         if std::mem::replace(&mut self.outbox.prewarm_seen, true) {
             return;
         }
@@ -183,7 +201,7 @@ impl ChatView {
             return;
         }
         ccx_log::info!("prewarm uid={}", self.uid);
-        self.ensure_session();
+        self.start_session(true);
     }
 
     /// Send what the user typed. If it is not taken (session cap reached, spawn failed, ...) it goes back into the
@@ -215,7 +233,13 @@ impl ChatView {
             self.restart_process();
         }
         self.restart_before_send();
-        if !self.ensure_session() {
+        let began = Instant::now();
+        let started = self.ensure_session();
+        // The window is frozen for this long: a process start on the UI thread shows up here.
+        if began.elapsed() > Duration::from_millis(50) {
+            ccx_log::warn!("submit uid={} waited {} ms for the session to start", self.uid, began.elapsed().as_millis());
+        }
+        if !started {
             cx.notify();
             return false;
         }
