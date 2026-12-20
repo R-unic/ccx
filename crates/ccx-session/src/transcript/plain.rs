@@ -49,10 +49,10 @@ pub fn plain_action(name: &str, input: Option<&Value>, phase: Phase) -> Option<(
 }
 
 /// Title of a permission prompt: "Claude wants to change Budget.xlsx". Unknown tools name the tool.
-pub fn permission_title(name: &str, input: Option<&Value>) -> String {
+pub fn permission_title(agent: &str, name: &str, input: Option<&Value>) -> String {
     match plain_action(name, input, Phase::Asking) {
-        Some((s, _)) => format!("Claude wants to {s}"),
-        None => format!("Claude wants to use {name}"),
+        Some((s, _)) => format!("{agent} wants to {s}"),
+        None => format!("{agent} wants to use {name}"),
     }
 }
 
@@ -94,8 +94,8 @@ mod tests {
         let i = json!({"file_path": r"C:\Users\a\Budget.xlsx"});
         assert_eq!(plain_action("Edit", Some(&i), Phase::Done), Some(("Changed Budget.xlsx".into(), true)));
         assert_eq!(plain_action("Read", Some(&i), Phase::Running).unwrap().0, "Reading Budget.xlsx");
-        assert_eq!(permission_title("Write", Some(&i)), "Claude wants to save Budget.xlsx");
-        assert_eq!(permission_title("Bash", Some(&json!({"command": "ls"}))), "Claude wants to run a command");
+        assert_eq!(permission_title("Claude", "Write", Some(&i)), "Claude wants to save Budget.xlsx");
+        assert_eq!(permission_title("ChatGPT", "Bash", Some(&json!({"command": "ls"}))), "ChatGPT wants to run a command");
         assert_eq!(plain_action("Bash", Some(&json!({"command": "ls"})), Phase::Done), Some(("Ran a command".into(), false)));
     }
 
@@ -103,7 +103,7 @@ mod tests {
     fn unknown_tools_keep_their_name() {
         assert!(plain_action("mcp__x__y", None, Phase::Done).is_none());
         assert!(plain_action("AskUserQuestion", None, Phase::Done).is_none());
-        assert_eq!(permission_title("mcp__x__y", None), "Claude wants to use mcp__x__y");
+        assert_eq!(permission_title("Claude", "mcp__x__y", None), "Claude wants to use mcp__x__y");
         assert_eq!(plain_action("Read", None, Phase::Done).unwrap().0, "Read a file");
     }
 

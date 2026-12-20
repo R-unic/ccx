@@ -464,7 +464,7 @@ impl ChatView {
                         .items_center()
                         .gap_2()
                         .child(div().text_color(gcolor).child(glyph))
-                        .child(div().id(ElementId::Name(format!("perm-title-{}", p.request_id).into())).min_w_0().font_weight(FontWeight::SEMIBOLD).tooltip(ui::tip_owned(format!("Tool: {}", p.tool_name))).child(ccx_session::transcript::permission_title(&p.tool_name, Some(&p.input))))
+                        .child(div().id(ElementId::Name(format!("perm-title-{}", p.request_id).into())).min_w_0().font_weight(FontWeight::SEMIBOLD).tooltip(ui::tip_owned(format!("Tool: {}", p.tool_name))).child(ccx_session::transcript::permission_title(self.agent.name(), &p.tool_name, Some(&p.input))))
                         .children((more > 0).then(|| div().px_2().rounded_full().bg(theme::surface()).text_xs().text_color(theme::dim()).child(format!("+{more} more waiting"))))
                         .child(div().flex_1()),
                 )
