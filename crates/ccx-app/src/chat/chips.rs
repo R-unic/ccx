@@ -506,10 +506,15 @@ impl ChatView {
                     Some(crate::local_models::Probe::Installed(list)) => {
                         for lm in list {
                             let id = super::defaults::intern(&lm.id());
-                            rows.push(("◈", theme::dim(), lm.name.clone(), Some(lm.detail()).filter(|d| !d.is_empty()), self.model == Some(id) && self.agent == ccx_session::Agent::Claude, Some(Box::new(move |t: &mut Self, cx: &mut Context<Self>| {
-                                t.pick_claude(cx);
-                                t.set_model(Some(id), cx)
-                            }) as Act)));
+                            // A model Ollama says Claude Code cannot run on is shown greyed with the reason, not offered:
+                            // its first send would only fail after Claude Code's retries.
+                            let pick = lm.unfit.is_none().then(|| {
+                                Box::new(move |t: &mut Self, cx: &mut Context<Self>| {
+                                    t.pick_claude(cx);
+                                    t.set_model(Some(id), cx)
+                                }) as Act
+                            });
+                            rows.push(("◈", theme::dim(), lm.name.clone(), Some(lm.detail()).filter(|d| !d.is_empty()), self.model == Some(id) && self.agent == ccx_session::Agent::Claude, pick));
                         }
                     }
                 }

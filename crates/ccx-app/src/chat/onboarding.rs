@@ -299,7 +299,8 @@ impl ChatView {
         if d.codex.installed {
             v.push("codex");
         }
-        if matches!(&d.local, Probe::Installed(m) if !m.is_empty()) {
+        // Ticked only when at least one installed model can run Claude Code.
+        if matches!(&d.local, Probe::Installed(m) if m.iter().any(|m| m.unfit.is_none())) {
             v.push("local");
         }
         v
@@ -333,7 +334,15 @@ impl ChatView {
                     match &d.local {
                         Probe::NotRunning => "Ollama is not running. Start it with `ollama serve`".to_owned(),
                         Probe::Installed(m) if m.is_empty() => "Ollama is running, with no models. Install one with `ollama pull <model>`".to_owned(),
-                        Probe::Installed(m) => format!("{} model{} installed", m.len(), if m.len() == 1 { "" } else { "s" }),
+                        Probe::Installed(m) => {
+                            let fit = m.iter().filter(|m| m.unfit.is_none()).count();
+                            let what = match fit {
+                                _ if fit == m.len() => String::new(),
+                                0 => ", none of which Claude Code can run on (the model list says why)".to_owned(),
+                                n => format!(", {n} of which Claude Code can run on"),
+                            };
+                            format!("{} model{} installed{what}", m.len(), if m.len() == 1 { "" } else { "s" })
+                        }
                     },
                     None,
                 ),
