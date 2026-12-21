@@ -638,7 +638,7 @@ fn holder(payload: &Value, now: u64) -> Option<(PathBuf, Holder, bool)> {
 fn who(hs: &[Holder], peers: &std::collections::HashMap<String, guard::Peer>) -> String {
     let h = &hs[0];
     let name = match peers.get(&h.sid) {
-        Some(guard::Peer { name: Some(n) }) => format!("session \"{n}\""),
+        Some(guard::Peer { name: Some(n), .. }) => format!("session \"{n}\""),
         _ => format!("session {}", h.sid.chars().take(8).collect::<String>()),
     };
     format!("{name}'s `{}`", h.cmd)

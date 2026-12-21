@@ -191,6 +191,8 @@ impl Rec {
 pub struct Peer {
     /// The name other sessions message it by, once it has a title.
     pub name: Option<String>,
+    /// A ChatGPT (Codex) session: it has no `SendMessage` and is reached through ccx's `send_message` tool.
+    pub codex: bool,
 }
 
 pub struct Store {
@@ -252,13 +254,13 @@ impl Store {
         if !v["pid"].as_u64().and_then(|p| u32::try_from(p).ok()).is_some_and(ccx_proc::is_alive) {
             return HashMap::new();
         }
-        v["sessions"].as_object().map(|m| m.iter().map(|(k, v)| (k.clone(), Peer { name: v["name"].as_str().map(str::to_owned) })).collect()).unwrap_or_default()
+        v["sessions"].as_object().map(|m| m.iter().map(|(k, v)| (k.clone(), Peer { name: v["name"].as_str().map(str::to_owned), codex: v["agent"] == "codex" })).collect()).unwrap_or_default()
     }
 
     /// Written by the app whenever the set of live sessions or their names change. Atomic (temp file and rename).
     pub fn publish_peers(&self, peers: &BTreeMap<String, Peer>) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.dir)?;
-        let m: serde_json::Map<String, Value> = peers.iter().map(|(k, p)| (k.clone(), json!({ "name": p.name }))).collect();
+        let m: serde_json::Map<String, Value> = peers.iter().map(|(k, p)| (k.clone(), json!({ "name": p.name, "agent": if p.codex { "codex" } else { "claude" } }))).collect();
         let tmp = self.dir.join(format!("peers.{}.tmp", std::process::id()));
         std::fs::write(&tmp, json!({ "pid": std::process::id(), "sessions": m }).to_string())?;
         std::fs::rename(&tmp, self.peers_file())
@@ -349,30 +351,41 @@ fn ago(secs: u64) -> String {
     }
 }
 
-/// `"name" (running, edited 4 min ago)`; a session ccx does not know is named by its id's start.
-fn describe(o: &Other, peers: &HashMap<String, Peer>, now: u64) -> String {
+/// The tool session `me` reaches `them` with: Claude's own `SendMessage` between two Claude sessions, else ccx's
+/// `send_message` (a ChatGPT session has no `SendMessage`, and Claude's cannot reach one).
+fn message_tool(peers: &HashMap<String, Peer>, me: &str, them: &Peer) -> &'static str {
+    if them.codex || peers.get(me).is_some_and(|p| p.codex) {
+        "send_message"
+    } else {
+        "SendMessage"
+    }
+}
+
+/// `"name" (running, edited 4 min ago)`, as session `me` reads it; a session ccx does not know is named by its id's start.
+fn describe(o: &Other, peers: &HashMap<String, Peer>, me: &str, now: u64) -> String {
     let when = ago(now.saturating_sub(o.ts));
     match peers.get(&o.sid) {
-        Some(Peer { name: Some(n) }) => format!("\"{n}\" (running, edited {when}; message it with SendMessage to \"{n}\")"),
-        Some(Peer { name: None }) => format!("a running session that cannot be messaged by name (edited {when})"),
+        Some(p @ Peer { name: Some(n), .. }) => format!("\"{n}\" (running, edited {when}; message it with {} to \"{n}\")", message_tool(peers, me, p)),
+        Some(Peer { name: None, .. }) => format!("a running session that cannot be messaged by name (edited {when})"),
         None => format!("session {} (no longer running in ccx, edited {when})", o.sid.chars().take(8).collect::<String>()),
     }
 }
 
 /// Sessions named once each, in the order given.
-pub(crate) fn describe_all(os: &[Other], peers: &HashMap<String, Peer>, now: u64) -> String {
+pub(crate) fn describe_all(os: &[Other], peers: &HashMap<String, Peer>, me: &str, now: u64) -> String {
     let mut seen = BTreeSet::new();
-    os.iter().filter(|o| seen.insert(o.sid.clone())).map(|o| describe(o, peers, now)).collect::<Vec<_>>().join("; ")
+    os.iter().filter(|o| seen.insert(o.sid.clone())).map(|o| describe(o, peers, me, now)).collect::<Vec<_>>().join("; ")
 }
 
 /// How to wait for another session instead of working around it, or nothing: when messaging is off, or none of those
 /// sessions has a name to subscribe to.
-fn wait_advice(store: &Store, os: &[Other], peers: &HashMap<String, Peer>) -> &'static str {
-    if store.wait_advice && os.iter().any(|o| peers.get(&o.sid).is_some_and(|p| p.name.is_some())) {
-        " If you are blocked on this, subscribe (SendMessage to that name with `notify_when_idle: true` and no message) and end your turn: the notice starts your next one. Do not poll or fix their files."
-    } else {
-        ""
-    }
+fn wait_advice(store: &Store, os: &[Other], peers: &HashMap<String, Peer>, me: &str) -> String {
+    let Some(them) = os.iter().find_map(|o| peers.get(&o.sid).filter(|p| p.name.is_some())).filter(|_| store.wait_advice) else { return String::new() };
+    let how = match message_tool(peers, me, them) {
+        "SendMessage" => "SendMessage to that name with `notify_when_idle: true` and no message",
+        _ => "send_message to that name with `notify_when_idle: true` and no `text`",
+    };
+    format!(" If you are blocked on this, subscribe ({how}) and end your turn: the notice starts your next one. Do not poll or fix their files.")
 }
 
 /// The command that commits only this session's changes, as typed in Bash.
@@ -473,8 +486,8 @@ pub fn check_edit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
     store.add(&Rec::new(now, sid, Kind::Warned, k));
     let shown = repo_root(&path).and_then(|r| rel(&r, &path)).unwrap_or_else(|| path.to_string_lossy().into_owned());
     let peers = store.peers();
-    let who = describe_all(&os, &peers, now);
-    let wait = wait_advice(store, &os, &peers);
+    let who = describe_all(&os, &peers, sid, now);
+    let wait = wait_advice(store, &os, &peers, sid);
     Some(context(format!(
         "{MARKER} {shown} has uncommitted changes from another session: {who}. It may be partway through them: keep your change apart from theirs, and commit with {cmd}, which takes only your own hunks.{wait}",
         cmd = commit_mine_hint()
@@ -881,7 +894,7 @@ pub fn check_commit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
     let peers = store.peers();
     let verb = if commits { "commit" } else { "stage" };
     let names = |v: &[(String, Vec<Other>)]| v.iter().map(|(f, _)| f.as_str()).collect::<Vec<_>>().join(", ");
-    let whos = |v: &[(String, Vec<Other>)]| describe_all(&v.iter().flat_map(|(_, o)| o.clone()).collect::<Vec<_>>(), &peers, now);
+    let whos = |v: &[(String, Vec<Other>)]| describe_all(&v.iter().flat_map(|(_, o)| o.clone()).collect::<Vec<_>>(), &peers, sid, now);
     // A file the command names itself was chosen on purpose: it gets a warning, never a refusal. Only what a folder,
     // `.`, a glob, `-a` or the index would sweep in unasked is refused.
     let (chosen, swept): (Vec<_>, Vec<_>) = foreign.into_iter().partition(|(f, _)| named.contains(f));
@@ -1014,7 +1027,7 @@ pub fn check_failed_build(store: &Store, payload: &Value, now: u64) -> Option<Va
     order.sort_by(|a, b| b.1 .1.cmp(&a.1 .1).then(a.0.cmp(b.0)));
     let peers = store.peers();
     let named: Vec<Other> = order.iter().map(|(s, (_, ts))| Other { sid: (*s).to_owned(), ts: *ts }).collect();
-    let wait = wait_advice(store, &named, &peers);
+    let wait = wait_advice(store, &named, &peers, sid);
     let parts: Vec<String> = order
         .iter()
         .map(|(s, (fs, ts))| {
@@ -1022,7 +1035,7 @@ pub fn check_failed_build(store: &Store, payload: &Value, now: u64) -> Option<Va
             if fs.len() > FAILED_BUILD_FILES {
                 list += &format!(" and {} more", fs.len() - FAILED_BUILD_FILES);
             }
-            format!("{} in {list}", describe(&Other { sid: (*s).to_owned(), ts: *ts }, &peers, now))
+            format!("{} in {list}", describe(&Other { sid: (*s).to_owned(), ts: *ts }, &peers, sid, now))
         })
         .collect();
     Some(context_for(
@@ -1500,7 +1513,7 @@ mod tests {
         // Nothing from anyone else: silent.
         assert!(check_edit(&store, &edit("A", root, "a.rs", "PreToolUse"), 100).is_none());
         edits(&store, "B", root, "a.rs", 1_000_000_000_000);
-        store.publish_peers(&BTreeMap::from([("B".to_owned(), Peer { name: Some("parser-fix".into()) })])).unwrap();
+        store.publish_peers(&BTreeMap::from([("B".to_owned(), Peer { name: Some("parser-fix".into()), codex: false })])).unwrap();
         let now = 1_000_000_000_000 + 240;
         let w = check_edit(&store, &edit("A", root, "a.rs", "PreToolUse"), now).expect("warned");
         let t = text(&w);
@@ -1706,7 +1719,7 @@ mod tests {
         edits(&store, "A", root, "a.rs", t0);
         // B's edit of a.rs was committed since: not a claim. A's own edits are never named.
         edits(&store, "C", root, "a.rs", 1);
-        store.publish_peers(&BTreeMap::from([("B".to_owned(), Peer { name: Some("parser-fix".into()) })])).unwrap();
+        store.publish_peers(&BTreeMap::from([("B".to_owned(), Peer { name: Some("parser-fix".into()), codex: false })])).unwrap();
         let v = check_failed_build(&store, &fail("A", &root.join("sub"), "cd .. && rtk cargo test 2>&1 | tail"), t0 + 60).expect("named");
         assert_eq!(v["hookSpecificOutput"]["hookEventName"], "PostToolUseFailure");
         let t = text(&v);
@@ -1738,7 +1751,7 @@ mod tests {
         let root = r.path();
         let t0 = now() + 10;
         edits(&store, "B", root, "b.rs", t0);
-        let named = BTreeMap::from([("B".to_owned(), Peer { name: Some("parser-fix".into()) })]);
+        let named = BTreeMap::from([("B".to_owned(), Peer { name: Some("parser-fix".into()), codex: false })]);
         store.publish_peers(&named).unwrap();
         let fail = |sid: &str| json!({ "session_id": sid, "cwd": root.to_string_lossy(), "hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "tool_input": { "command": "cargo test" } });
         let edit_warning = |store: &Store, sid: &str| text(&check_edit(store, &edit(sid, root, "b.rs", "PreToolUse"), t0).unwrap());
@@ -1749,10 +1762,32 @@ mod tests {
         assert!(edit_warning(&store, "C").contains("notify_when_idle"));
         assert!(text(&check_failed_build(&store, &fail("C"), t0).unwrap()).contains("notify_when_idle"));
         // A session with no name, or one no longer running, cannot be subscribed to.
-        store.publish_peers(&BTreeMap::from([("B".to_owned(), Peer { name: None })])).unwrap();
+        store.publish_peers(&BTreeMap::from([("B".to_owned(), Peer { name: None, codex: false })])).unwrap();
         assert!(!edit_warning(&store, "D").contains("notify_when_idle"));
         store.publish_peers(&BTreeMap::new()).unwrap();
         assert!(!text(&check_failed_build(&store, &fail("E"), t0).unwrap()).contains("notify_when_idle"));
+    }
+
+    /// ChatGPT has no `SendMessage`, and Claude's cannot reach a ChatGPT session: with one on either side the line names
+    /// ccx's `send_message`, and how to subscribe with it.
+    #[test]
+    fn a_chatgpt_session_on_either_side_is_messaged_with_send_message() {
+        let (r, s) = (repo(), tempfile::tempdir().unwrap());
+        let mut store = Store::new(s.path());
+        store.wait_advice = true;
+        let root = r.path();
+        let t0 = now() + 10;
+        edits(&store, "B", root, "b.rs", t0);
+        let warning = |store: &Store, sid: &str| text(&check_edit(store, &edit(sid, root, "b.rs", "PreToolUse"), t0).unwrap());
+        let peer = |name: &str, codex: bool| Peer { name: Some(name.into()), codex };
+        store.publish_peers(&BTreeMap::from([("B".to_owned(), peer("parser-fix", false)), ("A".to_owned(), peer("me", false))])).unwrap();
+        let claude = warning(&store, "A");
+        assert!(claude.contains("with SendMessage to \"parser-fix\"") && claude.contains("and no message)"), "{claude}");
+        store.publish_peers(&BTreeMap::from([("B".to_owned(), peer("parser-fix", true)), ("C".to_owned(), peer("me", false))])).unwrap();
+        let to_chatgpt = warning(&store, "C");
+        assert!(to_chatgpt.contains("with send_message to \"parser-fix\"") && to_chatgpt.contains("no `text`") && !to_chatgpt.contains("SendMessage"), "{to_chatgpt}");
+        store.publish_peers(&BTreeMap::from([("B".to_owned(), peer("parser-fix", false)), ("D".to_owned(), peer("me", true))])).unwrap();
+        assert!(warning(&store, "D").contains("with send_message to \"parser-fix\""), "a ChatGPT reader has only send_message");
     }
 
     #[test]
@@ -1811,7 +1846,7 @@ mod tests {
     fn peers_of_an_exited_ccx_are_ignored() {
         let s = tempfile::tempdir().unwrap();
         let store = Store::new(s.path());
-        store.publish_peers(&BTreeMap::from([("B".to_owned(), Peer { name: Some("x".into()) })])).unwrap();
+        store.publish_peers(&BTreeMap::from([("B".to_owned(), Peer { name: Some("x".into()), codex: false })])).unwrap();
         assert_eq!(store.peers().len(), 1);
         std::fs::write(store.peers_file(), json!({ "pid": u32::MAX - 1, "sessions": { "B": { "name": "x" } } }).to_string()).unwrap();
         assert!(store.peers().is_empty());

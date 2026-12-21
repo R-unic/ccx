@@ -340,10 +340,11 @@ fn without(store: &Store, git: &Git, scratch: &Scratch, form: &Form, on_disk: &P
     Ok(Some(content))
 }
 
-fn who(store: &Store, edits: &[&Rec], now: u64) -> String {
+/// The sessions behind `edits`, as session `me` reads them.
+fn who(store: &Store, edits: &[&Rec], me: &str, now: u64) -> String {
     let mut os: Vec<Other> = edits.iter().map(|r| Other { sid: r.sid.clone(), ts: r.ts }).collect();
     os.sort_by_key(|o| std::cmp::Reverse(o.ts));
-    guard::describe_all(&os, &store.peers(), now)
+    guard::describe_all(&os, &store.peers(), me, now)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -366,7 +367,7 @@ fn plan(store: &Store, git: &Git, scratch: &Scratch, head: Option<&str>, sid: &s
             out.files.push(File { rel, key, take: Take::Whole, pending: owned });
             continue;
         }
-        let others = who(store, &theirs, now);
+        let others = who(store, &theirs, sid, now);
         if mine.is_empty() {
             let line = format!("{rel}: only another session changed it: {others}.");
             if named {
@@ -539,7 +540,7 @@ fn leftover(store: &Store, git: &Git, scratch: &Scratch, new: &str, sid: &str, f
         Some(all) if all == form.read(git, &git.root.join(&f.rel))? => "",
         _ => " Some of it may be on no session's record: check it is not your own shell edits or formatting.",
     };
-    Ok(format!("{}: left uncommitted {size}, changed by {}.{unclaimed}", f.rel, who(store, &theirs, now)))
+    Ok(format!("{}: left uncommitted {size}, changed by {}.{unclaimed}", f.rel, who(store, &theirs, sid, now)))
 }
 
 /// Do the commit. `Ok` is the report; `Err` says why nothing was committed. `partial` (setting `partial_commits`)

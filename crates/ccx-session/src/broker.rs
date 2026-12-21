@@ -113,6 +113,10 @@ pub enum Outcome {
     Queued,
     /// Waiting for the person to deliver or drop it (the id for [`Broker::release`] and [`Broker::drop_held`]).
     Held(u64),
+    /// No words: only told when the target next goes idle.
+    Subscribed,
+    /// No words, and the target is idle already: nothing to wait for.
+    AlreadyIdle,
     Refused(String),
 }
 
@@ -123,6 +127,8 @@ impl Outcome {
             Outcome::Delivered => "delivered".into(),
             Outcome::Queued => "queued behind a running turn".into(),
             Outcome::Held(_) => "held for the user".into(),
+            Outcome::Subscribed => "subscribed: you will be told when that session goes idle".into(),
+            Outcome::AlreadyIdle => "that session is idle now; there is nothing to wait for".into(),
             Outcome::Refused(why) => format!("refused: {why}"),
         }
     }
@@ -258,6 +264,19 @@ impl Broker {
         if target.state == State::Parked {
             return refuse("that session is not running");
         }
+        // A subscription alone carries no words, so it is never held.
+        if text.trim().is_empty() {
+            if !notify_when_idle {
+                return refuse("there is no message to send");
+            }
+            if target.state == State::Idle {
+                return (Outcome::AlreadyIdle, Vec::new());
+            }
+            if !self.subs.iter().any(|(w, t)| *w == sender.id && *t == target.id) {
+                self.subs.push((sender.id, target.id));
+            }
+            return (Outcome::Subscribed, Vec::new());
+        }
         let message = Message { from_id: sender.id.clone(), from_name: sender.name.clone(), from_agent: sender.agent, text: text.to_owned(), notice: None };
         if sender.context != target.context {
             let id = self.next_held;
@@ -346,6 +365,20 @@ mod tests {
         b.upsert(peer("a", Agent::Codex, a_state));
         b.upsert(peer("b", Agent::Claude, b_state));
         b
+    }
+
+    /// Like Claude's `SendMessage` with no message: wait for the target to finish without saying anything to it.
+    #[test]
+    fn a_subscription_alone_says_nothing_and_ends_with_the_idle_notice() {
+        let mut b = two(State::Idle, State::Busy);
+        b.upsert(Peer { context: "other".into(), ..peer("b", Agent::Claude, State::Busy) });
+        assert_eq!(b.send("a", "b", " ", true), (Outcome::Subscribed, Vec::new()), "no words, so no hold either");
+        assert_eq!(b.send("a", "b", "", false).0, Outcome::Refused("there is no message to send".into()));
+        assert_eq!(b.queued_for("b"), 0);
+        let acts = b.set_state("b", State::Idle);
+        let Action::Deliver { to, messages } = &acts[0];
+        assert_eq!((to.as_str(), messages[0].notice), ("a", Some(Notice::Idle)));
+        assert_eq!(b.send("a", "b", "", true).0, Outcome::AlreadyIdle, "nothing to wait for");
     }
 
     #[test]

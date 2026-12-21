@@ -131,7 +131,7 @@ impl ChatView {
                 let name = self.broker.resolve(&to).map(|p| p.name.clone()).unwrap_or_default();
                 let (outcome, acts) = self.broker.send(&from, &to, &text, notify_when_idle);
                 // Shown as "Waiting for ..." on the sender, whose process idle exit then leaves alone.
-                if !matches!(outcome, Outcome::Refused(_)) {
+                if matches!(outcome, Outcome::Delivered | Outcome::Queued | Outcome::Held(_) | Outcome::Subscribed) {
                     let _ = self.with_session(uid, |v| v.transcript.wait_for(&name, notify_when_idle));
                 }
                 if let Outcome::Held(id) = &outcome {

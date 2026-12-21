@@ -34,8 +34,12 @@ pub fn parse_call(tool: &str, args: &Value) -> Result<Call, String> {
         "send_message" => {
             let text = |k: &str| args.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
             let to = text("to").ok_or("Send `to`: the id or name of a session from list_sessions.")?;
-            let body = text("text").ok_or("Send a non-empty `text`.")?;
-            Ok(Call::Send { to, text: body, notify_when_idle: args.get("notify_when_idle").and_then(Value::as_bool).unwrap_or(false) })
+            let notify_when_idle = args.get("notify_when_idle").and_then(Value::as_bool).unwrap_or(false);
+            let body = text("text").unwrap_or_default();
+            if body.is_empty() && !notify_when_idle {
+                return Err("Send a non-empty `text`, or only `notify_when_idle: true` to be told when that session goes idle.".into());
+            }
+            Ok(Call::Send { to, text: body, notify_when_idle })
         }
         other => Err(format!("Unknown tool {other}.")),
     }
@@ -51,12 +55,12 @@ pub fn tools() -> Value {
         },
         {
             "name": "send_message",
-            "description": "Send a message to another open session (any agent). It arrives as a message from you, not from the user. Returns delivered, queued behind a running turn, or held for the user.",
+            "description": "Send a message to another open session (any agent). It arrives as a message from you, not from the user. Returns delivered, queued behind a running turn, held for the user, or subscribed.",
             "inputSchema": { "type": "object", "properties": {
                 "to": { "type": "string", "description": "Session id or name from list_sessions" },
-                "text": { "type": "string", "description": "The message" },
+                "text": { "type": "string", "description": "The message; leave it out with notify_when_idle to only wait for that session" },
                 "notify_when_idle": { "type": "boolean", "description": "Also tell me when that session next goes idle" }
-            }, "required": ["to", "text"] }
+            }, "required": ["to"] }
         }
     ])
 }
@@ -190,6 +194,7 @@ mod tests {
         );
         assert_eq!(parse_call("send_message", &json!({ "to": "b", "text": "hi" })), Ok(Call::Send { to: "b".into(), text: "hi".into(), notify_when_idle: false }));
         assert!(parse_call("send_message", &json!({ "to": "b", "text": "  " })).is_err());
+        assert_eq!(parse_call("send_message", &json!({ "to": "b", "notify_when_idle": true })), Ok(Call::Send { to: "b".into(), text: String::new(), notify_when_idle: true }), "a subscription alone");
         assert!(parse_call("send_message", &json!({ "text": "hi" })).is_err());
         assert!(parse_call("rm_rf", &json!({})).is_err());
     }
