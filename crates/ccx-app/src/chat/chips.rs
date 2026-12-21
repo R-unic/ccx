@@ -266,7 +266,8 @@ impl ChatView {
             ((None, _), None) => "Auto".into(),
         };
         let effort_label = if self.ultracode && !codex { format!("{effort_label} · Ultracode") } else { effort_label };
-        let (mg, mc) = mode_glyph(self.mode);
+        let (mg, mc) = mode_glyph(self.mode.effective_for(self.agent));
+        let mode_label = self.mode.label_for(self.agent);
         let toggle = |p: Pop| {
             move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
                 // Model and effort are grayed out mid-turn: a click must not arm a popover that pops up later.
@@ -289,7 +290,7 @@ impl ChatView {
         self.chips_compact.set(false);
         let fast = self.fast_label();
         let retro = self.friction_chip(cx);
-        let mut labels = vec![model_label.as_str(), effort_label.as_str(), self.mode.label()];
+        let mut labels = vec![model_label.as_str(), effort_label.as_str(), mode_label];
         labels.extend(fast.as_deref());
         let worktree = in_git_repo(&self.cwd) && self.worktree_chip_wanted();
         labels.extend(worktree.then(|| worktree_label(self.worktree_chip_on())));
@@ -313,7 +314,7 @@ impl ChatView {
             .gap_1()
             .child(shrink(self.chip("chip-model", "◈", theme::dim(), model_label, self.pop == Some(Pop::Model), !busy)).tooltip(model_tip).on_click(cx.listener(toggle(Pop::Model))))
             .child(shrink(self.chip("chip-effort", "◔", if self.ultracode && !codex { theme::accent() } else { theme::dim() }, effort_label, self.pop == Some(Pop::Effort), !busy)).tooltip(effort_tip).on_click(cx.listener(toggle(Pop::Effort))))
-            .child(shrink(self.chip("chip-mode", mg, mc, self.mode.label().to_owned(), self.pop == Some(Pop::Mode), true)).tooltip(ui::tip("Permission mode  ·  Shift+Tab")).on_click(cx.listener(toggle(Pop::Mode))))
+            .child(shrink(self.chip("chip-mode", mg, mc, mode_label.to_owned(), self.pop == Some(Pop::Mode), true)).tooltip(ui::tip("Permission mode  ·  Shift+Tab")).on_click(cx.listener(toggle(Pop::Mode))))
             .children(self.fast_chip(cx).map(shrink))
             .children(self.worktree_chip(cx).map(shrink))
             .children(self.account_chip(cx))
@@ -536,12 +537,13 @@ impl ChatView {
                     })
                     .collect()
             }
-            Pop::Mode => PermissionMode::ALL
+            Pop::Mode => PermissionMode::modes_for(self.agent)
                 .iter()
                 .map(|mm| {
                     let mm = *mm;
+                    let agent = self.agent;
                     let (g, c) = mode_glyph(mm);
-                    (g, c, mm.label().to_string(), Some(mm.hint().to_string()), self.mode == mm, Some(Box::new(move |t: &mut Self, cx: &mut Context<Self>| t.set_mode(mm, cx)) as Act))
+                    (g, c, mm.label_for(agent).to_string(), Some(mm.hint_for(agent).to_string()), self.mode.effective_for(agent) == mm, Some(Box::new(move |t: &mut Self, cx: &mut Context<Self>| t.set_mode(mm, cx)) as Act))
                 })
                 .collect(),
             Pop::Account => return None, // `account_pop`

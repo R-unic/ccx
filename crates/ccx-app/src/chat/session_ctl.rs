@@ -709,8 +709,9 @@ impl ChatView {
     }
 
     pub(super) fn cycle_mode(&mut self, cx: &mut Context<Self>) {
-        let all = PermissionMode::ALL;
-        let i = all.iter().position(|m| *m == self.mode).unwrap_or(0);
+        let all = PermissionMode::modes_for(self.agent);
+        let now = self.mode.effective_for(self.agent);
+        let i = all.iter().position(|m| *m == now).unwrap_or(0);
         self.set_mode(all[(i + 1) % all.len()], cx);
     }
 }

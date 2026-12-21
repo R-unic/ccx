@@ -96,7 +96,9 @@ the first sandboxed command can take about a minute. a `fileChange` item and an 
   failed request shows as `error: <message>` and frees the composer.
 - **Policy.** The permission mode picks `(approvalPolicy, sandbox)` (`SessionConfig::codex_policy`): Default `untrusted` +
   `workspace-write`, Accept edits and Auto `on-request` + `workspace-write`, Plan `untrusted` + `read-only`. Never `never` or
-  `danger-full-access`. The mode is read at thread start, so changing it later does nothing for Codex yet.
+  `danger-full-access`. The picker (and Shift+Tab) offers Codex three modes in its own terms, `PermissionMode::modes_for`:
+  "Ask before running", "Workspace write" and "Read-only", each with a hint on what the sandbox and approval policy do.
+  Auto has no Codex counterpart, so it is not listed and a remembered Auto shows as Workspace write.
 - **Turns.** `send_user_text` starts a turn, `interrupt` sends `turn/interrupt` for the current turn (nothing when none is
   running), `busy` clears on `turn/completed`. The ledger gets one `Turn` line per turn from the change in token totals.
 - **Approvals.** `allow_tool`, `allow_tool_for_session` and `deny_tool` answer the request with `accept`, `acceptForSession` or

@@ -60,6 +60,41 @@ impl PermissionMode {
     pub fn from_str(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|m| m.as_str() == s)
     }
+
+    /// The modes worth offering for an agent. Codex has no classifier mode: `Auto` maps to the same policy as
+    /// `AcceptEdits` (`SessionConfig::codex_policy`), so it is left out rather than shown as a duplicate.
+    pub fn modes_for(agent: crate::agent::Agent) -> &'static [PermissionMode] {
+        match agent {
+            crate::agent::Agent::Codex => &[PermissionMode::Default, PermissionMode::AcceptEdits, PermissionMode::Plan],
+            _ => &Self::ALL,
+        }
+    }
+    /// The mode as the agent will really apply it (Codex has no `Auto`).
+    pub fn effective_for(self, agent: crate::agent::Agent) -> Self {
+        if agent == crate::agent::Agent::Codex && self == PermissionMode::Auto { PermissionMode::AcceptEdits } else { self }
+    }
+    /// Picker label in the agent's own terms: Codex's are its approval policy and sandbox.
+    pub fn label_for(self, agent: crate::agent::Agent) -> &'static str {
+        if agent != crate::agent::Agent::Codex {
+            return self.label();
+        }
+        match self.effective_for(agent) {
+            PermissionMode::Default => "Ask before running",
+            PermissionMode::Plan => "Read-only",
+            _ => "Workspace write",
+        }
+    }
+    /// Picker line in the agent's own terms; says what the sandbox and approval policy do.
+    pub fn hint_for(self, agent: crate::agent::Agent) -> &'static str {
+        if agent != crate::agent::Agent::Codex {
+            return self.hint();
+        }
+        match self.effective_for(agent) {
+            PermissionMode::Default => "Sandboxed to the project; asks before any command not known to be safe",
+            PermissionMode::Plan => "Reads only: no edits, and commands cannot write",
+            _ => "Edits and commands in the project run freely; asks when it needs more access",
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -1289,6 +1324,20 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::Agent;
+
+    #[test]
+    fn codex_offers_three_distinct_policies_and_folds_auto_into_workspace_write() {
+        let modes = PermissionMode::modes_for(Agent::Codex);
+        let policies: Vec<_> = modes.iter().map(|m| SessionConfig { permission_mode: *m, ..SessionConfig::new("", "") }.codex_policy()).collect();
+        assert_eq!(policies.len(), 3);
+        assert!(policies.iter().enumerate().all(|(i, p)| policies.iter().skip(i + 1).all(|q| p != q)));
+        assert_eq!(PermissionMode::Auto.effective_for(Agent::Codex), PermissionMode::AcceptEdits);
+        assert_eq!(PermissionMode::Auto.label_for(Agent::Codex), "Workspace write");
+        assert_eq!(PermissionMode::Plan.label_for(Agent::Codex), "Read-only");
+        assert_eq!(PermissionMode::modes_for(Agent::Claude), &PermissionMode::ALL);
+        assert_eq!(PermissionMode::Auto.label_for(Agent::Claude), "Auto mode");
+    }
 
     #[test]
     fn a_short_skill_list_and_no_connectors_go_into_the_one_settings_object() {
