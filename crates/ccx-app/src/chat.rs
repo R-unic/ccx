@@ -1131,6 +1131,13 @@ impl ChatView {
             let (info, code) = (info.to_owned(), code.to_owned());
             let _ = run_chat.update(cx, |this, cx| this.run_in_terminal(&info, &code, w, cx));
         })));
+        let diagram_chat = cx.entity().downgrade();
+        cx.set_global(md_view::DiagramHandler(Rc::new(move |png, w, h, _, cx| {
+            let _ = diagram_chat.update(cx, |this, cx| {
+                this.lightbox = Some(images::Lightbox::new(png, w, h).labelled(Some("Mermaid diagram".into())));
+                cx.notify();
+            });
+        })));
         let transcript_view_entity = cx.new(|_| transcript_view::TranscriptView::new(weak_chat));
         cx.observe(&cx.entity(), |this, _, cx| {
             this.self_notified = true;

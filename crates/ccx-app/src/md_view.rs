@@ -67,6 +67,12 @@ pub struct RunHandler(pub Rc<dyn Fn(&str, &str, &mut Window, &mut App)>);
 
 impl Global for RunHandler {}
 
+/// Where a click on a drawn diagram goes: (its PNG, logical width, height, window, app), to open it full size. Set once by the chat view.
+#[derive(Clone)]
+pub struct DiagramHandler(pub Rc<dyn Fn(std::sync::Arc<Image>, u32, u32, &mut Window, &mut App)>);
+
+impl Global for DiagramHandler {}
+
 /// One block as one list row's content. `id` must be unique per row (copy-button element id); it is also the list
 /// row, which keys the block's selectable text pieces (numbered in document order).
 pub fn render_one(b: &Block, id: usize) -> AnyElement {
@@ -295,6 +301,23 @@ fn chip_row(chips: &[(ccx_md::Tone, String)]) -> AnyElement {
         .into_any_element()
 }
 
+/// A drawn diagram sits on the code background in a plain rounded frame: no language bar or buttons, it is a picture, not code.
+fn diagram_frame(inner: AnyElement) -> AnyElement {
+    div()
+        .w_full()
+        .my_1()
+        .p_3()
+        .flex()
+        .justify_center()
+        .rounded(ui::radius(8.))
+        .overflow_hidden()
+        .bg(theme::code_bg())
+        .border_1()
+        .border_color(theme::code_border())
+        .child(inner)
+        .into_any_element()
+}
+
 fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
     match c.lang.as_deref().map(|l| l.trim().to_ascii_lowercase()).as_deref() {
         Some("stats") => {
@@ -322,7 +345,32 @@ fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
         }
         None => StyledText::new(text.clone()),
     };
-    let diagram = crate::mermaid::is_mermaid(c.lang.as_deref()).then(|| crate::mermaid::picture(&c.text)).flatten();
+    if crate::mermaid::is_mermaid(c.lang.as_deref()) {
+        match crate::mermaid::picture(&c.text) {
+            crate::mermaid::Picture::Ready(d) => {
+                let picture = img(d.render.clone()).w(px(d.w as f32)).h(px(d.h as f32)).max_w_full().max_h(px(560.)).object_fit(ObjectFit::Contain);
+                let (png, w, h) = (d.png.clone(), d.w, d.h);
+                return diagram_frame(
+                    div()
+                        .id(("diagram", id))
+                        .w_full()
+                        .flex()
+                        .justify_center()
+                        .cursor_pointer()
+                        .tooltip(ui::tip("Open full size"))
+                        .child(picture)
+                        .on_click(move |_, w_, cx| {
+                            if let Some(h_) = cx.try_global::<DiagramHandler>().cloned() {
+                                (h_.0)(png.clone(), w, h, w_, cx);
+                            }
+                        })
+                        .into_any_element(),
+                );
+            }
+            crate::mermaid::Picture::Pending => return diagram_frame(div().py_6().text_xs().text_color(theme::dim()).child("Drawing diagram…").into_any_element()),
+            crate::mermaid::Picture::Failed => {}
+        }
+    }
     let kind = preview_kind(c.lang.as_deref());
     let previewing = kind.is_some() && PREVIEWING.lock().is_ok_and(|g| g.contains(&id));
     let preview = kind.filter(|_| previewing).map(|html| preview_blocks(html, &c.text));
@@ -433,7 +481,7 @@ fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
                 ),
                 ),
         )
-        .child(match diagram {
+        .child(match () {
             _ if preview.is_some() => {
                 let blocks = preview.unwrap_or_default();
                 div()
@@ -448,9 +496,7 @@ fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
                     .children(blocks.iter().enumerate().map(|(i, b)| render_block(b, id * 64 + i + 1, p)))
                     .into_any_element()
             }
-            // A Mermaid fence that parses is shown as its picture; the source stays one Copy click away.
-            Some(image) => div().w_full().p_3().flex().justify_center().child(img(image).max_w_full().max_h(px(560.)).object_fit(ObjectFit::Contain)).into_any_element(),
-            None => div().px_3().py_2().font_family(ui::MONO).text_size(ui::code_size()).child(select::text(p.next(), body, text)).into_any_element(),
+            _ => div().px_3().py_2().font_family(ui::MONO).text_size(ui::code_size()).child(select::text(p.next(), body, text)).into_any_element(),
         })
         .into_any_element()
 }

@@ -38,9 +38,11 @@ The crate list is in [handoff.md](handoff.md#repository-layout).
   `content_block_stop`.
 - Highlighting is tree-sitter (rust, python, js/ts, json, bash, toml) on a worker thread, lazy per language, capped at
   64 KB per block.
-- A `mermaid` fence that parses is drawn as a picture (`ccx-app/src/mermaid.rs`: `mermaid-rs-renderer` lays it out to
-  SVG in pure Rust, GPUI rasterizes it, cached by source). Source that does not parse, such as a half-streamed block,
-  stays a normal code block; Copy always copies the source.
+- A `mermaid` fence that parses is drawn as a bare picture, with no code-block bar or buttons (`ccx-app/src/mermaid.rs`:
+  `mermaid-rs-renderer` lays it out to SVG in pure Rust, coloured from the active ccx theme and mode; a worker thread
+  rasterizes it at 2x and wakes the window, so opening a session never waits on it; cached by source and theme). Until it
+  lands a small placeholder shows. Click opens it in the image lightbox (zoom, pan, Copy as PNG). Source that does not
+  parse, such as a half-streamed block, stays a normal code block.
 - `markdown`/`md` and `html`/`htm` fences get a Source/Preview toggle (starts on Source). Markdown is rendered by the
   normal block view; HTML goes through `ccx_md::html_to_markdown` first, a small tag walker that keeps headings,
   paragraphs, lists, links, tables, `pre` and inline styles and drops scripts, styles and images (shown as
