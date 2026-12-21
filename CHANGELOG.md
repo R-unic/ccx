@@ -2,6 +2,49 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.58.0] - 2026-12-21
+
+### Features
+
+- chat: Messages between sessions read in plain words for Claude and ChatGPT, and ChatGPT lists the open sessions without asking (`b80a13b`)
+- git: Commit messages are drafted by the session's own agent, ChatGPT included (`fa899f9`)
+- models: Local models Claude Code cannot run on are greyed out with the reason (`40562ab`)
+- chatgpt: Codex's own login reads Login 1, and ChatGPT login cards use the Claude cards' buttons (`08e466a`)
+- chatgpt: Older ChatGPT sessions load from a row at the end of the sidebar list (`5845284`)
+- chatgpt: Sign in to more than one ChatGPT login and pick one per session (`332fbcf`)
+- peers: The conflict guard names send_message when a ChatGPT session is involved, and send_message can subscribe without a message (`451236e`)
+- chatgpt: Rewind, edit, branch and search ChatGPT conversations like Claude's (`f788ec7`)
+- peers: Show who a ChatGPT session waits for, and tell it when that session goes idle or closes (`e0ae6ed`)
+- chatgpt: List Codex commands and skills with descriptions in the / menu (`f2f1ab0`)
+- chatgpt: Switch model and effort mid-session, approve plans, answer questions and steer running turns (`fa3fad9`)
+- chatgpt: Drive Codex's plan mode, questions, /compact, /review, skills and live model changes (`2e065b1`)
+- markdown: Draw stats cards, status chips, callouts and source pills in the transcript (`a036453`)
+- markdown: Draw mermaid diagrams bare in the ccx theme, off the UI thread, and open them full size on click (`348890e`)
+- markdown: Preview embedded markdown and html fences with a Source/Preview toggle (`a8fab22`)
+- markdown: Draw mermaid fences as diagrams, falling back to code when they don't parse (`a982d7d`)
+- agents: Name the session's agent in plan and deny boxes, window title, tips and usage note (`d1bdc21`)
+
+### Fixes
+
+- history: Messages in a reopened session show when they were written, not when the session was opened (`8067aa9`)
+- chatgpt: Workflow runs and retros on ChatGPT no longer show a cost of $0.00 (`54ddfd1`)
+- chatgpt: A ChatGPT session's row no longer shows a Claude account number, only its own login when there are several (`5e5ae9b`)
+- chatgpt: A handoff or follow-up of a ChatGPT session stays with ChatGPT, on its model and login (`5bbb650`)
+- chatgpt: A separate copy gives a ChatGPT session its own git worktree, instead of working in the main checkout (`9c020d1`)
+- chatgpt: Deleting an open ChatGPT session no longer fails while Codex is still closing it (`8f15666`)
+- commit-mine: Ccx commit-mine works from a ChatGPT session's shell (`657d6e7`)
+- chatgpt: ChatGPT sessions commit when asked to, instead of stopping at the read-only .git folder (`329eb8b`)
+- chatgpt: The side panel of a ChatGPT session shows its model by name and drops the price, Remote Control and read dedup (`20859bb`)
+- chatgpt: Notices, tips and settings text name the agent in use instead of always Claude (`95eda6c`)
+- models: The model list opens on the session's agent and no longer names a ChatGPT model as Claude's default (`1e1aa71`)
+- context: A ChatGPT turn no longer changes the context gauge of Claude sessions (`c48d2d0`)
+- chatgpt: A rebuild keeps running ChatGPT sessions as ChatGPT sessions (`84989ef`)
+- rewind: Going back to the first message sent after reopening a session keeps the saved conversation (`e09a9a5`)
+
+### Other changes
+
+- session: Move the Codex half of the session driver into its own module (`04abcf7`)
+
 ## [0.57.0] - 2026-12-21
 
 ### Features
