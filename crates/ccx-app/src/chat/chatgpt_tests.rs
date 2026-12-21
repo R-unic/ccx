@@ -15,8 +15,11 @@ fn logged(p: &std::path::Path) -> Vec<Value> {
 
 /// A window on a ChatGPT session whose turns the mock writes to `turns`.
 fn open<'a>(cx: &'a mut TestAppContext, turns: &std::path::Path) -> (Entity<ChatView>, &'a mut VisualTestContext) {
+    open_env(cx, vec![("MOCK_CLAUDE_TURNS_LOG".into(), turns.into())])
+}
+
+fn open_env(cx: &mut TestAppContext, env: Vec<(std::ffi::OsString, std::ffi::OsString)>) -> (Entity<ChatView>, &mut VisualTestContext) {
     cx.executor().allow_parking();
-    let env = vec![("MOCK_CLAUDE_TURNS_LOG".into(), turns.into())];
     let opts = Arc::new(Options { claude: crate::test_mock::exe("mock-claude"), cwd: std::env::temp_dir(), env, model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
     let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
     view.update(cx, |v, cx| v.set_agent(ccx_session::Agent::Codex, cx));
@@ -196,4 +199,30 @@ fn the_slash_menu_lists_codex_commands_and_skills(cx: &mut TestAppContext) {
     assert_eq!(items(cx), ["compact", "review", "audit"]);
     view.read_with(cx, |v, _| assert_eq!(v.transcript.command_notes["audit"], "Check the project"));
     let _ = std::fs::remove_file(&turns);
+}
+
+/// Going back to a message copies the thread up to the turn before it (`thread/fork` with `lastTurnId`), on the model
+/// the session ran, and the next message goes to the copy.
+#[gpui::test]
+fn rewinding_forks_the_thread_at_the_turn_before(cx: &mut TestAppContext) {
+    let (turns, threads) = (log("rewind"), log("rewind-threads"));
+    let (view, cx) = open_env(cx, vec![("MOCK_CLAUDE_TURNS_LOG".into(), turns.clone().into()), ("MOCK_CLAUDE_THREADS_LOG".into(), threads.clone().into())]);
+    send(&view, cx, "one");
+    wait(&view, cx, "the first turn", |v| idle(v) && v.turns == 1);
+    send(&view, cx, "two");
+    wait(&view, cx, "the second turn", |v| idle(v) && v.turns == 2);
+    view.update(cx, |v, _| {
+        v.rewind_conversation("u2", false).unwrap();
+        assert_eq!((v.resume.as_deref(), v.resume_at.as_deref()), (Some("mock-thread"), Some("turn-1")));
+        assert_eq!(users(v), ["one"]);
+    });
+    send(&view, cx, "two again");
+    wait(&view, cx, "the turn in the copy", |v| idle(v) && v.turns == 2);
+    let fork = logged(&threads).into_iter().find(|r| r["method"] == "thread/fork").expect("a thread/fork request");
+    assert_eq!((fork["params"]["threadId"].as_str(), fork["params"]["lastTurnId"].as_str()), (Some("mock-thread"), Some("turn-1")));
+    assert_eq!(fork["params"]["model"], "gpt-mock", "a copy keeps the session's model");
+    view.read_with(cx, |v, _| assert_eq!(v.transcript.init.as_ref().map(|i| i.session_id.as_str()), Some("mock-thread-copy")));
+    for p in [&turns, &threads] {
+        let _ = std::fs::remove_file(p);
+    }
 }
