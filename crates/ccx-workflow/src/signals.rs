@@ -47,6 +47,10 @@ pub enum Kind {
 /// A tool result longer than this (characters) counts as a [`Kind::BigOutput`].
 pub const BIG_OUTPUT_CHARS: usize = 20_000;
 
+/// Tool calls per event a waste or error signal must stay under to suggest a retro (5% of calls). Short sessions (the
+/// median has 25 calls) are decided by the plain counts; this only holds back long ones.
+pub const LONG_SESSION_CALLS_PER_EVENT: u64 = 20;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Evidence {
     pub kind: Kind,
@@ -89,16 +93,26 @@ impl SessionSignals {
         self.count(Kind::BigOutput) + self.count(Kind::RepeatedRead) + self.count(Kind::FilterRecovery)
     }
 
-    /// Worth a retro: at least 2 corrections/interrupts, 3 denials, 2 repeated failures, 5 failed tool calls or 4 clashes with other sessions (among others; see the docs).
+    /// Whether `kind` happened at least `n` times and often enough for the session's length: at least once per
+    /// [`LONG_SESSION_CALLS_PER_EVENT`] tool calls. A long session (an agent working for hundreds of calls, as the larger
+    /// models at high effort do) meets any fixed count by size alone; its rate is what says something went wrong.
+    fn recurring(&self, kind: Kind, n: u32) -> bool {
+        let c = self.count(kind);
+        c >= n && u64::from(c) * LONG_SESSION_CALLS_PER_EVENT >= u64::from(self.tool_calls)
+    }
+
+    /// Worth a retro: at least 2 corrections/interrupts, 3 denials, 2 repeated failures (things the person felt), or 5 failed
+    /// tool calls, 3 huge outputs, 3 repeated reads, 4 clashes with other sessions or 2 refetched filtered outputs, the latter
+    /// five also at a rate of one per [`LONG_SESSION_CALLS_PER_EVENT`] calls (among others; see the docs).
     pub fn worth_a_retro(&self) -> bool {
         self.count(Kind::Correction) + self.count(Kind::Interrupt) >= 2
             || self.count(Kind::Denial) >= 3
             || self.count(Kind::RepeatedFailure) >= 2
-            || self.count(Kind::ToolError) >= 5
-            || self.count(Kind::BigOutput) >= 3
-            || self.count(Kind::RepeatedRead) >= 3
-            || self.count(Kind::OtherSession) >= 4
-            || self.count(Kind::FilterRecovery) >= 2
+            || self.recurring(Kind::ToolError, 5)
+            || self.recurring(Kind::BigOutput, 3)
+            || self.recurring(Kind::RepeatedRead, 3)
+            || self.recurring(Kind::OtherSession, 4)
+            || self.recurring(Kind::FilterRecovery, 2)
     }
 
     /// The signals present, in words, for the "retro suggested" hint ("2 corrections, 3 denied tool calls").
@@ -557,6 +571,32 @@ mod tests {
         assert_eq!((first.excerpt.as_str(), first.context.as_str()), ("Bash rtk proxy git diff", "Bash git diff"));
         assert!(s.worth_a_retro());
         assert_eq!(s.waste(), 3);
+    }
+
+    #[test]
+    fn long_sessions_need_a_rate_not_just_a_count() {
+        let big = "x".repeat(BIG_OUTPUT_CHARS + 1);
+        let mut h = vec![user("go")];
+        for _ in 0..3 {
+            h.push(tool("Bash", "cat a", &big, false));
+        }
+        assert!(from_history("short", &h).worth_a_retro(), "3 of 3 calls");
+        for i in 0..177 {
+            h.push(tool("Bash", &format!("ls {i}"), "ok", false));
+        }
+        let s = from_history("long", &h);
+        assert_eq!((s.count(Kind::BigOutput), s.tool_calls), (3, 180));
+        assert!(!s.worth_a_retro(), "3 in 180 calls is under 5%");
+        for _ in 0..8 {
+            h.push(tool("Bash", "cat b", &big, false));
+        }
+        assert!(from_history("long", &h).worth_a_retro(), "11 in 188 calls is over 5%");
+        // What the person felt does not depend on length.
+        let mut h = vec![user("go")];
+        h.extend((0..200).map(|i| tool("Bash", &format!("ls {i}"), "ok", false)));
+        h.push(user("No, not like that."));
+        h.push(user("No, stop."));
+        assert!(from_history("felt", &h).worth_a_retro());
     }
 
     #[test]
