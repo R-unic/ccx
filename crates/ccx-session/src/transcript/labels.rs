@@ -73,10 +73,10 @@ pub fn summarize(name: &str, input: Option<&Value>) -> String {
         "WebFetch" => pick(&["url"]),
         "WebSearch" => pick(&["query"]),
         "Task" | "Agent" => pick(&["description"]),
-        "SendMessage" => pick(&["to"]).map(|to| {
+        "SendMessage" | "mcp__ccx-peers__send_message" => pick(&["to"]).map(|to| {
             // A reply goes to the sender's pipe address, which means nothing to a person.
             let to = if to.starts_with("uds:") { "the sender".to_owned() } else { to };
-            match v.get("message").and_then(Value::as_str).and_then(|m| m.trim().lines().next()) {
+            match v.get("message").or(v.get("text")).and_then(Value::as_str).and_then(|m| m.trim().lines().next()) {
                 Some(first) => format!("to {to}: {first}"),
                 None => format!("to {to}: tell me when it is idle"),
             }

@@ -14,7 +14,7 @@ pub enum Phase {
 }
 
 /// A plain sentence for a tool row. `names_target` is true when the sentence already names the file, so the row need not
-/// repeat the path. `None` for tools without plain wording (MCP tools, questions, plans): show their raw name.
+/// repeat the path. `None` for tools without plain wording (other MCP tools, questions, plans): show their raw name.
 pub fn plain_action(name: &str, input: Option<&Value>, phase: Phase) -> Option<(String, bool)> {
     let file = input.and_then(path_of).map(|p| base_name(&p));
     let (verb, rest, names_target): (&str, String, bool) = match name {
@@ -26,6 +26,9 @@ pub fn plain_action(name: &str, input: Option<&Value>, phase: Phase) -> Option<(
         "WebSearch" => ("search", "the web".into(), false),
         "Bash" | "PowerShell" => ("run", "a command".into(), false),
         "Task" | "Agent" => ("start", "a helper task".into(), false),
+        // Claude's own messaging tools, and the ones ccx gives sessions of either agent.
+        "SendMessage" | "mcp__ccx-peers__send_message" => ("send", "a message".into(), false),
+        "ListAgents" | "mcp__ccx-peers__list_sessions" => ("list", "the open sessions".into(), false),
         _ => return None,
     };
     let text = match (phase, verb) {
@@ -36,6 +39,8 @@ pub fn plain_action(name: &str, input: Option<&Value>, phase: Phase) -> Option<(
         (Phase::Running, "search") => format!("Searching {rest}"),
         (Phase::Running, "open") => format!("Opening {rest}"),
         (Phase::Running, "run") => format!("Running {rest}"),
+        (Phase::Running, "send") => format!("Sending {rest}"),
+        (Phase::Running, "list") => format!("Listing {rest}"),
         (Phase::Running, _) => format!("Starting {rest}"),
         (Phase::Done, "read") => format!("Read {rest}"),
         (Phase::Done, "save") => format!("Saved {rest}"),
@@ -43,6 +48,8 @@ pub fn plain_action(name: &str, input: Option<&Value>, phase: Phase) -> Option<(
         (Phase::Done, "search") => format!("Searched {rest}"),
         (Phase::Done, "open") => format!("Opened {rest}"),
         (Phase::Done, "run") => format!("Ran {rest}"),
+        (Phase::Done, "send") => format!("Sent {rest}"),
+        (Phase::Done, "list") => format!("Listed {rest}"),
         (Phase::Done, _) => format!("Started {rest}"),
     };
     Some((text, names_target))
@@ -97,6 +104,15 @@ mod tests {
         assert_eq!(permission_title("Claude", "Write", Some(&i)), "Claude wants to save Budget.xlsx");
         assert_eq!(permission_title("ChatGPT", "Bash", Some(&json!({"command": "ls"}))), "ChatGPT wants to run a command");
         assert_eq!(plain_action("Bash", Some(&json!({"command": "ls"})), Phase::Done), Some(("Ran a command".into(), false)));
+    }
+
+    #[test]
+    fn messages_read_alike_for_both_agents() {
+        for name in ["SendMessage", "mcp__ccx-peers__send_message"] {
+            assert_eq!(plain_action(name, None, Phase::Done).unwrap().0, "Sent a message");
+            assert_eq!(permission_title("ChatGPT", name, None), "ChatGPT wants to send a message");
+        }
+        assert_eq!(plain_action("mcp__ccx-peers__list_sessions", None, Phase::Running).unwrap().0, "Listing the open sessions");
     }
 
     #[test]

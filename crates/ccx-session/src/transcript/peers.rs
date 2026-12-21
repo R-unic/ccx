@@ -214,6 +214,9 @@ mod tests {
         assert!(summary.is_some_and(|s| s.starts_with("to ccx-spike-replay-b: ping from the spike.")));
         let reply = serde_json::json!({ "to": r"uds:\\.\pipe\x", "message": "done\nmore" });
         assert_eq!(crate::transcript::summarize("SendMessage", Some(&reply)), "to the sender: done");
+        let ours = |v: serde_json::Value| crate::transcript::summarize("mcp__ccx-peers__send_message", Some(&v));
+        assert_eq!(ours(serde_json::json!({ "to": "parser-fix", "text": "done\nmore" })), "to parser-fix: done");
+        assert_eq!(ours(serde_json::json!({ "to": "parser-fix", "notify_when_idle": true })), "to parser-fix: tell me when it is idle");
     }
 
     #[test]

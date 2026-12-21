@@ -51,7 +51,9 @@ pub fn tools() -> Value {
         {
             "name": "list_sessions",
             "description": "List the other sessions open in ccx: id, name, agent, folder and whether each is idle or busy.",
-            "inputSchema": { "type": "object", "properties": {} }
+            "inputSchema": { "type": "object", "properties": {} },
+            // Codex then lists without asking; a message still needs an approval.
+            "annotations": { "readOnlyHint": true }
         },
         {
             "name": "send_message",

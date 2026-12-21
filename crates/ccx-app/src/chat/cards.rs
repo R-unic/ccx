@@ -416,7 +416,8 @@ impl ChatView {
         self.note_prompted(&p.tool_use_id);
         let more = self.transcript.permissions.len() - 1;
         let preview = self.preview(&p.tool_use_id, &p.tool_name, &p.input);
-        let summary = ccx_session::transcript::summarize(&p.tool_name, Some(&p.input));
+        // A message's body already names who it goes to.
+        let summary = if tool_card::is_message(&p.tool_name) { String::new() } else { ccx_session::transcript::summarize(&p.tool_name, Some(&p.input)) };
         let risk = ccx_session::transcript::risk_note(&p.tool_name, Some(&p.input));
         let session = for_session(&p.suggestions);
         let session_label = (!session.is_empty()).then(|| suggestions_label(session));

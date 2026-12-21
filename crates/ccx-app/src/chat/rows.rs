@@ -448,6 +448,7 @@ impl ChatView {
             ("making", "made", "edit", "edits", 0, false),
             ("updating", "updated", "memory", "memories", 0, false),
             ("using", "used", "other tool", "other tools", 0, false),
+            ("sending", "sent", "message", "messages", 0, false),
         ];
         let in_flight = self.tools_in_flight();
         let (mut live, mut failed) = (false, 0);
@@ -466,6 +467,7 @@ impl ChatView {
                     "Grep" | "Glob" | "WebSearch" | "ToolSearch" => 1,
                     "Bash" | "PowerShell" => 2,
                     "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => 3,
+                    "SendMessage" | "mcp__ccx-peers__send_message" => 6,
                     _ => 5,
                 }
             };
