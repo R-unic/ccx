@@ -281,7 +281,6 @@ impl Render for ChatView {
             .children(self.settings.sidebar_open.then(|| self.resize_handle("rs-sidebar", Resize::Sidebar, cx)))
             .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(self.header(cx))
             .child(div().flex_1().min_h_0().w_full().relative().child(AnyView::from(self.transcript_view.clone()).cached(StyleRefinement::default().size_full())))
-            .children(self.working_footer())
             .children(self.quit_banner(cx))
             .children(self.background_card(cx))
             .children(self.limit_banner(cx))

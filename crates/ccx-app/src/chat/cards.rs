@@ -240,40 +240,6 @@ impl ChatView {
         }
     }
 
-    /// A "working" line under the last message while a turn runs and nothing in the transcript shows it: right after
-    /// a message is sent, or when the agent has said something and is now between steps. A live "Thinking…" row, a
-    /// running tool card and streaming text already show progress themselves.
-    pub(super) fn working_footer(&self) -> Option<impl IntoElement> {
-        if !self.busy() || !self.transcript.permissions.is_empty() {
-            return None;
-        }
-        let shows_itself = match self.transcript.items.last() {
-            Some(Item::Thinking { .. }) => true,
-            Some(Item::Tool(t)) => t.status == ToolStatus::Running,
-            Some(Item::Text { streaming, .. }) => *streaming,
-            _ => false,
-        };
-        if shows_itself {
-            return None;
-        }
-        Some(
-            div().w_full().flex_none().flex().justify_center().px_6().pb_1().child(
-                div()
-                    .w_full()
-                    .max_w(px(self.settings.width.px()))
-                    .px_1()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .text_xs()
-                    .text_color(theme::accent())
-                    .child(ui::spinner("foot-spin", theme::accent()))
-                    .child(ui::breathing(div().child(format!("{}…", self.activity_label())), "foot-working"))
-                    .children(self.turn_elapsed().map(|e| div().text_color(theme::dim()).child(e))),
-            ),
-        )
-    }
-
     pub(super) fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let env = crate::no_folder::label(&self.cwd);
         let busy = self.busy();
