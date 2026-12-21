@@ -299,3 +299,23 @@ fn each_login_says_who_is_signed_in_with_plan_and_usage(cx: &mut TestAppContext)
     });
     let _ = std::fs::remove_file(&turns);
 }
+
+/// The remembered context size is Claude's: a ChatGPT turn does not change the gauge of a Claude session, or the reverse.
+#[gpui::test]
+fn a_chatgpt_context_window_stays_out_of_claude_sessions(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, &log("window"));
+    view.update(cx, |v, cx| {
+        LAST_WINDOW.with(|w| w.set(0));
+        v.transcript.context_window = 258_400;
+        assert_eq!(v.context_window(), 258_400);
+        v.transcript.context_window = 0;
+        v.set_agent(ccx_session::Agent::Claude, cx);
+        assert_eq!(v.context_window(), 200_000, "a guess, not ChatGPT's size");
+        v.transcript.context_window = 1_000_000;
+        assert_eq!(v.context_window(), 1_000_000);
+        v.transcript.context_window = 0;
+        assert_eq!(v.context_window(), 1_000_000, "remembered for the next Claude session");
+        v.set_agent(ccx_session::Agent::Codex, cx);
+        assert_eq!(v.context_window(), 200_000);
+    });
+}

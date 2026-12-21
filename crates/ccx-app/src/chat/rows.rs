@@ -570,19 +570,23 @@ impl ChatView {
     }
 
     /// Context window size: what the CLI reported at the end of a turn (`modelUsage.contextWindow`, often 1M), else
-    /// the last size any session reported, else a guess from the model id. A hard-coded 200K made 293K look "over".
+    /// the last size any Claude session reported, else a guess from the model id. A hard-coded 200K made 293K look "over".
     pub(super) fn context_window(&self) -> u64 {
         let cap = self.settings.context_limit.map_or(u64::MAX, u64::from);
         self.model_window().min(cap)
     }
 
     fn model_window(&self) -> u64 {
+        // ChatGPT and local models have windows of their own, which say nothing about Claude's, or the other way round.
+        let claude = self.agent == ccx_session::Agent::Claude && !self.is_local_model();
         if self.transcript.context_window > 0 {
-            LAST_WINDOW.with(|w| w.set(self.transcript.context_window));
+            if claude {
+                LAST_WINDOW.with(|w| w.set(self.transcript.context_window));
+            }
             return self.transcript.context_window;
         }
         let known = LAST_WINDOW.with(|w| w.get());
-        if known > 0 {
+        if claude && known > 0 {
             return known;
         }
         let m = self.transcript.init.as_ref().map_or("", |i| i.model.as_str());
