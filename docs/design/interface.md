@@ -29,7 +29,8 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
 - **Plan review:** a sidebar right of the chat, in the [terminal](terminal.md)'s place and width until answered (its
   headings are one size smaller than in the chat): "Claude's plan: review before it starts", with **Approve** (then asks before edits), **Approve and
   allow edits**, **Approve in Auto mode**, **Change** (tell Claude what to revise; Esc) and **Cancel**.
-- **Transcript:** a centred column (narrow, medium or wide). Tool calls are collapsed rows, grouped runs get captions
+- **Transcript:** a centred column (narrow, medium or wide). Messages show when they were written, also in a
+  reopened session, with the date once that is not today. Tool calls are collapsed rows, grouped runs get captions
   ("Read 4 files, ran 2 searches"), thinking is one collapsed "Thought" row (with its word count and, for blocks watched live, how long it took: "Thought · 1.1s" when the model sent no text), back-to-back edits of one file share one
   card ("4 edits", their changes as hunks of one diff; a failed or unfinished edit keeps its own row), edits end in an
   Edited-files card with Undo, and a Jump to latest pill appears when scrolled up.

@@ -162,7 +162,7 @@ impl ChatView {
                         .child(action(("edit", item_ix), "✎ Edit", theme::dim()).on_click(cx.listener(move |this, _, w, cx| this.open_edit(&a1, &t, w, cx))))
                         .child(action(("rewind", item_ix), "↺ Rewind", theme::dim()).on_click(cx.listener(move |this, _, _, cx| this.open_rewind(&a, cx))));
                 }
-                let when = self.transcript.times.get(item_ix).map(|t| ccx_log::local_hm(*t));
+                let when = self.transcript.times.get(item_ix).map(|t| ccx_log::local_past(*t, std::time::SystemTime::now()));
                 div()
                     .group(g)
                     .w_full()
@@ -351,7 +351,9 @@ impl ChatView {
             && matches!(item, Item::Text { .. } | Item::Thinking { .. } | Item::Tool(_));
         // User rows and the first row of a reply carry their time in a header; other rows keep it in the gutter.
         let headed = byline || matches!(item, Item::User { .. });
-        let when = self.transcript.times.get(item_ix).map(|t| ccx_log::local_hm(*t));
+        let at = self.transcript.times.get(item_ix).copied();
+        // The gutter has room for the time only; a header also has it for the date.
+        let when = at.map(|t| if headed { ccx_log::local_past(t, std::time::SystemTime::now()) } else { ccx_log::local_hm(t) });
         let stamp = (block_ix == 0 && !nested && !headed && !matches!(item, Item::Tool(_) | Item::Edited { .. }))
             .then_some(when.clone())
             .flatten();

@@ -215,17 +215,30 @@ pub fn local_when(t: SystemTime, now: SystemTime) -> String {
             const DOW: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
             format!("{} {hm}", DOW[day.rem_euclid(7) as usize])
         }
-        _ => {
-            let doe = (day + 719_468).rem_euclid(146_097);
-            let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-            let mp = (5 * doy + 2) / 153;
-            let dom = doy - (153 * mp + 2) / 5 + 1;
-            let month = if mp < 10 { mp + 3 } else { mp - 9 };
-            const MON: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-            format!("{} {dom}, {hm}", MON[(month - 1) as usize])
-        }
+        _ => format!("{}, {hm}", month_day(day)),
     }
+}
+
+/// When a message was written, relative to `now`: `15:00` today, `Yesterday 15:00`, else `Dec 12, 15:00`.
+pub fn local_past(t: SystemTime, now: SystemTime) -> String {
+    let (day, hm) = (local_day(t), local_hm(t));
+    match local_day(now) - day {
+        d if d <= 0 => hm,
+        1 => format!("Yesterday {hm}"),
+        _ => format!("{}, {hm}", month_day(day)),
+    }
+}
+
+/// `Dec 12` for a day number since 1970-01-01.
+fn month_day(day: i64) -> String {
+    let doe = (day + 719_468).rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let dom = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    const MON: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    format!("{} {dom}", MON[(month - 1) as usize])
 }
 
 #[cfg(windows)]
@@ -302,6 +315,15 @@ mod tests {
         assert_eq!(d, Level::Debug);
         assert_eq!(t, vec![("ccx_session".to_string(), Level::Trace)]);
         assert_eq!(parse_spec("").0, Level::Info);
+    }
+
+    #[test]
+    fn past_moments_carry_a_date_once_they_are_not_today() {
+        let at = |days: u64| UNIX_EPOCH + std::time::Duration::from_secs(20_000 * 86_400 + days * 86_400 + 43_200);
+        assert_eq!(local_past(at(3), at(3)), local_hm(at(3)));
+        assert_eq!(local_past(at(2), at(3)), format!("Yesterday {}", local_hm(at(2))));
+        assert_eq!(local_past(at(0), at(3)), format!("{}, {}", month_day(local_day(at(0))), local_hm(at(0))));
+        assert_eq!((month_day(0), month_day(20_000)), ("Jan 1".into(), "Oct 4".into()));
     }
 
     #[test]

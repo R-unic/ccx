@@ -150,6 +150,8 @@ pub struct Transcript {
     pub items: Vec<Item>,
     /// When each row in `items` was created (same indices).
     pub times: Vec<SystemTime>,
+    /// The time rows get while a saved session is loaded; `None` means now.
+    pub saved_at: Option<SystemTime>,
     /// Tokens a message row used, by row index: a reply's output tokens (thinking and tool calls of the same API call
     /// included), on its last text row; a sent message's share of the prompt (an estimate until the next reply starts).
     pub tokens: HashMap<usize, u64>,
@@ -253,6 +255,7 @@ impl Transcript {
         Self {
             items: Vec::new(),
             times: Vec::new(),
+            saved_at: None,
             tokens: HashMap::new(),
             think_secs: HashMap::new(),
             pending_user: None,
@@ -334,7 +337,7 @@ impl Transcript {
         let ix = self.items.len();
         self.touch(ix);
         self.items.push(it);
-        self.times.push(SystemTime::now());
+        self.times.push(self.saved_at.unwrap_or_else(SystemTime::now));
         ix
     }
 

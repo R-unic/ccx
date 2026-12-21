@@ -1070,6 +1070,9 @@ pub enum ThreadEntry {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThreadTurn {
     pub id: String,
+    /// When it began and ended, in seconds since the Unix epoch.
+    pub started: Option<u64>,
+    pub ended: Option<u64>,
     pub entries: Vec<ThreadEntry>,
 }
 
@@ -1088,7 +1091,13 @@ impl ThreadTurn {
 /// The turns of a `thread/read` result. Item kinds ccx has no row for are skipped.
 pub fn thread_turns(result: &Value) -> Vec<ThreadTurn> {
     let turns = result["thread"]["turns"].as_array().into_iter().flatten();
-    turns.map(|t| ThreadTurn { id: s(&t["id"]), entries: t["items"].as_array().into_iter().flatten().filter_map(thread_entry).collect() }).collect()
+    let turn = |t: &Value| ThreadTurn {
+        id: s(&t["id"]),
+        started: t["startedAt"].as_u64(),
+        ended: t["completedAt"].as_u64(),
+        entries: t["items"].as_array().into_iter().flatten().filter_map(thread_entry).collect(),
+    };
+    turns.map(turn).collect()
 }
 
 /// [`thread_turns`] as one flat list.
@@ -1556,7 +1565,7 @@ mod tests {
             {"type": "commandExecution", "id": "c2", "command": "rm", "status": "failed", "exitCode": 1, "aggregatedOutput": "no"},
             {"type": "commandExecution", "id": "c3", "command": "sleep", "status": "inProgress"},
             {"type": "somethingNew"}
-        ]}, {"id": "t2", "items": [
+        ]}, {"id": "t2", "startedAt": 60, "completedAt": 65, "items": [
             {"type": "plan", "id": "p1", "text": "1. Do it"},
             {"type": "imageView", "id": "i1", "path": "C:\\a.png"},
             {"type": "agentMessage", "id": "m1", "text": "done"}
@@ -1564,6 +1573,7 @@ mod tests {
         let turns = thread_turns(&r);
         assert_eq!((turns[0].prompt(), turns[0].answer()), (Some("a"), None));
         assert_eq!((turns[1].id.as_str(), turns[1].prompt(), turns[1].answer()), ("t2", None, Some("done")));
+        assert_eq!((turns[0].started, turns[1].started, turns[1].ended), (None, Some(60), Some(65)));
         assert!(matches!(&turns[1].entries[0], ThreadEntry::Tool { name, input, .. } if name == "ExitPlanMode" && input["plan"] == "1. Do it"));
         assert!(matches!(&turns[1].entries[1], ThreadEntry::Tool { name, result: Some(_), .. } if name == "Read"));
         let e = thread_entries(&r);

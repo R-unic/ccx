@@ -869,7 +869,8 @@ fn push_saved_user(t: &mut Transcript, text: &str) {
 const FULL_HISTORY: usize = 200_000;
 
 fn load_history_into_max(t: &mut Transcript, path: &std::path::Path, max: usize) {
-    for e in ccx_history::load_history(path, max) {
+    for (at, e) in ccx_history::load_history_timed(path, max) {
+        t.saved_at = at.map(|ms| std::time::UNIX_EPOCH + Duration::from_millis(ms));
         match e {
             ccx_history::HistoryEntry::Message(ccx_history::Role::User, text) => push_saved_user(t, &text),
             ccx_history::HistoryEntry::Message(ccx_history::Role::Assistant, text) => t.push_history_text(&text),
@@ -878,6 +879,7 @@ fn load_history_into_max(t: &mut Transcript, path: &std::path::Path, max: usize)
             ccx_history::HistoryEntry::Tool { id, name, input, result, is_error } => t.push_history_tool(&id, &name, input, result, is_error),
         }
     }
+    t.saved_at = None;
     // Tasks the session started elsewhere (e.g. plain Claude Code) and that have not reported finishing.
     let pending = ccx_history::pending_tasks(path);
     ccx_log::info!("history {}: {} unfinished background task(s)", path.display(), pending.len());
