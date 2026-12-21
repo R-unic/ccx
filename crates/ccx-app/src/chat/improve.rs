@@ -80,6 +80,11 @@ fn retro_hint(signals: &SessionSignals, reviewed: bool) -> Option<String> {
     (!reviewed && signals.worth_a_retro()).then(|| signals.summary())
 }
 
+/// A run's cost, when there is one: ChatGPT reports none, so its runs show no figure.
+pub(super) fn dollars(usd: f64, places: usize) -> Option<String> {
+    (usd > 0.0).then(|| format!("${usd:.places$}"))
+}
+
 /// Add a finished run's cost to the weekly ledger (not in tests).
 pub(super) fn record_spend(usd: f64, what: &str) {
     if cfg!(test) {
@@ -276,7 +281,7 @@ impl ChatView {
         let fallback = self.cwd.clone();
         let thread = id.clone();
         self.improve.running.insert(id.clone());
-        self.transcript.push_notice(Notice::Info(format!("Retro started: reviewing this session's friction (one short {} run).", agent.cli())));
+        self.transcript.push_notice(Notice::Info(format!("Retro started: reviewing this session's friction (one short {} run).", agent.name())));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let r = cx
@@ -305,12 +310,13 @@ impl ChatView {
                     Ok((rep, inbox)) => {
                         this.improve.inbox = inbox;
                         record_spend(rep.cost_usd, "retro");
+                        let cost = dollars(rep.cost_usd, 3).map(|c| format!(" ({c})")).unwrap_or_default();
                         let msg = if rep.signals.evidence.is_empty() {
                             "Retro: no friction found in this session; nothing to propose.".to_owned()
                         } else if rep.added == 0 {
-                            format!("Retro: nothing new to propose (${:.3}).", rep.cost_usd)
+                            format!("Retro: nothing new to propose{cost}.")
                         } else {
-                            format!("Retro: {} proposal{} in the Self-improvement view (context panel → Improvements → Review) (${:.3}).", rep.added, if rep.added == 1 { "" } else { "s" }, rep.cost_usd)
+                            format!("Retro: {} proposal{} in the Self-improvement view (context panel → Improvements → Review){cost}.", rep.added, if rep.added == 1 { "" } else { "s" })
                         };
                         ccx_log::info!("retro for {id}: {msg}");
                         this.transcript.push_notice(Notice::Info(msg));
@@ -855,6 +861,12 @@ mod tests {
     }
     use ccx_workflow::retro::Draft;
     use ccx_workflow::signals::SessionSignals;
+
+    #[test]
+    fn a_run_without_a_cost_shows_no_figure() {
+        assert_eq!(super::dollars(0.0, 2), None);
+        assert_eq!(super::dollars(0.0123, 3).as_deref(), Some("$0.012"));
+    }
 
     fn proposal(id: u64, folder: &std::path::Path, status: PStatus) -> ccx_workflow::inbox::Proposal {
         ccx_workflow::inbox::Proposal { id, folder: folder.to_path_buf(), session_id: String::new(), created_unix_ms: 0, kind: ProposalKind::Note, text: String::new(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None }
