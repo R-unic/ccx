@@ -74,7 +74,7 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    [agent-accounts-and-messaging.md](agent-accounts-and-messaging.md#a-accounts-behind-a-trait).
 9. **Reword the rest (started 2026-12-18: the permission, question and plan cards, the tray notifications, the "always allow" and permission-mode notices and the follow-up notice use the session's
    agent name; also the start screen, the no-folder tooltips, the merge-conflict notice, the handoff suggestion, the
-   notification test and the git panel's "edits" button and chip; left Claude-only on purpose: held messages, rewind,
+   notification test and the git panel's "edits" button and chip; 2026-12-20: the plan-feedback and deny-message boxes, the separate-copy hint, the window title, the Run-button tooltip, the unused-MCP tip, the system-prompt box and the usage panel's own-runs note; left Claude-only on purpose: held messages, rewind,
    limit wrap-up, hot reload).** Transcript rows, chips, tips, tray text, workflows and retro screens still say "Claude" in
    places; convert them to `{agent}`/`agent.name()`. Update README and the screenshots.
 
