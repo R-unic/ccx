@@ -4,6 +4,7 @@
 use super::*;
 use ccx_proto::codex::{ThreadEntry, ThreadSummary, ThreadTurn};
 use ccx_session::codex_history::{self, Codex};
+use std::collections::BTreeSet;
 
 /// Saved ChatGPT threads listed per folder at first, and added by each "Show older ChatGPT sessions" click at the end of the list.
 pub(super) const CODEX_PAGE: u32 = 30;
@@ -55,7 +56,9 @@ impl ChatView {
         if self.state.set_codex_login_of(&info.id, login) {
             self.save_state();
         }
-        self.new_session(info.env.id.clone(), cx);
+        // A separate copy that was removed: the conversation goes on in the project's folder.
+        let gone = chips::is_session_worktree(&info.env.id) && !info.env.id.is_dir();
+        self.new_session(if gone { ccx_history::project_of(&info.env.id) } else { info.env.id.clone() }, cx);
         if self.agent != ccx_session::Agent::Codex {
             self.session = None;
             self.agent = ccx_session::Agent::Codex;
@@ -143,14 +146,20 @@ pub(super) fn thread_lines(turns: &[ThreadTurn]) -> Vec<ccx_history::Line> {
     out
 }
 
-/// The saved Codex threads of login `login` started in `folder`, as sidebar rows. Empty when `codex` cannot be asked.
-pub(super) fn codex_saved(codex: &Codex, login: u32, folder: &std::path::Path, limit: u32) -> (Vec<ccx_history::SessionInfo>, bool) {
-    let (threads, next) = codex_history::list_threads_page(codex, Some(folder), limit, None, None).unwrap_or_else(|e| {
+/// The saved Codex threads of login `login` started in `folder` or in one of the worktrees `copies` of it, as sidebar rows.
+/// Empty when `codex` cannot be asked.
+pub(super) fn codex_saved(codex: &Codex, login: u32, folder: &std::path::Path, copies: &BTreeSet<PathBuf>, limit: u32) -> (Vec<ccx_history::SessionInfo>, bool) {
+    let folders: Vec<&std::path::Path> = std::iter::once(folder).chain(copies.iter().map(PathBuf::as_path).filter(|c| ccx_history::project_of(c) == folder)).collect();
+    let (threads, next) = codex_history::list_threads_page(codex, &folders, limit, None, None).unwrap_or_else(|e| {
         ccx_log::warn!("codex thread list failed: {e}");
         (Vec::new(), None)
     });
-    let env = ccx_history::Environment::from_path(folder);
-    (threads.into_iter().map(|t| thread_info(t, env.clone(), login)).collect(), next.is_some())
+    let row = |t: ThreadSummary| {
+        let own = std::path::Path::new(&t.cwd);
+        let env = ccx_history::Environment::from_path(if chips::is_session_worktree(own) { own } else { folder });
+        thread_info(t, env, login)
+    };
+    (threads.into_iter().map(row).collect(), next.is_some())
 }
 
 /// A saved thread of login `login` as a session row.
@@ -198,7 +207,7 @@ pub(super) fn codex_search(codex: &Codex, login: u32, query: &str) -> Vec<ccx_hi
         .into_iter()
         .map(|h| hit(h.thread, around(&h.snippet, query, 160)))
         .collect();
-    match codex_history::list_threads_page(codex, None, 50, None, Some(query)) {
+    match codex_history::list_threads_page(codex, &[], 50, None, Some(query)) {
         Ok((threads, _)) => {
             for t in threads {
                 if !out.iter().any(|h| h.session.id == t.id) {

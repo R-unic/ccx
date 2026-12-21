@@ -351,3 +351,59 @@ fn the_claude_default_is_not_named_after_a_chatgpt_model(cx: &mut TestAppContext
         assert_ne!(v.claude_default_now(), own);
     });
 }
+
+/// "Separate copy" gives a ChatGPT session a git worktree of its own. The conversation is listed under the project, reopens
+/// in its copy, and goes on in the project's folder once the copy is removed.
+#[gpui::test]
+fn a_separate_copy_is_a_worktree_of_its_own(cx: &mut TestAppContext) {
+    let (d, threads) = (tempfile::tempdir().unwrap(), log("copy-threads"));
+    std::fs::write(d.path().join("a.txt"), "a\n").unwrap();
+    for a in [&["init", "-q"][..], &["config", "user.email", "t@example.com"], &["config", "user.name", "t"], &["add", "."], &["commit", "-qm", "start"]] {
+        assert!(std::process::Command::new("git").args(a).current_dir(d.path()).status().unwrap().success());
+    }
+    let project = ccx_history::canonical(d.path());
+    let (view, cx) = open_env(cx, vec![("MOCK_CLAUDE_THREADS_LOG".into(), threads.clone().into())]);
+    view.update(cx, |v, cx| {
+        v.settings.remember_worktree = false;
+        v.new_session(project.clone(), cx);
+        v.toggle_worktree(cx);
+    });
+    send(&view, cx, "hi");
+    wait(&view, cx, "the turn", |v| idle(v) && v.turns == 1);
+    let (copy, codex) = view.read_with(cx, |v, _| {
+        let copy = PathBuf::from(&v.transcript.init.as_ref().unwrap().cwd);
+        assert!(copy.join("a.txt").exists() && chips::is_session_worktree(&copy), "{}", copy.display());
+        assert_eq!((v.state.codex_copy_of.get("mock-thread"), v.project_folder()), (Some(&copy), project.clone()));
+        (copy, v.codex_bin().unwrap())
+    });
+    let (rows, _) = chatgpt_history::codex_saved(&codex, 0, &project, &[copy.clone(), PathBuf::from("C:\\other\\.claude\\worktrees\\w")].into(), 10);
+    let env = |id: &str| rows.iter().find(|r| r.id == id).map(|r| r.env.id.clone());
+    assert_eq!((env("old-thread"), env("copy-thread")), (Some(project.clone()), Some(copy.clone())), "only this project's copies are asked for");
+
+    let row = ccx_history::SessionInfo { id: "mock-thread".into(), path: chatgpt_history::thread_path("mock-thread"), ..rows.into_iter().find(|r| r.id == "copy-thread").unwrap() };
+    let resumed = |cx: &mut VisualTestContext, what: &str| {
+        view.update(cx, |v, cx| {
+            let uid = v.uid;
+            v.new_session(project.clone(), cx);
+            v.confirm_close = Some(uid);
+            v.close_live(uid, cx);
+            v.open_saved(row.clone(), cx);
+        });
+        let _ = std::fs::remove_file(&threads);
+        send(&view, cx, what);
+        wait(&view, cx, what, |v| idle(v) && v.turns == 1);
+        let r = logged(&threads).into_iter().find(|r| r["method"] == "thread/resume").expect("a thread/resume request");
+        let told = view.read_with(cx, |v, _| (v.cwd.clone(), v.transcript.items.iter().any(|i| matches!(i, Item::Notice(Notice::Info(t)) if t.contains("was removed")))));
+        (r["params"]["cwd"].as_str().map(PathBuf::from), told)
+    };
+    assert_eq!(resumed(cx, "again"), (None, (copy.clone(), false)), "the thread stays in its copy");
+    // Its process runs in the copy, so the folder is free only once that has ended.
+    view.update(cx, |v, _| v.stop_session());
+    let until = Instant::now() + Duration::from_secs(10);
+    while let Err(e) = ccx_git::remove_worktree(&project, &copy, "HEAD", true, true) {
+        assert!(Instant::now() < until, "{e}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(resumed(cx, "once more"), (Some(project.clone()), (project.clone(), true)));
+    let _ = std::fs::remove_file(&threads);
+}

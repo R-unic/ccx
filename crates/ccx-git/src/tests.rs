@@ -100,6 +100,27 @@ fn commit_file(d: &std::path::Path, name: &str, text: &str) {
 }
 
 #[test]
+fn a_session_worktree_gets_a_name_and_stays_out_of_git_status() {
+    let d = repo();
+    std::fs::create_dir(d.path().join("sub")).unwrap();
+    commit_file(d.path(), "sub/b.txt", "b\n");
+    let one = add_session_worktree(d.path(), "chatgpt").unwrap();
+    let two = add_session_worktree(&d.path().join("sub"), "chatgpt").unwrap();
+    assert!(one.join("a.txt").exists() && one.file_name().unwrap().to_string_lossy().starts_with("chatgpt-"), "{}", one.display());
+    assert!(two.ends_with("sub") && two.join("b.txt").exists() && !two.starts_with(&one), "the same subfolder of a copy of its own: {}", two.display());
+    assert!(!one.to_string_lossy().contains('/'), "{}", one.display());
+    assert_eq!(status(d.path()).unwrap().unwrap().entries.len(), 0, "the copies are not untracked files of the main checkout");
+    let exclude = std::fs::read_to_string(d.path().join(".git/info/exclude")).unwrap();
+    assert_eq!(exclude.matches(".claude/worktrees/").count(), 1, "said once: {exclude}");
+    // Its work merges back like a Claude session's.
+    commit_file(&one, "c.txt", "c\n");
+    assert!(matches!(auto_merge(&one), AutoMerge::Merged { commits: 1, .. }));
+    let empty = tempfile::tempdir().unwrap();
+    git(empty.path(), &["init", "-q"]);
+    assert!(add_session_worktree(empty.path(), "chatgpt").unwrap_err().contains("no commit"));
+}
+
+#[test]
 fn auto_merge_takes_committed_work_and_nothing_else() {
     let d = repo();
     std::fs::write(d.path().join(".gitignore"), ".claude/\n").unwrap();

@@ -21,7 +21,7 @@ comment at the top of each source file, so to change a line here, change the doc
 | [`ccx-md`](#ccx-md) | `crates/ccx-md` | - |
 | [`ccx-proc`](#ccx-proc) | `crates/ccx-proc` | - |
 | [`ccx-proto`](#ccx-proto) | `crates/ccx-proto` | - |
-| [`ccx-session`](#ccx-session) | `crates/ccx-session` | `ccx-checkpoint`, `ccx-log`, `ccx-md`, `ccx-proc`, `ccx-proto`, `ccx-usage`, `ccx-workflow` |
+| [`ccx-session`](#ccx-session) | `crates/ccx-session` | `ccx-checkpoint`, `ccx-git`, `ccx-log`, `ccx-md`, `ccx-proc`, `ccx-proto`, `ccx-usage`, `ccx-workflow` |
 | [`ccx-term`](#ccx-term) | `crates/ccx-term` | `ccx-proc` |
 | [`ccx-tray`](#ccx-tray) | `crates/ccx-tray` | - |
 | [`ccx-usage`](#ccx-usage) | `crates/ccx-usage` | - |

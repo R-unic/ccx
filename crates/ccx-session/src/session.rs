@@ -125,8 +125,11 @@ pub struct SessionConfig {
     pub resume_at: Option<String>,
     pub env: Vec<(OsString, OsString)>,
     /// Start in a new git worktree (`claude --worktree`, the CLI's own mechanism, under `<cwd>\.claude\worktrees`).
-    /// Ignored when resuming: a resumed session already knows its folder.
+    /// Ignored when resuming: a resumed session already knows its folder. Codex has no such flag, so ccx makes the worktree
+    /// and starts the thread in it; with `resume` it says that the thread runs in one.
     pub worktree: bool,
+    /// Codex, with `resume`: the thread's own folder is gone, so carry on in `cwd`.
+    pub moved: bool,
     /// `--effort` level (`low`, `medium`, `high`, `xhigh`, `max`); `None` = the CLI's own default.
     pub effort: Option<String>,
     /// Ultracode on: passed as inline settings (`{"ultracode":true}`), the same switch `/effort ultracode` flips.
@@ -198,7 +201,7 @@ impl Default for SessionConfig {
 
 impl SessionConfig {
     pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
-        Self { agent: crate::agent::Agent::Claude, program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false, pin: None, mcp_config: None, codex_hooks: Vec::new(), codex_trust: None, terse: false }
+        Self { agent: crate::agent::Agent::Claude, program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, moved: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false, pin: None, mcp_config: None, codex_hooks: Vec::new(), codex_trust: None, terse: false }
     }
 
     /// `-c mcp_servers.<name>={...}` overrides for Codex from the same inline JSON Claude gets as `--mcp-config`, so the
@@ -739,9 +742,13 @@ impl Session {
         ccx_log::debug!("spawn args={:?}", config.args());
         let shows_held = config.messaging == Some(true) && config.agent == crate::agent::Agent::Claude;
         let name = config.name.clone().filter(|_| shows_held);
+        let copy_of = (config.agent == crate::agent::Agent::Codex && config.worktree && config.resume.is_none()).then(|| config.cwd.clone());
         let carried = Carried { config, busy: false, next_id: 1, identity: Default::default(), stderr_tail: Vec::new(), stdout_pending: Vec::new(), stderr_pending: Vec::new(), name, codex: None };
         let session = Session::adopt(Detached { child, carried }, queue)?;
         if let Some(cx) = &session.shared.codex {
+            if let Some(dir) = copy_of {
+                codex::make_copy(session.shared.clone(), session.pid, dir)?;
+            }
             // The rest of the handshake (`initialized`, `thread/start`) follows the answer, on the reader thread.
             cx.lock().unwrap().send(&session.shared, session.pid, Some(Wait::Initialize), |id| ccx_proto::codex::out::initialize(id, "ccx", env!("CARGO_PKG_VERSION")))?;
         }

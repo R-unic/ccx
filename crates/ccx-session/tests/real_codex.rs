@@ -261,16 +261,16 @@ fn real_codex_apply_patch_reaches_the_guard_ledger() {
 #[ignore]
 fn real_codex_thread_list_pages_and_searches_with_no_turn() {
     let codex = codex_history::Codex::from(ccx_proc::resolve_program("codex").expect("codex not found"));
-    let (first, next) = codex_history::list_threads_page(&codex, None, 2, None, None).unwrap();
+    let (first, next) = codex_history::list_threads_page(&codex, &[], 2, None, None).unwrap();
     println!("page 1: {} threads, next cursor: {}", first.len(), next.is_some());
     if let Some(c) = next {
-        let (second, _) = codex_history::list_threads_page(&codex, None, 2, Some(&c), None).unwrap();
+        let (second, _) = codex_history::list_threads_page(&codex, &[], 2, Some(&c), None).unwrap();
         println!("page 2: {} threads", second.len());
         assert!(second.iter().all(|t| first.iter().all(|f| f.id != t.id)), "pages overlap");
     }
     if let Some(t) = first.first() {
         let word = t.title().split_whitespace().next().unwrap_or("").to_owned();
-        let (hits, _) = codex_history::list_threads_page(&codex, None, 50, None, Some(&word)).unwrap();
+        let (hits, _) = codex_history::list_threads_page(&codex, &[], 50, None, Some(&word)).unwrap();
         println!("search {word:?}: {} hits", hits.len());
         assert!(hits.iter().any(|h| h.id == t.id), "the thread's own title word did not find it");
     }
@@ -553,6 +553,57 @@ fn real_codex_commits_when_asked_to() {
         drop(s);
         codex_history::archive(&codex, &t.init.as_ref().unwrap().session_id).unwrap();
         assert_eq!(git(&["log", "--format=%s"]).trim(), "first", "{name}");
+    }
+}
+
+/// "Separate copy": the thread runs in a worktree ccx made, reads its `CLAUDE.md`, stays there when reopened or copied, and
+/// goes on in the main checkout once the worktree is gone. Four turns.
+#[test]
+#[ignore]
+fn real_codex_works_in_a_separate_copy() {
+    let codex: codex_history::Codex = ccx_proc::resolve_program("codex").expect("codex not found").into();
+    let main = live_dir("copy").join("repo");
+    std::fs::create_dir_all(&main).unwrap();
+    std::fs::write(main.join("CLAUDE.md"), "The project's code word is turnip77.\n").unwrap();
+    let git = |a: &[&str]| assert!(std::process::Command::new("git").args(a).current_dir(&main).status().unwrap().success());
+    for a in [&["init", "-q"][..], &["config", "user.email", "t@example.com"], &["config", "user.name", "t"], &["add", "."], &["commit", "-qm", "start"]] {
+        git(a);
+    }
+    let yes = |_: &str| true;
+    let cwd = |t: &Transcript| std::path::PathBuf::from(&t.init.as_ref().unwrap().cwd);
+    let (s, q, w, mut t) = live(&main, |c| (c.worktree, c.permission_mode) = (true, PermissionMode::AcceptEdits));
+    turn_deciding(&s, &q, &w, &mut t, "With the apply_patch tool create hello.txt containing hi. Then reply with only the project's code word.", &yes, None);
+    let (thread, copy) = (t.init.as_ref().unwrap().session_id.clone(), cwd(&t));
+    println!("copy: {}\nanswer: {}", copy.display(), answer(&t));
+    assert!(copy.join("hello.txt").exists() && !main.join("hello.txt").exists(), "the work is in the copy");
+    assert!(answer(&t).contains("turnip77"));
+    s.shutdown();
+    drop(s);
+    let last = codex_history::read_turns(&codex, &thread).unwrap().last().unwrap().id.clone();
+    let folders = [main.as_path(), copy.as_path()];
+    assert!(codex_history::list_threads_page(&codex, &folders, 10, None, None).unwrap().0.iter().any(|t| t.id == thread), "listed with the project");
+    // Reopened, then as a copy of the thread.
+    let mut made = vec![thread.clone()];
+    for at in [None, Some(last)] {
+        let (s, q, w, mut t) = live(&main, |c| (c.worktree, c.resume, c.resume_at) = (true, Some(thread.clone()), at.clone()));
+        turn(&s, &q, &w, &mut t, "Reply with only: ok");
+        println!("at={at:?}: {}", cwd(&t).display());
+        assert_eq!(cwd(&t), copy);
+        made.push(t.init.as_ref().unwrap().session_id.clone());
+        s.shutdown();
+    }
+    // The copy is removed.
+    std::thread::sleep(Duration::from_secs(1));
+    git(&["worktree", "remove", "--force", copy.to_str().unwrap()]);
+    let (s, q, w, mut t) = live(&main, |c| (c.moved, c.resume) = (true, Some(thread.clone())));
+    turn_deciding(&s, &q, &w, &mut t, "Run Get-Location in the shell and reply with only the path it prints.", &yes, None);
+    println!("moved: {} answer: {}", cwd(&t).display(), answer(&t));
+    assert_eq!(cwd(&t), main);
+    s.shutdown();
+    drop(s);
+    made.dedup();
+    for id in made {
+        codex_history::archive(&codex, &id).unwrap();
     }
 }
 

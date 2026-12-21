@@ -1013,6 +1013,7 @@ name = "ccx-session"
 version = "0.56.0"
 dependencies = [
  "ccx-checkpoint",
+ "ccx-git",
  "ccx-log",
  "ccx-md",
  "ccx-proc",

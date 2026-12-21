@@ -234,6 +234,7 @@ impl ChatView {
         self.swap_saved();
         let archived = self.state.archived.clone();
         let codex = self.codex_programs();
+        let copies: std::collections::BTreeSet<PathBuf> = self.state.codex_copy_of.values().cloned().collect();
         let limit = self.codex_limit;
         cx.spawn(async move |this, cx| {
             let (found, more) = cx
@@ -246,7 +247,7 @@ impl ChatView {
                     let mut more = Vec::new();
                     for (login, program) in &codex {
                         for (folder, list) in &mut found {
-                            let (rows, has_more) = codex_saved(program, *login, folder, limit);
+                            let (rows, has_more) = codex_saved(program, *login, folder, &copies, limit);
                             more.push((folder.clone(), has_more));
                             merge_codex_threads(list, rows, |id| archived.contains(id));
                         }

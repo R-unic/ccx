@@ -141,7 +141,7 @@ fn call(codex: &Codex, request: impl FnOnce(u64) -> String) -> std::io::Result<V
 
 /// Start the kept server ahead of the first history call (blocks: call from a worker thread).
 pub fn warm(codex: &Codex) {
-    let _ = call(codex, |id| out::thread_list_page(id, None, 1, None, None));
+    let _ = call(codex, |id| out::thread_list_page(id, &[], 1, None, None));
 }
 
 /// [`call`] for a process the caller has set up (arguments, working folder, environment).
@@ -184,14 +184,15 @@ pub(crate) fn call_spec(spec: &SpawnSpec, request: impl FnOnce(u64) -> String) -
 
 /// The most recent threads (newest first), those started in `cwd` when it is given.
 pub fn list_threads(codex: &Codex, cwd: Option<&Path>, limit: u32) -> std::io::Result<Vec<ThreadSummary>> {
-    Ok(list_threads_page(codex, cwd, limit, None, None)?.0)
+    Ok(list_threads_page(codex, cwd.as_slice(), limit, None, None)?.0)
 }
 
-/// One page of threads and the cursor of the next (`None` at the end). `cursor` continues a previous page; `search`
+/// One page of the threads started in any of `cwds` (none: anywhere) and the cursor of the next (`None` at the end). `cursor` continues a previous page; `search`
 /// keeps the threads whose title contains it (the server filters, so a search needs no local index).
-pub fn list_threads_page(codex: &Codex, cwd: Option<&Path>, limit: u32, cursor: Option<&str>, search: Option<&str>) -> std::io::Result<(Vec<ThreadSummary>, Option<String>)> {
-    let cwd = cwd.map(|c| c.to_string_lossy().into_owned());
-    let result = call(codex, |id| out::thread_list_page(id, cwd.as_deref(), limit, cursor, search))?;
+pub fn list_threads_page(codex: &Codex, cwds: &[&Path], limit: u32, cursor: Option<&str>, search: Option<&str>) -> std::io::Result<(Vec<ThreadSummary>, Option<String>)> {
+    let cwds: Vec<_> = cwds.iter().map(|c| c.to_string_lossy()).collect();
+    let cwds: Vec<&str> = cwds.iter().map(|c| c.as_ref()).collect();
+    let result = call(codex, |id| out::thread_list_page(id, &cwds, limit, cursor, search))?;
     Ok(parse_thread_list(&result))
 }
 

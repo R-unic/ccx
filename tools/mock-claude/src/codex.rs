@@ -95,7 +95,9 @@ pub fn run() {
                 notify("turn/completed", json!({"threadId": thread, "turn": {"id": turn, "status": "completed", "durationMs": 7}}));
             }
             Some("thread/list") => {
-                let cwd = p["cwd"].as_str().unwrap_or("C:\\mock").to_owned();
+                // Asked for several folders, the last thread is one that ran in the last of them (a separate copy).
+                let copy = p["cwd"].as_array().and_then(|a| a.last()).cloned();
+                let cwd = p["cwd"].as_str().or(p["cwd"][0].as_str()).unwrap_or("C:\\mock").to_owned();
                 // Recent times, so a screenshot's sidebar shows ages such as "2h" (order is all the tests read).
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                 let t = |id: &str, preview: &str, at: u64, parent: Value| json!({"id": id, "name": null, "preview": preview, "cwd": cwd, "createdAt": at, "updatedAt": at, "model": "gpt-mock", "parentThreadId": parent});
@@ -105,6 +107,12 @@ pub fn run() {
                 } else {
                     (vec![t("old-thread", "earlier question", now - 7_200, Value::Null), t("sub-thread", "a sub-agent", now - 7_300, json!("old-thread"))], Value::String("page2".into()))
                 };
+                let mut data = data;
+                if let Some(c) = copy {
+                    let mut own = t("copy-thread", "asked in a copy", now - 3_600, Value::Null);
+                    own["cwd"] = c;
+                    data.push(own);
+                }
                 let term = p["searchTerm"].as_str().unwrap_or("");
                 let data: Vec<Value> = data.into_iter().filter(|d| d["preview"].as_str().unwrap_or("").contains(term)).collect();
                 send(json!({"id": id, "result": {"data": data, "nextCursor": next}}));

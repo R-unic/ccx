@@ -65,6 +65,52 @@ pub fn add_worktree(dir: &Path, name: &str) -> Result<PathBuf, String> {
     if o.ok { Ok(path) } else { Err(o.stderr.trim().to_owned()) }
 }
 
+/// Names for [`add_session_worktree`]: two words, easier to tell apart in a branch list than a number.
+const FIRST: [&str; 16] = ["amber", "brisk", "calm", "clever", "coral", "eager", "gentle", "golden", "jolly", "lucid", "mellow", "nimble", "quiet", "rapid", "silver", "vivid"];
+const SECOND: [&str; 16] = ["badger", "brook", "cedar", "comet", "falcon", "fern", "harbor", "heron", "lantern", "maple", "meadow", "otter", "pebble", "sparrow", "willow", "zephyr"];
+
+/// [`add_worktree`] for a session whose CLI has no `--worktree` of its own, named `<prefix>-<word>-<word>`. Returns the
+/// folder in it that `dir` is in the main checkout.
+pub fn add_session_worktree(dir: &Path, prefix: &str) -> Result<PathBuf, String> {
+    let inside = run(dir, &["rev-parse", "--show-prefix"])?;
+    if !inside.ok {
+        return Err(inside.stderr.trim().to_owned());
+    }
+    if !run(dir, &["rev-parse", "--verify", "-q", "HEAD"])?.ok {
+        return Err("the repository has no commit to copy yet".into());
+    }
+    hide_worktrees(dir);
+    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as usize);
+    let named = (0..8).map(|i| seed + i * 17).map(|n| format!("{prefix}-{}-{}", FIRST[n % 16], SECOND[n / 16 % 16])).chain([format!("{prefix}-{seed}")]);
+    let mut taken = String::new();
+    for name in named {
+        match add_worktree(dir, &name) {
+            Ok(root) => {
+                let same = root.join(inside.stdout.trim());
+                // Rebuilt from its parts: git answers with forward slashes.
+                return Ok(if same.is_dir() { same } else { root }.components().collect());
+            }
+            Err(e) if e.contains("already exists") => taken = e,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(taken)
+}
+
+/// Keep `.claude/worktrees` out of the main checkout's `git status`, with the line Claude Code adds to
+/// `.git/info/exclude` itself. Best effort: without it the copies only show up as untracked.
+fn hide_worktrees(dir: &Path) {
+    let ignored = run(&super::root_of(dir), &["check-ignore", "-q", ".claude/worktrees/x"]).is_ok_and(|o| o.ok);
+    let Some(file) = run(dir, &["rev-parse", "--git-path", "info/exclude"]).ok().filter(|o| o.ok && !ignored).map(|o| dir.join(o.stdout.trim())) else { return };
+    let mut text = std::fs::read_to_string(&file).unwrap_or_default();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str("**/.claude/worktrees/\n");
+    let _ = file.parent().map(std::fs::create_dir_all);
+    let _ = std::fs::write(&file, text);
+}
+
 /// What deleting a worktree would lose.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Risk {

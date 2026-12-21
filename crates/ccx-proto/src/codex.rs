@@ -698,6 +698,10 @@ pub mod out {
         pub approval_policy: &'a str,
         pub sandbox: &'a str,
         pub instructions: Option<&'a str>,
+        /// Read `CLAUDE.md` as the project's instructions where there is no `AGENTS.md`.
+        pub claude_md: bool,
+        /// Carry a resumed or copied thread on in this folder; `None` keeps its own.
+        pub cwd: Option<&'a str>,
     }
 
     impl ThreadOptions<'_> {
@@ -709,6 +713,12 @@ pub mod out {
             }
             if let Some(i) = self.instructions {
                 p["developerInstructions"] = i.into();
+            }
+            if self.claude_md {
+                p["config"] = json!({"project_doc_fallback_filenames": ["CLAUDE.md"]});
+            }
+            if let Some(c) = self.cwd {
+                p["cwd"] = c.into();
             }
             p
         }
@@ -833,15 +843,17 @@ pub mod out {
 
     /// One page of saved threads, newest first. `cwd` keeps only threads started in exactly that folder.
     pub fn thread_list(id: u64, cwd: Option<&str>, limit: u32) -> String {
-        thread_list_page(id, cwd, limit, None, None)
+        thread_list_page(id, cwd.as_slice(), limit, None, None)
     }
 
     /// [`thread_list`] for a later page (`cursor` from the previous result's `nextCursor`) and/or only the threads whose
     /// title contains `search` (the server's own substring filter).
-    pub fn thread_list_page(id: u64, cwd: Option<&str>, limit: u32, cursor: Option<&str>, search: Option<&str>) -> String {
+    pub fn thread_list_page(id: u64, cwds: &[&str], limit: u32, cursor: Option<&str>, search: Option<&str>) -> String {
         let mut p = json!({"limit": limit});
-        if let Some(c) = cwd {
-            p["cwd"] = c.into();
+        match cwds {
+            [] => {}
+            [one] => p["cwd"] = (*one).into(),
+            many => p["cwd"] = json!(many),
         }
         if let Some(c) = cursor {
             p["cursor"] = c.into();
@@ -1510,7 +1522,7 @@ mod tests {
     #[test]
     fn a_thread_opens_with_the_same_settings_new_resumed_or_copied() {
         let v = |s: String| serde_json::from_str::<Value>(&s).unwrap()["params"].clone();
-        let o = out::ThreadOptions { model: None, approval_policy: "untrusted", sandbox: "read-only", instructions: Some("be thorough") };
+        let o = out::ThreadOptions { approval_policy: "untrusted", sandbox: "read-only", instructions: Some("be thorough"), ..Default::default() };
         assert_eq!(v(out::thread_start(1, "C:/x", &o)), json!({"cwd": "C:/x", "approvalPolicy": "untrusted", "sandbox": "read-only", "developerInstructions": "be thorough"}));
         assert_eq!(v(out::thread_resume(2, "t", &o)), json!({"threadId": "t", "approvalPolicy": "untrusted", "sandbox": "read-only", "developerInstructions": "be thorough"}));
         let o = out::ThreadOptions { model: Some("gpt-x"), instructions: None, ..o };
@@ -1579,8 +1591,9 @@ mod tests {
         let v = |s: String| serde_json::from_str::<Value>(&s).unwrap();
         assert_eq!(v(out::thread_list(3, Some("C:\\p"), 20))["params"], json!({"limit": 20, "cwd": "C:\\p"}));
         assert_eq!(v(out::thread_read(4, "a"))["params"], json!({"threadId": "a", "includeTurns": true}));
-        assert_eq!(v(out::thread_list_page(5, None, 10, Some("n"), Some("fix")))["params"], json!({"limit": 10, "cursor": "n", "searchTerm": "fix"}));
-        assert_eq!(v(out::thread_list_page(6, None, 10, None, Some("")))["params"], json!({"limit": 10}));
+        assert_eq!(v(out::thread_list_page(4, &["C:\\p", "C:\\p\\.claude\\worktrees\\w"], 20, None, None))["params"]["cwd"], json!(["C:\\p", "C:\\p\\.claude\\worktrees\\w"]));
+        assert_eq!(v(out::thread_list_page(5, &[], 10, Some("n"), Some("fix")))["params"], json!({"limit": 10, "cursor": "n", "searchTerm": "fix"}));
+        assert_eq!(v(out::thread_list_page(6, &[], 10, None, Some("")))["params"], json!({"limit": 10}));
     }
 
     #[test]

@@ -20,9 +20,9 @@ fn worktree_label(on: bool) -> &'static str {
     if on { "Separate copy" } else { "Work on a separate copy" }
 }
 
-/// Whether `dir` is in a worktree made by `claude --worktree` (`<repo>/.claude/worktrees/<name>`). Reads only the
-/// path, as this runs on every render.
-fn is_session_worktree(dir: &Path) -> bool {
+/// Whether `dir` is in a session's worktree (`<repo>/.claude/worktrees/<name>`, made by `claude --worktree`, or by ccx for
+/// ChatGPT). Reads only the path, as this runs on every render.
+pub(super) fn is_session_worktree(dir: &Path) -> bool {
     let parts: Vec<_> = dir.components().map(|c| c.as_os_str()).collect();
     parts.windows(3).any(|w| w[0] == ".claude" && w[1] == "worktrees")
 }
@@ -391,7 +391,7 @@ impl ChatView {
     }
 
     /// The choice, or where the session really is: `worktree` is cleared on a resumed or taken-over session, and
-    /// `claude --worktree` leaves `cwd` at the main checkout, so `init` is what says Claude moved.
+    /// a new session's `cwd` stays at the main checkout, so `init` is what says the agent moved.
     fn worktree_chip_on(&self) -> bool {
         self.worktree || is_session_worktree(&self.cwd) || self.transcript.init.as_ref().is_some_and(|i| is_session_worktree(Path::new(&i.cwd)))
     }

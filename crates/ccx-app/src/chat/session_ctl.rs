@@ -124,6 +124,14 @@ impl ChatView {
             cfg.allowed_tools = j.allowed_tools.clone();
             cfg.worktree = j.worktree && cfg.resume.is_none() && in_git_repo(&self.cwd);
         }
+        // A ChatGPT thread in a separate copy goes on there; once the copy is gone, in the project's folder.
+        let copy = cfg.resume.as_ref().filter(|_| self.agent == ccx_session::Agent::Codex).and_then(|id| self.state.codex_copy_of.get(id));
+        if let Some(there) = copy.map(|c| c.is_dir()) {
+            (cfg.worktree, cfg.moved) = (there, !there);
+            if !there && self.transcript.init.as_ref().is_none_or(|i| chips::is_session_worktree(std::path::Path::new(&i.cwd))) {
+                self.transcript.push_notice(Notice::Info(format!("The separate copy this conversation worked in was removed, so it goes on in {}.", self.cwd.display())));
+            }
+        }
         cfg.resume_at = self.resume_at.take().filter(|_| cfg.resume.is_some());
         if self.agent == ccx_session::Agent::Codex && cfg.resume_at.is_some() && cfg.model.is_none() {
             // A copied thread does not take over its model by itself.

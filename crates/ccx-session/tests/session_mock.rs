@@ -641,6 +641,59 @@ fn codex_resume_and_copy_follow_the_current_settings() {
     let _ = std::fs::remove_file(&log);
 }
 
+/// A repository with one commit, and the runner for git in it.
+fn repo() -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("CLAUDE.md"), "rules\n").unwrap();
+    for a in [&["init", "-q"][..], &["config", "user.email", "t@example.com"], &["config", "user.name", "t"], &["add", "."], &["commit", "-qm", "start"]] {
+        assert!(std::process::Command::new("git").args(a).current_dir(d.path()).status().unwrap().success());
+    }
+    d
+}
+
+#[test]
+fn codex_separate_copy_starts_the_thread_in_a_new_worktree() {
+    let (log, d) = (temp_log("copy"), repo());
+    let mut h = start("simple", &[("MOCK_CLAUDE_THREADS_LOG", log.to_str().unwrap())], |c| {
+        (c.agent, c.worktree, c.cwd) = (Agent::Codex, true, d.path().to_owned());
+    });
+    turn(&mut h, "ping"); // sent before the copy is there
+    let at = std::path::PathBuf::from(&h.t.init.as_ref().unwrap().cwd);
+    assert!(at.join("CLAUDE.md").exists() && at.parent().unwrap().ends_with(".claude/worktrees"), "{}", at.display());
+    let l = logged(&log);
+    assert_eq!((l[0]["method"].as_str(), l[0]["params"]["cwd"].as_str()), (Some("thread/start"), at.to_str()));
+    assert_eq!(l[0]["params"]["config"]["project_doc_fallback_filenames"][0], "CLAUDE.md", "the copy has no AGENTS.md of its own");
+    drop(h);
+    // Reopened, the thread stays where it is; when its copy is gone it goes on in the session's folder.
+    for moved in [false, true] {
+        let _ = std::fs::remove_file(&log);
+        let mut h = start("simple", &[("MOCK_CLAUDE_THREADS_LOG", log.to_str().unwrap())], |c| {
+            (c.agent, c.worktree, c.moved, c.cwd, c.resume) = (Agent::Codex, !moved, moved, d.path().to_owned(), Some("old".into()));
+        });
+        turn(&mut h, "ping");
+        let r = &logged(&log)[0];
+        assert_eq!((r["method"].as_str(), r["params"]["cwd"].as_str()), (Some("thread/resume"), d.path().to_str().filter(|_| moved)));
+    }
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
+fn codex_separate_copy_that_cannot_be_made_ends_the_session_and_not_in_the_main_checkout() {
+    let (log, d) = (temp_log("nocopy"), tempfile::tempdir().unwrap());
+    let mut h = start("simple", &[("MOCK_CLAUDE_THREADS_LOG", log.to_str().unwrap())], |c| {
+        (c.agent, c.worktree, c.cwd) = (Agent::Codex, true, d.path().to_owned());
+    });
+    h.s.send_user_text("ping").unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while h.s.is_alive() && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!h.s.is_alive());
+    h.until("the reason", |t| t.last_result.is_some());
+    assert!(h.t.last_result.as_ref().unwrap().result.as_deref().unwrap().contains("Could not make a separate copy"));
+    assert!(logged(&log).is_empty(), "no thread was started");
+}
+
 #[test]
 fn codex_archive_waits_for_a_closing_session() {
     // The mock counts its refusals per process, so this also needs the kept server to outlive an error answer.
@@ -828,10 +881,10 @@ fn codex_saved_threads_are_listed_and_read_through_the_app_server() {
     assert_eq!(entries[2], ThreadEntry::Assistant("earlier answer".into()));
     assert!(ccx_session::codex_history::list_threads(&"Z:\\no\\such\\codex.exe".into(), None, 1).is_err());
     // Paging and the server-side title search.
-    let (first, next) = ccx_session::codex_history::list_threads_page(&mock, None, 10, None, None).unwrap();
+    let (first, next) = ccx_session::codex_history::list_threads_page(&mock, &[], 10, None, None).unwrap();
     assert_eq!((first.len(), next.as_deref()), (1, Some("page2")));
-    let (second, end) = ccx_session::codex_history::list_threads_page(&mock, None, 10, next.as_deref(), None).unwrap();
+    let (second, end) = ccx_session::codex_history::list_threads_page(&mock, &[], 10, next.as_deref(), None).unwrap();
     assert_eq!((second[0].id.as_str(), end), ("older-thread", None));
-    let (hits, _) = ccx_session::codex_history::list_threads_page(&mock, None, 10, None, Some("nothing like it")).unwrap();
+    let (hits, _) = ccx_session::codex_history::list_threads_page(&mock, &[], 10, None, Some("nothing like it")).unwrap();
     assert!(hits.is_empty());
 }

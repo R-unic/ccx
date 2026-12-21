@@ -57,6 +57,9 @@ pub struct State {
     pub codex_logins: Vec<CodexLogin>,
     /// Session id -> the `codex_logins` id it ran on. No entry: Codex's own login (`~/.codex`).
     pub codex_login_of: BTreeMap<String, u32>,
+    /// ChatGPT session id -> the git worktree it runs in. Codex lists threads by their exact folder, so this is how the
+    /// project's list finds them, also after the worktree was removed.
+    pub codex_copy_of: BTreeMap<String, PathBuf>,
     /// The login new ChatGPT sessions start on: 0 is Codex's own.
     pub codex_login_default: u32,
     /// The highest login number handed out. Numbers are never reused, so a folder left behind is never taken over.
@@ -164,6 +167,7 @@ impl State {
         self.forks.remove(session_id);
         self.agents.remove(session_id);
         self.codex_login_of.remove(session_id);
+        self.codex_copy_of.remove(session_id);
     }
 
     /// A new extra ChatGPT login, numbered after the highest one ever handed out (from 1); its id.
@@ -213,6 +217,15 @@ impl State {
             return self.agents.remove(session_id).is_some();
         }
         self.agents.insert(session_id.to_owned(), key.to_owned()).as_deref() != Some(key)
+    }
+
+    /// Remember the worktree ChatGPT session `session_id` runs in. True when something changed.
+    pub fn set_codex_copy_of(&mut self, session_id: &str, copy: &Path) -> bool {
+        if self.codex_copy_of.get(session_id).is_some_and(|c| c == copy) {
+            return false;
+        }
+        self.codex_copy_of.insert(session_id.to_owned(), copy.to_owned());
+        true
     }
 
     /// The MCP servers `session_id` disconnected (empty when none).

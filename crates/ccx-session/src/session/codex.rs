@@ -75,6 +75,13 @@ pub(super) struct CodexState {
     instructions: Option<String>,
     skills: Vec<Skill>,
     models_known: bool,
+    /// The thread runs in a git worktree.
+    in_copy: bool,
+    /// Its worktree is still being made ([`make_copy`]); true once the thread waits for it.
+    #[serde(skip)]
+    copying: Option<bool>,
+    /// The thread's folder is gone: open it in `cwd`.
+    moved: bool,
 }
 
 impl CodexState {
@@ -96,6 +103,9 @@ impl CodexState {
             instructions: c.append_system_prompt.clone().filter(|p| !p.trim().is_empty()),
             skills: Vec::new(),
             models_known: false,
+            in_copy: c.worktree,
+            copying: (c.worktree && c.resume.is_none()).then_some(false),
+            moved: c.moved,
         }
     }
 
@@ -120,10 +130,15 @@ impl CodexState {
     /// Start, resume or copy the thread. All three carry the current permission mode and instructions, so a thread
     /// opened again follows today's settings and not the ones it was made with.
     fn start_thread(&mut self, sh: &Shared, pid: u32) {
+        if let Some(wanted) = &mut self.copying {
+            *wanted = true;
+            return;
+        }
         let policy = self.mode.codex_policy();
         let (model, instructions) = (self.model.clone(), self.instructions.clone());
-        let o = cout::ThreadOptions { model: model.as_deref(), approval_policy: policy.0, sandbox: policy.1, instructions: instructions.as_deref() };
         let (resume, at, cwd) = (self.resume.clone(), self.resume_at.clone(), self.cwd.clone());
+        // A worktree has only committed files: not an AGENTS.md that ccx made from CLAUDE.md in the main checkout.
+        let o = cout::ThreadOptions { model: model.as_deref(), approval_policy: policy.0, sandbox: policy.1, instructions: instructions.as_deref(), claude_md: self.in_copy, cwd: self.moved.then_some(cwd.as_str()) };
         self.ask(sh, pid, Wait::Thread, |id| match (resume, at) {
             (Some(t), Some(turn)) => cout::thread_fork(id, &t, &turn, &o),
             (Some(t), None) => cout::thread_resume(id, &t, &o),
@@ -172,7 +187,7 @@ impl CodexState {
         }
         self.queued.push(what);
         // The thread could not be opened before (another program had it open): sending is a new try.
-        if !self.waiting.values().any(|w| matches!(w, Wait::Initialize | Wait::Models | Wait::Thread)) {
+        if self.copying.is_none() && !self.waiting.values().any(|w| matches!(w, Wait::Initialize | Wait::Models | Wait::Thread)) {
             self.start_thread(sh, pid);
         }
         Ok(())
@@ -239,6 +254,9 @@ impl CodexState {
             }
             Some(Wait::Thread) => {
                 if let Some(init) = self.tr.thread_ready(&result) {
+                    if !init.cwd.is_empty() {
+                        self.cwd = init.cwd.clone();
+                    }
                     sh.identify(&init);
                     sh.emit(Event::Init(init));
                 }
@@ -274,6 +292,34 @@ impl CodexState {
             Some(Wait::Turn | Wait::Steer(_)) | None => {}
         }
     }
+}
+
+/// Make the git worktree a new session asked for, off the caller's thread and beside the handshake, and start the thread
+/// in it once both are done. When it cannot be made the session ends, as `claude --worktree` does: it must not fall back
+/// to the main checkout, where the user did not want it to work.
+pub(super) fn make_copy(sh: Arc<Shared>, pid: u32, dir: PathBuf) -> std::io::Result<()> {
+    std::thread::Builder::new().name("ccx-copy".into()).spawn(move || {
+        let made = ccx_git::add_session_worktree(&dir, "chatgpt");
+        let Some(cx) = &sh.codex else { return };
+        let mut g = cx.lock().unwrap();
+        let wanted = g.copying.take() == Some(true);
+        match made {
+            Ok(copy) => {
+                ccx_log::info!("pid={pid} made worktree {}", copy.display());
+                g.cwd = copy.display().to_string();
+                if wanted {
+                    g.start_thread(&sh, pid);
+                }
+            }
+            Err(e) => {
+                ccx_log::warn!("pid={pid} no worktree: {e}");
+                g.failed(&sh, pid, Some(Wait::Thread), format!("Could not make a separate copy: {e}"));
+                drop(g);
+                Session::shutdown_shared(&sh);
+            }
+        }
+    })?;
+    Ok(())
 }
 
 impl Shared {
