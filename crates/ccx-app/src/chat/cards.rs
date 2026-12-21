@@ -388,6 +388,8 @@ impl ChatView {
             return;
         }
         self.deny_open = !self.deny_open;
+        let ask = format!("Tell {} what to do instead", self.agent.name());
+        self.deny_composer.update(cx, |c, cx| c.set_placeholder(ask, cx));
         let h = if self.deny_open { self.deny_composer.focus_handle(cx) } else { self.composer.focus_handle(cx) };
         w.focus(&h);
         cx.notify();

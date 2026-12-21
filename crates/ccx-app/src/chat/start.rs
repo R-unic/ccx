@@ -6,7 +6,9 @@ use std::path::Path;
 /// Folders offered as buttons, the current one included.
 const FOLDERS_SHOWN: usize = 4;
 const SEPARATE_COPY: &str = "Work on a separate copy";
-const SEPARATE_COPY_WHY: &str = "Keeps Claude's changes apart from your files until merged.";
+fn separate_copy_why(agent: ccx_session::Agent) -> String {
+    format!("Keeps {}'s changes apart from your files until merged.", agent.name())
+}
 const SEPARATE_COPY_BUSY: &str = "On because another session is working in this folder.";
 
 /// The folder buttons: the current folder, then the others in their given order (pinned, then recent).
@@ -148,7 +150,7 @@ impl ChatView {
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::surface()))
                 .tooltip(ui::tip("Uses a git worktree (.claude/worktrees). Applies when the first message is sent."))
-                .child(div().flex_1().min_w_0().flex().flex_col().child(SEPARATE_COPY).child(div().text_xs().text_color(theme::dim()).child(if self.copy_for_busy && self.worktree { SEPARATE_COPY_BUSY } else { SEPARATE_COPY_WHY })))
+                .child(div().flex_1().min_w_0().flex().flex_col().child(SEPARATE_COPY).child(div().text_xs().text_color(theme::dim()).child(if self.copy_for_busy && self.worktree { SEPARATE_COPY_BUSY.to_owned() } else { separate_copy_why(self.settings.agent) })))
                 .child(switch(self.worktree))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_worktree(cx))),
         )

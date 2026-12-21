@@ -212,7 +212,7 @@ impl Composer {
     }
 
     /// Sets the placeholder shown when no turn is running.
-    pub fn set_placeholder(&mut self, placeholder: &'static str, cx: &mut Context<Self>) {
+    pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.placeholder = placeholder.into();
         cx.notify();
     }

@@ -63,7 +63,11 @@ impl ChatView {
                     md.finish();
                     PlanState { request_id: p.request_id.clone(), md, path: p.input["planFilePath"].as_str().map(str::to_owned), feedback_open: false }
                 });
-                self.plan_feedback.update(cx, |c, cx| c.clear(cx));
+                let ask = format!("What should {} change in the plan?", self.agent.name());
+                self.plan_feedback.update(cx, |c, cx| {
+                    c.clear(cx);
+                    c.set_placeholder(ask, cx);
+                });
             }
             (None, Some(_)) => self.plan = None,
             (None, None) => {}

@@ -1084,7 +1084,7 @@ impl ChatView {
             input
         });
         let system_prompt_input = cx.new(|cx| {
-            let mut c = Composer::new(cx, "Instructions added to Claude's system prompt");
+            let mut c = Composer::new(cx, "Instructions added to the agent's system prompt");
             c.enter_newline = true;
             c.set_text(&crate::settings::Settings::load().system_prompt, cx);
             c

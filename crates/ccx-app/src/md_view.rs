@@ -230,7 +230,7 @@ fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
                             .text_color(theme::accent())
                             .hover(|s| s.bg(theme::surface()))
                             .active(|s| s.opacity(0.7))
-                            .tooltip(ui::tip("Run in the terminal and send Claude the output"))
+                            .tooltip(ui::tip("Run in the terminal and send the agent the output"))
                             .child(ui::spaced_glyph("▶ Run", 14., theme::accent()))
                             .on_click(move |_, w, cx| {
                                 if let Some(h) = cx.try_global::<RunHandler>().cloned() {

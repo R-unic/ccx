@@ -351,7 +351,7 @@ impl ChatView {
                 .children(d.own_runs.iter().map(|(label, runs, t)| {
                     div().flex().justify_between().gap_2().text_xs().child(format!("{label}  ·  {} run{}", fmt_n(*runs), if *runs == 1 { "" } else { "s" })).child(div().flex_none().font_family(ui::MONO).text_color(theme::dim()).child(format!("{} total  ·  {} new  ·  {} out", fmt_n(t.all()), fmt_n(t.input + t.cache_write), fmt_n(t.output))))
                 }))
-                .child(div().text_xs().text_color(theme::dim()).child("Claude runs ccx started itself. They are included in the totals above, and counted from now on: earlier runs kept no token counts."))
+                .child(div().text_xs().text_color(theme::dim()).child("Agent runs ccx started itself. They are included in the totals above, and counted from now on: earlier runs kept no token counts."))
         })
     }
 
