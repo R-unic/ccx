@@ -18,7 +18,7 @@
 
 </div>
 
-ccx wraps the official `claude` CLI and `cswap` in a GPUI window. It uses only supported CLI surfaces (flags, `--settings`, hooks, the stream-json control protocol), so it needs no API key, never reads credentials and never uses skip-permissions.
+ccx wraps the official `claude` CLI (and `cswap` for Claude accounts) and OpenAI's `codex` CLI (ChatGPT sessions) in a GPUI window. It uses only supported CLI surfaces (flags, `--settings`, hooks, the stream-json control protocol, Codex's app-server), so it needs no API key, never reads credentials and never uses skip-permissions.
 
 The headline goal is a measurable difference against plain Claude Code in throughput, efficiency, output quality and usage. Every figure below comes from this repository's fixtures, tests or recorded measurements. Where a feature did **not** pay off, that is stated too.
 
@@ -181,7 +181,7 @@ Run `ccx.exe --hot` from a build of this checkout and ask Claude to change the a
 
 ## Requirements
 
-Windows 11, the [`claude` CLI](https://docs.claude.com/en/docs/claude-code), optionally `cswap` for account switching, and Rust to build from source.
+Windows 11, the [`claude` CLI](https://docs.claude.com/en/docs/claude-code) and/or the [`codex` CLI](https://github.com/openai/codex) signed in to ChatGPT (only needed for ChatGPT sessions), optionally `cswap` for Claude account switching, and Rust to build from source.
 
 ## Limitations
 
@@ -241,7 +241,7 @@ Full figures are in [`docs/findings/measurements.md`](docs/findings/measurements
 
 ## Legal
 
-- **Not affiliated with Anthropic.** ccx is an independent, unofficial client. "Claude" and "Claude Code" are trademarks of Anthropic, PBC, and "Discord" is a trademark of Discord Inc. All trademarks belong to their respective owners and are used only to describe compatibility.
+- **Not affiliated with Anthropic.** ccx is an independent, unofficial client. "Claude" and "Claude Code" are trademarks of Anthropic, PBC, "ChatGPT" and "Codex" are trademarks of OpenAI, and "Discord" is a trademark of Discord Inc. ccx is not affiliated with OpenAI either. All trademarks belong to their respective owners and are used only to describe compatibility.
 - **No warranty.** The software is provided "as is", without warranty of any kind, express or implied, as stated in the MIT license. The authors are not liable for any claim, damages or other liability arising from its use.
 - **Your accounts and usage.** ccx drives the `claude` CLI and can switch between accounts. You are responsible for following the terms of service and usage policies of Anthropic and any other service you use it with.
 - **Your data.** ccx runs locally and stores sessions, settings and logs on your machine. It can run commands and edit files through Claude Code with the permissions you grant. Review what you approve and keep backups.
