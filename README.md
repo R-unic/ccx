@@ -13,8 +13,8 @@
 ![Rust](https://img.shields.io/badge/rust-2021-orange?logo=rust)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows)
 ![UI](https://img.shields.io/badge/UI-GPUI-blueviolet)
-![Tests](https://img.shields.io/badge/tests-440%2B%20written-brightgreen)
-![Crates](https://img.shields.io/badge/workspace-18%20crates-informational)
+![Tests](https://img.shields.io/badge/tests-1000%2B%20written-brightgreen)
+![Crates](https://img.shields.io/badge/workspace-19%20crates-informational)
 
 </div>
 
@@ -85,6 +85,9 @@ Savings are only worth having if the model still sees what it needs.
 | **Input** | `/` command menu, `@` file mentions (gitignore-aware), `AskUserQuestion` modal |
 | **Results** | Tool-result images with a lightbox: fit to window, zoom and pan; copy to the clipboard |
 | **Queue and drafts** | Queue messages while a turn runs; drafts survive restarts |
+| **Dictation** | A mic button and `Ctrl+Shift+D` speak into the composer through Windows speech recognition |
+| **Local models** | The model list has a *Local* group of what Ollama has installed; models Claude Code cannot run on are greyed out with the reason. Chat templates still block most local models, see the [roadmap](docs/roadmap/README.md) |
+| **Rich blocks** | The transcript draws stats cards, status chips, callouts and source pills |
 | **ChatGPT beside Claude** | Pick ChatGPT in the model list to run a session on your `codex` login, next to Claude ones in the same window. Plan review, rewind, branches, search, separate copies, messages between the two, commit drafts and workflows work for both, and every reply says who wrote it. [What differs](docs/design/agents.md#what-a-chatgpt-session-has). No gain over Claude is claimed for it |
 
 ### Run many sessions
