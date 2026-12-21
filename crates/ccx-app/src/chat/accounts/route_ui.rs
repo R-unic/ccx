@@ -82,7 +82,8 @@ impl ChatView {
     /// is never tagged with an account it did not use).
     pub(in crate::chat) fn tag_session_account(&mut self) {
         self.save_pin();
-        if !self.session.as_ref().is_some_and(|s| s.is_alive()) {
+        // cswap's accounts are Claude's: a ChatGPT session runs on none of them.
+        if self.agent != ccx_session::Agent::Claude || !self.session.as_ref().is_some_and(|s| s.is_alive()) {
             return;
         }
         let Some(id) = self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()) else { return };

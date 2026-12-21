@@ -650,7 +650,12 @@ impl ChatView {
                         let saved_agent = show_marks.then(|| saved_agent(&self.state, &s.id));
                         let retro = self.improve.is_suggested(&s.id);
                         // X8.1: which account this session ran under (numbers only), once there is more than one to tell apart.
-                        let acct = (self.accounts.account_count() > 1).then(|| self.state.session_accounts(&s.id)).filter(|l| !l.is_empty());
+                        // A ChatGPT session has a ChatGPT login instead, numbered as on the Accounts page.
+                        let acct = if self.is_chatgpt(&s.id) {
+                            (!self.state.codex_logins.is_empty()).then(|| vec![self.state.codex_login_of(&s.id) + 1])
+                        } else {
+                            (self.accounts.account_count() > 1).then(|| self.state.session_accounts(&s.id)).filter(|l| !l.is_empty())
+                        };
                         let acct_label = acct.as_ref().map(|l| l.iter().map(|n| format!("#{n}")).collect::<Vec<_>>().join("→"));
                         // X8: pinned to an account, whatever account is active.
                         let pin = self.state.account_pin(&s.id).filter(|_| self.accounts.account_count() > 1);
