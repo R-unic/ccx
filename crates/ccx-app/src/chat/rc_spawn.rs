@@ -70,6 +70,8 @@ impl ChatView {
         ccx_log::info!("new session from remote: parent={id} mode={} chars={}", mode.as_str(), req.prompt.chars().count());
         let back = self.uid;
         self.new_session(cwd, cx);
+        // The phone reaches Claude sessions only, whatever agent new sessions use here.
+        self.agent = ccx_session::Agent::Claude;
         let uid = self.uid;
         // Never wider than the parent; never a skip-permissions mode (there is none to inherit).
         self.mode = mode;

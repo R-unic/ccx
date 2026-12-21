@@ -407,3 +407,35 @@ fn a_separate_copy_is_a_worktree_of_its_own(cx: &mut TestAppContext) {
     assert_eq!(resumed(cx, "once more"), (Some(project.clone()), (project.clone(), true)));
     let _ = std::fs::remove_file(&threads);
 }
+
+/// A follow-up of a ChatGPT session is a ChatGPT session with the same model and effort, on the login named for it, also
+/// when new sessions use Claude.
+#[gpui::test]
+fn a_follow_up_stays_with_chatgpt(cx: &mut TestAppContext) {
+    let turns = log("follow");
+    let (view, cx) = open(cx, &turns);
+    let follow = |view: &Entity<ChatView>, cx: &mut VisualTestContext, account: Option<&str>| {
+        view.update(cx, |v, cx| {
+            v.offer.start = Some(crate::handoff::FollowUp { task: "write the docs".into(), account: account.map(str::to_owned) });
+            v.start_follow_ups(cx);
+        });
+    };
+    view.update(cx, |v, cx| {
+        v.state.add_codex_login();
+        (v.codex_model, v.codex_effort) = (Some("gpt-mock".into()), Some("high".into()));
+        v.set_agent(ccx_session::Agent::Claude, cx);
+        v.agent = ccx_session::Agent::Codex;
+    });
+    let old = view.read_with(cx, |v, _| v.uid);
+    follow(&view, cx, Some("Login 9"));
+    view.read_with(cx, |v, _| assert_eq!((v.uid, v.parked.len()), (old, 0), "an unknown login starts nothing"));
+    follow(&view, cx, Some("2"));
+    view.read_with(cx, |v, _| {
+        assert_ne!(v.uid, old);
+        assert_eq!((v.agent, v.codex_model.as_deref(), v.codex_effort.as_deref(), v.codex_login), (ccx_session::Agent::Codex, Some("gpt-mock"), Some("high"), 1));
+        assert!(v.transcript.items.iter().any(|i| matches!(i, Item::Notice(Notice::Info(t)) if t.contains("on Login 2") && t.contains("ChatGPT wrote"))));
+    });
+    wait(&view, cx, "the follow-up's turn", |v| idle(v) && v.turns == 1);
+    assert_eq!(texts(&turns), ["write the docs"]);
+    let _ = std::fs::remove_file(&turns);
+}

@@ -102,6 +102,18 @@ impl ChatView {
         }
     }
 
+    /// The login a user named: by its number as shown ("2" or "Login 2" is [`login_label`](Self::login_label)'s), or by the
+    /// email Codex says it is signed in with.
+    pub(super) fn find_login(&self, spec: &str) -> Result<u32, String> {
+        let want = spec.trim().trim_start_matches('#').to_lowercase();
+        let named = |id: &u32| {
+            let label = self.login_label(*id).to_lowercase();
+            let email = self.login_status(*id).and_then(|s| s.account).and_then(|a| a.email);
+            label == want || label.strip_prefix("login ") == Some(want.as_str()) || email.is_some_and(|e| e.to_lowercase() == want)
+        };
+        self.chatgpt_login_ids().into_iter().find(named).ok_or_else(|| format!("no ChatGPT login matches \"{}\"", spec.trim()))
+    }
+
     /// The `CODEX_HOME` of login `id`: `None` for Codex's own, and for a login removed since.
     pub(super) fn login_home(&self, id: u32) -> Option<PathBuf> {
         self.state.codex_login(id).and_then(|_| login_dir(id))

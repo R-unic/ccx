@@ -72,7 +72,7 @@ impl ChatView {
         }
     }
 
-    /// A new session like session `from` (folder, model, effort, mode), sent the task. It starts in the background; the
+    /// A new session like session `from` (agent, folder, model, effort, mode), sent the task. It starts in the background; the
     /// window moves to it only when `from` is on screen with an empty message box.
     fn start_follow_up(&mut self, from: u64, next: FollowUp, cx: &mut Context<Self>) {
         let watching = from == self.uid && self.composer.read(cx).text().trim().is_empty() && self.attachments.is_empty();
@@ -87,13 +87,21 @@ impl ChatView {
         let copy = self.worktree.then(|| self.transcript.init.as_ref().map(|i| PathBuf::from(&i.cwd))).flatten();
         let (copied, cwd) = (copy.is_some(), copy.unwrap_or_else(|| self.cwd.clone()));
         let (model, effort, ultracode, fast, mode, chain, worktree) = (self.model, self.effort, self.ultracode, self.fast, self.mode, self.offer.chain, self.worktree && !copied);
-        let pin = self.follow_up_pin(next.account.as_deref());
+        // An account named for a ChatGPT session is one of its logins; it has no cswap pin.
+        let chatgpt = self.agent == ccx_session::Agent::Codex;
+        let (pin, login) = match next.account.as_deref() {
+            Some(spec) if chatgpt => (Ok(None), self.find_login(spec)),
+            _ if chatgpt => (Ok(None), Ok(self.codex_login)),
+            account => (self.follow_up_pin(account), Ok(self.codex_login)),
+        };
+        let pin = login.and_then(|login| Ok((pin?, login)));
+        let (agent, codex_model, codex_effort) = (self.agent, self.codex_model.clone(), self.codex_effort.clone());
         if let (Some(i), Some(mut o)) = (at, origin) {
             swap_live!(self, o);
             self.parked.insert(i, o);
         }
-        let pin = match pin {
-            Ok(pin) => pin,
+        let (pin, login) = match pin {
+            Ok(p) => p,
             Err(why) => {
                 ccx_log::info!("follow-up from uid={from} not started: its account cannot be used");
                 self.follow_up_note(from, Notice::Error(format!("The follow-up session was not started: {why}.")), Some(next), cx);
@@ -103,6 +111,7 @@ impl ChatView {
 
         let mut fresh = self.blank_live(cwd);
         (fresh.model, fresh.effort, fresh.ultracode, fresh.fast, fresh.mode) = (model, effort, ultracode, fast, mode);
+        (fresh.agent, fresh.codex_model, fresh.codex_effort, fresh.codex_login) = (agent, codex_model, codex_effort, login);
         // It continues where `from` worked, even if another session is busy in that folder.
         (fresh.worktree, fresh.copy_picked) = (worktree, true);
         fresh.offer.chain = chain + 1;
@@ -112,7 +121,7 @@ impl ChatView {
         if pin.is_some() {
             self.accounts.set_pin(uid, pin);
         }
-        let on = pin.map(|n| format!(" on account #{n}")).unwrap_or_default();
+        let on = if chatgpt && next.account.is_some() { format!(" on {}", self.login_label(login)) } else { pin.map(|n| format!(" on account #{n}")).unwrap_or_default() };
         swap_live!(self, fresh);
         self.transcript.push_notice(Notice::Info(format!("Follow-up to \"{title}\"{on}, with the task {} wrote there.", self.agent.name())));
         let sent = self.submit(next.task.clone(), cx);
@@ -180,7 +189,10 @@ impl ChatView {
         let text = crate::handoff::seed(&crate::handoff::Input { task, latest, note: self.offer.note(), files: &files, todos: &todos, failure: failed.as_ref().map(|(a, b, c)| (a.as_str(), b.as_str(), c.as_str())), original: original.as_deref() });
         self.offer.stage = Stage::Idle;
         let cwd = self.cwd.clone();
+        let like = (self.agent, self.codex_model.clone(), self.codex_effort.clone(), self.codex_login);
         self.new_session(cwd, cx);
+        // The same agent goes on, whatever agent new sessions use.
+        (self.agent, self.codex_model, self.codex_effort, self.codex_login) = like;
         self.transcript.push_notice(Notice::Info(format!("Handed off from \"{title}\". The summary below is in the message box: edit it, then send. The original session is untouched in the sidebar.")));
         self.composer.update(cx, |c, cx| c.set_text(&text, cx));
         w.focus(&self.composer.focus_handle(cx));
