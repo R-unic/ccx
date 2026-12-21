@@ -45,6 +45,13 @@ The crate list is in [handoff.md](handoff.md#repository-layout).
   normal block view; HTML goes through `ccx_md::html_to_markdown` first, a small tag walker that keeps headings,
   paragraphs, lists, links, tables, `pre` and inline styles and drops scripts, styles and images (shown as
   `[image: alt]`). There is no web engine, so CSS and layout are not applied.
+- Pretty blocks from plain markdown (parsed in `ccx-md/src/rich.rs`, drawn in `md_view.rs`; text that does not match
+  stays ordinary markdown):
+  - a `stats` fence is a card of big-number tiles: optional `# Title` and `source: text` lines, then
+    `Label | Value | unit | best` per tile (`best` draws the value green);
+  - a `chips` fence is a row of status pills, one `ok|info|warn|err|plain: text` per line;
+  - a quote starting `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]` is a tinted callout;
+  - a link whose text is only a site name (`[reuters.com](https://...)`) is shown as a source pill.
 - History is read lazily and never written to.
 - No timers while idle where avoidable; animation stops when the window is not active.
 
