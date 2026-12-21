@@ -388,10 +388,14 @@ fn wait_advice(store: &Store, os: &[Other], peers: &HashMap<String, Peer>, me: &
     format!(" If you are blocked on this, subscribe ({how}) and end your turn: the notice starts your next one. Do not poll or fix their files.")
 }
 
-/// The command that commits only this session's changes, as typed in Bash.
-fn commit_mine_hint() -> String {
-    let exe = std::env::current_exe().ok().and_then(|p| crate::filter_cmd::sh_quote(&p)).unwrap_or_else(|| "ccx".into());
-    format!("`{exe} commit-mine -m <message> -- <paths>` (Bash)")
+/// The command that commits only session `me`'s changes, as typed in its shell: Bash for Claude, PowerShell for ChatGPT.
+/// There a quoted path runs only after `&`, and only a pipe makes PowerShell wait for `ccx.exe` (a GUI program) and show
+/// what it says.
+fn commit_mine_hint(peers: &HashMap<String, Peer>, me: &str) -> String {
+    let exe = std::env::current_exe().ok().and_then(|p| crate::filter_cmd::sh_quote(&p));
+    let (call, wait, shell) = if peers.get(me).is_some_and(|p| p.codex) { ("& ", " | Out-String", "PowerShell, with escalated permissions") } else { ("", "", "Bash") };
+    let exe = exe.map_or_else(|| "ccx".to_owned(), |e| format!("{call}{e}"));
+    format!("`{exe} commit-mine -m <message> -- <paths>{wait}` ({shell})")
 }
 
 fn context(text: String) -> Value {
@@ -490,7 +494,7 @@ pub fn check_edit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
     let wait = wait_advice(store, &os, &peers, sid);
     Some(context(format!(
         "{MARKER} {shown} has uncommitted changes from another session: {who}. It may be partway through them: keep your change apart from theirs, and commit with {cmd}, which takes only your own hunks.{wait}",
-        cmd = commit_mine_hint()
+        cmd = commit_mine_hint(&peers, sid)
     )))
 }
 
@@ -920,7 +924,7 @@ pub fn check_commit(store: &Store, payload: &Value, now: u64) -> Option<Value> {
             "This {verb} takes all hunks of {}, which also hold uncommitted changes from {}. If only your part should go in, use {} instead.",
             names(&warn),
             whos(&warn),
-            commit_mine_hint()
+            commit_mine_hint(&peers, sid)
         ));
     }
     if !chosen.is_empty() {
@@ -1787,7 +1791,10 @@ mod tests {
         let to_chatgpt = warning(&store, "C");
         assert!(to_chatgpt.contains("with send_message to \"parser-fix\"") && to_chatgpt.contains("no `text`") && !to_chatgpt.contains("SendMessage"), "{to_chatgpt}");
         store.publish_peers(&BTreeMap::from([("B".to_owned(), peer("parser-fix", false)), ("D".to_owned(), peer("me", true))])).unwrap();
-        assert!(warning(&store, "D").contains("with send_message to \"parser-fix\""), "a ChatGPT reader has only send_message");
+        let to_me = warning(&store, "D");
+        assert!(to_me.contains("with send_message to \"parser-fix\""), "a ChatGPT reader has only send_message");
+        assert!(claude.contains("(Bash)") && !claude.contains("`& "), "{claude}");
+        assert!(to_me.contains("`& '") && to_me.contains("<paths> | Out-String` (PowerShell, with escalated permissions)"), "its shell is PowerShell: {to_me}");
     }
 
     #[test]

@@ -160,7 +160,10 @@ struct Scratch(PathBuf);
 impl Scratch {
     fn new(git_dir: &Path) -> Result<Scratch, String> {
         let p = git_dir.join(format!("ccx-commit-{}", std::process::id()));
-        std::fs::create_dir_all(&p).map_err(|e| format!("could not create {}: {e}", p.display()))?;
+        std::fs::create_dir_all(&p).map_err(|e| {
+            let sandbox = if e.kind() == std::io::ErrorKind::PermissionDenied && std::env::var_os("CODEX_THREAD_ID").is_some() { ". The sandbox keeps `.git` read-only: run the same command with escalated permissions" } else { "" };
+            format!("could not create {}: {e}{sandbox}", p.display())
+        })?;
         Ok(Scratch(p))
     }
     fn file(&self, name: &str, content: &[u8]) -> Result<PathBuf, String> {
@@ -605,6 +608,12 @@ pub fn commit_mine(store: &Store, cwd: &Path, sid: &str, message: &str, paths: &
     Err("HEAD kept moving while the commit was being built; try again".into())
 }
 
+/// The session whose shell this is: Codex sets `CODEX_THREAD_ID` for the commands it runs (codex-cli 0.179.0), Claude Code
+/// `CLAUDE_CODE_SESSION_ID`. Codex's wins, since a ccx started from a Claude shell passes Claude's on to every child.
+fn shell_session(var: impl Fn(&str) -> Option<String>) -> Option<String> {
+    ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"].into_iter().filter_map(var).find(|s| !s.is_empty())
+}
+
 /// `ccx commit-mine`: exit 0 when committed, 1 when not, 2 for a usage error.
 pub fn run(args: Vec<String>) -> i32 {
     let t = Instant::now();
@@ -616,10 +625,10 @@ pub fn run(args: Vec<String>) -> i32 {
         Ok(a) => a,
         Err(e) => return fail(2, &e),
     };
-    // Claude Code sets this for its shell tools: then this runs inside one of the session's shell calls.
+    // Without --session this runs inside one of the session's own shell calls, which name it.
     let in_call = a.session.is_none();
-    let Some(sid) = a.session.or_else(|| std::env::var("CLAUDE_CODE_SESSION_ID").ok()).filter(|s| !s.is_empty()) else {
-        return fail(2, "no session id: run it from Claude Code's shell, or pass --session <id>");
+    let Some(sid) = a.session.filter(|s| !s.is_empty()).or_else(|| shell_session(|k| std::env::var(k).ok())) else {
+        return fail(2, "no session id: run it from the agent's own shell, or pass --session <id>");
     };
     let mut message = a.message.join("\n\n");
     if let Some(f) = &a.file {
@@ -946,6 +955,14 @@ mod tests {
         assert_eq!((f.git(&["rev-parse", "HEAD"]), f.git(&["status", "--porcelain"]), f.read("a.txt")), (head, status, tree));
         assert_eq!(f.store.records().len(), records);
         assert!(f.data.path().join("blobs").is_dir());
+    }
+
+    #[test]
+    fn the_shell_names_its_session() {
+        let with = |vars: &[(&str, &str)]| shell_session(|k| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string()));
+        assert_eq!(with(&[("CLAUDE_CODE_SESSION_ID", "c")]).as_deref(), Some("c"));
+        assert_eq!(with(&[("CLAUDE_CODE_SESSION_ID", "c"), ("CODEX_THREAD_ID", "t")]).as_deref(), Some("t"), "ChatGPT's shell under a ccx started from Claude's");
+        assert_eq!(with(&[("CODEX_THREAD_ID", ""), ("CLAUDE_CODE_SESSION_ID", "")]), None);
     }
 
     #[test]
