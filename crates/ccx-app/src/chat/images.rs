@@ -76,7 +76,7 @@ impl Lightbox {
         Lightbox { image, w, h, label: None, scale: None, pan: (0., 0.), drag: None }
     }
 
-    fn labelled(mut self, label: Option<String>) -> Self {
+    pub(super) fn labelled(mut self, label: Option<String>) -> Self {
         self.label = label;
         self
     }

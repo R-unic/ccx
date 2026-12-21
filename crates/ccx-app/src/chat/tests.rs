@@ -990,6 +990,22 @@ fn tool_result_images_are_shown(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert!(v.lightbox.is_none(), "Esc closes the full-size view first"));
 }
 
+/// A click on a drawn Mermaid diagram (`md_view::DiagramHandler`) opens it in the same full-size view as an image.
+#[gpui::test]
+fn diagram_click_opens_the_lightbox(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    let png = Arc::new(Image::from_bytes(ImageFormat::Png, Vec::new()));
+    cx.update(|window, cx| {
+        let h = cx.try_global::<md_view::DiagramHandler>().cloned().expect("handler set by the chat view");
+        (h.0)(png, 300, 200, window, cx);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| assert!(v.lightbox.is_some(), "the diagram opens full size"));
+    cx.dispatch_action(Interrupt);
+    view.read_with(cx, |v, _| assert!(v.lightbox.is_none(), "Esc closes it"));
+}
+
 /// AskUserQuestion opens the question modal (not the Allow card) and the picks go back as `updatedInput.answers`.
 #[gpui::test]
 fn ask_user_question_answers_reach_the_cli(cx: &mut TestAppContext) {

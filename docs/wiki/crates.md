@@ -77,7 +77,7 @@ _No crate doc comment._
 | `local_models` | Models installed in a local Ollama (`GET /api/tags`), for the model picker's "Local" group. |
 | `md_view` | Markdown block model -> GPUI elements. Only rows that are on screen are ever rendered (the list is virtualized). |
 | `menu` | Pure logic for the composer's `/` command menu and `@` file mentions: trigger detection, fuzzy ranking, applying a choice, and a bounded, gitignore-aware project file index (built on a background thread by the caller). |
-| `mermaid` | Mermaid fences -> pictures: the diagram source is laid out to SVG in pure Rust and rasterized by GPUI, cached by source. |
+| `mermaid` | Mermaid fences -> pictures: the diagram source is laid out to SVG in pure Rust, coloured from the ccx theme, and rasterized on a worker thread so opening a session never waits on it. |
 | `new_session` | M7: start a new session from a Remote Control session, without spending tokens in the parent. |
 | `no_folder` | "No folder" sessions: chat with Claude without a project, in an empty folder ccx owns (`%APPDATA%\ccx\chat`). |
 | `paste_filter` | Clean text pasted into the composer: strip terminal escape codes and carriage-return progress redraws, and mask well-known secret shapes (API keys, tokens, private keys, `NAME_SECRET=value` lines). Pure and deterministic, no I/O. Applied at paste time (`Composer::paste`) so the user sees exactly what will be sent; typed text is never touched. |
