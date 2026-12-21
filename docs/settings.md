@@ -170,13 +170,13 @@ reports the error. A UTF-8 byte-order mark (Windows PowerShell writes one) is ac
 
 ## Discord Rich Presence
 
-Shows "Coding with Claude in ccx", a one-line description, the ccx cover art and icon, "Releases" and "GitHub" buttons, plus the elapsed time since ccx started, on your Discord profile. By default nothing else
+Shows "Coding with agents in ccx", a one-line description, the ccx cover art and icon, "Releases" and "GitHub" buttons, plus the elapsed time since ccx started, on your Discord profile. By default nothing else
 is sent (`crates/ccx-app/src/discord.rs`).
 
 **Session details (optional, off by default):** **Show session details in Discord** (`discord_details`) replaces the two
 text lines with the title of the session on screen and its status, folder name and model. When more than one session is
 working, the status says how many. Long lines are shortened to fit the profile card (the model is dropped first), and
-hovering the cover art still shows "ccx, a native desktop client for Claude Code". Titles can come from your first prompt,
+hovering the cover art still shows "ccx, a native desktop client for coding agents". Titles can come from your first prompt,
 and anyone who can see your activity sees them. Message text, full paths and account details are never sent.
 
 **Your own text:** **Discord first line** and **Discord second line** (`discord_line1`, `discord_line2`) replace either

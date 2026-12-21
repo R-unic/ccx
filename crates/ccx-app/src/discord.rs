@@ -24,9 +24,9 @@ const COVER: &str = "https://raw.githubusercontent.com/R-unic/ccx/master/assets/
 const REPO: &str = "https://github.com/R-unic/ccx";
 const RELEASES: &str = "https://github.com/R-unic/ccx/releases";
 /// First line when there is no session title to show.
-const HEADLINE: &str = "Coding with Claude in ccx";
+const HEADLINE: &str = "Coding with agents in ccx";
 /// Hover text of the cover art, with or without session details.
-const HOVER: &str = "ccx, a native desktop client for Claude Code";
+const HOVER: &str = "ccx, a native desktop client for coding agents";
 pub const NEEDS_APPROVAL: &str = "Needs approval";
 const POLL: Duration = Duration::from_secs(5);
 
@@ -134,7 +134,7 @@ pub fn lines(p: Option<&Presence>, custom: &[String; 2]) -> (String, String) {
 
 fn default_lines(p: Option<&Presence>) -> (String, String) {
     let Some(p) = p else {
-        return (HEADLINE.into(), "Fast desktop client for Claude Code".into());
+        return (HEADLINE.into(), "A native desktop client for coding agents".into());
     };
     let title = if named(&p.title) { clip(&p.title, LINE) } else { HEADLINE.into() };
     let status = if p.working > 1 && p.status != NEEDS_APPROVAL { format!("{} sessions working", p.working) } else { p.status.to_owned() };
