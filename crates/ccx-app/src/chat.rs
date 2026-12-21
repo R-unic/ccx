@@ -11,7 +11,7 @@ use crate::menu;
 use ccx_checkpoint::{edit_paths, Checkpoints, Status};
 use ccx_diff::{diff_text, preview_for_tool, EditPreview};
 use ccx_md::{Block, Highlighter};
-use ccx_session::transcript::{suggestion_mode, suggestions_label};
+use ccx_session::transcript::{codex_choice, suggestion_mode, suggestions_label};
 use ccx_proto::Event;
 use crate::hot;
 use ccx_session::{EventQueue, Item, Notice, SessionEvent, PermissionMode, Session, SessionConfig, ToolItem, ToolStatus, Transcript};
@@ -146,6 +146,7 @@ fn effort_name(e: &str) -> String {
     match e {
         "minimal" => return "Minimal".into(),
         "none" => return "None".into(),
+        "ultra" => return "Ultra".into(),
         _ => {}
     }
     EFFORTS.iter().find(|(_, v, _)| *v == Some(e)).map_or_else(|| e.to_owned(), |(l, _, _)| l.to_string())
@@ -209,6 +210,8 @@ enum Decision {
     /// Allow with a changed input (the answers of an `AskUserQuestion`).
     AllowWith(Value),
     AllowForSession,
+    /// Allow, and let Codex keep a rule for commands like this one.
+    AllowAlways,
     /// Approve an `ExitPlanMode` plan and continue in this mode.
     AllowSetMode(PermissionMode),
     Deny(String),
@@ -483,11 +486,15 @@ pub struct ChatView {
     codex_models: Option<Vec<ccx_proto::codex::CodexModel>>,
     /// A background read of `codex_models` is running.
     codex_listing: bool,
-    /// The ChatGPT model picked for Codex sessions (`None`: the login's default).
+    /// The ChatGPT model picked for this session (`None`: the thread's own, or the login's default for a new one).
     codex_model: Option<String>,
     /// The reasoning effort picked for Codex sessions (`None`: the model's default). Kept apart from the Claude
     /// `effort`, whose levels (`max`) Codex rejects; only used while the model lists it.
     codex_effort: Option<String>,
+    /// The ChatGPT login this session runs on (`State::codex_logins`; 0 is Codex's own). Fixed once it has a thread.
+    codex_login: u32,
+    /// ChatGPT logins: what Codex last said about each (`chatgpt_logins.rs`).
+    logins: chatgpt_logins::Logins,
     /// The first-run card (`onboarding.rs`).
     onboard: onboarding::Onboard,
     /// What the CLI picks for model and effort when ccx leaves them unset: (read at, for cwd, result). Re-read every few seconds.
@@ -605,6 +612,9 @@ struct LiveSession {
     queue: Arc<EventQueue>,
     agent: ccx_session::Agent,
     model: Option<&'static str>,
+    codex_model: Option<String>,
+    codex_effort: Option<String>,
+    codex_login: u32,
     effort: Option<&'static str>,
     ultracode: bool,
     /// Fast mode picked in the Fast chip for this session; `None` = whatever the CLI reports (its own settings).
@@ -663,7 +673,7 @@ struct LiveSession {
 /// Exchange every per-session field of `$a` and `$b` (same names on both).
 macro_rules! swap_live {
     ($a:expr, $b:expr) => {
-        swap_live!(@ $a, $b; uid, transcript, list, session, queue, agent, model, effort, ultracode, fast, mode, worktree, copy_picked, copy_for_busy, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, keep_list_pinned, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer, term, mcp_off, mcp_off_sent)
+        swap_live!(@ $a, $b; uid, transcript, list, session, queue, agent, model, effort, codex_model, codex_effort, codex_login, ultracode, fast, mode, worktree, copy_picked, copy_for_busy, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, keep_list_pinned, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer, term, mcp_off, mcp_off_sent)
     };
     (@ $a:expr, $b:expr; $($f:ident),*) => { $( std::mem::swap(&mut $a.$f, &mut $b.$f); )* };
 }
@@ -693,6 +703,8 @@ mod history;
 mod hot_reload;
 mod git_view;
 mod branches_view;
+mod chatgpt_history;
+mod chatgpt_logins;
 mod search_view;
 mod usage_view;
 mod improve_view;
@@ -817,6 +829,8 @@ enum Pop {
     Effort,
     Mode,
     Account,
+    /// The ChatGPT login of a new session (`chatgpt_logins.rs`).
+    Login,
 }
 
 /// True when `dir` or a parent has a `.git` entry (a folder, or a file for a worktree). No git process is spawned.
@@ -836,24 +850,36 @@ fn title_from(t: &Transcript) -> String {
         .unwrap_or_else(|| "New session".into())
 }
 
-/// Fill a transcript from a saved session file: messages and tool calls, in order.
-fn load_history_into(t: &mut Transcript, path: &std::path::Path) {
-    load_history_into_max(t, path, 800)
+/// Fill a transcript from a saved session file: messages and tool calls, in order. Returns its last reply, where going
+/// back to before the first new message continues from.
+fn load_history_into(t: &mut Transcript, path: &std::path::Path) -> Option<String> {
+    load_history_into_max(t, path, 800);
+    ccx_history::last_reply(path)
+}
+
+/// A saved user turn: the person's own words, or messages from other sessions that ccx passed on as one.
+fn push_saved_user(t: &mut Transcript, text: &str) {
+    match ccx_session::broker::unframe(text) {
+        Some(rows) => rows.iter().for_each(|m| t.push_peer(m)),
+        None => t.push_user(text),
+    }
 }
 
 /// How many entries "load everything" means (a search jump to a message older than the usual window).
 const FULL_HISTORY: usize = 200_000;
 
 fn load_history_into_max(t: &mut Transcript, path: &std::path::Path, max: usize) {
-    for e in ccx_history::load_history(path, max) {
+    for (at, e) in ccx_history::load_history_timed(path, max) {
+        t.saved_at = at.map(|ms| std::time::UNIX_EPOCH + Duration::from_millis(ms));
         match e {
-            ccx_history::HistoryEntry::Message(ccx_history::Role::User, text) => t.push_user(&text),
+            ccx_history::HistoryEntry::Message(ccx_history::Role::User, text) => push_saved_user(t, &text),
             ccx_history::HistoryEntry::Message(ccx_history::Role::Assistant, text) => t.push_history_text(&text),
             ccx_history::HistoryEntry::Thinking(text) => t.push_history_thinking(text),
             ccx_history::HistoryEntry::Peer(m) => t.push_peer(&m),
             ccx_history::HistoryEntry::Tool { id, name, input, result, is_error } => t.push_history_tool(&id, &name, input, result, is_error),
         }
     }
+    t.saved_at = None;
     // Tasks the session started elsewhere (e.g. plain Claude Code) and that have not reported finishing.
     let pending = ccx_history::pending_tasks(path);
     ccx_log::info!("history {}: {} unfinished background task(s)", path.display(), pending.len());
@@ -1035,7 +1061,7 @@ impl ChatView {
         .detach();
         let deny_composer = cx.new(|cx| Composer::new(cx, "Tell Claude what to do instead"));
         cx.subscribe(&deny_composer, |this, _, ev: &ComposerEvent, cx| match ev {
-            ComposerEvent::Submit(text) => this.answer_permission(Decision::Deny(text.trim().to_owned()), cx),
+            ComposerEvent::Submit(text) => this.deny_with_message(text.trim().to_owned(), cx),
             _ => {}
         })
         .detach();
@@ -1291,6 +1317,8 @@ impl ChatView {
             codex_listing: false,
             codex_model: None,
             codex_effort: None,
+            codex_login: 0,
+            logins: Default::default(),
             onboard: Default::default(),
             cli_defaults: Default::default(),
             chips_compact: Default::default(),
@@ -1321,7 +1349,7 @@ impl ChatView {
             saved: Vec::new(),
             saved_for: PathBuf::new(),
             saved_loaded: false,
-            codex_limit: history::CODEX_PAGE,
+            codex_limit: chatgpt_history::CODEX_PAGE,
             codex_more: false,
             saved_cache: HashMap::new(),
             saved_stale: false,
@@ -1404,6 +1432,8 @@ impl ChatView {
             // Model and mode come in through `opts` (main.rs applies the saved ones unless flags override them).
             this.effort = defaults::effort_id(this.settings.effort.as_deref());
             this.ultracode = this.settings.ultracode;
+            (this.codex_model, this.codex_effort) = (this.settings.codex_model.clone(), this.settings.codex_effort.clone());
+            this.codex_login = Some(this.state.codex_login_default).filter(|n| this.state.codex_login(*n).is_some()).unwrap_or(0);
         }
         this.worktree = this.settings.worktree_default();
         this.launch = defaults::LaunchFlags::of(&this.opts, &this.settings);
@@ -1520,3 +1550,5 @@ fn _assert_block_is_send(_: &Block) {}
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod chatgpt_tests;

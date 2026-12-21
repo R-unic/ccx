@@ -1,13 +1,15 @@
 //! X7: the Branches card in the context panel. Shows where this conversation split (rewinds inside the file and forks
 //! into other sessions), highlights the current path, and continues from any earlier turn in a forked session.
 //!
-//! The tree is read from the CLI's history files (never written) plus ccx's own fork records in `State::forks`, on a
+//! The tree is read from Claude's history files (never written) or Codex's `thread/read`, plus ccx's own fork records in `State::forks`, on a
 //! background thread, and rebuilt after each turn. Opening a branch changes the conversation only: files on disk are
 //! never touched here (the Edited-files card and rewind handle files, with their own confirmations).
 
+use super::chatgpt_history::{thread_lines, thread_path, OpenAt};
 use super::*;
 use ccx_checkpoint::{Checkpoints, FileState};
 use ccx_history::{Divergence, Row as BranchRow, Tree};
+use ccx_session::codex_history::{self, Codex};
 use std::sync::Mutex;
 
 /// Rows shown before a long single-child run is collapsed.
@@ -80,6 +82,30 @@ enum Loaded {
     Restored(Result<String, String>),
 }
 
+/// Where the turns of saved conversations are read: Claude's history folder, or Codex.
+#[derive(Clone)]
+enum Source {
+    Claude(PathBuf),
+    Codex(Codex),
+}
+
+impl Source {
+    fn lines(&self, session: &str) -> Option<Vec<ccx_history::Line>> {
+        match self {
+            Source::Claude(root) => ccx_history::session_path(root, session).map(|p| ccx_history::read_lines(&p)),
+            Source::Codex(c) => codex_history::read_turns(c, session).inspect_err(|e| ccx_log::warn!("branches: {e}")).ok().map(|t| thread_lines(&t)),
+        }
+    }
+
+    /// The text of the answer `reply` names (a message of Claude's, a turn of Codex's).
+    fn answer(&self, session: &str, reply: &str) -> Option<String> {
+        match self {
+            Source::Claude(root) => ccx_history::assistant_text(&ccx_history::session_path(root, session)?, reply),
+            Source::Codex(c) => codex_history::read_turns(c, session).ok()?.iter().find(|t| t.id == reply)?.answer().map(str::to_owned),
+        }
+    }
+}
+
 fn checkpoint_dir(session: &str) -> Option<PathBuf> {
     let base = std::env::var_os("APPDATA").map(PathBuf::from)?;
     let d = base.join("ccx").join("checkpoints").join(session);
@@ -141,6 +167,17 @@ pub(super) fn related(start: &str, forks: &std::collections::BTreeMap<String, cc
 }
 
 impl ChatView {
+    /// Never in tests, which must not read the real history.
+    fn branch_source(&self) -> Option<Source> {
+        if cfg!(test) {
+            return None;
+        }
+        match self.agent {
+            ccx_session::Agent::Claude => ccx_history::LocalBackend::default_dir().map(Source::Claude),
+            ccx_session::Agent::Codex => self.codex_for(self.codex_login).map(Source::Codex),
+        }
+    }
+
     /// Per frame: start a background rebuild when the session or its turn count changed, and take a finished one.
     pub(in crate::chat) fn pump_branches(&mut self) {
         let (open, busy, id, turns) = (self.settings.context_open, self.busy(), self.current_session_id(), self.turns);
@@ -174,14 +211,21 @@ impl ChatView {
         if b.key.as_ref() == Some(&key) || b.loading.as_ref() == Some(&key) {
             return;
         }
-        let Some(root) = ccx_history::LocalBackend::default_dir().filter(|_| !cfg!(test)) else { return };
+        let Some(source) = self.branch_source() else { return };
+        let b = &mut self.branches;
+        // A Codex thread never splits inside itself: without a copy there is no branch, and nothing to ask for.
+        if matches!(source, Source::Codex(_)) && !b.open && related(&id, &self.state.forks).len() == 1 {
+            b.tree = None;
+            b.key = Some(key);
+            return;
+        }
         b.loading = Some(key.clone());
         let (forks, inbox, w) = (self.state.forks.clone(), b.inbox.clone(), self.waker.clone());
         std::thread::Builder::new()
             .name("ccx-branches".into())
             .spawn(move || {
                 let ids = related(&id, &forks);
-                let sessions: Vec<(String, Vec<ccx_history::Line>)> = ids.iter().filter_map(|s| ccx_history::session_path(&root, s).map(|p| (s.clone(), ccx_history::read_lines(&p)))).collect();
+                let sessions: Vec<(String, Vec<ccx_history::Line>)> = ids.iter().filter_map(|s| Some((s.clone(), source.lines(s)?))).collect();
                 let tree = Tree::build(&sessions, &forks, Some(&id));
                 if let Ok(mut g) = inbox.lock() {
                     *g = Some((key, tree));
@@ -195,7 +239,13 @@ impl ChatView {
     /// the next message (the fork) matters. Files stay as they are.
     fn open_branch(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(node) = self.branches.tree.as_ref().and_then(|t| t.nodes.get(ix)).cloned() else { return };
-        let (Some(reply), Some(root)) = (node.reply.clone(), ccx_history::LocalBackend::default_dir()) else { return };
+        let Some(reply) = node.reply.clone() else { return };
+        if self.agent == ccx_session::Agent::Codex {
+            self.branches.pending = None;
+            let info = ccx_history::SessionInfo { path: thread_path(&node.session), env: ccx_history::Environment::from_path(&self.cwd), title: node.label.clone(), renamed: false, last_prompt: None, modified: SystemTime::now(), bytes: 0, id: node.session };
+            return self.open_codex_thread(info, OpenAt { turn: Some((reply, node.label)), find: None }, cx);
+        }
+        let Some(root) = ccx_history::LocalBackend::default_dir() else { return };
         let Some(path) = ccx_history::session_path(&root, &node.session) else { return };
         self.open_branch_at(&node.session, &reply, &node.label, &path, cx);
     }
@@ -209,6 +259,7 @@ impl ChatView {
         self.history_seen.insert(session.to_owned(), std::fs::metadata(path).map(|m| m.len()).unwrap_or(0));
         self.resume = Some(session.to_owned());
         self.worktree = false;
+        self.turn_end.insert(0, reply.to_owned());
         self.resume_at = Some(reply.to_owned());
         self.pending_fork = Some((session.to_owned(), reply.to_owned()));
         self.outbox = Default::default();
@@ -276,14 +327,13 @@ impl ChatView {
         let info = |ix: usize| t.nodes.get(ix).map(|n| (n.session.clone(), n.reply.clone()));
         let (Some((sa, ra)), Some((sb, rb))) = (info(tips.0), info(tips.1)) else { return };
         b.cmp = Some(Compare { a, b: c, d: d.clone(), a_text: None, b_text: None, files: None, files_note: String::new(), loaded: false });
-        let root = ccx_history::LocalBackend::default_dir();
         let (inbox, w) = (b.inbox2.clone(), self.waker.clone());
+        let source = self.branch_source();
         std::thread::Builder::new()
             .name("ccx-branch-compare".into())
             .spawn(move || {
                 let text = |s: &str, r: &Option<String>| -> Option<String> {
-                    let (root, r) = (root.as_ref()?, r.as_ref()?);
-                    ccx_history::assistant_text(&ccx_history::session_path(root, s)?, r)
+                    source.as_ref()?.answer(s, r.as_ref()?)
                 };
                 let (files, files_note) = compare_files(&sa, &sb);
                 let cmp = Compare { a, b: c, d, a_text: text(&sa, &ra), b_text: text(&sb, &rb), files, files_note, loaded: true };

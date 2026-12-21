@@ -82,7 +82,8 @@ impl ChatView {
     /// is never tagged with an account it did not use).
     pub(in crate::chat) fn tag_session_account(&mut self) {
         self.save_pin();
-        if !self.session.as_ref().is_some_and(|s| s.is_alive()) {
+        // cswap's accounts are Claude's: a ChatGPT session runs on none of them.
+        if self.agent != ccx_session::Agent::Claude || !self.session.as_ref().is_some_and(|s| s.is_alive()) {
             return;
         }
         let Some(id) = self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()) else { return };
@@ -110,7 +111,11 @@ impl ChatView {
             return;
         }
         let Some(id) = self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()) else { return };
-        if self.state.set_agent_key(&id, self.agent.key()) {
+        let codex = self.agent == ccx_session::Agent::Codex;
+        let login = codex && self.state.set_codex_login_of(&id, self.codex_login);
+        let copy = self.transcript.init.as_ref().map(|i| PathBuf::from(&i.cwd)).filter(|c| codex && super::super::chips::is_session_worktree(c));
+        let copy = copy.is_some_and(|c| self.state.set_codex_copy_of(&id, &c));
+        if self.state.set_agent_key(&id, self.agent.key()) | login | copy {
             self.save_state();
         }
     }

@@ -69,6 +69,8 @@ pub(super) struct Onboard {
     hint: Arc<Mutex<ccx_accounts::SignInHint>>,
     /// `codex logout` is running.
     signing_out: Arc<AtomicBool>,
+    /// The ChatGPT login the running Codex sign-in or sign-out is for (0: Codex's own).
+    login: Mutex<u32>,
     /// The toggles once touched; before that the installed agents are on.
     picks: Mutex<Option<Vec<&'static str>>>,
 }
@@ -98,10 +100,14 @@ impl ChatView {
     }
 
     /// `device`: Codex's device-code sign-in (`--device-auth`), for when the browser cannot reach this machine.
-    fn onboard_sign_in(&self, which: &'static str, device: bool) {
+    /// `login`: the ChatGPT login a Codex sign-in is for (0: Codex's own).
+    fn onboard_sign_in(&self, which: &'static str, device: bool, login: u32) {
         let mut signing = self.onboard.signing.lock().unwrap();
         if signing.is_some() {
             return;
+        }
+        if which == "codex" {
+            *self.onboard.login.lock().unwrap() = login;
         }
         let spec = match which {
             "claude" => SpawnSpec::new(&self.opts.claude).args(["auth", "login"]),
@@ -110,6 +116,12 @@ impl ChatView {
                 Some(p) => SpawnSpec::new(p).arg("login"),
                 None => return,
             },
+        };
+        // An extra ChatGPT login signs in inside its own folder.
+        let home = if which == "codex" { self.login_home(*self.onboard.login.lock().unwrap()) } else { None };
+        let spec = match home {
+            Some(h) => spec.env("CODEX_HOME", h),
+            None => spec,
         };
         let cancel = Arc::new(AtomicBool::new(false));
         *signing = Some((which, cancel.clone()));
@@ -135,8 +147,15 @@ impl ChatView {
 
     /// Fold a finished sign-in into the card: a success asks the CLIs again.
     fn onboard_settle(&self) {
-        let Some((_, r)) = self.onboard.outcome.lock().unwrap().take() else { return };
+        let Some((which, r)) = self.onboard.outcome.lock().unwrap().take() else { return };
         *self.onboard.signing.lock().unwrap() = None;
+        if which == "codex" {
+            // Its kept app-server read the folder before the change: ask a fresh one.
+            if let Some(c) = self.codex_for(*self.onboard.login.lock().unwrap()) {
+                ccx_session::codex_history::forget(&c);
+            }
+            self.refresh_logins();
+        }
         match r {
             Ok(()) => self.onboard.asked.store(false, Ordering::SeqCst),
             Err(e) if e == "cancelled" => {}
@@ -151,8 +170,9 @@ impl ChatView {
         self.onboard.detected.lock().unwrap().clone()
     }
 
-    /// Signs ChatGPT out through `codex logout` (the CLI removes its own login; ccx touches no file), then asks again.
-    pub(super) fn provider_sign_out(&self) {
+    /// Signs ChatGPT login `login` out through `codex logout` (the CLI removes its own login; ccx touches no file), then
+    /// asks again.
+    pub(super) fn provider_sign_out(&self, login: u32) {
         if self.onboard.signing_out.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -160,12 +180,17 @@ impl ChatView {
             self.onboard.signing_out.store(false, Ordering::SeqCst);
             return;
         };
+        *self.onboard.login.lock().unwrap() = login;
+        let spec = match self.login_home(login) {
+            Some(h) => SpawnSpec::new(p).arg("logout").env("CODEX_HOME", h),
+            None => SpawnSpec::new(p).arg("logout"),
+        };
         *self.onboard.error.lock().unwrap() = None;
         let (flag, w, outcome) = (self.onboard.signing_out.clone(), self.waker.clone(), self.onboard.outcome.clone());
         std::thread::Builder::new()
             .name("ccx-codex-logout".into())
             .spawn(move || {
-                let ok = ask(SpawnSpec::new(p).arg("logout")).is_some_and(|(ok, _)| ok);
+                let ok = ask(spec).is_some_and(|(ok, _)| ok);
                 // A failure is reported through the same slot a failed sign-in uses.
                 *outcome.lock().unwrap() = Some(("codex", if ok { Ok(()) } else { Err("codex logout failed. Run it in a terminal to see why.".to_owned()) }));
                 flag.store(false, Ordering::SeqCst);
@@ -174,11 +199,22 @@ impl ChatView {
             .ok();
     }
 
-    /// Starts one CLI's own sign-in (`device`: Codex's one-time-code variant).
-    pub(super) fn provider_sign_in(&self, which: &'static str, device: bool) {
-        if !self.provider_signing_out() {
-            self.onboard_sign_in(which, device);
+    /// Starts Codex's own sign-in for ChatGPT login `login`.
+    pub(super) fn provider_sign_in_login(&self, login: u32, device: bool) {
+        if self.provider_signing_out() || self.onboard.signing.lock().unwrap().is_some() {
+            return;
         }
+        self.onboard_sign_in("codex", device, login);
+    }
+
+    /// The ChatGPT login whose sign-in is running.
+    pub(super) fn provider_signing_login(&self) -> Option<u32> {
+        self.provider_signing("codex").then(|| *self.onboard.login.lock().unwrap())
+    }
+
+    /// The ChatGPT login the last Codex sign-in or sign-out was for.
+    pub(super) fn provider_login(&self) -> u32 {
+        *self.onboard.login.lock().unwrap()
     }
 
     /// The cancel flag of the running sign-in.
@@ -240,7 +276,7 @@ impl ChatView {
         vec![ui::button(("prov-signin", id), label, ui::Kind::Secondary)
             .when(other, |b| b.opacity(0.5))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.onboard_sign_in(which, false);
+                this.onboard_sign_in(which, false, 0);
                 cx.notify();
             }))
             .into_any_element()]
@@ -263,7 +299,8 @@ impl ChatView {
         if d.codex.installed {
             v.push("codex");
         }
-        if matches!(&d.local, Probe::Installed(m) if !m.is_empty()) {
+        // Ticked only when at least one installed model can run Claude Code.
+        if matches!(&d.local, Probe::Installed(m) if m.iter().any(|m| m.unfit.is_none())) {
             v.push("local");
         }
         v
@@ -297,7 +334,15 @@ impl ChatView {
                     match &d.local {
                         Probe::NotRunning => "Ollama is not running. Start it with `ollama serve`".to_owned(),
                         Probe::Installed(m) if m.is_empty() => "Ollama is running, with no models. Install one with `ollama pull <model>`".to_owned(),
-                        Probe::Installed(m) => format!("{} model{} installed", m.len(), if m.len() == 1 { "" } else { "s" }),
+                        Probe::Installed(m) => {
+                            let fit = m.iter().filter(|m| m.unfit.is_none()).count();
+                            let what = match fit {
+                                _ if fit == m.len() => String::new(),
+                                0 => ", none usable with Claude Code".to_owned(),
+                                n => format!(", {n} usable with Claude Code"),
+                            };
+                            format!("{} model{} installed{what}", m.len(), if m.len() == 1 { "" } else { "s" })
+                        }
                     },
                     None,
                 ),
@@ -315,7 +360,7 @@ impl ChatView {
                     }))
                 } else {
                     ui::button(("onb-signin", i), "Sign in", ui::Kind::Secondary).text_xs().on_click(cx.listener(move |this, _, _, cx| {
-                        this.onboard_sign_in(key, false);
+                        this.onboard_sign_in(key, false, 0);
                         cx.notify();
                     }))
                 }

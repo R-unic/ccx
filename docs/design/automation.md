@@ -160,8 +160,9 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    `allowed_tools`. A Codex-thread retro files its proposals under the thread's own folder (looked up with
    `thread/list`), else the folder on screen. Checked live 2026-12-18 (`real_codex_workflow_then_retro_of_its_thread`,
    two turns on the ChatGPT login): a one-step workflow with a check ran to Completed on Codex in one turn, its
-   thread read back through `thread/read`, and a retro of it through `codex exec` added a proposal. Not run live: the
-   app's own buttons (the dropdowns, "Run retro" on a ChatGPT row) and a Codex workflow that needs approvals.
+   thread read back through `thread/read`, and a retro of it through `codex exec` added a proposal. In a ccx window
+   (2026-12-21, [findings](../findings/m15-chatgpt-2026-12-21.md#h-a-workflow-and-a-retro-from-the-apps-own-buttons)): **Run** on a
+   ChatGPT workflow that needs an approval, and "Run retro" on a ChatGPT row. ChatGPT reports no cost, so its runs show none.
 
 9. **Self-audit** (`audit`, no tokens; "Audit of the loop itself" panel and an "Audit warnings" tile in the view): the
    loop checks its own record against the files and history, per folder, whenever the view opens or a proposal is

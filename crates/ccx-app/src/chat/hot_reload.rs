@@ -83,12 +83,12 @@ impl ChatView {
         }
         if p.reload_request {
             if hot::workspace_root().is_some() {
-                // Claude can write this file itself, so it only asks: nothing builds until the user approves.
+                // An agent can write this file itself, so it only asks: nothing builds until the user approves.
                 self.hot.awaiting = true;
                 self.show_window();
                 cx.notify();
             } else {
-                self.toast_rebuild(Notice::Error("Claude asked for a rebuild, but ccx's source folder was not found (looked next to the exe in `src`, then at the checkout this build came from), so nothing was rebuilt.".into()));
+                self.toast_rebuild(Notice::Error("A session asked for a rebuild, but ccx's source folder was not found (looked next to the exe in `src`, then at the checkout this build came from), so nothing was rebuilt.".into()));
                 cx.notify();
             }
         }
@@ -120,7 +120,7 @@ impl ChatView {
             // Rewrite the file without the refused edit, so it cannot take effect at the next start either.
             new.save();
             self.toast(Notice::Error(format!(
-                "settings.json was edited to change {} while ccx is running. That is refused (Claude can edit this file, and these decide how sessions start); the file was put back. Use Settings, or edit the file while ccx is closed.",
+                "settings.json was edited to change {} while ccx is running. That is refused (agents can edit this file, and these decide how sessions start); the file was put back. Use Settings, or edit the file while ccx is closed.",
                 refused.join(", ")
             )));
         }
@@ -189,7 +189,7 @@ impl ChatView {
                         .shadow(theme::elevation(3))
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("Rebuild ccx?"))
-                        .child(div().text_color(theme::dim()).child(format!("Claude asked to rebuild ccx from its source and restart it. If the build succeeds, this window closes and the new build takes over your sessions, which keep running, even mid-turn; if it fails, nothing changes.{busy}")))
+                        .child(div().text_color(theme::dim()).child(format!("A session asked to rebuild ccx from its source and restart it. If the build succeeds, this window closes and the new build takes over your sessions, which keep running, even mid-turn; if it fails, nothing changes.{busy}")))
                         .child(
                             div()
                                 .flex()
@@ -272,7 +272,7 @@ impl ChatView {
                     if self.hot.fixes < hot::MAX_AUTO_FIXES {
                         self.hot.fixes += 1;
                         self.hot.requested = self.hot.from_claude;
-                        self.toast(Notice::Info(format!("Asking Claude to fix the build errors (attempt {} of {}).", self.hot.fixes, hot::MAX_AUTO_FIXES)));
+                        self.toast(Notice::Info(format!("Asking {} to fix the build errors (attempt {} of {}).", self.agent.name(), self.hot.fixes, hot::MAX_AUTO_FIXES)));
                         self.submit(hot::fix_prompt(&errors), cx);
                     } else {
                         self.toast_rebuild_keys(Notice::Info(format!("Stopped after {} failed builds in a row. Fix the errors, then retry.", hot::MAX_AUTO_FIXES)), "to retry");
@@ -286,6 +286,16 @@ impl ChatView {
 
     /// After a relaunch: bring back a session that was parked, idle, with its text; the next message `--resume`s it.
     pub(super) fn restore_parked(&mut self, id: String, cwd: PathBuf, cx: &mut Context<Self>) {
+        if self.is_chatgpt(&id) {
+            let mut live = self.blank_live(cwd);
+            live.agent = ccx_session::Agent::Codex;
+            live.codex_login = self.state.codex_login_of(&id);
+            live.resume = Some(id.clone());
+            live.worktree = false;
+            let uid = live.uid;
+            self.parked.push(live);
+            return self.read_codex_thread(uid, id, Default::default(), cx);
+        }
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_executor()
@@ -304,7 +314,7 @@ impl ChatView {
                     return;
                 }
                 let mut live = this.blank_live(cwd);
-                load_history_into(&mut live.transcript, &info.path);
+                live.turn_end.extend(load_history_into(&mut live.transcript, &info.path).map(|u| (0, u)));
                 live.live_from = live.transcript.items.len();
                 live.resume = Some(id);
                 live.worktree = false;
@@ -317,6 +327,11 @@ impl ChatView {
 
     /// After a relaunch: show the old conversation's text and `--resume` it on the next message.
     pub(super) fn restore_session(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.is_chatgpt(&id) {
+            let info = ccx_history::SessionInfo { path: chatgpt_history::thread_path(&id), env: ccx_history::Environment::from_path(&self.cwd), title: String::new(), renamed: false, last_prompt: None, modified: SystemTime::now(), bytes: 0, id };
+            self.open_codex_thread(info, Default::default(), cx);
+            return self.toast(Notice::Info("Relaunched with the new build.".into()));
+        }
         let cwd = self.cwd.clone();
         cx.spawn(async move |this, cx| {
             let found = cx
@@ -332,7 +347,7 @@ impl ChatView {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(info) = found {
-                    load_history_into(&mut this.transcript, &info.path);
+                    this.turn_end.extend(load_history_into(&mut this.transcript, &info.path).map(|u| (0, u)));
                 }
                 this.live_from = this.transcript.items.len();
                 this.resume = Some(id);

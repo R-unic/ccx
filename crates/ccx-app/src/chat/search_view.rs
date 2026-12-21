@@ -268,15 +268,15 @@ impl ChatView {
         let gen = self.gsearch.gen;
         self.gsearch.busy = true;
         let db = self.idx.db.clone();
-        let codex = self.codex_program();
+        let codex = self.codex_programs();
         cx.spawn(async move |this, cx| {
             let qq = q.clone();
             let r = cx
                 .background_executor()
                 .spawn(async move {
                     let mut hits = if db.exists() { Index::open(&db).and_then(|ix| ix.search(&qq, 40)).map_err(|e| e.to_string())? } else { vec![] };
-                    if let Some(program) = codex {
-                        hits.extend(super::history::codex_overlay_hits(&program, &qq));
+                    for (login, program) in &codex {
+                        hits.extend(super::chatgpt_history::codex_overlay_hits(program, *login, &qq));
                     }
                     Ok::<_, String>(hits)
                 })
@@ -316,12 +316,18 @@ impl ChatView {
 
     /// Open the hit's session and scroll to the message.
     pub(super) fn open_hit(&mut self, hit: &Hit, cx: &mut Context<Self>) {
-        if hit.kind == super::history::CODEX_HIT_KIND {
+        if hit.kind == super::chatgpt_history::CODEX_HIT_KIND {
             self.gsearch.open = false;
             if let Some(i) = &self.gsearch.input {
                 i.update(cx, |c, _| c.menu_open = false);
             }
-            self.open_saved(super::history::codex_hit_info(hit), cx);
+            let info = super::chatgpt_history::codex_hit_info(hit);
+            let live = self.current_session_id().as_deref() == Some(info.id.as_str()) && self.turns > 0 || self.parked.iter().any(|p| p.session_id().as_deref() == Some(info.id.as_str()));
+            if live {
+                self.open_saved(info, cx);
+            } else {
+                self.open_codex_thread(info, super::chatgpt_history::OpenAt { turn: None, find: needle_for(hit) }, cx);
+            }
             return cx.notify();
         }
         let Some(root) = self.idx.projects.clone() else { return };
@@ -367,22 +373,32 @@ impl ChatView {
                 }
                 if let Some(ix) = found {
                     // Rows were rebuilt if the whole file was loaded; give the list a frame, then scroll.
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(Duration::from_millis(150)).await;
-                        let _ = this.update(cx, |t, cx| {
-                            if let Some(row) = t.starts.get(ix).copied() {
-                                t.list.scroll_to_reveal_item(row);
-                            }
-                            cx.notify();
-                        });
-                    })
-                    .detach();
+                    t.scroll_to_item(ix, cx);
                 }
                 cx.notify();
             });
         })
         .detach();
         cx.notify();
+    }
+
+    /// Bring transcript item `ix` into view once the list has measured its rows.
+    pub(super) fn scroll_to_item(&self, ix: usize, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(150)).await;
+            let _ = this.update(cx, |t, cx| {
+                if let Some(row) = t.starts.get(ix).copied() {
+                    t.list.scroll_to_reveal_item(row);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The first message with `needle` (lower case) in it, whoever wrote it.
+    pub(super) fn find_text(&self, needle: &str) -> Option<usize> {
+        ["user", "assistant", "peer"].iter().filter_map(|k| self.find_item(Some(needle), k, "")).min()
     }
 
     /// Index of the loaded transcript item that best matches a hit (kind, tool and one telling word).

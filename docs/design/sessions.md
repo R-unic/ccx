@@ -165,7 +165,7 @@ for one session.
 ## Commit only my changes
 
 `ccx commit-mine -m <message> -- <paths>` (`commit_mine.rs`) commits the calling session's part of the named files,
-so a shared file needs no hand-built patch. Claude hears of it from the guard's two messages about shared files (before
+so a shared file needs no hand-built patch. It works for Claude and ChatGPT sessions; each hears of it from the guard's two messages about shared files (before
 an edit, and on `git add`/`git commit`), which name it with ccx's full path. Nothing else is added to context. It runs
 under the normal permission rules, so it prompts unless allowed.
 

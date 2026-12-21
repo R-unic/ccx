@@ -23,8 +23,8 @@ mod usage;
 
 pub use carry::Carried;
 pub use labels::{memory_op, memory_title, MemoryOp};
-pub use labels::{background_output, suggestion_mode, suggestions_label, summarize, usable_suggestions};
-pub use limits::{auth_failure, limit_failure, Grace, LimitHit};
+pub use labels::{background_output, codex_choice, suggestion_mode, suggestions_label, summarize, usable_suggestions};
+pub use limits::{auth_failure, limit_failure, window_name, Grace, LimitHit};
 pub use plain::{permission_title, plain_action, risk_note, Phase};
 pub use remote::RemoteControl;
 pub use usage::{ContextUsage, RowKind, UsageRow};
@@ -101,6 +101,14 @@ pub struct PendingPermission {
     pub suggestions: Vec<Value>,
 }
 
+impl PendingPermission {
+    /// Not a request the agent waits for, but one ccx raised after the turn: a finished plan, or a question Codex left
+    /// open. It is answered by the next message.
+    pub fn is_offer(&self) -> bool {
+        self.request_id.starts_with(ccx_proto::codex::OFFER)
+    }
+}
+
 /// "These old rows were replaced by `new_count` rows" for `ListState::splice`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Splice {
@@ -142,6 +150,8 @@ pub struct Transcript {
     pub items: Vec<Item>,
     /// When each row in `items` was created (same indices).
     pub times: Vec<SystemTime>,
+    /// The time rows get while a saved session is loaded; `None` means now.
+    pub saved_at: Option<SystemTime>,
     /// Tokens a message row used, by row index: a reply's output tokens (thinking and tool calls of the same API call
     /// included), on its last text row; a sent message's share of the prompt (an estimate until the next reply starts).
     pub tokens: HashMap<usize, u64>,
@@ -202,6 +212,8 @@ pub struct Transcript {
     pub task_outputs: HashMap<String, String>,
     pub stderr_tail: Vec<String>,
     pub commands: Vec<String>,
+    /// What each command does, by name, where the CLI says.
+    pub command_notes: HashMap<String, String>,
     /// The name the CLI generated for this session (answer to `generate_session_title`).
     pub ai_title: Option<String>,
     /// A title was already asked for in this transcript (at most once).
@@ -243,6 +255,7 @@ impl Transcript {
         Self {
             items: Vec::new(),
             times: Vec::new(),
+            saved_at: None,
             tokens: HashMap::new(),
             think_secs: HashMap::new(),
             pending_user: None,
@@ -273,6 +286,7 @@ impl Transcript {
             task_outputs: HashMap::new(),
             stderr_tail: Vec::new(),
             commands: Vec::new(),
+            command_notes: HashMap::new(),
             ai_title: None,
             title_requested: false,
             bad_lines: 0,
@@ -323,7 +337,7 @@ impl Transcript {
         let ix = self.items.len();
         self.touch(ix);
         self.items.push(it);
-        self.times.push(SystemTime::now());
+        self.times.push(self.saved_at.unwrap_or_else(SystemTime::now));
         ix
     }
 
@@ -436,7 +450,7 @@ impl Transcript {
         self.close_open_blocks();
         self.abort_running_tools();
         self.interrupted = false;
-        self.permissions.clear();
+        self.permissions.retain(PendingPermission::is_offer); // an offer is answered by a new turn, which starts a process
         self.held.clear(); // a held message dies with the process that parked it
         self.waiting.clear(); // and so does an idle subscription
         self.background.clear(); // the process tree is gone, and its tasks with it
@@ -493,18 +507,7 @@ impl Transcript {
             Event::MessageStart { message_id, context_tokens, .. } => {
                 self.outside_prompt = false;
                 self.msg_text = None;
-                // What the prompt grew by, past the last reply, is what the message just sent added.
-                if let Some(ix) = self.pending_user.take() {
-                    let grew = context_tokens.saturating_sub(self.context_tokens.saturating_add(self.last_output));
-                    if self.context_tokens > 0 && grew > 0 {
-                        self.tokens.insert(ix, grew);
-                    }
-                }
-                self.last_output = 0;
-                if *context_tokens > 0 {
-                    self.context_tokens = *context_tokens;
-                    self.baseline_context = if self.baseline_context == 0 { *context_tokens } else { self.baseline_context.min(*context_tokens) };
-                }
+                self.measured_prompt(*context_tokens);
                 // A message abandoned mid-block (a retried request) must not stay live.
                 self.close_open_blocks();
                 self.streamed.insert(message_id.clone());
@@ -530,6 +533,16 @@ impl Transcript {
                 if let Some(ix) = self.msg_text {
                     self.tokens.insert(ix, *output_tokens);
                 }
+            }
+            Event::Tokens { context, window, output } => {
+                self.measured_prompt(*context);
+                if *window > 0 {
+                    self.context_window = *window;
+                }
+                if let Some(ix) = self.msg_text.take().filter(|_| *output > 0) {
+                    self.tokens.insert(ix, *output);
+                }
+                self.last_output = *output;
             }
             Event::TextDelta { index, text } => {
                 if let Some(BlockRef::Text(ix)) = self.blocks.get(index).copied() {
@@ -671,6 +684,8 @@ impl Transcript {
                 }
                 if let Some(cmds) = response.get("commands").and_then(Value::as_array) {
                     self.commands = cmds.iter().filter_map(|c| c["name"].as_str().map(str::to_owned)).collect();
+                    let note = |c: &Value| Some((c["name"].as_str()?.to_owned(), c["description"].as_str()?.lines().next()?.trim().to_owned()));
+                    self.command_notes = cmds.iter().filter_map(note).filter(|(_, d)| !d.is_empty()).collect();
                 }
                 if let Some(t) = response.get("title").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
                     self.ai_title = Some(t.to_owned());
@@ -717,6 +732,23 @@ impl Transcript {
             }
             _ => {}
         }
+    }
+
+    /// A model call's prompt was `context` tokens; 0 when it did not say.
+    fn measured_prompt(&mut self, context: u64) {
+        if context == 0 {
+            return;
+        }
+        // What the prompt grew by, past the last reply, is what the message just sent added.
+        if let Some(ix) = self.pending_user.take() {
+            let grew = context.saturating_sub(self.context_tokens.saturating_add(self.last_output));
+            if self.context_tokens > 0 && grew > 0 {
+                self.tokens.insert(ix, grew);
+            }
+        }
+        self.last_output = 0;
+        self.context_tokens = context;
+        self.baseline_context = if self.baseline_context == 0 { context } else { self.baseline_context.min(context) };
     }
 
     /// Sub-agent (Task) traffic: only complete messages are shown, as indented rows. Its streaming deltas are skipped
@@ -804,7 +836,7 @@ impl Transcript {
             .items
             .iter()
             .enumerate()
-            .filter_map(|(i, it)| matches!(it, Item::Tool(t) if matches!(t.status, ToolStatus::Running | ToolStatus::AwaitingPermission)).then_some(i))
+            .filter_map(|(i, it)| matches!(it, Item::Tool(t) if matches!(t.status, ToolStatus::Running | ToolStatus::AwaitingPermission) && !self.permissions.iter().any(|p| p.is_offer() && p.tool_use_id == t.id)).then_some(i))
             .collect();
         for ix in ixs {
             if let Item::Tool(t) = &mut self.items[ix] {
@@ -829,9 +861,25 @@ impl Transcript {
         Some(p)
     }
 
+    /// Put away the open offers with this request id, or all of them: answered, or overtaken by a new message. Their rows
+    /// are done, since nothing runs for them.
+    pub fn close_offers(&mut self, request_id: Option<&str>) {
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.permissions).into_iter().partition(|p| p.is_offer() && request_id.is_none_or(|id| id == p.request_id));
+        self.permissions = kept;
+        for p in gone {
+            if let Some(&ix) = self.tools.get(&p.tool_use_id) {
+                if let Item::Tool(t) = &mut self.items[ix] {
+                    t.status = ToolStatus::Done;
+                }
+                self.touch(ix);
+            }
+        }
+    }
+
     /// Take every pending permission (for deny-all on interrupt). Tool rows go back to `Running`; the turn's `result`
     /// then marks them stopped.
     pub fn take_all_permissions(&mut self) -> Vec<PendingPermission> {
+        self.close_offers(None);
         let ids: Vec<String> = self.permissions.iter().map(|p| p.request_id.clone()).collect();
         ids.iter().filter_map(|id| self.resolve_permission(id)).collect()
     }

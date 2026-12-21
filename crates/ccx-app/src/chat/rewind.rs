@@ -269,7 +269,7 @@ impl ChatView {
             CardState::Rewound => (Some(("Rewound: files restored to an earlier message".to_owned(), theme::dim())), None),
             CardState::Ready => (None, Some(undo("↶ Undo", false, a1, cx))),
             CardState::Conflict(ps) => (
-                Some((format!("Changed since Claude wrote {}: {}", if ps.len() == 1 { "it" } else { "them" }, ps.iter().map(&name).collect::<Vec<_>>().join(", ")), theme::warn())),
+                Some((format!("Changed since {} wrote {}: {}", self.agent.name(), if ps.len() == 1 { "it" } else { "them" }, ps.iter().map(&name).collect::<Vec<_>>().join(", ")), theme::warn())),
                 Some(undo("Overwrite anyway", true, a2, cx)),
             ),
             CardState::Undone { restored, kept } => (
@@ -373,7 +373,7 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Restore files to just before the rewind message. `overwrite` also replaces files changed since Claude wrote them.
+    /// Restore files to just before the rewind message. `overwrite` also replaces files changed since the agent wrote them.
     pub(super) fn apply_rewind(&mut self, overwrite: bool, cx: &mut Context<Self>) {
         if self.busy() {
             return;
@@ -447,8 +447,9 @@ impl ChatView {
         }
         let n: u64 = anchor.trim_start_matches('u').parse().map_err(|_| "Unknown message.".to_owned())?;
         let ix = self.anchor_item(anchor).ok_or("This message is not part of this session's checkpoints.")?;
-        // Where the CLI continues from: the last assistant message of the latest earlier turn that had one.
-        let at = (1..n).rev().find_map(|k| self.turn_end.get(&k).cloned());
+        // Where the CLI continues from: the end of the latest earlier turn that had an answer. 0 is what the session held
+        // when it was opened.
+        let at = (0..n).rev().find_map(|k| self.turn_end.get(&k).cloned());
         let sid = self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty());
         if at.is_some() && sid.is_none() {
             return Err("No session id yet, so the conversation cannot be forked.".into());
@@ -543,7 +544,7 @@ impl ChatView {
             .text_color(if on { theme::text() } else { theme::dim() })
             .hover(|s| s.bg(theme::surface()))
             .child(switch(on))
-            .child("Restore files Claude changed")
+            .child(format!("Restore files {} changed", self.agent.name()))
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(e) = this.editing.as_mut() {
                     e.restore_files = !e.restore_files;
@@ -635,9 +636,9 @@ impl ChatView {
                 .gap_2()
                 .child(div().font_weight(FontWeight::SEMIBOLD).child("Rewind to this message"))
                 .child(div().text_sm().child(summary))
-                .children((n > 0 && m.done.is_none()).then(|| div().text_xs().text_color(theme::warn()).child(format!("Changed since Claude wrote them: {}", m.conflicts.iter().map(&name).collect::<Vec<_>>().join(", ")))))
+                .children((n > 0 && m.done.is_none()).then(|| div().text_xs().text_color(theme::warn()).child(format!("Changed since {} wrote them: {}", self.agent.name(), m.conflicts.iter().map(&name).collect::<Vec<_>>().join(", ")))))
                 .children((m.cannot > 0).then(|| div().text_xs().text_color(theme::warn()).child(format!("{} file{} too large to snapshot and cannot be restored.", m.cannot, if m.cannot == 1 { " is" } else { "s are" }))))
-                .children(m.done.is_none().then(|| div().text_xs().text_color(theme::dim()).child("Restoring the conversation continues in a new forked session; the original stays in your history. Edits made by Bash commands are tracked only in a git folder.")))
+                .children(m.done.is_none().then(|| div().text_xs().text_color(theme::dim()).child("Restoring the conversation continues in a new forked session; the original stays in your history. Edits made by shell commands are tracked only in a git folder.")))
                 .child(row),
         ))
     }

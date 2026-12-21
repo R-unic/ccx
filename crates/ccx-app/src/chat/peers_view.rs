@@ -73,13 +73,13 @@ impl ChatView {
         if cfg!(test) || mock || !(self.settings.conflict_guard || self.settings.build_lock) {
             return;
         }
-        let shown = (&self.session, &self.transcript, self.current_session_id());
+        let shown = (&self.session, &self.transcript, self.current_session_id(), self.agent);
         let mut peers = std::collections::BTreeMap::new();
-        for (session, transcript, id) in std::iter::once(shown).chain(self.parked.iter().map(|p| (&p.session, &p.transcript, p.session_id()))) {
+        for (session, transcript, id, agent) in std::iter::once(shown).chain(self.parked.iter().map(|p| (&p.session, &p.transcript, p.session_id(), p.agent))) {
             let (Some(_), Some(id)) = (session.as_ref().filter(|s| s.is_alive()), id) else { continue };
             // A name is only worth giving where the session can receive messages.
             let name = self.settings.session_messaging.then(|| self.peer_name_for(transcript, Some(id.clone()))).flatten();
-            peers.insert(id, crate::guard::Peer { name });
+            peers.insert(id, crate::guard::Peer { name, codex: agent == ccx_session::Agent::Codex });
         }
         let sig = format!("{peers:?}");
         if *self.peers_published.borrow() == sig {
@@ -172,19 +172,21 @@ impl ChatView {
             .flex_col()
             .gap_2()
             .child(div().flex().items_center().gap_2().child(ui::glyph("✉", 14., theme::warn())).child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(ui::ellipsis(format!("Held message from “{}”", h.from_name)))).children((more > 0).then(|| div().text_xs().text_color(theme::dim()).child(format!("{more} more waiting")))))
-            .child(div().text_xs().text_color(theme::dim()).child(why_held(&h)))
+            .child(div().text_xs().text_color(theme::dim()).child(why_held(&h, self.agent)))
             .child(div().id("held-text").max_h(px(160.)).overflow_y_scroll().px_2().py_1().rounded(ui::radius(8.)).bg(theme::code_bg()).text_sm().child(text))
             .child(buttons);
         Some(bottom_card(self.settings.width.px(), ElementId::Name(format!("held-in-{}", h.hold_id).into()), theme::warn(), body))
     }
 }
 
-/// Why the CLI parked a message, in words for the person deciding.
-fn why_held(h: &PeerHold) -> &'static str {
+/// Why the CLI (or ccx's broker, for a ChatGPT session) parked a message, in words for the person deciding.
+fn why_held(h: &PeerHold, agent: ccx_session::Agent) -> String {
+    let who = agent.name();
     match (h.cause.as_str(), h.can_deliver) {
-        ("mode-mismatch" | "no-mode-asserted" | "bypass-default" | "mode-unknown", _) => "The sender runs with different permissions from this session. Claude has not seen the message.",
-        (_, false) => "A setting (crossSessionInbound) holds messages here. Claude has not seen it, and it can only be dropped.",
-        _ => "Claude Code is holding this message. Claude has not seen it.",
+        ("mode-mismatch" | "no-mode-asserted" | "bypass-default" | "mode-unknown", _) => format!("The sender runs with different permissions from this session. {who} has not seen the message."),
+        // The rest are Claude Code's own holds.
+        (_, false) => format!("A setting (crossSessionInbound) holds messages here. {who} has not seen it, and it can only be dropped."),
+        _ => format!("Claude Code is holding this message. {who} has not seen it."),
     }
 }
 
@@ -315,5 +317,13 @@ mod tests {
         view.update(cx, |v, cx| v.answer_held("hold-1", false, cx));
         wait(&view, cx, "dropped", |v| v.transcript.held.is_empty());
         assert!(std::fs::read_to_string(&log).unwrap().contains(r#""decision":"drop""#));
+    }
+
+    /// A message the broker holds for a ChatGPT session says ChatGPT has not seen it.
+    #[test]
+    fn a_held_message_names_the_sessions_agent() {
+        let h = ccx_proto::peer::PeerHold { state: ccx_proto::peer::HoldState::Held, hold_id: "ccx:1".into(), from_name: "a".into(), preview: String::new(), whole: true, cause: "mode-mismatch".into(), can_deliver: true, outcome: String::new() };
+        assert!(super::why_held(&h, ccx_session::Agent::Codex).ends_with("ChatGPT has not seen the message."));
+        assert!(super::why_held(&h, ccx_session::Agent::Claude).ends_with("Claude has not seen the message."));
     }
 }

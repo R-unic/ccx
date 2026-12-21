@@ -8,8 +8,8 @@ use ccx_session::Detached;
 /// A session whose process is on its way to the new build.
 pub(super) struct Moving {
     uid: u64,
-    state: hot::LiveState,
-    process: Detached,
+    pub(super) state: hot::LiveState,
+    pub(super) process: Detached,
 }
 
 impl ChatView {
@@ -93,6 +93,10 @@ impl ChatView {
         let state = hot::LiveState {
             front,
             cwd: self.cwd.clone(),
+            agent: self.agent,
+            codex_model: self.codex_model.clone(),
+            codex_effort: self.codex_effort.clone(),
+            codex_login: self.codex_login,
             model: self.model.map(str::to_owned),
             effort: self.effort.map(str::to_owned),
             ultracode: self.ultracode,
@@ -135,13 +139,22 @@ impl ChatView {
         for (state, process) in sessions {
             let mut live = self.blank_live(state.cwd);
             let id = state.resume.clone().or_else(|| state.transcript.session_id().map(str::to_owned));
-            if let Some(path) = id.zip(root.as_deref()).and_then(|(id, root)| ccx_history::session_path(root, &id)) {
-                load_history_into(&mut live.transcript, &path);
-            }
+            live.agent = state.agent;
+            live.codex_login = state.codex_login;
+            let last = match (id, state.agent) {
+                // Asked here and now (about a second, only after a rebuild): what the process says next follows these rows.
+                (Some(id), ccx_session::Agent::Codex) => self.codex_for(state.codex_login).and_then(|c| {
+                    let turns = ccx_session::codex_history::read_turns(&c, &id).inspect_err(|e| ccx_log::warn!("could not read a running ChatGPT session's history: {e}")).ok()?;
+                    chatgpt_history::push_turns(&mut live.transcript, turns)
+                }),
+                (id, _) => id.zip(root.as_deref()).and_then(|(id, root)| ccx_history::session_path(root, &id)).and_then(|path| load_history_into(&mut live.transcript, &path)),
+            };
+            live.turn_end.extend(last.map(|u| (0, u)));
             live.transcript.restore(state.transcript);
             live.live_from = live.transcript.items.len();
             live.model = defaults::model_id(state.model.as_deref());
             live.effort = defaults::effort_id(state.effort.as_deref());
+            (live.codex_model, live.codex_effort) = (state.codex_model, state.codex_effort);
             live.ultracode = state.ultracode;
             live.fast = state.fast;
             live.mode = state.mode;

@@ -13,8 +13,12 @@ const PROMPT: &str = "# Task list (from the ccx app)
 For work with three or more steps, keep a task list with TaskCreate and TaskUpdate (load them first if deferred): the user follows progress from it. Create tasks in the order you will do them, with no umbrella task, one in_progress at a time. Mark each in_progress when you start it and completed the moment it is done, never batched. Your last tool call before the final reply must leave no task pending or in_progress: complete it, or delete it if skipped.
 ";
 
-/// Adds the task list to a session about to start, keeping what it already allows and appends.
+/// Adds the task list to a Claude session about to start, keeping what it already allows and appends. Codex has a
+/// checklist tool of its own, which needs no switching on; its updates arrive as `TodoWrite` calls.
 pub fn enable(cfg: &mut SessionConfig) {
+    if cfg.agent != ccx_session::Agent::Claude {
+        return;
+    }
     cfg.allowed_tools.extend(TOOLS.map(str::to_owned));
     let base = cfg.append_system_prompt.take();
     cfg.append_system_prompt = Some(base.map_or_else(|| PROMPT.to_owned(), |b| format!("{b}\n{PROMPT}")));
@@ -191,6 +195,10 @@ mod tests {
         enable(&mut c);
         assert_eq!(c.allowed_tools, ["Read", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate"]);
         assert_eq!(c.append_system_prompt, Some(format!("base\n{PROMPT}")));
+        let mut c = SessionConfig::new("codex", ".");
+        c.agent = ccx_session::Agent::Codex;
+        enable(&mut c);
+        assert!(c.allowed_tools.is_empty() && c.append_system_prompt.is_none(), "Codex has no such tools");
         // It rides along with every API call (cached).
         assert!(PROMPT.len() < 500 && !PROMPT.contains('\r'));
     }

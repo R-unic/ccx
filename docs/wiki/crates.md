@@ -21,7 +21,7 @@ comment at the top of each source file, so to change a line here, change the doc
 | [`ccx-md`](#ccx-md) | `crates/ccx-md` | - |
 | [`ccx-proc`](#ccx-proc) | `crates/ccx-proc` | - |
 | [`ccx-proto`](#ccx-proto) | `crates/ccx-proto` | - |
-| [`ccx-session`](#ccx-session) | `crates/ccx-session` | `ccx-checkpoint`, `ccx-log`, `ccx-md`, `ccx-proc`, `ccx-proto`, `ccx-usage`, `ccx-workflow` |
+| [`ccx-session`](#ccx-session) | `crates/ccx-session` | `ccx-checkpoint`, `ccx-git`, `ccx-log`, `ccx-md`, `ccx-proc`, `ccx-proto`, `ccx-usage`, `ccx-workflow` |
 | [`ccx-term`](#ccx-term) | `crates/ccx-term` | `ccx-proc` |
 | [`ccx-tray`](#ccx-tray) | `crates/ccx-tray` | - |
 | [`ccx-usage`](#ccx-usage) | `crates/ccx-usage` | - |
@@ -167,7 +167,7 @@ Git awareness for ccx (X2): parse `git status --porcelain=v2 -z --branch`, run a
 | Module | Purpose |
 |---|---|
 | `auto_merge` | Merge a session worktree's branch back into the main checkout once its work is committed. |
-| `draft` | "Draft with Claude" for a commit message (X2b): one small `claude -p` run with no tools and no saved session, fed only the diff of the selected files. The result is shown in the confirmation box for the user to edit; nothing is committed by this. Costs a few thousand tokens at most (the diff is capped), on a small model. |
+| `draft` | "Draft with Claude" or "Draft with ChatGPT" for a commit message (X2b): one short run of the session's own agent with no tools and no saved session, fed only the diff of the selected files. The result is shown in the confirmation box for the user to edit; nothing is committed by this. Costs a few thousand tokens at most (the diff is capped). |
 | `head` | The commit a folder's checkout is at, read straight from `.git` (no process is spawned), so the app can notice a new commit cheaply after each turn. Handles plain repos, linked worktrees (`.git` is a file) and packed refs. |
 | `parse` | `git status --porcelain=v2 -z --branch` parser. With `-z`, entries are NUL separated; a rename entry (`2`) is followed by one extra NUL-separated field holding the original path. Header lines (`# branch.*`) are NUL separated too. |
 | `tests` | _undocumented_ |

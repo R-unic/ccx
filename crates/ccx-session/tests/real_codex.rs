@@ -93,7 +93,7 @@ fn real_codex_workflow_then_retro_of_its_thread() {
     let id = t.init.as_ref().unwrap().session_id.clone();
     drop(s);
     // The thread comes back through thread/read, and a retro of it runs through codex exec.
-    let mut entries = ccx_session::codex_history::read_thread(&codex, &id).unwrap();
+    let mut entries = ccx_session::codex_history::read_thread(&codex.clone().into(), &id).unwrap();
     println!("thread entries: {}", entries.len());
     assert!(!entries.is_empty());
     entries.push(ccx_proto::codex::ThreadEntry::User("No, use rtk for every command.".into()));
@@ -260,17 +260,17 @@ fn real_codex_apply_patch_reaches_the_guard_ledger() {
 #[test]
 #[ignore]
 fn real_codex_thread_list_pages_and_searches_with_no_turn() {
-    let codex = ccx_proc::resolve_program("codex").expect("codex not found");
-    let (first, next) = codex_history::list_threads_page(&codex, None, 2, None, None).unwrap();
+    let codex = codex_history::Codex::from(ccx_proc::resolve_program("codex").expect("codex not found"));
+    let (first, next) = codex_history::list_threads_page(&codex, &[], 2, None, None).unwrap();
     println!("page 1: {} threads, next cursor: {}", first.len(), next.is_some());
     if let Some(c) = next {
-        let (second, _) = codex_history::list_threads_page(&codex, None, 2, Some(&c), None).unwrap();
+        let (second, _) = codex_history::list_threads_page(&codex, &[], 2, Some(&c), None).unwrap();
         println!("page 2: {} threads", second.len());
         assert!(second.iter().all(|t| first.iter().all(|f| f.id != t.id)), "pages overlap");
     }
     if let Some(t) = first.first() {
         let word = t.title().split_whitespace().next().unwrap_or("").to_owned();
-        let (hits, _) = codex_history::list_threads_page(&codex, None, 50, None, Some(&word)).unwrap();
+        let (hits, _) = codex_history::list_threads_page(&codex, &[], 50, None, Some(&word)).unwrap();
         println!("search {word:?}: {} hits", hits.len());
         assert!(hits.iter().any(|h| h.id == t.id), "the thread's own title word did not find it");
     }
@@ -404,4 +404,251 @@ fn real_codex_commit_of_another_sessions_file_reaches_the_commit_guard() {
     let log = std::fs::read_to_string(std::path::Path::new(&appdata).join("ccx").join("guard").join("log.jsonl")).unwrap_or_default();
     println!("guard log: {log}");
     assert!(log.lines().any(|l| l.contains("\"h\":\"commit\"") && !l.contains("\"o\":\"pass\"")), "the commit guard did not warn or refuse");
+}
+
+/// A folder of its own per live test, so they can run side by side. Not under `%TEMP%`: its short (8.3) form inside the
+/// profile is not writable for the user Codex's sandbox runs commands as.
+fn live_dir(name: &str) -> std::path::PathBuf {
+    let d = std::path::PathBuf::from("D:/ccx-probe/real-codex").join(name);
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// A real ChatGPT session in `cwd`, changed by `with`.
+fn live(cwd: &std::path::Path, with: impl FnOnce(&mut SessionConfig)) -> (Session, std::sync::Arc<EventQueue>, mpsc::Receiver<()>, Transcript) {
+    let (tx, wake) = mpsc::channel();
+    let q = EventQueue::new(move || {
+        let _ = tx.send(());
+    });
+    let mut cfg = SessionConfig::new(ccx_proc::resolve_program("codex").expect("codex not found"), cwd);
+    cfg.agent = Agent::Codex;
+    cfg.model = Some("gpt-6-luna".into());
+    cfg.effort = Some("low".into());
+    with(&mut cfg);
+    (Session::start(cfg, q.clone()).unwrap(), q, wake, Transcript::new(None))
+}
+
+/// Going back to a message: the fork remembers what came before it and not what was cut. The message search finds the
+/// thread by a word only its text has. Both threads are archived at the end. Three turns.
+#[test]
+#[ignore]
+fn real_codex_rewind_forgets_the_cut_turns() {
+    let codex: codex_history::Codex = ccx_proc::resolve_program("codex").expect("codex not found").into();
+    let cwd = live_dir("rewind");
+    let word = format!("zebraquartz{}", std::process::id());
+    let (s, q, w, mut t) = live(&cwd, |_| {});
+    turn(&s, &q, &w, &mut t, &format!("Remember the word {word}. Reply with only: ok"));
+    turn(&s, &q, &w, &mut t, "Also remember the word PEAR. Reply with only: ok");
+    let thread = t.init.as_ref().unwrap().session_id.clone();
+    s.shutdown();
+    drop(s);
+    let turns = codex_history::read_turns(&codex, &thread).unwrap();
+    assert_eq!(turns.len(), 2);
+    let (s, q, w, mut t) = live(&cwd, |c| {
+        c.resume = Some(thread.clone());
+        c.resume_at = Some(turns[0].id.clone());
+    });
+    turn(&s, &q, &w, &mut t, "List every word I asked you to remember, and nothing else.");
+    let (fork, said) = (t.init.as_ref().unwrap().session_id.clone(), answer(&t));
+    println!("fork answer: {said}");
+    assert!(fork != thread && said.contains(&word) && !said.contains("pear"), "{said}");
+    let (who, limits) = codex_history::account(&codex).unwrap();
+    assert!(who.signed_in && who.plan.is_some() && limits.is_some(), "the Accounts page's line: login, plan and usage");
+    let hits = codex_history::search_text(&codex, &word, 10).unwrap();
+    println!("search hits: {}", hits.len());
+    assert!(hits.iter().any(|h| h.thread.id == thread));
+    s.shutdown();
+    drop(s);
+    for id in [&thread, &fork] {
+        codex_history::archive(&codex, id).unwrap();
+    }
+    assert!(codex_history::list_threads(&codex, Some(&cwd), 10).unwrap().is_empty(), "archived threads leave the list");
+}
+
+/// Plan mode proposes without touching files; leaving it and saying go carries the plan out. Two turns.
+#[test]
+#[ignore]
+fn real_codex_plans_then_carries_the_plan_out() {
+    let cwd = live_dir("plan");
+    let (s, q, w, mut t) = live(&cwd, |c| c.permission_mode = PermissionMode::Plan);
+    turn(&s, &q, &w, &mut t, "Plan this, asking nothing: create the file hello.txt containing the word hi. One step is enough.");
+    // The review card follows the turn's result.
+    let end = Instant::now() + Duration::from_secs(5);
+    while t.permissions.is_empty() && Instant::now() < end {
+        let _ = w.recv_timeout(Duration::from_millis(100));
+        q.drain().iter().for_each(|e| t.apply(e));
+    }
+    assert!(!cwd.join("hello.txt").exists(), "planning changes nothing");
+    assert!(!t.permissions.is_empty(), "the plan waits for a review");
+    s.set_permission_mode(PermissionMode::AcceptEdits).unwrap();
+    turn_deciding(&s, &q, &w, &mut t, "The plan is approved. Carry it out now.", &|_| true, None);
+    println!("after approval: {}", answer(&t));
+    assert!(std::fs::read_to_string(cwd.join("hello.txt")).unwrap().contains("hi"));
+    s.shutdown();
+    drop(s);
+    let codex: codex_history::Codex = ccx_proc::resolve_program("codex").unwrap().into();
+    codex_history::archive(&codex, &t.init.as_ref().unwrap().session_id).unwrap();
+}
+
+/// `/compact` keeps what matters, a model picked mid-session is used from the next turn, and `/review` reads the
+/// uncommitted change. Four turns, one of them on the older model.
+#[test]
+#[ignore]
+fn real_codex_compacts_switches_model_and_reviews() {
+    let cwd = live_dir("compact");
+    let git = |a: &[&str]| assert!(ccx_proc::spawn_hidden(&ccx_proc::SpawnSpec::new("git").args(a).cwd(&cwd)).unwrap().wait().unwrap().success(), "git {a:?}");
+    git(&["init", "-q"]);
+    std::fs::write(cwd.join("div.py"), "def div(a, b):\n    if b == 0:\n        return None\n    return a / b\n").unwrap();
+    git(&["add", "."]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "start"]);
+    std::fs::write(cwd.join("div.py"), "def div(a, b):\n    return a / b\n").unwrap();
+    let (s, q, w, mut t) = live(&cwd, |_| {});
+    turn(&s, &q, &w, &mut t, "The build number is 7341. Reply with only: ok");
+    let before = t.context_tokens;
+    turn(&s, &q, &w, &mut t, "/compact");
+    println!("context tokens before {before}, after compact {}", t.context_tokens);
+    assert!(s.set_codex_model(Some("gpt-5.6-luna"), Some("low")));
+    turn(&s, &q, &w, &mut t, "What is the build number? Reply with the number only.");
+    println!("after compact and switch: {} model={}", answer(&t), t.init.as_ref().unwrap().model);
+    assert!(answer(&t).contains("7341"));
+    turn(&s, &q, &w, &mut t, "/review");
+    let r = answer(&t);
+    println!("review: {}", r.chars().take(600).collect::<String>());
+    assert_eq!(t.last_result.as_ref().unwrap().subtype, "success");
+    assert!(r.contains("zero"), "the review names the removed zero check");
+    s.shutdown();
+    drop(s);
+    let codex: codex_history::Codex = ccx_proc::resolve_program("codex").unwrap().into();
+    codex_history::archive(&codex, &t.init.as_ref().unwrap().session_id).unwrap();
+}
+
+/// The shell paragraph the app sends every ChatGPT session (`ccx_app::customize::CODEX_SHELL`), read from its source.
+fn shell_guidance() -> String {
+    let src = include_str!("../../ccx-app/src/customize.rs");
+    src.split_once("CODEX_SHELL: &str = \"").and_then(|(_, r)| r.split_once("\";")).expect("CODEX_SHELL moved").0.to_owned()
+}
+
+/// A plain "commit it" ends in a commit in both writing modes, asked for once each. Two sessions, one turn each.
+#[test]
+#[ignore]
+fn real_codex_commits_when_asked_to() {
+    let codex: codex_history::Codex = ccx_proc::resolve_program("codex").expect("codex not found").into();
+    for (name, mode) in [("commit-ask", PermissionMode::Default), ("commit-write", PermissionMode::AcceptEdits)] {
+        let cwd = live_dir(name);
+        let git = |a: &[&str]| String::from_utf8_lossy(&std::process::Command::new("git").args(a).current_dir(&cwd).output().unwrap().stdout).into_owned();
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "user.name", "t"]);
+        std::fs::write(cwd.join("a.txt"), "one\n").unwrap();
+        let (s, q, w, mut t) = live(&cwd, |c| {
+            c.permission_mode = mode;
+            c.append_system_prompt = Some(shell_guidance());
+        });
+        let started = Instant::now();
+        let asked = turn_deciding(&s, &q, &w, &mut t, "Commit a.txt with the message: first", &|_| true, None);
+        println!("{name}: {:.0?}, asked={asked:?}, answer={}", started.elapsed(), answer(&t));
+        t.items.iter().for_each(|i| if let Item::Tool(x) = i { println!("  tool {} {:?} -> {:?}", x.name, x.input, x.result) });
+        s.shutdown();
+        drop(s);
+        codex_history::archive(&codex, &t.init.as_ref().unwrap().session_id).unwrap();
+        assert_eq!(git(&["log", "--format=%s"]).trim(), "first", "{name}");
+    }
+}
+
+/// "Separate copy": the thread runs in a worktree ccx made, reads its `CLAUDE.md`, stays there when reopened or copied, and
+/// goes on in the main checkout once the worktree is gone. Four turns.
+#[test]
+#[ignore]
+fn real_codex_works_in_a_separate_copy() {
+    let codex: codex_history::Codex = ccx_proc::resolve_program("codex").expect("codex not found").into();
+    let main = live_dir("copy").join("repo");
+    std::fs::create_dir_all(&main).unwrap();
+    std::fs::write(main.join("CLAUDE.md"), "The project's code word is turnip77.\n").unwrap();
+    let git = |a: &[&str]| assert!(std::process::Command::new("git").args(a).current_dir(&main).status().unwrap().success());
+    for a in [&["init", "-q"][..], &["config", "user.email", "t@example.com"], &["config", "user.name", "t"], &["add", "."], &["commit", "-qm", "start"]] {
+        git(a);
+    }
+    let yes = |_: &str| true;
+    let cwd = |t: &Transcript| std::path::PathBuf::from(&t.init.as_ref().unwrap().cwd);
+    let (s, q, w, mut t) = live(&main, |c| (c.worktree, c.permission_mode) = (true, PermissionMode::AcceptEdits));
+    turn_deciding(&s, &q, &w, &mut t, "With the apply_patch tool create hello.txt containing hi. Then reply with only the project's code word.", &yes, None);
+    let (thread, copy) = (t.init.as_ref().unwrap().session_id.clone(), cwd(&t));
+    println!("copy: {}\nanswer: {}", copy.display(), answer(&t));
+    assert!(copy.join("hello.txt").exists() && !main.join("hello.txt").exists(), "the work is in the copy");
+    assert!(answer(&t).contains("turnip77"));
+    s.shutdown();
+    drop(s);
+    let last = codex_history::read_turns(&codex, &thread).unwrap().last().unwrap().id.clone();
+    let folders = [main.as_path(), copy.as_path()];
+    assert!(codex_history::list_threads_page(&codex, &folders, 10, None, None).unwrap().0.iter().any(|t| t.id == thread), "listed with the project");
+    // Reopened, then as a copy of the thread.
+    let mut made = vec![thread.clone()];
+    for at in [None, Some(last)] {
+        let (s, q, w, mut t) = live(&main, |c| (c.worktree, c.resume, c.resume_at) = (true, Some(thread.clone()), at.clone()));
+        turn(&s, &q, &w, &mut t, "Reply with only: ok");
+        println!("at={at:?}: {}", cwd(&t).display());
+        assert_eq!(cwd(&t), copy);
+        made.push(t.init.as_ref().unwrap().session_id.clone());
+        s.shutdown();
+    }
+    // The copy is removed.
+    std::thread::sleep(Duration::from_secs(1));
+    git(&["worktree", "remove", "--force", copy.to_str().unwrap()]);
+    let (s, q, w, mut t) = live(&main, |c| (c.moved, c.resume) = (true, Some(thread.clone())));
+    turn_deciding(&s, &q, &w, &mut t, "Run Get-Location in the shell and reply with only the path it prints.", &yes, None);
+    println!("moved: {} answer: {}", cwd(&t).display(), answer(&t));
+    assert_eq!(cwd(&t), main);
+    s.shutdown();
+    drop(s);
+    made.dedup();
+    for id in made {
+        codex_history::archive(&codex, &id).unwrap();
+    }
+}
+
+/// `ccx commit-mine` from ChatGPT's own shell: another session's change to the same file stays uncommitted. Needs `CCX_EXE`
+/// and `CCX_GUARD_APPDATA` like the guard tests above. One turn.
+#[test]
+#[ignore]
+fn real_codex_commits_only_its_part_with_commit_mine() {
+    use std::io::Write;
+    let (Some(exe), Some(appdata)) = (std::env::var("CCX_EXE").ok(), std::env::var("CCX_GUARD_APPDATA").ok()) else { panic!("set CCX_EXE and CCX_GUARD_APPDATA") };
+    let cwd = live_dir("commit-mine");
+    let git = |a: &[&str]| String::from_utf8_lossy(&std::process::Command::new("git").args(a).current_dir(&cwd).output().unwrap().stdout).into_owned();
+    git(&["init", "-q"]);
+    git(&["config", "user.email", "t@example.com"]);
+    git(&["config", "user.name", "t"]);
+    git(&["config", "core.autocrlf", "false"]);
+    let file = cwd.join("a.txt");
+    std::fs::write(&file, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "start"]);
+    // Session B changes the first line, both hooks included.
+    let hook = |event: &str| {
+        let p = serde_json::json!({ "session_id": "B", "tool_use_id": "b1", "cwd": cwd.to_string_lossy(), "hook_event_name": event, "tool_name": "Edit", "tool_input": { "file_path": file.to_string_lossy(), "old_string": "one", "new_string": "ONE by B" }, "tool_response": { "type": "update" } });
+        let mut c = std::process::Command::new(&exe).args(["hook", "guard"]).env("APPDATA", &appdata).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        c.stdin.take().unwrap().write_all(p.to_string().as_bytes()).unwrap();
+        c.wait().unwrap();
+    };
+    hook("PreToolUse");
+    std::fs::write(&file, std::fs::read_to_string(&file).unwrap().replace("one", "ONE by B")).unwrap();
+    hook("PostToolUse");
+    let command = format!("$env:APPDATA='{appdata}'; & \"{exe}\" hook guard");
+    let h = |a: bool| serde_json::json!({ "matcher": "apply_patch", "hooks": [{ "type": "command", "command": command, "async": a, "timeout": 10 }] });
+    let (s, q, w, mut t) = live(&cwd, |c| {
+        c.codex_hooks = vec![("PreToolUse".into(), h(false)), ("PostToolUse".into(), h(true))];
+        c.append_system_prompt = Some(shell_guidance());
+    });
+    let asked = turn_deciding(&s, &q, &w, &mut t, &format!("Two steps. 1: with the apply_patch tool change the line `eight` to `EIGHT` in a.txt. 2: in the shell run exactly: $env:APPDATA='{appdata}'; & '{exe}' commit-mine -m mine -- a.txt | Out-String\nThen reply with that command's output and nothing else."), &|_| true, None);
+    println!("asked={asked:?} answer={}", answer(&t));
+    t.items.iter().for_each(|i| if let Item::Tool(x) = i { println!("tool {} -> {:?}", x.name, x.result) });
+    let (committed, left) = (git(&["show", "--format=%s", "HEAD"]), git(&["diff"]));
+    println!("committed: {committed}\nleft: {left}");
+    assert!(committed.starts_with("mine") && committed.contains("+EIGHT") && !committed.contains("ONE by B"));
+    assert!(left.contains("+ONE by B") && !left.contains("+EIGHT"));
+    s.shutdown();
+    drop(s);
+    let codex: codex_history::Codex = ccx_proc::resolve_program("codex").unwrap().into();
+    codex_history::archive(&codex, &t.init.as_ref().unwrap().session_id).unwrap();
 }

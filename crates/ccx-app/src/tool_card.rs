@@ -389,12 +389,15 @@ pub fn input_body(key: &str, name: &str, input: Option<&Value>, preview: Option<
             d.into_any_element()
         }
         // The CLI repeats the message under several keys; show it once, in full.
-        "SendMessage" if str_field(v, "message").is_some() => {
+        _ if is_message(name) && (message_text(v).is_some() || v["notify_when_idle"] == true) => {
             let mut d = div().w_full().flex().flex_col().gap_1();
             if let Some(to) = str_field(v, "to") {
                 d = d.child(note(format!("to {to}")));
             }
-            d.child(code_block(str_field(v, "message").unwrap_or("").to_owned())).into_any_element()
+            if v["notify_when_idle"] == true {
+                d = d.child(note("and hear when it is idle again".to_owned()));
+            }
+            d.children(message_text(v).map(|t| code_block(t.to_owned()))).into_any_element()
         }
         "Task" | "Agent" if str_field(v, "prompt").is_some() => {
             let head = [str_field(v, "subagent_type"), str_field(v, "description")].into_iter().flatten().collect::<Vec<_>>().join(": ");
@@ -410,6 +413,16 @@ pub fn input_body(key: &str, name: &str, input: Option<&Value>, preview: Option<
 
 fn str_field<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+/// Whether the tool sends a message to another session: Claude's own, or the one ccx gives either agent.
+pub fn is_message(name: &str) -> bool {
+    matches!(name, "SendMessage" | "mcp__ccx-peers__send_message")
+}
+
+/// The text of a message to another session: Claude's own tool calls it `message`, ccx's `text`.
+fn message_text(v: &Value) -> Option<&str> {
+    str_field(v, "message").or_else(|| str_field(v, "text"))
 }
 
 fn note(text: String) -> Div {

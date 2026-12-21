@@ -1,5 +1,6 @@
 //! End-to-end: real child process (mock-claude), real pipes, real Job Object.
 use ccx_proto::{ControlKind, Event};
+use ccx_session::transcript::{codex_choice, suggestions_label};
 use ccx_session::*;
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Once};
@@ -497,6 +498,242 @@ fn temp_log(name: &str) -> PathBuf {
     p
 }
 
+/// One turn, to its result.
+fn turn(h: &mut Harness, text: &str) {
+    h.t.last_result = None;
+    h.s.send_user_text(text).unwrap();
+    h.until(text, |t| t.last_result.is_some());
+}
+
+#[test]
+fn codex_plan_mode_ends_in_a_plan_to_review() {
+    let log = temp_log("plan");
+    let mut h = codex(&[("MOCK_CLAUDE_TURNS_LOG", log.to_str().unwrap())]);
+    turn(&mut h, "ping");
+    assert!(logged(&log)[0].get("collaborationMode").is_none(), "nothing extra outside plan mode");
+    h.s.set_permission_mode(PermissionMode::Plan).unwrap();
+    turn(&mut h, "tidy the module");
+    h.until("the plan", |t| !t.permissions.is_empty());
+    let p = h.t.permissions[0].clone();
+    assert!(p.is_offer() && p.tool_name == "ExitPlanMode");
+    assert_eq!(p.input["plan"], "# The plan\n\n1. Change it");
+    assert!(!h.s.is_busy(), "the turn is over: the plan waits for a person, not the agent");
+    // The process may stop while the plan is read.
+    h.t.process_stopped();
+    assert_eq!(h.t.permissions, [p.clone()]);
+    h.t.close_offers(Some(&p.request_id));
+    assert!(h.t.permissions.is_empty());
+    assert!(h.t.items.iter().any(|i| matches!(i, Item::Tool(t) if t.name == "ExitPlanMode" && t.status == ToolStatus::Done)));
+    h.s.set_permission_mode(PermissionMode::Default).unwrap();
+    turn(&mut h, "Implement the plan.");
+    turn(&mut h, "ping");
+    let modes: Vec<_> = logged(&log).iter().map(|t| t["collaborationMode"]["mode"].as_str().map(str::to_owned)).collect();
+    assert_eq!(modes, [None, Some("plan".into()), Some("default".into()), None]);
+    assert_eq!(logged(&log)[1]["collaborationMode"]["settings"]["model"], "gpt-mock", "plan mode names the model it runs on");
+    drop(h);
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
+fn codex_questions_are_asked_with_the_question_card() {
+    let mut h = codex(&[]);
+    // Asked without waiting: the card comes when the turn is over.
+    turn(&mut h, "a question please");
+    h.until("the question", |t| !t.permissions.is_empty());
+    let p = h.t.permissions[0].clone();
+    assert!(p.is_offer() && p.tool_name == "AskUserQuestion");
+    assert_eq!(p.input["questions"][0]["options"][1]["label"], "Spaces");
+    h.t.close_offers(None);
+    // Asked and waited for: the answer goes back into the turn.
+    h.t.last_result = None;
+    h.s.send_user_text("a form please").unwrap();
+    h.until("the form", |t| !t.permissions.is_empty());
+    let p = h.t.resolve_permission(&h.t.permissions[0].request_id.clone()).unwrap();
+    assert!(!p.is_offer() && h.s.is_busy());
+    let mut input = p.input.clone();
+    input["answers"] = serde_json::json!({"Tabs or spaces?": "Spaces"});
+    h.s.allow_tool(&p.request_id, &input).unwrap();
+    h.until("result", |t| t.last_result.is_some());
+    assert!(dump(&h.t.items).contains("you picked Spaces"));
+}
+
+#[test]
+fn codex_requests_nobody_can_answer_are_refused_so_the_turn_goes_on() {
+    let mut h = codex(&[]);
+    turn(&mut h, "an unknown request");
+    assert!(dump(&h.t.items).contains("refused"));
+}
+
+#[test]
+fn codex_checklists_and_limits_read_like_claudes() {
+    let mut h = codex(&[]);
+    turn(&mut h, "a checklist");
+    let list = h.t.items.iter().find_map(|i| if let Item::Tool(t) = i { Some(t) } else { None }).unwrap();
+    assert_eq!((list.name.as_str(), list.status), ("TodoWrite", ToolStatus::Done));
+    assert_eq!(list.input.as_ref().unwrap()["todos"][1]["status"], "in_progress");
+    turn(&mut h, "hit the limit");
+    assert!(h.t.limit_hit.is_some(), "a used-up plan gets the limit card, not a plain error");
+    assert_eq!(h.t.rate_limits["five_hour"].utilization, Some(0.12));
+}
+
+#[test]
+fn codex_slash_commands_compact_review_and_call_skills() {
+    let (threads, turns) = (temp_log("threads"), temp_log("skill-turns"));
+    let mut h = codex(&[("MOCK_CLAUDE_THREADS_LOG", threads.to_str().unwrap()), ("MOCK_CLAUDE_TURNS_LOG", turns.to_str().unwrap())]);
+    h.until("the commands", |t| !t.commands.is_empty() && t.mcp_servers().iter().any(|m| m.name == "docs"));
+    assert_eq!(h.t.commands, ["compact", "review", "audit"]);
+    turn(&mut h, "ping");
+    assert_eq!((h.t.context_tokens, h.t.context_window), (100, 1000), "known as soon as the turn ends");
+    turn(&mut h, "/compact");
+    assert_eq!(h.t.context_tokens, 30);
+    assert!(h.t.items.iter().any(|i| matches!(i, Item::Notice(Notice::Info(n)) if n.starts_with("Conversation compacted"))));
+    turn(&mut h, "/review the parser");
+    assert!(dump(&h.t.items).contains("No findings"));
+    turn(&mut h, "/audit the docs");
+    let t = logged(&turns);
+    assert_eq!(t.len(), 2, "compacting and reviewing are requests of their own");
+    assert_eq!(t[1]["input"], serde_json::json!([{"type": "skill", "name": "audit", "path": "C:/mock/skills/audit/SKILL.md"}, {"type": "text", "text": "$audit the docs"}]));
+    let t = logged(&threads);
+    assert_eq!(t.iter().map(|l| l["method"].as_str().unwrap()).collect::<Vec<_>>(), ["thread/start", "thread/compact/start", "review/start"]);
+    assert_eq!(t[2]["params"]["target"]["instructions"], "the parser");
+    drop(h);
+    let _ = (std::fs::remove_file(&threads), std::fs::remove_file(&turns));
+}
+
+#[test]
+fn codex_model_and_effort_change_without_a_restart() {
+    let log = temp_log("model");
+    let mut h = codex(&[("MOCK_CLAUDE_TURNS_LOG", log.to_str().unwrap())]);
+    turn(&mut h, "ping");
+    assert!(h.s.set_codex_model(Some("gpt-other"), Some("high")));
+    turn(&mut h, "ping");
+    turn(&mut h, "ping");
+    let t = logged(&log);
+    assert_eq!(t.iter().map(|t| (t["model"].as_str(), t["effort"].as_str())).collect::<Vec<_>>(), [(None, None), (Some("gpt-other"), Some("high")), (None, Some("high"))]);
+    drop(h);
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
+fn codex_resume_and_copy_follow_the_current_settings() {
+    let log = temp_log("resume");
+    let open = |at: Option<&str>, model: Option<&str>| {
+        start("simple", &[("MOCK_CLAUDE_THREADS_LOG", log.to_str().unwrap())], |c| {
+            c.agent = Agent::Codex;
+            c.resume = Some("old".into());
+            c.resume_at = at.map(str::to_owned);
+            c.model = model.map(str::to_owned);
+            c.permission_mode = PermissionMode::AcceptEdits;
+        })
+    };
+    let mut h = open(None, None);
+    h.until("init", |t| t.init.is_some());
+    assert_eq!(h.t.init.as_ref().unwrap().session_id, "old");
+    drop(h);
+    let mut h = open(Some("turn-2"), Some("gpt-picked"));
+    h.until("init", |t| t.init.is_some());
+    assert_eq!((h.t.init.as_ref().unwrap().session_id.as_str(), h.t.init.as_ref().unwrap().model.as_str()), ("old-copy", "gpt-picked"));
+    drop(h);
+    let l = logged(&log);
+    assert_eq!((l[0]["method"].as_str(), l[0]["params"]["approvalPolicy"].as_str()), (Some("thread/resume"), Some("on-request")));
+    assert!(l[0]["params"].get("model").is_none(), "a resumed thread keeps its own model");
+    assert_eq!((l[1]["method"].as_str(), l[1]["params"]["lastTurnId"].as_str(), l[1]["params"]["model"].as_str()), (Some("thread/fork"), Some("turn-2"), Some("gpt-picked")));
+    let _ = std::fs::remove_file(&log);
+}
+
+/// A repository with one commit, and the runner for git in it.
+fn repo() -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("CLAUDE.md"), "rules\n").unwrap();
+    for a in [&["init", "-q"][..], &["config", "user.email", "t@example.com"], &["config", "user.name", "t"], &["add", "."], &["commit", "-qm", "start"]] {
+        assert!(std::process::Command::new("git").args(a).current_dir(d.path()).status().unwrap().success());
+    }
+    d
+}
+
+#[test]
+fn codex_separate_copy_starts_the_thread_in_a_new_worktree() {
+    let (log, d) = (temp_log("copy"), repo());
+    let mut h = start("simple", &[("MOCK_CLAUDE_THREADS_LOG", log.to_str().unwrap())], |c| {
+        (c.agent, c.worktree, c.cwd) = (Agent::Codex, true, d.path().to_owned());
+    });
+    turn(&mut h, "ping"); // sent before the copy is there
+    let at = std::path::PathBuf::from(&h.t.init.as_ref().unwrap().cwd);
+    assert!(at.join("CLAUDE.md").exists() && at.parent().unwrap().ends_with(".claude/worktrees"), "{}", at.display());
+    let l = logged(&log);
+    assert_eq!((l[0]["method"].as_str(), l[0]["params"]["cwd"].as_str()), (Some("thread/start"), at.to_str()));
+    assert_eq!(l[0]["params"]["config"]["project_doc_fallback_filenames"][0], "CLAUDE.md", "the copy has no AGENTS.md of its own");
+    drop(h);
+    // Reopened, the thread stays where it is; when its copy is gone it goes on in the session's folder.
+    for moved in [false, true] {
+        let _ = std::fs::remove_file(&log);
+        let mut h = start("simple", &[("MOCK_CLAUDE_THREADS_LOG", log.to_str().unwrap())], |c| {
+            (c.agent, c.worktree, c.moved, c.cwd, c.resume) = (Agent::Codex, !moved, moved, d.path().to_owned(), Some("old".into()));
+        });
+        turn(&mut h, "ping");
+        let r = &logged(&log)[0];
+        assert_eq!((r["method"].as_str(), r["params"]["cwd"].as_str()), (Some("thread/resume"), d.path().to_str().filter(|_| moved)));
+    }
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
+fn codex_separate_copy_that_cannot_be_made_ends_the_session_and_not_in_the_main_checkout() {
+    let (log, d) = (temp_log("nocopy"), tempfile::tempdir().unwrap());
+    let mut h = start("simple", &[("MOCK_CLAUDE_THREADS_LOG", log.to_str().unwrap())], |c| {
+        (c.agent, c.worktree, c.cwd) = (Agent::Codex, true, d.path().to_owned());
+    });
+    h.s.send_user_text("ping").unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while h.s.is_alive() && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!h.s.is_alive());
+    h.until("the reason", |t| t.last_result.is_some());
+    assert!(h.t.last_result.as_ref().unwrap().result.as_deref().unwrap().contains("Could not make a separate copy"));
+    assert!(logged(&log).is_empty(), "no thread was started");
+}
+
+#[test]
+fn codex_archive_waits_for_a_closing_session() {
+    // The mock counts its refusals per process, so this also needs the kept server to outlive an error answer.
+    let codex: codex_history::Codex = mock_exe().into();
+    codex_history::archive(&codex, "closing-thread").unwrap();
+}
+
+#[test]
+fn codex_thread_that_cannot_open_ends_the_turn_and_is_tried_again() {
+    let log = temp_log("busy");
+    let mut h = start("simple", &[("MOCK_CLAUDE_THREADS_LOG", log.to_str().unwrap())], |c| {
+        c.agent = Agent::Codex;
+        c.resume = Some("busy-thread".into());
+    });
+    for _ in 0..2 {
+        turn(&mut h, "ping");
+        let r = h.t.last_result.as_ref().unwrap();
+        assert!(r.is_error && r.result.as_deref().unwrap().contains("active writer"));
+        assert!(!h.s.is_busy() && h.s.is_alive());
+    }
+    drop(h);
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
+fn codex_session_moves_to_another_build_with_its_thread() {
+    let mut h = codex(&[]);
+    turn(&mut h, "ping");
+    let pid = h.s.pid();
+    let Harness { s, q, wake, t } = h;
+    let d = s.detach().expect("alive");
+    let json = serde_json::to_string(&d.export(-1isize as std::os::windows::io::RawHandle).unwrap()).unwrap();
+    d.release();
+    // SAFETY: exported to this process just above, imported once.
+    let d = unsafe { Detached::import(serde_json::from_str(&json).unwrap()) };
+    let mut h = Harness { s: Session::adopt(d, q.clone()).unwrap(), q, wake, t };
+    turn(&mut h, "again");
+    assert_eq!((h.s.pid(), h.t.last_result.as_ref().unwrap().session_id.as_str()), (pid, "mock-thread"));
+}
+
 #[test]
 fn codex_handshake_then_two_turns() {
     let mut h = codex(&[]);
@@ -523,7 +760,7 @@ fn codex_without_a_model_starts_on_the_logins_default() {
     let mut h = codex(&[]);
     h.until("init", |t| t.init.is_some());
     assert_eq!(h.t.init.as_ref().unwrap().model, "gpt-mock");
-    let models = ccx_session::codex_history::list_models(&mock_exe()).unwrap();
+    let models = ccx_session::codex_history::list_models(&mock_exe().into()).unwrap();
     assert_eq!((models.len(), models[0].id.as_str(), models[0].is_default), (1, "gpt-mock", true));
 }
 
@@ -535,17 +772,28 @@ fn codex_approval_decisions_reach_the_server() {
     h.until("approval request", |t| !t.permissions.is_empty());
     assert!(h.s.is_busy(), "the turn stays open while an approval is pending");
     let p = h.t.resolve_permission(&h.t.permissions[0].request_id.clone()).unwrap();
-    h.s.allow_tool_for_session(&p.request_id, &p.input, &[]).unwrap();
+    let pick = |scope: &str| std::slice::from_ref(codex_choice(&p.suggestions, scope).unwrap());
+    assert_eq!((suggestions_label(pick("session")).as_str(), suggestions_label(pick("always")).as_str()), ("Allow for this session", "Always allow \u{201c}echo hi\u{201d}"));
+    h.s.allow_tool_for_session(&p.request_id, &p.input, pick("session")).unwrap();
     h.until("result", |t| t.last_result.is_some());
     assert!(dump(&h.t.items).contains("approved"));
     h.t.last_result = None;
-    h.s.send_user_text("approve that").unwrap();
+    h.s.send_user_text("approve it always").unwrap();
     h.until("second approval", |t| !t.permissions.is_empty());
-    let p = h.t.resolve_permission(&h.t.permissions[0].request_id.clone()).unwrap();
-    h.s.deny_tool(&p.request_id, "no").unwrap();
+    let id = h.t.resolve_permission(&h.t.permissions[0].request_id.clone()).unwrap().request_id;
+    h.s.allow_tool_for_session(&id, &p.input, pick("always")).unwrap();
     h.until("second result", |t| t.last_result.is_some());
-    let decisions: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["result"]["decision"].as_str().unwrap().to_owned()).collect();
-    assert_eq!(decisions, ["acceptForSession", "decline"]);
+    h.t.last_result = None;
+    h.s.send_user_text("approve that").unwrap();
+    h.until("third approval", |t| !t.permissions.is_empty());
+    let id = h.t.resolve_permission(&h.t.permissions[0].request_id.clone()).unwrap().request_id;
+    h.s.deny_tool(&id, "no").unwrap();
+    h.until("third result", |t| t.last_result.is_some());
+    assert_eq!(h.t.last_result.as_ref().unwrap().subtype, "interrupted", "a declined command ends a Codex turn");
+    assert!(h.t.items.iter().any(|i| matches!(i, Item::Notice(Notice::Info(n)) if n == "Interrupted")));
+    let decisions: Vec<serde_json::Value> = logged(&log).into_iter().map(|l| l["result"]["decision"].clone()).collect();
+    let rule = serde_json::json!({"acceptWithExecpolicyAmendment": {"execpolicy_amendment": ["echo", "hi"]}});
+    assert_eq!(decisions, [serde_json::json!("acceptForSession"), rule, serde_json::json!("decline")]);
     drop(h);
     let _ = std::fs::remove_file(&log);
 }
@@ -622,7 +870,7 @@ fn codex_claude_only_calls_are_harmless() {
 #[test]
 fn codex_saved_threads_are_listed_and_read_through_the_app_server() {
     use ccx_proto::codex::ThreadEntry;
-    let mock = mock_exe();
+    let mock = ccx_session::codex_history::Codex::from(mock_exe());
     let list = ccx_session::codex_history::list_threads(&mock, Some(std::path::Path::new("C:\\proj")), 10).unwrap();
     assert_eq!(list.len(), 1, "the sub-agent thread is left out");
     assert_eq!((list[0].id.as_str(), list[0].title().as_str(), list[0].cwd.as_str()), ("old-thread", "earlier question", "C:\\proj"));
@@ -631,12 +879,12 @@ fn codex_saved_threads_are_listed_and_read_through_the_app_server() {
     assert_eq!(entries[0], ThreadEntry::User("earlier question".into()));
     assert!(matches!(&entries[1], ThreadEntry::Tool { name, result: Some(r), .. } if name == "Bash" && r == "hi\n"));
     assert_eq!(entries[2], ThreadEntry::Assistant("earlier answer".into()));
-    assert!(ccx_session::codex_history::list_threads(std::path::Path::new("Z:\\no\\such\\codex.exe"), None, 1).is_err());
+    assert!(ccx_session::codex_history::list_threads(&"Z:\\no\\such\\codex.exe".into(), None, 1).is_err());
     // Paging and the server-side title search.
-    let (first, next) = ccx_session::codex_history::list_threads_page(&mock, None, 10, None, None).unwrap();
+    let (first, next) = ccx_session::codex_history::list_threads_page(&mock, &[], 10, None, None).unwrap();
     assert_eq!((first.len(), next.as_deref()), (1, Some("page2")));
-    let (second, end) = ccx_session::codex_history::list_threads_page(&mock, None, 10, next.as_deref(), None).unwrap();
+    let (second, end) = ccx_session::codex_history::list_threads_page(&mock, &[], 10, next.as_deref(), None).unwrap();
     assert_eq!((second[0].id.as_str(), end), ("older-thread", None));
-    let (hits, _) = ccx_session::codex_history::list_threads_page(&mock, None, 10, None, Some("nothing like it")).unwrap();
+    let (hits, _) = ccx_session::codex_history::list_threads_page(&mock, &[], 10, None, Some("nothing like it")).unwrap();
     assert!(hits.is_empty());
 }

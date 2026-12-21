@@ -1,6 +1,7 @@
 //! The Accounts page laid out per provider: a Claude section (Anthropic logins, several through cswap) and a ChatGPT
-//! section (OpenAI login through Codex, one per machine), each with its own status, sign-in and notes. Nothing is
-//! shared between the two but the frame; a ChatGPT login is never listed among, or switched like, Claude accounts.
+//! section (Codex's own login and any extra ones, `chatgpt_logins.rs`), each with its own status, sign-in and notes.
+//! Nothing is shared between the two but the frame; a ChatGPT login is never listed among, or switched like, Claude
+//! accounts.
 
 use super::*;
 use crate::chat::onboarding::{tool_status, Detected, Tool};
@@ -28,13 +29,13 @@ fn state_chip(t: Option<Tool>) -> Div {
 }
 
 impl ChatView {
-    /// The ChatGPT card's buttons: Sign in (and the device-code variant) when signed out, Cancel while waiting, Sign out
-    /// when signed in. All of them are the Codex CLI's own commands.
-    fn chatgpt_buttons(&self, codex: Option<Tool>, waiting: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(t) = codex.filter(|t| t.installed) else { return vec![] };
-        if waiting {
+    /// The buttons of ChatGPT login `id`: Sign in (and the device-code variant) when signed out, Cancel while waiting,
+    /// Sign out when signed in. All of them are the Codex CLI's own commands, run in that login's folder.
+    fn chatgpt_buttons(&self, id: u32, signed_in: Option<bool>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let n = id as usize;
+        if self.provider_signing_login() == Some(id) {
             let cancel = self.provider_cancel_flag();
-            return vec![ui::button("chatgpt-cancel", "Cancel", ui::Kind::Ghost)
+            return vec![ui::button(("chatgpt-cancel", n), "Cancel", ui::Kind::Ghost)
                 .on_click(cx.listener(move |_, _, _, cx| {
                     if let Some(c) = &cancel {
                         c.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -43,39 +44,125 @@ impl ChatView {
                 }))
                 .into_any_element()];
         }
-        let busy = self.provider_signing("claude") || self.provider_signing_out();
-        if t.signed_in {
-            return vec![ui::button("chatgpt-signout", if self.provider_signing_out() { "Signing out…" } else { "Sign out" }, ui::Kind::Ghost)
+        let busy = self.provider_signing("claude") || self.provider_signing("codex") || self.provider_signing_out();
+        if signed_in == Some(true) {
+            let tip = if id == 0 { "Runs `codex logout`: Codex removes its own login. This login is then unavailable here until you sign in again." } else { "Runs `codex logout` in this login's folder: Codex removes the login and keeps its conversations." };
+            let label = if self.provider_signing_out() && self.provider_login() == id { "Signing out…" } else { "Sign out" };
+            return vec![ui::button(("chatgpt-signout", n), label, ui::Kind::Ghost)
                 .when(busy, |b| b.opacity(0.5))
-                .tooltip(ui::tip("Runs `codex logout`: Codex removes its own login. ChatGPT is then unavailable here until you sign in again."))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.provider_sign_out();
+                .tooltip(ui::tip(tip))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.provider_sign_out(id);
                     cx.notify();
                 }))
                 .into_any_element()];
         }
         vec![
-            ui::button("chatgpt-device", "Use a code", ui::Kind::Ghost)
+            ui::button(("chatgpt-device", n), "Use a code", ui::Kind::Ghost)
                 .when(busy, |b| b.opacity(0.5))
                 .tooltip(ui::tip("Sign in with a one-time code instead of the browser redirect (`codex login --device-auth`). Use it when the browser cannot reach this machine."))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.provider_sign_in("codex", true);
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.provider_sign_in_login(id, true);
                     cx.notify();
                 }))
                 .into_any_element(),
-            ui::button("chatgpt-signin", "Sign in", ui::Kind::Primary)
+            ui::button(("chatgpt-signin", n), "Sign in", ui::Kind::Primary)
                 .when(busy, |b| b.opacity(0.5))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.provider_sign_in("codex", false);
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.provider_sign_in_login(id, false);
                     cx.notify();
                 }))
                 .into_any_element(),
         ]
     }
 
+    /// While Codex's sign-in waits for the browser: what to do, with the page and the one-time code it printed.
+    fn chatgpt_sign_in_hint(&self, mut card: Div) -> Div {
+        let hint = self.provider_hint();
+        let msg = if hint.device_code.is_some() { "On the page below, enter this one-time code to finish signing in. It works from any browser." } else { "Finish signing in in your browser. If the page did not open, use the link below." };
+        card = card.child(div().text_xs().text_color(theme::dim()).child(msg));
+        if let Some(code) = hint.device_code {
+            let copy = code.clone();
+            card = card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_base().child(code))
+                    .child(ui::button("chatgpt-copy-code", "Copy code", ui::Kind::Ghost).text_xs().on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone())))),
+            );
+        }
+        if let Some(url) = hint.url {
+            let (open, copy) = (url.clone(), url.clone());
+            card = card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::link()).child(ui::ellipsis(url)))
+                    .child(ui::button("chatgpt-open-link", "Open", ui::Kind::Ghost).text_xs().on_click(move |_, _, cx| cx.open_url(&open)))
+                    .child(ui::button("chatgpt-copy-link", "Copy link", ui::Kind::Ghost).text_xs().on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone())))),
+            );
+        }
+        card
+    }
+
+    /// One ChatGPT login: who is signed in with plan and usage, whether new sessions use it, and its buttons.
+    fn chatgpt_login_card(&self, id: u32, codex: Option<Tool>, cx: &mut Context<Self>) -> Div {
+        let status = self.login_status(id);
+        // Codex's own login: whether `codex` is installed and signed in comes from the CLI itself.
+        let (line, signed_in) = match (id, codex) {
+            (0, None) => ("Checking…".to_owned(), None),
+            (0, Some(t)) if !t.installed || !t.signed_in => (tool_status(t, "Install Codex (`npm i -g @openai/codex`) to use ChatGPT here"), Some(t.signed_in)),
+            (0, Some(_)) if status.as_ref().is_none_or(|s| s.account.is_none() && s.error.is_none()) => ("Signed in".to_owned(), Some(true)),
+            _ => (chatgpt_logins::status_line(status.as_ref()), self.login_signed_in(id).or((id == 0).then_some(true))),
+        };
+        let default = self.state.codex_login(self.state.codex_login_default).map_or(0, |l| l.id) == id;
+        let n = id as usize;
+        let use_here = if default {
+            pages::chip("New sessions", theme::ok()).into_any_element()
+        } else {
+            ui::button(("chatgpt-default", n), "Use for new sessions", ui::Kind::Secondary)
+                .tooltip(ui::tip("New ChatGPT sessions start on this login. A session can still pick another before its first message."))
+                .on_click(cx.listener(move |this, _, _, cx| this.set_default_login(id, cx)))
+                .into_any_element()
+        };
+        // The ✕ of a Claude account card; the first click arms it, the second removes.
+        let remove = (id > 0).then(|| {
+            let tip = ui::tip("Moves this login's folder, with the login and the conversations Codex kept there, to the Recycle Bin.");
+            let click = cx.listener(move |this, _, _, cx| this.remove_chatgpt_login(id, cx));
+            if self.logins.remove_armed == Some(id) {
+                ui::button(("chatgpt-remove", n), "Remove? Click again", ui::Kind::Danger).tooltip(tip).on_click(click).into_any_element()
+            } else {
+                ui::icon_button(("chatgpt-remove", n), "✕", false).tooltip(tip).on_click(click).into_any_element()
+            }
+        });
+        let title = div().flex().items_baseline().gap_1p5().child(div().font_weight(FontWeight::SEMIBOLD).child(self.login_label(id))).children((id == 0).then(|| div().text_xs().text_color(theme::dim()).child("the codex CLI's own")));
+        let installed = codex.is_some_and(|t| t.installed);
+        let mut card = pages::card().child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(div().flex_1().min_w_0().flex().flex_col().child(title).child(div().min_w_0().truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(line))))
+                .children(installed.then_some(use_here))
+                .children(if installed { self.chatgpt_buttons(id, signed_in, cx) } else { vec![] })
+                .children(remove),
+        );
+        let waiting = self.provider_signing_login() == Some(id);
+        if waiting {
+            card = self.chatgpt_sign_in_hint(card);
+        }
+        if let Some(e) = self.provider_error().filter(|_| self.provider_login() == id && (waiting || signed_in != Some(true))) {
+            card = card.child(pages::banner("⚠", theme::warn(), ccx_log::clip(&e, 200).to_string()));
+        }
+        card
+    }
+
     /// Opening the page asks the CLIs again, so a login done in a terminal shows up.
     pub(in crate::chat) fn accounts_page_opened(&self) {
         self.provider_recheck();
+        self.refresh_logins();
     }
 
     /// Subtitle of the page: counts per provider.
@@ -85,7 +172,12 @@ impl ChatView {
             1 => Some("1 Claude account".to_owned()),
             n => Some(format!("{n} Claude accounts")),
         };
-        let chatgpt = self.provider_tools().filter(|d| d.codex.signed_in).map(|_| "ChatGPT signed in".to_owned());
+        let own = self.provider_tools().is_some_and(|d| d.codex.signed_in);
+        let chatgpt = match usize::from(own) + self.state.codex_logins.iter().filter(|l| self.login_signed_in(l.id) == Some(true)).count() {
+            0 => None,
+            1 => Some("1 ChatGPT login".to_owned()),
+            n => Some(format!("{n} ChatGPT logins")),
+        };
         [claude, chatgpt].into_iter().flatten().collect::<Vec<_>>().join(" · ")
     }
 
@@ -127,52 +219,26 @@ impl ChatView {
 
     fn chatgpt_section(&self, tools: Option<&Detected>, cx: &mut Context<Self>) -> Div {
         let codex = tools.map(|d| d.codex);
-        let status = match codex {
-            None => "Checking…".to_owned(),
-            Some(t) => tool_status(t, "Install Codex (`npm i -g @openai/codex`) to use ChatGPT here"),
-        };
-        let signed_out = codex.is_some_and(|t| t.installed && !t.signed_in);
-        let waiting = self.provider_signing("codex");
-        let mut card = pages::card().child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(div().flex_1().min_w_0().flex().flex_col().child(div().font_weight(FontWeight::SEMIBOLD).child("ChatGPT login")).child(div().text_xs().text_color(theme::dim()).child(status)))
-                .children(self.chatgpt_buttons(codex, waiting, cx)),
-        );
-        if waiting {
-            let hint = self.provider_hint();
-            let msg = if hint.device_code.is_some() { "On the page below, enter this one-time code to finish signing in. It works from any browser." } else { "Finish signing in in your browser. If the page did not open, use the link below." };
-            card = card.child(div().text_xs().text_color(theme::dim()).child(msg));
-            if let Some(code) = hint.device_code {
-                let copy = code.clone();
-                card = card.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).text_base().child(code))
-                        .child(ui::button("chatgpt-copy-code", "Copy code", ui::Kind::Ghost).text_xs().on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone())))),
-                );
-            }
-            if let Some(url) = hint.url {
-                let (open, copy) = (url.clone(), url.clone());
-                card = card.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::link()).child(ui::ellipsis(url)))
-                        .child(ui::button("chatgpt-open-link", "Open", ui::Kind::Ghost).text_xs().on_click(move |_, _, cx| cx.open_url(&open)))
-                        .child(ui::button("chatgpt-copy-link", "Copy link", ui::Kind::Ghost).text_xs().on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone())))),
-                );
-            }
+        let mut col = div().flex().flex_col().gap_2().child(heading("ChatGPT", "OpenAI logins through Codex · each keeps its own conversations", state_chip(codex)));
+        for id in self.chatgpt_login_ids() {
+            col = col.child(self.chatgpt_login_card(id, codex, cx));
         }
-        if let Some(e) = self.provider_error().filter(|_| signed_out || waiting) {
-            card = card.child(pages::banner("⚠", theme::warn(), ccx_log::clip(&e, 200).to_string()));
+        if codex.is_some_and(|t| t.installed) {
+            let busy = self.provider_signing("claude") || self.provider_signing("codex") || self.provider_signing_out();
+            col = col.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_1()
+                    .child(div().flex_1().min_w_0().text_xs().text_color(theme::dim()).child("Another ChatGPT login gets a folder of its own under ccx's settings, where Codex keeps that login and its conversations; ccx never reads it. A session runs on the login picked before its first message."))
+                    .child(ui::button("chatgpt-add", "Add a login", ui::Kind::Secondary).when(busy, |b| b.opacity(0.5)).on_click(cx.listener(|this, _, _, cx| {
+                        if !(this.provider_signing("claude") || this.provider_signing("codex") || this.provider_signing_out()) {
+                            this.add_chatgpt_login(cx);
+                        }
+                    }))),
+            );
         }
-        card = card.child(div().text_xs().text_color(theme::dim()).child("ChatGPT runs on the one login Codex holds. It has no account list or switching here, and ccx never reads the login. To change it, run `codex logout` in a terminal, then sign in again."));
-        div().flex().flex_col().gap_2().child(heading("ChatGPT", "OpenAI login · one account through Codex", state_chip(codex))).child(card)
+        col
     }
 }

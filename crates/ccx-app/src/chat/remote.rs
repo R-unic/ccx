@@ -66,11 +66,9 @@ impl ChatView {
             "failed" => theme::danger(),
             _ => theme::dim(),
         };
-        let supported = self.agent.capabilities().remote_control;
         let switch = ui::toggle("remote-toggle", on)
-            .tooltip(ui::tip(if supported { "Continue this session from claude.ai or the Claude phone app" } else { "Remote Control is only available for Claude sessions" }))
-            .when(!supported, |s| s.opacity(0.4))
-            .on_click(cx.listener(move |this, _, _, cx| if supported { this.toggle_remote(cx) }));
+            .tooltip(ui::tip("Continue this session from claude.ai or the Claude phone app"))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_remote(cx)));
         div()
             .flex()
             .flex_col()

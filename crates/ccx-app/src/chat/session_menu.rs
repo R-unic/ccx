@@ -1,5 +1,6 @@
 //! Right-click menu on a sidebar session (live or saved): rename, archive, copy id, show in Explorer, close, and
-//! delete. Delete sends the CLI's history file (and its `<id>/` side folder) to the Recycle Bin, so it can be undone.
+//! delete. Delete sends the CLI's history file (and its `<id>/` side folder) to the Recycle Bin, and a ChatGPT
+//! conversation to Codex's own archive, so both can be undone.
 
 use super::*;
 
@@ -85,12 +86,17 @@ impl ChatView {
             self.state.forget(&id);
             return; // tests must never touch the real history
         }
+        let codex = self.is_chatgpt(&id).then(|| self.codex_for(self.state.codex_login_of(&id)));
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
                 .spawn({
                     let id = id.clone();
                     async move {
+                        if let Some(codex) = codex {
+                            let codex = codex.ok_or_else(|| "`codex` was not found".to_owned())?;
+                            return ccx_session::codex_history::archive(&codex, &id).map_err(|e| e.to_string());
+                        }
                         let dir = ccx_history::LocalBackend::default_dir().ok_or_else(|| "the history folder was not found".to_owned())?;
                         let Some(file) = ccx_history::session_path(&dir, &id) else { return Ok(()) };
                         let side = file.with_extension("");
@@ -109,7 +115,7 @@ impl ChatView {
             let _ = this.update(cx, |this, cx| {
                 match r {
                     Ok(()) => {
-                        ccx_log::info!("deleted session {id} (moved to the Recycle Bin)");
+                        ccx_log::info!("deleted session {id}");
                         this.state.forget(&id);
                         this.save_state();
                     }
@@ -166,8 +172,12 @@ impl ChatView {
             }),
             (if archived { "↥" } else { "⇣" }, if archived { "Unarchive" } else { "Archive" }.into(), Some(if archived { "Move it back to the main session list" } else { "Hide it from the main list; it stays under Archived" }), has_id, false, if archived { with_id(|t, id, _, cx| t.set_archived(&id, false, cx)) } else { with_id(|t, id, _, cx| t.set_archived(&id, true, cx)) }),
             ("⧉", "Copy session ID".into(), Some("Copy the CLI session id to the clipboard"), has_id, false, with_id(|_, id, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(id)))),
-            ("⌂", "Show in Explorer".into(), Some("Reveal its history file in Windows Explorer"), has_id, false, with_id(|t, id, _, _| t.reveal_session(id))),
         ];
+        // Codex keeps its conversations itself: there is no file here to show.
+        let chatgpt = id.as_deref().map_or_else(|| m.live.is_some_and(|u| self.live_agent(u) == ccx_session::Agent::Codex), |i| self.is_chatgpt(i));
+        if !chatgpt {
+            rows.push(("⌂", "Show in Explorer".into(), Some("Reveal its history file in Windows Explorer"), has_id, false, with_id(|t, id, _, _| t.reveal_session(id))));
+        }
         let retro_running = id.as_deref().is_some_and(|i| self.improve.is_running(i));
         rows.push((
             "✦",
@@ -182,7 +192,11 @@ impl ChatView {
         }
         // Deleting stops the process, so background tasks hold it too.
         let running = busy || m.live.and_then(|u| self.live_status(u)) == Some(LiveStatus::Background);
-        let delete_hint = if running { "Wait for it to finish or close it first" } else { "Moves its history to the Recycle Bin" };
+        let delete_hint = match (running, chatgpt) {
+            (true, _) => "Wait for it to finish or close it first",
+            (false, true) => "Moves it to Codex's archive (`codex unarchive` brings it back)",
+            (false, false) => "Moves its history to the Recycle Bin",
+        };
         rows.push(("⌫", if m.confirm_delete { "Click again to delete".into() } else { "Delete".into() }, Some(delete_hint), has_id && !running, true, with_id(|t, id, _, cx| t.delete_session(id, cx))));
         let confirm = m.confirm_delete;
         let last = rows.len() - 1;

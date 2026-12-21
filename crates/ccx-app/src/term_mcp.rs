@@ -151,7 +151,7 @@ pub fn run_stdio() -> i32 {
 
 /// The server side of a tool call: send it to ccx and wait for the answer.
 pub(crate) fn ask(port: u16, secret: &str, tool: &str, args: &Value) -> Result<String, String> {
-    let down = || "The ccx window did not answer (is it still open, and is Settings > Code > Claude may use the terminal on?).".to_owned();
+    let down = || "The ccx window did not answer (is it still open, and is the terminal switched on for agents in Settings > Code?).".to_owned();
     let mut conn = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), Duration::from_secs(2)).map_err(|_| down())?;
     // The command's own timeout plus room for the permission-free steps around it.
     let wait = parse_call(tool, args).map_or(Duration::ZERO, |c| c.wait()) + Duration::from_secs(15);

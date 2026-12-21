@@ -51,6 +51,7 @@ impl ChatView {
         let env = crate::no_folder::label(&self.cwd);
         // A local model has no plan limits, cost or context meter worth showing: only the model row stays.
         let local = self.is_local_model();
+        let chatgpt = self.agent == ccx_session::Agent::Codex;
         let ctx = card("Context")
             .children(self.context_fraction().filter(|_| !local).map(|f| {
                 let used = self.transcript.context_tokens;
@@ -59,8 +60,12 @@ impl ChatView {
             .children(if local { None } else { self.context_breakdown() })
             // The active account's 5-hour and weekly limits, side by side, updated live from any running session.
             .children((!local).then(|| self.plan_usage()))
-            .child(row("Model", format!("{} · {}", self.transcript.init.as_ref().map_or("not started".into(), |i| crate::cli_defaults::model_name(&i.model)), self.effective_effort().0.map_or("default".into(), |e| effort_name(&e)))))
-            .children(self.transcript.last_result.as_ref().filter(|_| !local).map(|r| row("Last turn", format!("${:.3} · {:.1}s", r.total_cost_usd, r.duration_ms as f64 / 1000.0))))
+            .child(row("Model", format!("{} · {}", if chatgpt { self.codex_model_name() } else { self.transcript.init.as_ref().map(|i| crate::cli_defaults::model_name(&i.model)) }.unwrap_or_else(|| "not started".into()), self.effective_effort().0.map_or("default".into(), |e| effort_name(&e)))))
+            .children(self.transcript.last_result.as_ref().filter(|_| !local).map(|r| {
+                // A ChatGPT plan reports no price: only the time.
+                let took = format!("{:.1}s", r.duration_ms as f64 / 1000.0);
+                row("Last turn", if chatgpt { took } else { format!("${:.3} · {took}", r.total_cost_usd) })
+            }))
             // Token ledger: session tokens, cache hits, cost, output-filter savings (`ledger_view.rs`).
             .children(if local { Vec::new() } else { self.ledger_rows() });
         let panel = div()
@@ -88,7 +93,7 @@ impl ChatView {
                             .child(div().w_full().min_w_0().text_sm().font_weight(FontWeight::SEMIBOLD).child(env))
                             .child(div().w_full().min_w_0().text_color(theme::dim()).child(crate::no_folder::detail(&self.cwd)))
                             .child(self.env_vars_row(cx))
-                            .child(self.remote_row(cx)),
+                            .children(self.agent.capabilities().remote_control.then(|| self.remote_row(cx))),
                     )
                     .child(ctx)
                     .children(self.branches_section(&card, cx))

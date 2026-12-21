@@ -1,11 +1,50 @@
-//! "Draft with Claude" for a commit message (X2b): one small `claude -p` run with no tools and no saved session,
-//! fed only the diff of the selected files. The result is shown in the confirmation box for the user to edit; nothing
-//! is committed by this. Costs a few thousand tokens at most (the diff is capped), on a small model.
+//! "Draft with Claude" or "Draft with ChatGPT" for a commit message (X2b): one short run of the session's own agent with
+//! no tools and no saved session, fed only the diff of the selected files. The result is shown in the confirmation box
+//! for the user to edit; nothing is committed by this. Costs a few thousand tokens at most (the diff is capped).
 
 use ccx_proc::SpawnSpec;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+/// The CLI that writes the message.
+#[derive(Debug, Clone)]
+pub enum Drafter {
+    /// `claude -p` with every tool off and a budget cap.
+    Claude { program: PathBuf, model: String },
+    /// `codex exec`: read-only, not saved, without the user's `config.toml` (its MCP servers would start for one line of
+    /// text). `home` is the login's `CODEX_HOME`, `None` for Codex's own.
+    Codex { program: PathBuf, home: Option<PathBuf>, model: Option<String>, effort: Option<String> },
+}
+
+impl Drafter {
+    fn cli(&self) -> &'static str {
+        match self {
+            Drafter::Claude { .. } => "claude",
+            Drafter::Codex { .. } => "codex",
+        }
+    }
+
+    fn spec(&self) -> SpawnSpec {
+        match self {
+            Drafter::Claude { program, model } => SpawnSpec::new(program).args(["-p", "--tools", "", "--no-session-persistence", "--model", model, "--max-budget-usd", "0.10"]),
+            Drafter::Codex { program, home, model, effort } => {
+                let mut s = SpawnSpec::new(program).arg("exec");
+                if let Some(m) = model {
+                    s = s.args(["-m", m.as_str()]);
+                }
+                if let Some(e) = effort {
+                    s = s.arg("-c").arg(format!("model_reasoning_effort=\"{e}\""));
+                }
+                s = s.args(["--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "-s", "read-only", "-"]);
+                match home {
+                    Some(h) => s.env("CODEX_HOME", h),
+                    None => s,
+                }
+            }
+        }
+    }
+}
 
 /// The prompt sent on stdin.
 pub fn prompt(diff: &str) -> String {
@@ -32,12 +71,11 @@ pub fn clean(reply: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// Run `claude` (blocking; call off the UI thread). `cwd` should be a neutral folder so the project's own context is
-/// not loaded for a one-line message.
-pub fn run(claude: &Path, cwd: &Path, model: &str, diff: &str, timeout: Duration) -> Result<String, String> {
+/// Run the agent (blocking; call off the UI thread); both print the message alone on stdout. `cwd` should be a neutral
+/// folder so the project's own context is not loaded for a one-line message.
+pub fn run(by: &Drafter, cwd: &Path, diff: &str, timeout: Duration) -> Result<String, String> {
     let _ = std::fs::create_dir_all(cwd);
-    let spec = SpawnSpec::new(claude).args(["-p", "--tools", "", "--no-session-persistence", "--model", model, "--max-budget-usd", "0.10"]).cwd(cwd);
-    let mut child = ccx_proc::spawn_hidden(&spec).map_err(|e| format!("could not start claude: {e}"))?;
+    let mut child = ccx_proc::spawn_hidden(&by.spec().cwd(cwd)).map_err(|e| format!("could not start {}: {e}", by.cli()))?;
     let mut stdin = child.stdin.take().ok_or("no stdin")?;
     let p = prompt(diff);
     let writer = std::thread::spawn(move || {
@@ -86,6 +124,23 @@ mod tests {
         assert_eq!(clean("Commit message: \"Add push\"\n\nBody line").as_deref(), Some("Add push\n\nBody line"));
         assert_eq!(clean("  \n ").as_deref(), None);
         assert_eq!(clean("```\n```").as_deref(), None);
+    }
+
+    #[test]
+    fn codex_drafts_read_only_unsaved_and_without_the_users_config() {
+        let line = |d: Drafter| {
+            let c = d.spec().command();
+            let env: Vec<String> = c.get_envs().filter(|(k, _)| *k == "CODEX_HOME").filter_map(|(_, v)| Some(v?.to_string_lossy().into_owned())).collect();
+            (c.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" "), env)
+        };
+        let codex = |home: Option<&str>, model: Option<&str>, effort: Option<&str>| Drafter::Codex { program: "codex".into(), home: home.map(Into::into), model: model.map(Into::into), effort: effort.map(Into::into) };
+        let (args, env) = line(codex(Some("D:/two"), Some("gpt-mock"), Some("low")));
+        assert_eq!(args, "exec -m gpt-mock -c model_reasoning_effort=\"low\" --ephemeral --ignore-user-config --skip-git-repo-check -s read-only -");
+        assert_eq!(env, ["D:/two"]);
+        let (args, env) = line(codex(None, None, None));
+        assert_eq!(args, "exec --ephemeral --ignore-user-config --skip-git-repo-check -s read-only -");
+        assert!(env.is_empty());
+        assert!(line(Drafter::Claude { program: "claude".into(), model: "haiku".into() }).0.starts_with("-p --tools  --no-session-persistence --model haiku"));
     }
 
     #[test]

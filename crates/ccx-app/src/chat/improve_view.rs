@@ -10,7 +10,7 @@
 //! thread from the saved history and run records (nothing is sent anywhere).
 
 use super::dropdown::DropOpt;
-use super::improve::kind_label;
+use super::improve::{dollars, kind_label};
 use super::search_view::fmt_n;
 use super::*;
 use ccx_workflow::inbox::{Proposal, Status as PStatus};
@@ -348,7 +348,7 @@ impl ChatView {
             let stats = if st.runs == 0 {
                 "never run".to_owned()
             } else {
-                format!("{} run{} · {}% done · {:.1} turns · ${:.2}{}", st.runs, if st.runs == 1 { "" } else { "s" }, st.completed * 100 / st.runs, st.mean_turns, st.cost_usd, if st.check_failed > 0 { format!(" · stuck {}×", st.check_failed) } else { String::new() })
+                format!("{} run{} · {}% done · {:.1} turns{}{}", st.runs, if st.runs == 1 { "" } else { "s" }, st.completed * 100 / st.runs, st.mean_turns, dollars(st.cost_usd, 2).map(|c| format!(" · {c}")).unwrap_or_default(), if st.check_failed > 0 { format!(" · stuck {}×", st.check_failed) } else { String::new() })
             };
             p = p.child(
                 div()
@@ -446,7 +446,7 @@ impl ChatView {
         let auto_on = self.auto_retro_enabled(&self.cwd);
         review = review.child(
             div().flex().items_center().gap_2().child(ui::button("imp-auto", if auto_on { "Automatic retros: on for this folder" } else { "Automatic retros: off" }, if auto_on { Kind::Primary } else { Kind::Ghost })
-                .tooltip(ui::tip("When a session in this folder ends with corrections, denials, repeated failures or wasted context, run one short capped claude retro (at most one an hour) and put the proposals here. Nothing is applied without you."))
+                .tooltip(ui::tip_owned(format!("When a session in this folder ends with corrections, denials, repeated failures or wasted context, run one short {} retro (at most one an hour) and put the proposals here. Nothing is applied without you.", self.settings.retro_agent.name())))
                 .on_click(cx.listener(|t, _, _, cx| {
                     let cwd = t.cwd.clone();
                     t.toggle_auto_retro(&cwd);
@@ -493,7 +493,7 @@ impl ChatView {
             ).child(acct_drop));
         }
         review = review.child(div().flex().child(
-            ui::button("imp-retro", "Run retro on this session", if can_retro { Kind::Secondary } else { Kind::Ghost }).tooltip(ui::tip_owned(format!("One short {} run over this session's friction.", self.settings.retro_agent.cli()) + " Nothing is applied until you accept it.")).on_click(cx.listener(move |t, _, _, cx| {
+            ui::button("imp-retro", "Run retro on this session", if can_retro { Kind::Secondary } else { Kind::Ghost }).tooltip(ui::tip_owned(format!("One short {} run over this session's friction.", self.settings.retro_agent.name()) + " Nothing is applied until you accept it.")).on_click(cx.listener(move |t, _, _, cx| {
                 if let Some(id) = t.current_session_id().filter(|id| !t.improve.is_running(id)).filter(|_| !t.busy()) {
                     t.run_retro(id, cx);
                 }

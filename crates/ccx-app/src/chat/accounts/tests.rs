@@ -487,6 +487,11 @@ fn live_sessions_are_tagged_with_their_account_and_forks_are_recorded(cx: &mut g
         v.accounts.set_running(v.uid, Some(Run { account: 2, isolated: false }));
         v.pump_session();
         assert_eq!(v.state.session_accounts(&id), [1, 2]);
+        // A ChatGPT session runs on none of cswap's accounts.
+        v.state.accounts.clear();
+        v.agent = ccx_session::Agent::Codex;
+        v.pump_session();
+        assert!(v.state.session_accounts(&id).is_empty());
         assert!(!serde_json::to_string(&v.state).unwrap().contains('@'));
     });
 }

@@ -84,7 +84,7 @@ impl ChatView {
         let Incoming { uid, call, reply } = inc;
         // Checked per call, not only at spawn: the switch also stops a session that already has the tools.
         if !self.settings.terminal || !self.settings.terminal_tools {
-            let _ = reply.send(Err("Claude's terminal tools are turned off in ccx (Settings > Code).".into()));
+            let _ = reply.send(Err("The terminal tools are turned off in ccx (Settings > Code).".into()));
             return;
         }
         // What Claude types appears where the user can see it.
@@ -356,7 +356,7 @@ mod tests {
         // The switch also stops a session that already has the tools.
         view.update(cx, |v, _| v.settings.terminal_tools = false);
         let h = call(port, &secret, "terminal_read", json!({}));
-        assert_eq!(answered(&view, cx, h), Err("Claude's terminal tools are turned off in ccx (Settings > Code).".to_owned()));
+        assert_eq!(answered(&view, cx, h), Err("The terminal tools are turned off in ccx (Settings > Code).".to_owned()));
     }
 
     #[gpui::test]

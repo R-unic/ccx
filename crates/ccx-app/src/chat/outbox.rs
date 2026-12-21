@@ -278,11 +278,15 @@ impl ChatView {
     }
 
     /// Put item `i` first and send it now, stopping the current turn if one is running.
-    fn send_now(&mut self, i: usize, cx: &mut Context<Self>) {
+    pub(super) fn send_now(&mut self, i: usize, cx: &mut Context<Self>) {
         if i >= self.outbox.items.len() {
             return;
         }
         let q = self.outbox.items.remove(i);
+        if self.steer(&q) {
+            self.schedule_flush(cx);
+            return cx.notify();
+        }
         self.outbox.items.insert(0, q);
         self.outbox.paused = None;
         if self.busy() {
@@ -291,6 +295,36 @@ impl ChatView {
         } else {
             self.send_next_queued(cx);
         }
+    }
+
+    /// Hand a queued message to the turn in progress, which goes on with it. Only ChatGPT takes one, and only text: `false`
+    /// when it was not taken.
+    fn steer(&mut self, q: &Queued) -> bool {
+        if !self.steers() || !self.busy() || !q.attachments.is_empty() {
+            return false;
+        }
+        let taken = self.session.as_ref().is_some_and(|s| s.steer_text(&q.text).unwrap_or(false));
+        if taken {
+            ccx_log::info!("queued message joined the turn uid={}", self.uid);
+            self.transcript.push_user(&q.text);
+        }
+        taken
+    }
+
+    /// Whether this session's agent takes a message in the middle of a turn.
+    fn steers(&self) -> bool {
+        self.agent == ccx_session::Agent::Codex
+    }
+
+    /// Say no to the waiting permission and what to do instead. A Codex refusal carries no text and ends the turn, so there
+    /// the words are the next message.
+    pub(super) fn deny_with_message(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.agent != ccx_session::Agent::Codex || text.is_empty() || self.transcript.permissions.is_empty() {
+            return self.answer_permission(Decision::Deny(text), cx);
+        }
+        self.outbox.items.insert(0, Queued { text, attachments: Vec::new() });
+        self.outbox.paused = None;
+        self.answer_permission(Decision::Deny(String::new()), cx);
     }
 
     /// Cancel item `i`: it goes back into the composer (any text already there stays, below it).
@@ -391,7 +425,7 @@ impl ChatView {
                 .child(div().w(px(18.)).flex_none().text_xs().text_color(theme::dim()).child(format!("{}.", i + 1)))
                 .child(div().flex_1().min_w_0().truncate().child(ui::ellipsis(format!("{first}{extra}"))))
                 .child(ui::icon_button(("queue-up", i), "↑", false).tooltip(ui::tip("Move up")).on_click(cx.listener(move |this, _, _, cx| this.move_queued_up(i, cx))))
-                .child(ui::icon_button(("queue-now", i), "➤", false).tooltip(ui::tip("Send now (stops the current turn)")).on_click(cx.listener(move |this, _, _, cx| this.send_now(i, cx))))
+                .child(ui::icon_button(("queue-now", i), "➤", false).tooltip(ui::tip(if self.steers() && q.attachments.is_empty() { "Send now (joins the current turn)" } else { "Send now (stops the current turn)" })).on_click(cx.listener(move |this, _, _, cx| this.send_now(i, cx))))
                 .child(ui::icon_button(("queue-rm", i), "×", false).tooltip(ui::tip("Cancel (back into the message box)")).on_click(cx.listener(move |this, _, _, cx| this.cancel_queued(i, cx))))
         });
         let fit = self.queue_fit_note();

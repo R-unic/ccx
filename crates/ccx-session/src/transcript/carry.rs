@@ -102,10 +102,11 @@ impl Transcript {
         self.mcp_status = c.mcp_status;
         self.held = c.held;
         let waits = c.idle_waits.into_iter().map(|w| (w, false)).chain(c.reply_waits.into_iter().map(|w| (w, true)));
-        self.waiting = waits.filter_map(|((call, name, age), reply)| Some(Waiting { call, name, since: Instant::now().checked_sub(Duration::from_secs(age))?, reply })).collect();
+        self.waiting = waits.filter_map(|((call, name, age), reply)| Some(Waiting { call, name, since: Instant::now().checked_sub(Duration::from_secs(age))?, reply, broker: false })).collect();
     }
 
     fn carried_waits(&self, reply: bool) -> Vec<(String, String, u64)> {
-        self.waiting.iter().filter(|w| w.reply == reply).map(|w| (w.call.clone(), w.name.clone(), w.since.elapsed().as_secs())).collect()
+        // ccx's broker starts empty in the new build, so its waits do not travel.
+        self.waiting.iter().filter(|w| w.reply == reply && !w.broker).map(|w| (w.call.clone(), w.name.clone(), w.since.elapsed().as_secs())).collect()
     }
 }

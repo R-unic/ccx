@@ -162,7 +162,7 @@ impl ChatView {
                         .child(action(("edit", item_ix), "✎ Edit", theme::dim()).on_click(cx.listener(move |this, _, w, cx| this.open_edit(&a1, &t, w, cx))))
                         .child(action(("rewind", item_ix), "↺ Rewind", theme::dim()).on_click(cx.listener(move |this, _, _, cx| this.open_rewind(&a, cx))));
                 }
-                let when = self.transcript.times.get(item_ix).map(|t| ccx_log::local_hm(*t));
+                let when = self.transcript.times.get(item_ix).map(|t| ccx_log::local_past(*t, std::time::SystemTime::now()));
                 div()
                     .group(g)
                     .w_full()
@@ -351,7 +351,9 @@ impl ChatView {
             && matches!(item, Item::Text { .. } | Item::Thinking { .. } | Item::Tool(_));
         // User rows and the first row of a reply carry their time in a header; other rows keep it in the gutter.
         let headed = byline || matches!(item, Item::User { .. });
-        let when = self.transcript.times.get(item_ix).map(|t| ccx_log::local_hm(*t));
+        let at = self.transcript.times.get(item_ix).copied();
+        // The gutter has room for the time only; a header also has it for the date.
+        let when = at.map(|t| if headed { ccx_log::local_past(t, std::time::SystemTime::now()) } else { ccx_log::local_hm(t) });
         let stamp = (block_ix == 0 && !nested && !headed && !matches!(item, Item::Tool(_) | Item::Edited { .. }))
             .then_some(when.clone())
             .flatten();
@@ -448,6 +450,7 @@ impl ChatView {
             ("making", "made", "edit", "edits", 0, false),
             ("updating", "updated", "memory", "memories", 0, false),
             ("using", "used", "other tool", "other tools", 0, false),
+            ("sending", "sent", "message", "messages", 0, false),
         ];
         let in_flight = self.tools_in_flight();
         let (mut live, mut failed) = (false, 0);
@@ -466,6 +469,7 @@ impl ChatView {
                     "Grep" | "Glob" | "WebSearch" | "ToolSearch" => 1,
                     "Bash" | "PowerShell" => 2,
                     "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => 3,
+                    "SendMessage" | "mcp__ccx-peers__send_message" => 6,
                     _ => 5,
                 }
             };
@@ -570,19 +574,23 @@ impl ChatView {
     }
 
     /// Context window size: what the CLI reported at the end of a turn (`modelUsage.contextWindow`, often 1M), else
-    /// the last size any session reported, else a guess from the model id. A hard-coded 200K made 293K look "over".
+    /// the last size any Claude session reported, else a guess from the model id. A hard-coded 200K made 293K look "over".
     pub(super) fn context_window(&self) -> u64 {
         let cap = self.settings.context_limit.map_or(u64::MAX, u64::from);
         self.model_window().min(cap)
     }
 
     fn model_window(&self) -> u64 {
+        // ChatGPT and local models have windows of their own, which say nothing about Claude's, or the other way round.
+        let claude = self.agent == ccx_session::Agent::Claude && !self.is_local_model();
         if self.transcript.context_window > 0 {
-            LAST_WINDOW.with(|w| w.set(self.transcript.context_window));
+            if claude {
+                LAST_WINDOW.with(|w| w.set(self.transcript.context_window));
+            }
             return self.transcript.context_window;
         }
         let known = LAST_WINDOW.with(|w| w.get());
-        if known > 0 {
+        if claude && known > 0 {
             return known;
         }
         let m = self.transcript.init.as_ref().map_or("", |i| i.model.as_str());

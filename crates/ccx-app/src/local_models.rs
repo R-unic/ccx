@@ -2,6 +2,7 @@
 //!
 //! Asked only when the picker opens or a first-run screen is shown, never in the background. No credentials are
 //! involved: Ollama's API is local and unauthenticated. A plain `std` HTTP/1.0 request is enough; ccx has no HTTP client.
+//! Each model's `POST /api/show` (once per download, by digest) says whether Claude Code can run on it at all.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -19,7 +20,17 @@ pub struct LocalModel {
     /// "9B", when Ollama says.
     pub params: Option<String>,
     pub bytes: u64,
+    /// Ollama's digest of the download, which keys the `/api/show` answer.
+    pub digest: String,
+    /// Why Claude Code cannot run on this model, when `/api/show` says so; `None` also when it could not be asked.
+    pub unfit: Option<&'static str>,
 }
+
+/// The model has no `tools` capability: Ollama refuses every Claude Code request ("does not support tools").
+pub const NO_TOOLS: &str = "cannot call tools, which Claude Code needs";
+/// The chat template raises "System message must be at the beginning" on Claude Code's several system blocks
+/// (docs/findings/m15-spikes-2026-12-18.md; the same for Codex, docs/findings/m15-chatgpt-2026-12-21.md).
+pub const SYSTEM_FIRST: &str = "its chat template refuses Claude Code's system messages";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Probe {
@@ -34,10 +45,11 @@ impl LocalModel {
         format!("{PREFIX}{}", self.name)
     }
 
-    /// "9B · 5.2 GB", or whichever part is known.
+    /// "9B · 5.2 GB", or whichever part is known, then why it cannot be used.
     pub fn detail(&self) -> String {
         let size = (self.bytes > 0).then(|| format!("{:.1} GB", self.bytes as f64 / 1e9));
-        [self.params.clone(), size].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+        let unfit = self.unfit.map(|u| format!("Won't work: {u}"));
+        [self.params.clone(), size, unfit].into_iter().flatten().collect::<Vec<_>>().join(" · ")
     }
 }
 
@@ -99,19 +111,63 @@ pub fn start_server() -> bool {
     c.spawn().is_ok()
 }
 
-/// Ask Ollama what is installed. Blocks for at most about a second; a closed port answers at once.
+/// Ask Ollama what is installed, and whether Claude Code can run on each model. Blocks for about a second per model
+/// the first time it is seen (answers are kept by digest); a closed port answers at once.
 pub fn probe() -> Probe {
-    let Some(body) = get(&addr(), "/api/tags") else { return Probe::NotRunning };
-    Probe::Installed(parse_tags(&body))
+    let a = addr();
+    let Some(body) = get(&a, "/api/tags") else { return Probe::NotRunning };
+    let mut list = parse_tags(&body);
+    for m in &mut list {
+        m.unfit = fit(&a, m);
+    }
+    Probe::Installed(list)
+}
+
+/// `/api/show`'s verdict for one model, asked once per digest. An unanswered request is not kept, so it is asked again.
+fn fit(addr: &str, m: &LocalModel) -> Option<&'static str> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<HashMap<String, Option<&'static str>>>> = OnceLock::new();
+    let seen = SEEN.get_or_init(Default::default);
+    let key = format!("{}@{}", m.name, m.digest);
+    if let Some(v) = seen.lock().ok().and_then(|s| s.get(&key).copied()) {
+        return v;
+    }
+    let body = serde_json::json!({ "model": m.name }).to_string();
+    let show = request(addr, "POST", "/api/show", Some(&body))?;
+    let v = unfit_reason(&show);
+    if let Ok(mut s) = seen.lock() {
+        s.insert(key, v);
+    }
+    v
+}
+
+/// Why Claude Code cannot run on a model, from its `/api/show` answer: no tool calling, or a chat template that
+/// accepts only one system message, placed first.
+pub fn unfit_reason(show: &str) -> Option<&'static str> {
+    let v: serde_json::Value = serde_json::from_str(show).ok()?;
+    if let Some(caps) = v["capabilities"].as_array() {
+        if !caps.iter().any(|c| c == "tools") {
+            return Some(NO_TOOLS);
+        }
+    }
+    let t = v["template"].as_str().unwrap_or("").to_lowercase();
+    t.contains("system message must be at the beginning").then_some(SYSTEM_FIRST)
 }
 
 fn get(addr: &str, path: &str) -> Option<String> {
+    request(addr, "GET", path, None)
+}
+
+fn request(addr: &str, method: &str, path: &str, body: Option<&str>) -> Option<String> {
     use std::net::ToSocketAddrs;
     let sock: SocketAddr = addr.to_socket_addrs().ok()?.next()?;
     let mut s = TcpStream::connect_timeout(&sock, Duration::from_millis(400)).ok()?;
     s.set_read_timeout(Some(Duration::from_millis(1500))).ok()?;
     s.set_write_timeout(Some(Duration::from_millis(500))).ok()?;
-    write!(s, "GET {path} HTTP/1.0\r\nHost: {addr}\r\nAccept: application/json\r\nConnection: close\r\n\r\n").ok()?;
+    let body = body.unwrap_or("");
+    let len = if method == "GET" { String::new() } else { format!("Content-Type: application/json\r\nContent-Length: {}\r\n", body.len()) };
+    write!(s, "{method} {path} HTTP/1.0\r\nHost: {addr}\r\nAccept: application/json\r\n{len}Connection: close\r\n\r\n{body}").ok()?;
     let mut raw = Vec::new();
     s.read_to_end(&mut raw).ok()?;
     let text = String::from_utf8_lossy(&raw);
@@ -137,6 +193,8 @@ pub fn parse_tags(body: &str) -> Vec<LocalModel> {
                 name,
                 params: m.pointer("/details/parameter_size").and_then(|p| p.as_str()).filter(|p| !p.is_empty()).map(str::to_owned),
                 bytes: m.get("size").and_then(|s| s.as_u64()).unwrap_or(0),
+                digest: m.get("digest").and_then(|d| d.as_str()).unwrap_or("").to_owned(),
+                unfit: None,
             })
         })
         .collect();
@@ -171,5 +229,20 @@ mod tests {
         assert_eq!(addr_from(Some("box")), "box:11434");
         // closed port
         assert!(get("127.0.0.1:1", "/api/tags").is_none());
+    }
+
+    #[test]
+    fn a_model_without_tools_or_with_a_first_only_system_template_is_unfit() {
+        let show = |caps: &str, template: &str| format!(r#"{{"capabilities":{caps},"template":{}}}"#, serde_json::json!(template));
+        // The Qwen-3.5 template in research:latest raises on a second system message.
+        let qwen = "{%- if message.role == \"system\" %}{%- if not loop.first %}{{- raise_exception('System message must be at the beginning.') }}";
+        assert_eq!(unfit_reason(&show(r#"["tools","thinking","completion"]"#, qwen)), Some(SYSTEM_FIRST));
+        assert_eq!(unfit_reason(&show(r#"["completion","vision"]"#, "{{ .Prompt }}")), Some(NO_TOOLS));
+        assert_eq!(unfit_reason(&show(r#"["tools","completion"]"#, "{{ .System }}{{ .Prompt }}")), None);
+        // An older Ollama without capabilities, or junk: nothing is claimed.
+        assert_eq!(unfit_reason(r#"{"template":"{{ .Prompt }}"}"#), None);
+        assert_eq!(unfit_reason("not json"), None);
+        let m = LocalModel { name: "q:9b".into(), params: Some("9B".into()), bytes: 5_200_000_000, digest: "d".into(), unfit: Some(SYSTEM_FIRST) };
+        assert_eq!(m.detail(), "9B · 5.2 GB · Won't work: its chat template refuses Claude Code's system messages");
     }
 }

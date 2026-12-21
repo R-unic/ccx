@@ -615,17 +615,6 @@ impl ChatView {
                                     cx.notify();
                                 }))
                         }))
-                        .children((!searching && !self.show_archived && self.codex_more).then(|| {
-                            div()
-                                .id("saved-codex-more")
-                                .cursor_pointer()
-                                .hover(|d| d.text_color(theme::accent()))
-                                .child(ui::spaced_glyph("More ChatGPT", 12., theme::sidebar_dim()))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.codex_limit += history::CODEX_PAGE;
-                                    this.refresh_saved(cx);
-                                }))
-                        }))
                         .children((!searching && (archived_here > 0 || self.show_archived)).then(|| {
                             div()
                                 .id("saved-archived-toggle")
@@ -661,7 +650,12 @@ impl ChatView {
                         let saved_agent = show_marks.then(|| saved_agent(&self.state, &s.id));
                         let retro = self.improve.is_suggested(&s.id);
                         // X8.1: which account this session ran under (numbers only), once there is more than one to tell apart.
-                        let acct = (self.accounts.account_count() > 1).then(|| self.state.session_accounts(&s.id)).filter(|l| !l.is_empty());
+                        // A ChatGPT session has a ChatGPT login instead, numbered as on the Accounts page.
+                        let acct = if self.is_chatgpt(&s.id) {
+                            (!self.state.codex_logins.is_empty()).then(|| vec![self.state.codex_login_of(&s.id) + 1])
+                        } else {
+                            (self.accounts.account_count() > 1).then(|| self.state.session_accounts(&s.id)).filter(|l| !l.is_empty())
+                        };
                         let acct_label = acct.as_ref().map(|l| l.iter().map(|n| format!("#{n}")).collect::<Vec<_>>().join("→"));
                         // X8: pinned to an account, whatever account is active.
                         let pin = self.state.account_pin(&s.id).filter(|_| self.accounts.account_count() > 1);
@@ -726,6 +720,22 @@ impl ChatView {
                                 this.open_session_menu(e.position, Some(mid.clone()), None, mtitle.clone(), cx)
                             }));
                         headed(head, row)
+                    }))
+                    // Codex lists its threads a page at a time: the next page loads from the end of the list.
+                    .children((!searching && !self.show_archived && self.codex_more).then(|| {
+                        div()
+                            .id("saved-codex-more")
+                            .w_full()
+                            .px_2()
+                            .py_1()
+                            .rounded(ui::radius(8.))
+                            .cursor_pointer()
+                            .hover(|d| d.bg(theme::hover_bg()))
+                            .child(ui::spaced_glyph("Show older ChatGPT sessions", 12., theme::sidebar_dim()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.codex_limit += chatgpt_history::CODEX_PAGE;
+                                this.refresh_saved(cx);
+                            }))
                     })),
             ).child(ui::scrollbar("saved", self.scrolls.saved.clone())))
             .child(self.page_buttons(cx))

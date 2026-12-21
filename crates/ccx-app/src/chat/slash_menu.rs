@@ -35,7 +35,12 @@ impl ChatView {
                 menu::Kind::Slash => {
                     // The CLI reports its commands only once a process is running; show the built-ins until then.
                     let fallback: Vec<String>;
-                    let cmds = if self.transcript.commands.is_empty() {
+                    let cmds = if !self.transcript.commands.is_empty() {
+                        &self.transcript.commands
+                    } else if self.agent == ccx_session::Agent::Codex {
+                        fallback = ccx_session::CODEX_COMMANDS.iter().map(|c| c.0.to_owned()).collect();
+                        &fallback
+                    } else {
                         let mut f: Vec<String> = menu::BUILTIN_COMMANDS.iter().map(|c| c.to_string()).collect();
                         // Skills on disk are known before any process runs, so the first `/` already lists them.
                         let home = ccx_config::scope::home_dir().unwrap_or_default();
@@ -46,8 +51,6 @@ impl ChatView {
                         }
                         fallback = f;
                         &fallback
-                    } else {
-                        &self.transcript.commands
                     };
                     let mine: Vec<String> = crate::prompts::for_env(&self.prompts, &self.cwd).iter().map(|p| p.name.clone()).collect();
                     let mut v: Vec<String> = menu::rank(&t.query, mine.iter()).into_iter().cloned().collect();
@@ -124,7 +127,14 @@ impl ChatView {
         let slash = m.trigger.kind == menu::Kind::Slash;
         let on = i == m.sel;
         let is_prompt = slash && i < m.n_prompts;
-        let desc = if is_prompt { self.prompts.iter().find(|p| &p.name == it).map(|p| p.description.clone()).filter(|d| !d.is_empty()) } else { None };
+        let desc = if is_prompt {
+            self.prompts.iter().find(|p| &p.name == it).map(|p| p.description.clone()).filter(|d| !d.is_empty())
+        } else if slash {
+            let own = || (self.agent == ccx_session::Agent::Codex).then(|| ccx_session::CODEX_COMMANDS.iter().find(|c| c.0 == it).map(|c| c.1.to_owned())).flatten();
+            self.transcript.command_notes.get(it).cloned().or_else(own)
+        } else {
+            None
+        };
         let label = if is_prompt { format!("★ {it}") } else if slash { format!("/{it}") } else { it.clone() };
         let row = div()
             .id(("menu", i))

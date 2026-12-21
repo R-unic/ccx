@@ -80,6 +80,11 @@ fn retro_hint(signals: &SessionSignals, reviewed: bool) -> Option<String> {
     (!reviewed && signals.worth_a_retro()).then(|| signals.summary())
 }
 
+/// A run's cost, when there is one: ChatGPT reports none, so its runs show no figure.
+pub(super) fn dollars(usd: f64, places: usize) -> Option<String> {
+    (usd > 0.0).then(|| format!("${usd:.places$}"))
+}
+
 /// Add a finished run's cost to the weekly ledger (not in tests).
 pub(super) fn record_spend(usd: f64, what: &str) {
     if cfg!(test) {
@@ -258,7 +263,7 @@ impl ChatView {
             return;
         }
         self.improve.clear_suggested(&id);
-        let reviewed_codex = self.state.agents.get(&id).is_some_and(|k| k == "codex") || (self.current_session_id().as_deref() == Some(id.as_str()) && self.agent == ccx_session::Agent::Codex);
+        let reviewed_codex = self.is_chatgpt(&id);
         let file = ccx_history::LocalBackend::default_dir().and_then(|dir| ccx_history::session_path(&dir, &id));
         if file.is_none() && !reviewed_codex {
             self.transcript.push_notice(Notice::Info("This session has no history yet, so there is nothing to review.".into()));
@@ -272,20 +277,21 @@ impl ChatView {
                 return cx.notify();
             }
         }
-        let codex_program = ccx_proc::resolve_program(ccx_session::Agent::Codex.cli()).unwrap_or_else(|| ccx_session::Agent::Codex.cli().into());
+        let codex = self.codex_for(self.state.codex_login_of(&id));
         let fallback = self.cwd.clone();
         let thread = id.clone();
         self.improve.running.insert(id.clone());
-        self.transcript.push_notice(Notice::Info(format!("Retro started: reviewing this session's friction (one short {} run).", agent.cli())));
+        self.transcript.push_notice(Notice::Info(format!("Retro started: reviewing this session's friction (one short {} run).", agent.name())));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
                 .spawn(async move {
                     if reviewed_codex {
-                        let entries = ccx_session::codex_history::read_thread(&codex_program, &thread).map_err(|e| format!("could not read the ChatGPT thread: {e}"))?;
+                        let codex = codex.ok_or("`codex` was not found")?;
+                        let entries = ccx_session::codex_history::read_thread(&codex, &thread).map_err(|e| format!("could not read the ChatGPT thread: {e}"))?;
                         // The thread's own folder (so its proposals are filed under the right project), else the one on screen.
-                        let folder = ccx_session::codex_history::list_threads(&codex_program, None, 200)
+                        let folder = ccx_session::codex_history::list_threads(&codex, None, 200)
                             .ok()
                             .and_then(|l| l.into_iter().find(|t| t.id == thread))
                             .map(|t| PathBuf::from(t.cwd))
@@ -304,12 +310,13 @@ impl ChatView {
                     Ok((rep, inbox)) => {
                         this.improve.inbox = inbox;
                         record_spend(rep.cost_usd, "retro");
+                        let cost = dollars(rep.cost_usd, 3).map(|c| format!(" ({c})")).unwrap_or_default();
                         let msg = if rep.signals.evidence.is_empty() {
                             "Retro: no friction found in this session; nothing to propose.".to_owned()
                         } else if rep.added == 0 {
-                            format!("Retro: nothing new to propose (${:.3}).", rep.cost_usd)
+                            format!("Retro: nothing new to propose{cost}.")
                         } else {
-                            format!("Retro: {} proposal{} in the Self-improvement view (context panel → Improvements → Review) (${:.3}).", rep.added, if rep.added == 1 { "" } else { "s" }, rep.cost_usd)
+                            format!("Retro: {} proposal{} in the Self-improvement view (context panel → Improvements → Review){cost}.", rep.added, if rep.added == 1 { "" } else { "s" })
                         };
                         ccx_log::info!("retro for {id}: {msg}");
                         this.transcript.push_notice(Notice::Info(msg));
@@ -354,7 +361,7 @@ impl ChatView {
         let tip = match &hint {
             _ if running => "A retro of this session is running".to_owned(),
             Some(h) if busy => format!("Friction in this session: {h}. Run a retro once this turn ends."),
-            Some(h) => format!("Friction in this session: {h}. Click to run a retro; it asks first (one short claude run, capped at ${RETRO_BUDGET_USD:.2}); proposals wait for your review."),
+            Some(h) => format!("Friction in this session: {h}. Click to run a retro; it asks first (one short {}); proposals wait for your review.", if self.settings.retro_agent == ccx_session::Agent::Codex { "ChatGPT run".to_owned() } else { format!("Claude run, capped at ${RETRO_BUDGET_USD:.2}") }),
             None => String::new(),
         };
         let armed = !running && !busy && self.improve.retro_confirm.as_deref() == Some(id.as_str());
@@ -854,6 +861,12 @@ mod tests {
     }
     use ccx_workflow::retro::Draft;
     use ccx_workflow::signals::SessionSignals;
+
+    #[test]
+    fn a_run_without_a_cost_shows_no_figure() {
+        assert_eq!(super::dollars(0.0, 2), None);
+        assert_eq!(super::dollars(0.0123, 3).as_deref(), Some("$0.012"));
+    }
 
     fn proposal(id: u64, folder: &std::path::Path, status: PStatus) -> ccx_workflow::inbox::Proposal {
         ccx_workflow::inbox::Proposal { id, folder: folder.to_path_buf(), session_id: String::new(), created_unix_ms: 0, kind: ProposalKind::Note, text: String::new(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None }

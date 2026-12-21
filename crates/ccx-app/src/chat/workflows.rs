@@ -704,7 +704,7 @@ impl ChatView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().flex().gap_2().child(div().flex_1().min_w_0().truncate().child(ui::ellipsis(wf.name.clone()))).child(div().flex_none().text_color(theme::dim()).child(format!("{} turn{} · ${:.2}", rec.turns, if rec.turns == 1 { "" } else { "s" }, rec.cost_usd))))
+                    .child(div().flex().gap_2().child(div().flex_1().min_w_0().truncate().child(ui::ellipsis(wf.name.clone()))).child(div().flex_none().text_color(theme::dim()).child(format!("{} turn{}{}", rec.turns, if rec.turns == 1 { "" } else { "s" }, improve::dollars(rec.cost_usd, 2).map(|c| format!(" · {c}")).unwrap_or_default()))))
                     .child(div().text_color(if j.paused.is_some() && j.done.is_none() { theme::warn() } else { theme::dim() }).child(status))
                     .child(actions),
             );

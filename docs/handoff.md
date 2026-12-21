@@ -122,7 +122,7 @@ Details in [findings/measurements.md](findings/measurements.md).
 | M11 | [Agent crews](roadmap/crews.md): a group chat of agents with their own role, model and effort, where they and you mention each other | planned |
 | M12 | [Backlog runner](roadmap/backlog.md): tasks run in their own worktrees while you are away, merge on a passing check and are reviewed in a batch | M12.0 built except one real-turn check; rest planned |
 | M13 | [Staged plans](roadmap/staged-plans.md): each stage of an approved plan runs in a fresh session | planned |
-| M15 | [Other agents](roadmap/agents.md): plug in agents besides Claude, ChatGPT (Codex) first, with retros, messaging and the rest | foundation and Codex driver built (incl. images, live mode changes, file-change cards), driver tested on a mock only ([design](design/agents.md)); agent picker (Settings, model list), bylines and sidebar marks built (step 3), saved-thread list and reopen built on a mock (step 4), steps 5 to 9 planned |
+| M15 | [Other agents](roadmap/agents.md): ChatGPT (Codex) sessions beside Claude's, with the same features where Codex allows | done: chat, plan mode, rewind, history and search, messages, guards, separate copies, several logins, retros and workflows ([design](design/agents.md)), run live ([findings](findings/m15-chatgpt-2026-12-21.md)); left: a local model that works, a measured gain |
 
 Feature work after the milestones (X, W, Q, V series) is described in `design/`, and what is left in `roadmap/`.
 

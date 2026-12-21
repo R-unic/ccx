@@ -4,7 +4,7 @@
 
 # ccx
 
-**A native Rust desktop client for the `claude` CLI, built to spend fewer tokens without hiding anything the model needs.**
+**A native Rust desktop client for the `claude` and `codex` CLIs, built to spend fewer tokens without hiding anything the model needs.**
 
 *ccx = Claude/Codex external.*
 
@@ -77,7 +77,7 @@ Savings are only worth having if the model still sees what it needs.
 
 ## Features
 
-### Talk to Claude
+### Talk to Claude or ChatGPT
 
 | | |
 |---|---|
@@ -85,15 +85,15 @@ Savings are only worth having if the model still sees what it needs.
 | **Input** | `/` command menu, `@` file mentions (gitignore-aware), `AskUserQuestion` modal |
 | **Results** | Tool-result images with a lightbox: fit to window, zoom and pan; copy to the clipboard |
 | **Queue and drafts** | Queue messages while a turn runs; drafts survive restarts |
-| **ChatGPT (Codex)** | Pick ChatGPT in Settings > Code or the model list to run a session on `codex app-server`. Replies are labelled ChatGPT, permission cards map to its approvals, saved threads appear in the sidebar and its title search, and the plan-usage chip shows its own windows. No gain over Claude is claimed for it |
+| **ChatGPT beside Claude** | Pick ChatGPT in the model list to run a session on your `codex` login, next to Claude ones in the same window. Plan review, rewind, branches, search, separate copies, messages between the two, commit drafts and workflows work for both, and every reply says who wrote it. [What differs](docs/design/agents.md#what-a-chatgpt-session-has). No gain over Claude is claimed for it |
 
 ### Run many sessions
 
 | | |
 |---|---|
-| **Parallel sessions** | Up to 8 live `claude` processes (default 4); the least-recently-used idle one is stopped |
+| **Parallel sessions** | Up to 8 live `claude` or `codex` processes (default 4); the least-recently-used idle one is stopped |
 | **Conflict guard** | A session hears about another's uncommitted edits before it edits the same file, a commit of only another session's files is refused once, `ccx commit-mine` commits one session's hunks of a shared file, builds in one checkout run one at a time, and a blocked session can wait for the other one to go idle and carry on by itself |
-| **Session messages** | Messages Claude sessions send each other show as rows, sessions go by their titles, and a held message waits for your Deliver or Drop |
+| **Session messages** | Messages sessions send each other, Claude or ChatGPT, show as rows, sessions go by their titles, and a held message waits for your Deliver or Drop |
 | **Organise** | Pins, archive, rename, full-text search across all folders |
 | **No folder** | Chat with Claude without picking a project, from the start screen or the folder picker |
 | **Environment** | Per-folder environment variables |
@@ -103,7 +103,7 @@ Savings are only worth having if the model still sees what it needs.
 
 | | |
 |---|---|
-| **Accounts** | Active account and plan usage via `cswap`. An expired login is marked, with **Sign in again** |
+| **Accounts** | Active Claude account and plan usage via `cswap`. An expired login is marked, with **Sign in again**. Several ChatGPT logins, each session on its own, with plan and usage |
 | **Auto-switch** | Off at every start, with a watch-only dry run |
 | **Usage limit** | A banner while Claude wraps up past the limit; a modal with auto-continue at the reset, on unless you untick it |
 | **Git** | Branch chip, Git card, worktree merge and remove. Commits only after you confirm; never `--no-verify` or `--force` |

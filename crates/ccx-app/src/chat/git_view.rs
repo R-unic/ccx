@@ -203,22 +203,43 @@ impl ChatView {
 
     /// Fill the commit message from a one-shot small-model run over the selected files' diff. The user still edits
     /// and confirms; a failure leaves the free local summary in place.
-    fn git_draft(&mut self, cx: &mut Context<Self>) {
+    /// The session's own agent, set up for one short draft: Claude on its small model, ChatGPT on the session's model at
+    /// low effort, signed in as the session is.
+    fn drafter(&self) -> Option<ccx_git::draft::Drafter> {
+        use ccx_git::draft::Drafter;
+        if self.agent != ccx_session::Agent::Codex {
+            return Some(Drafter::Claude { program: self.opts.claude.clone(), model: "haiku".into() });
+        }
+        let codex = self.codex_for(self.codex_login)?;
+        let (model, effort) = self.codex_draft_model();
+        Some(Drafter::Codex { program: codex.program, home: codex.home, model, effort })
+    }
+
+    pub(super) fn git_draft(&mut self, cx: &mut Context<Self>) {
         if self.git.drafting || self.git.selected.is_empty() {
             return;
         }
+        let Some(mut by) = self.drafter() else {
+            self.git.result = Some(Err("Codex is not installed, so ChatGPT cannot draft this message.".into()));
+            return cx.notify();
+        };
         self.git.drafting = true;
         self.git.result = None;
         let mut files: Vec<String> = self.git.selected.iter().cloned().collect();
         files.sort();
-        let (cwd, claude) = (self.cwd.clone(), self.opts.claude.clone());
+        let cwd = self.cwd.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
                 .spawn(async move {
                     let diff = ccx_git::diff_for_draft(&cwd, &files, 12_000);
-                    ccx_git::draft::run(&claude, &std::env::temp_dir().join("ccx-draft"), "haiku", &diff, Duration::from_secs(90))
+                    // No session has said which models this login has: ask, since the config's own may not be one of them.
+                    if let ccx_git::draft::Drafter::Codex { program, home, model: model @ None, .. } = &mut by {
+                        let codex = ccx_session::codex_history::Codex { program: program.clone(), home: home.clone() };
+                        *model = ccx_session::codex_history::list_models(&codex).ok().and_then(|l| l.into_iter().find(|m| m.is_default)).map(|m| m.id);
+                    }
+                    ccx_git::draft::run(&by, &std::env::temp_dir().join("ccx-draft"), &diff, Duration::from_secs(90))
                 })
                 .await;
             let _ = this.update(cx, |t, cx| {
@@ -506,8 +527,8 @@ impl ChatView {
                     .child(ui::button("git-cancel", "Cancel", ui::Kind::Ghost).on_click(cx.listener(|t, _, _, cx| t.git_cancel(cx))))
                     .child(div().flex_1())
                     .children((*a == GitAction::Commit).then(|| {
-                        let label = if self.git.drafting { "Drafting…" } else { "✦ Draft with Claude" };
-                        ui::button("git-draft", label, ui::Kind::Secondary).tooltip(ui::tip("One small-model run over the selected files' diff (a few thousand tokens at most). Shows the result here for you to edit; nothing is committed.")).on_click(cx.listener(|t, _, _, cx| t.git_draft(cx)))
+                        let label = if self.git.drafting { "Drafting…".to_owned() } else { format!("✦ Draft with {}", self.agent.name()) };
+                        ui::button("git-draft", label, ui::Kind::Secondary).tooltip(ui::tip("One short run over the selected files' diff (a few thousand tokens at most). Shows the result here for you to edit; nothing is committed.")).on_click(cx.listener(|t, _, _, cx| t.git_draft(cx)))
                     }))
                     .children((force_remove && matches!(&self.git.result, Some(Err(_)))).then(|| {
                         ui::button("git-force", "Remove anyway", ui::Kind::Danger).on_click(cx.listener(|t, _, _, cx| {

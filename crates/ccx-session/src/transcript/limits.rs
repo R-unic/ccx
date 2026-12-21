@@ -23,11 +23,32 @@ impl LimitHit {
     }
 }
 
+/// A window named by its length in minutes, as Codex's are when they are neither 5 hours nor a week: "30-day", "2-hour".
+fn window_length(kind: &str) -> Option<String> {
+    let min: u64 = kind.strip_suffix('m')?.parse().ok()?;
+    Some(match min {
+        m if m > 0 && m % 1440 == 0 => format!("{}-day", m / 1440),
+        m if m > 0 && m % 60 == 0 => format!("{}-hour", m / 60),
+        m => format!("{m}-minute"),
+    })
+}
+
+/// "5-hour", "Weekly", "30-day", ... for a meter.
+pub fn window_name(kind: &str) -> String {
+    match kind {
+        "five_hour" => "5-hour".into(),
+        "seven_day" => "Weekly".into(),
+        k if k.starts_with("seven_day_") => format!("Weekly {}", title_case(&k["seven_day_".len()..])),
+        k => window_length(k).unwrap_or_else(|| title_case(&k.replace('_', " "))),
+    }
+}
+
 fn window_label(kind: &str) -> String {
     match kind {
         "five_hour" => "5-hour limit".into(),
         "seven_day" => "weekly limit".into(),
         "" => "usage limit".into(),
+        k if window_length(k).is_some() => format!("{} limit", window_length(k).unwrap_or_default()),
         k if k.starts_with("seven_day_") => format!("weekly {} limit", title_case(&k["seven_day_".len()..])),
         k => format!("{} limit", k.replace('_', " ")),
     }
@@ -86,9 +107,9 @@ fn title_case(s: &str) -> String {
 }
 
 /// Did this turn fail because the login no longer works? CLI 2.1.317 and 2.1.351 record "Failed to authenticate: OAuth
-/// session expired and could not be refreshed".
+/// session expired and could not be refreshed"; Codex names the cause (`codexErrorInfo`).
 pub fn auth_failure(r: &TurnResult) -> bool {
-    r.is_error && (r.result.as_deref().is_some_and(|t| t.trim_start().starts_with("Failed to authenticate")) || r.error_detail.as_deref().is_some_and(|d| d.contains("api_error_status=401")))
+    r.is_error && (r.result.as_deref().is_some_and(|t| t.trim_start().starts_with("Failed to authenticate")) || r.error_detail.as_deref().is_some_and(|d| d.contains("api_error_status=401") || d == "unauthorized"))
 }
 
 /// Did this turn fail on a usage limit? Verified against CLI 2.1.336: the failure text is the CLI's own
@@ -100,7 +121,7 @@ pub fn limit_failure(r: &TurnResult, rejected: Option<&RateLimit>, windows: &Has
     }
     let text = r.result.clone().unwrap_or_default();
     let lower = text.to_lowercase();
-    let says_limit = lower.contains("you've hit your") || lower.contains("usage limit reached") || lower.contains("rate_limit_error");
+    let says_limit = r.error_detail.as_deref() == Some("usageLimitExceeded") || lower.contains("you've hit your") || lower.contains("usage limit reached") || lower.contains("rate_limit_error");
     if rejected.is_none() && !says_limit {
         return None;
     }

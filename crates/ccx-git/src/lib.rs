@@ -16,7 +16,7 @@ mod worktree;
 pub use auto_merge::{auto_merge, auto_merge_preview, AutoMerge};
 pub use head::head_sha;
 pub use parse::{parse_status, Change, Entry, Status};
-pub use worktree::{add_worktree, list_worktrees, remove_worktree, Worktree};
+pub use worktree::{add_session_worktree, add_worktree, list_worktrees, remove_worktree, Worktree};
 
 /// Output of one git invocation.
 #[derive(Debug, Clone)]

@@ -12,6 +12,14 @@ pub(super) fn format_elapsed(d: Duration) -> String {
     }
 }
 
+/// What "always" means for a ChatGPT session.
+const CODEX_RULE_TIP: &str = "\"Always allow\" is Codex's own rule: it holds in every project, for commands that start this way.";
+
+/// The suggestions the "for this session" button applies: Claude's all together, or the one Codex choice that lasts so long.
+pub(super) fn for_session(s: &[Value]) -> &[Value] {
+    if s.iter().any(|v| v["type"] == "codex") { codex_choice(s, "session").map_or(&[], std::slice::from_ref) } else { s }
+}
+
 impl ChatView {
     /// Elapsed time of the running turn ("42s", "3m 05s"), for the header.
     pub(super) fn turn_elapsed(&self) -> Option<String> {
@@ -335,7 +343,8 @@ impl ChatView {
 
     /// The "always allow" rule for the first waiting permission, if one applies.
     fn always_suggestion(&self) -> Option<ccx_config::rules::Suggestion> {
-        let p = self.transcript.permissions.first()?;
+        // Claude Code's own rule files: Codex never reads them and offers its own rule instead (`codex_choice`).
+        let p = self.transcript.permissions.first().filter(|_| self.agent == ccx_session::Agent::Claude)?;
         (!matches!(p.tool_name.as_str(), "AskUserQuestion" | "ExitPlanMode") && !crate::term_mcp::is_write_tool(&p.tool_name)).then(|| ccx_config::rules::suggest(&p.tool_name, &p.input)).flatten()
     }
 
@@ -353,7 +362,7 @@ impl ChatView {
     }
 
     pub(super) fn perm_allow_session(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if !self.perm_card_showing() || self.transcript.permissions.first().is_none_or(|p| p.suggestions.is_empty()) {
+        if !self.perm_card_showing() || self.transcript.permissions.first().is_none_or(|p| for_session(&p.suggestions).is_empty()) {
             return;
         }
         self.answer_permission(Decision::AllowForSession, cx);
@@ -363,6 +372,10 @@ impl ChatView {
     pub(super) fn perm_always(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !self.perm_card_showing() {
             return;
+        }
+        if self.transcript.permissions.first().is_some_and(|p| codex_choice(&p.suggestions, "always").is_some()) {
+            self.answer_permission(Decision::AllowAlways, cx);
+            return w.focus(&self.composer.focus_handle(cx));
         }
         let Some(s) = self.always_suggestion() else { return };
         match self.always_allow(&s.rule, cx) {
@@ -403,13 +416,19 @@ impl ChatView {
         self.note_prompted(&p.tool_use_id);
         let more = self.transcript.permissions.len() - 1;
         let preview = self.preview(&p.tool_use_id, &p.tool_name, &p.input);
-        let summary = ccx_session::transcript::summarize(&p.tool_name, Some(&p.input));
+        // A message's body already names who it goes to.
+        let summary = if tool_card::is_message(&p.tool_name) { String::new() } else { ccx_session::transcript::summarize(&p.tool_name, Some(&p.input)) };
         let risk = ccx_session::transcript::risk_note(&p.tool_name, Some(&p.input));
-        let session_label =(!p.suggestions.is_empty()).then(|| suggestions_label(&p.suggestions));
+        let session = for_session(&p.suggestions);
+        let session_label = (!session.is_empty()).then(|| suggestions_label(session));
         let (glyph, gcolor) = tool_glyph(&p.tool_name);
         let mut buttons = div().flex().flex_wrap().items_center().gap_2().child(ui::button("perm-allow", "Allow", Kind::Primary).child(ui::kbd("Alt+Y")).on_click(cx.listener(|this, _, w, cx| this.perm_allow(w, cx))));
         if let Some(l) = session_label {
             buttons = buttons.child(ui::button("perm-session", l, Kind::Secondary).child(ui::kbd("Alt+S")).on_click(cx.listener(|this, _, w, cx| this.perm_allow_session(w, cx))));
+        }
+        let codex_rule = codex_choice(&p.suggestions, "always");
+        if let Some(l) = codex_rule.map(|r| suggestions_label(std::slice::from_ref(r))) {
+            buttons = buttons.child(ui::button("perm-always", l, Kind::Secondary).child(ui::kbd("Alt+A")).tooltip(ui::tip(CODEX_RULE_TIP)).on_click(cx.listener(|this, _, w, cx| this.perm_always(w, cx))));
         }
         let always = self.always_suggestion();
         if let Some(s) = always.clone() {
@@ -438,6 +457,7 @@ impl ChatView {
                 )
                 .children(risk.map(|r| div().text_xs().text_color(theme::warn()).child(r)))
                 .children(always.map(|s| div().text_xs().text_color(theme::dim()).child(format!("\"Always allow\" remembers this for this folder: {}. Undo it in Settings > Permissions.", s.covers))))
+                .children(codex_rule.map(|_| div().text_xs().text_color(theme::dim()).child(CODEX_RULE_TIP)))
                 .children(p.decision_reason.clone().map(|r| div().text_xs().text_color(theme::dim()).child(r)))
                 .children((preview.is_none() && !summary.is_empty()).then(|| div().text_xs().font_family(ui::MONO).text_color(theme::dim()).child(summary)))
                 .child(div().id(ElementId::Name(format!("perm-body-{}", p.request_id).into())).max_h(px(260.)).overflow_y_scroll().child(tool_card::input_body(&p.request_id, &p.tool_name, Some(&p.input), preview.as_deref())))

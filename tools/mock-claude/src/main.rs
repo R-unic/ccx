@@ -56,6 +56,14 @@ fn main() {
         codex::run();
         return;
     }
+    // `codex exec` for a commit draft: progress on stderr, the message alone on stdout, as codex-cli 0.179.0 does.
+    if args.first().map(String::as_str) == Some("exec") && !args.iter().any(|a| a == "--output-schema") {
+        let mut prompt = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut prompt);
+        eprintln!("codex\ntokens used");
+        println!("Draft from the mock ChatGPT");
+        return;
+    }
     let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     // One-shot structured run (`-p --output-format json --json-schema …`), as the W6 retro uses: read the prompt, answer
     // with one result object in the shape of fixtures/claude/retro_json_schema.json.

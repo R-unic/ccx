@@ -3,9 +3,11 @@
 //!
 //! Mapping: `agentMessage` items stream as text blocks, `reasoning` as thinking, `commandExecution` as a `Bash` tool
 //! (input at start, result at completion), `fileChange` as `Edit`, `mcpToolCall` as `mcp__<server>__<tool>`; approval
-//! server requests become `can_use_tool` control requests; `turn/completed` becomes a `result`.
+//! server requests become `can_use_tool` control requests; `turn/completed` becomes a `result`. A finished plan and
+//! Codex's non-blocking questions become the same requests as Claude's `ExitPlanMode` and `AskUserQuestion`, raised once
+//! the turn is over ([`OFFER`]); [`Translator::answer`] builds the reply to every request that waits for one.
 
-use crate::{BlockStart, ControlKind, ControlRequest, Event, ParseError, Parsed, RateLimit, ToolPermissionRequest, ToolResult, TurnResult, UserMessage};
+use crate::{BlockStart, ControlKind, ControlRequest, Event, InitInfo, ParseError, Parsed, RateLimit, ToolPermissionRequest, ToolResult, TurnResult, UserMessage};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -24,12 +26,40 @@ pub struct Inbound {
 }
 
 /// Item kinds that carry a tool call, with what is needed to close them.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct OpenItem {
     index: usize,
 }
 
+/// Prefix of the request ids ccx makes up for a finished plan or a question Codex asked without waiting. Codex expects no
+/// reply to them: the host answers with the next user turn.
+pub const OFFER: &str = "ccx-offer:";
+
+/// A server request that waits for the host, with what its reply needs.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+enum OpenRequest {
+    /// A command or file change: one of these decisions.
+    Approval(Vec<Value>),
+    /// An MCP tool call, answered with an `action`; `true` when the choice can be kept for the session.
+    Elicitation(bool),
+    /// `item/tool/requestUserInput`: the (id, text) of each question.
+    Questions(Vec<(String, String)>),
+    /// `item/permissions/requestApproval`: the extra access asked for, granted as it is or not at all.
+    Permissions(Value),
+}
+
+/// The host's answer to an open request.
+#[derive(Debug, Clone, Copy)]
+pub enum Answer<'a> {
+    /// Allow once. Carries the tool input, which holds the `answers` to a question.
+    Allow(&'a Value),
+    /// Allow with the suggestion the person picked (see [`suggestions`]).
+    AllowWith(&'a Value),
+    Deny,
+}
+
 /// Stateful line translator: block indexes, the current thread and turn, token baselines.
-#[derive(Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Translator {
     pub thread_id: Option<String>,
     pub turn_id: Option<String>,
@@ -37,8 +67,11 @@ pub struct Translator {
     open: HashMap<String, OpenItem>,
     model: String,
     cwd: String,
+    /// The last [`Event::Init`] sent.
+    init: Option<InitInfo>,
     /// Latest `tokenUsage.total` and the snapshot taken when the turn started.
     total: Usage,
+    total_known: bool,
     turn_base: Usage,
     context_window: u64,
     /// `last.inputTokens` of the latest model call: the size of the context now.
@@ -50,9 +83,19 @@ pub struct Translator {
     streamed: HashSet<String>,
     /// Tool items shown as running: one that finishes without a start (none seen) is shown whole at its end.
     tools_started: HashSet<String>,
+    /// Requests waiting for an answer, by request id.
+    requests: HashMap<String, OpenRequest>,
+    /// What this turn left for the person to decide: raised as requests when it ends, dropped if it fails.
+    offers: Vec<ToolPermissionRequest>,
+    /// Number of `turn/plan/updated` lists seen: each becomes its own `TodoWrite` call.
+    plans: usize,
+    /// The host asked for the compaction that runs next (`thread/compact/start`); any other is Codex's own.
+    pub manual_compact: bool,
+    /// Context size when a compaction began.
+    compact_from: u64,
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Usage {
     input: u64,
     cached: u64,
@@ -64,6 +107,12 @@ impl Usage {
     fn read(v: &Value) -> Usage {
         let n = |k: &str| v[k].as_u64().unwrap_or(0);
         Usage { input: n("inputTokens"), cached: n("cachedInputTokens"), cache_write: n("cacheWriteInputTokens"), output: n("outputTokens") }
+    }
+}
+
+impl Usage {
+    fn minus(self, o: Usage) -> Usage {
+        Usage { input: self.input.saturating_sub(o.input), cached: self.cached.saturating_sub(o.cached), cache_write: self.cache_write.saturating_sub(o.cache_write), output: self.output.saturating_sub(o.output) }
     }
 }
 
@@ -80,6 +129,31 @@ impl Translator {
         Self::default()
     }
 
+    /// The model the thread runs on, as last reported; empty before the thread is open.
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    /// The answer to `thread/start`, `thread/resume` or `thread/fork`. The `thread/started` notification says the same,
+    /// but it can come later or (resuming) not at all: the session's identity is known from here on.
+    pub fn thread_ready(&mut self, r: &Value) -> Option<InitInfo> {
+        let t = &r["thread"];
+        self.thread_id = Some(t["id"].as_str()?.to_owned());
+        if let Some(m) = r["model"].as_str().or(t["model"].as_str()) {
+            self.model = m.to_owned();
+        }
+        if let Some(c) = r["cwd"].as_str().or(t["cwd"].as_str()) {
+            self.cwd = c.to_owned();
+        }
+        self.init(t)
+    }
+
+    /// The session's identity, when it is news.
+    fn init(&mut self, thread: &Value) -> Option<InitInfo> {
+        let i = InitInfo { session_id: s(&thread["id"]), cwd: self.cwd.clone(), model: self.model.clone(), version: s(&thread["cliVersion"]), ..Default::default() };
+        (self.init.replace(i.clone()).as_ref() != Some(&i)).then_some(i)
+    }
+
     /// Translate one stdout line. `Ok(None)` for a blank line.
     pub fn feed(&mut self, line: &str) -> Result<Option<Inbound>, ParseError> {
         let line = line.trim_start_matches('\u{feff}').trim();
@@ -93,11 +167,9 @@ impl Translator {
         let mut out = Inbound::default();
         match (v["method"].as_str(), v.get("id")) {
             // A server request: the host must answer it.
-            (Some(m), Some(id)) if !id.is_null() => {
-                if let Some(ev) = self.request(m, id, &v["params"]) {
-                    out.events.push(parsed(ev));
-                }
-            }
+            (Some(m), Some(id)) if !id.is_null() => out.events.push(parsed(self.request(m, id, &v["params"]))),
+            // Another thread on this connection (a sub-agent's): its rows and turns are not this session's.
+            (Some(m), _) if self.is_foreign(m, &v["params"]) => {}
             (Some(m), _) => self.notification(m, &v["params"], &mut out.events),
             (None, Some(id)) => {
                 if let Some(id) = id.as_u64() {
@@ -113,49 +185,82 @@ impl Translator {
         Ok(Some(out))
     }
 
-    fn request(&mut self, method: &str, id: &Value, p: &Value) -> Option<Event> {
+    fn is_foreign(&self, method: &str, p: &Value) -> bool {
+        let Some(own) = self.thread_id.as_deref() else { return method == "thread/started" && !p["thread"]["parentThreadId"].is_null() };
+        let thread = p["threadId"].as_str().or_else(|| (method == "thread/started").then(|| p["thread"]["id"].as_str()).flatten());
+        thread.is_some_and(|t| t != own)
+    }
+
+    /// The reply line for a request, or `None` when nothing waits for one (an [`OFFER`], or already answered).
+    pub fn answer(&mut self, request_id: &str, a: Answer) -> Option<String> {
+        let result = match self.requests.remove(request_id)? {
+            OpenRequest::Approval(available) => {
+                let decision = match a {
+                    Answer::AllowWith(v) => v["decision"].clone(),
+                    Answer::Allow(_) => out::decision(true, false, &available),
+                    Answer::Deny => out::decision(false, false, &available),
+                };
+                json!({"decision": decision})
+            }
+            OpenRequest::Elicitation(can_persist) => match a {
+                Answer::Deny => json!({"action": "decline"}),
+                Answer::AllowWith(_) if can_persist => json!({"action": "accept", "_meta": {"persist": "session"}}),
+                _ => json!({"action": "accept"}),
+            },
+            OpenRequest::Questions(qs) => {
+                let given = if let Answer::Allow(input) = a { &input["answers"] } else { &Value::Null };
+                let answers: serde_json::Map<String, Value> = qs.into_iter().filter_map(|(id, text)| Some((id, json!({"answers": [given[&text].as_str()?]})))).collect();
+                json!({"answers": answers})
+            }
+            OpenRequest::Permissions(asked) => match a {
+                Answer::Deny => json!({"permissions": {}}),
+                Answer::AllowWith(_) => json!({"permissions": asked, "scope": "session"}),
+                Answer::Allow(_) => json!({"permissions": asked, "scope": "turn"}),
+            },
+        };
+        Some(out::response(request_id, result))
+    }
+
+    fn request(&mut self, method: &str, id: &Value, p: &Value) -> Event {
         let request_id = match id {
             Value::String(t) => t.clone(),
             other => other.to_string(),
         };
         let item = s(&p["itemId"]);
+        let ask = |tool_name: String, input: Value, description: Option<&str>, permission_suggestions: Vec<Value>| {
+            let kind = ControlKind::CanUseTool(ToolPermissionRequest { tool_name, tool_use_id: item.clone(), input, description: description.map(str::to_owned), decision_reason: None, permission_suggestions });
+            Event::ControlRequest(ControlRequest { request_id: request_id.clone(), kind })
+        };
         if method == "mcpServer/elicitation/request" && p["_meta"]["codex_approval_kind"] == "mcp_tool_call" {
             // Codex asks before an MCP tool runs: the same card as a Claude permission for `mcp__<server>__<tool>`.
             let meta = &p["_meta"];
             let persist = meta["persist"].as_array().is_some_and(|a| a.iter().any(|v| v == "session"));
-            return Some(Event::ControlRequest(ControlRequest {
-                request_id,
-                kind: ControlKind::CanUseTool(ToolPermissionRequest {
-                    tool_name: format!("mcp__{}__{}", s(&p["serverName"]), s(&meta["tool_name"])),
-                    tool_use_id: item,
-                    input: meta["tool_params"].clone(),
-                    description: p["message"].as_str().map(str::to_owned),
-                    decision_reason: None,
-                    permission_suggestions: if persist { vec![json!("acceptForSession")] } else { Vec::new() },
-                }),
-            }));
+            let sugg = if persist { suggestions(&[json!("acceptForSession")]) } else { Vec::new() };
+            let ev = ask(format!("mcp__{}__{}", s(&p["serverName"]), s(&meta["tool_name"])), meta["tool_params"].clone(), p["message"].as_str(), sugg);
+            self.requests.insert(request_id, OpenRequest::Elicitation(persist));
+            return ev;
         }
-        let (tool_name, input, description) = match method {
-            "item/commandExecution/requestApproval" => ("Bash", json!({"command": command_text(p)}), p["reason"].as_str().map(str::to_owned)),
+        let available = p["availableDecisions"].as_array().cloned().unwrap_or_default();
+        let (ev, open) = match method {
+            "item/commandExecution/requestApproval" => (ask("Bash".into(), json!({"command": command_text(p)}), p["reason"].as_str(), suggestions(&available)), OpenRequest::Approval(available)),
             "item/fileChange/requestApproval" => {
                 let input = if p["changes"].is_null() { self.file_inputs.get(&item).cloned() } else { None };
-                ("Edit", input.unwrap_or_else(|| json!({"file_path": first_path(p), "changes": p["changes"]})), p["reason"].as_str().map(str::to_owned))
+                let input = input.unwrap_or_else(|| json!({"file_path": first_path(p), "changes": p["changes"]}));
+                (ask("Edit".into(), input, p["reason"].as_str(), suggestions(&available)), OpenRequest::Approval(available))
             }
-            "item/permissions/requestApproval" => ("Permissions", p["permissions"].clone(), p["reason"].as_str().map(str::to_owned)),
-            _ => return Some(Event::ControlRequest(ControlRequest { request_id, kind: ControlKind::Other(method.to_owned()) })),
+            "item/permissions/requestApproval" => {
+                let asked = p["permissions"].clone();
+                (ask("Permissions".into(), asked.clone(), p["reason"].as_str(), suggestions(&[json!("acceptForSession")])), OpenRequest::Permissions(asked))
+            }
+            "item/tool/requestUserInput" => {
+                let qs = p["questions"].as_array().cloned().unwrap_or_default();
+                let ids = qs.iter().map(|q| (s(&q["id"]), s(&q["question"]))).collect();
+                (ask("AskUserQuestion".into(), json!({"questions": qs}), None, Vec::new()), OpenRequest::Questions(ids))
+            }
+            _ => return Event::ControlRequest(ControlRequest { request_id, kind: ControlKind::Other(method.to_owned()) }),
         };
-        let suggestions = p["availableDecisions"].as_array().cloned().unwrap_or_default();
-        Some(Event::ControlRequest(ControlRequest {
-            request_id,
-            kind: ControlKind::CanUseTool(ToolPermissionRequest {
-                tool_name: tool_name.to_owned(),
-                tool_use_id: item,
-                input,
-                description,
-                decision_reason: None,
-                permission_suggestions: suggestions,
-            }),
-        }))
+        self.requests.insert(request_id, open);
+        ev
     }
 
     fn notification(&mut self, method: &str, p: &Value, ev: &mut Vec<Parsed>) {
@@ -167,25 +272,44 @@ impl Translator {
                 if let Some(m) = t["model"].as_str() {
                     self.model = m.to_owned();
                 }
-                ev.push(parsed(Event::Init(crate::InitInfo {
-                    session_id: s(&t["id"]),
-                    cwd: self.cwd.clone(),
-                    model: self.model.clone(),
-                    version: s(&t["cliVersion"]),
-                    ..Default::default()
-                })));
+                ev.extend(self.init(t).map(|i| parsed(Event::Init(i))));
             }
             "turn/started" => {
                 self.turn_id = p["turn"]["id"].as_str().map(str::to_owned);
                 self.turn_base = self.total;
                 self.started = false;
+                self.offers.clear();
+                // Not every turn is one the host just sent (a late steer becomes one).
+                ev.push(parsed(Event::CommandStarted));
+            }
+            // The model's own checklist, whole each time: the same rows as Claude's `TodoWrite`.
+            "turn/plan/updated" => {
+                let todos: Vec<Value> = p["plan"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|t| json!({"content": t["step"], "status": if t["status"] == "inProgress" { "in_progress" } else { t["status"].as_str().unwrap_or("pending") }}))
+                    .collect();
+                self.plans += 1;
+                let id = format!("plan:{}:{}", self.turn_id.as_deref().unwrap_or("turn"), self.plans);
+                self.whole_tool(&id, "TodoWrite", json!({"todos": todos}), ev);
+            }
+            "skills/changed" => ev.push(parsed(Event::Other { kind: method.to_owned() })),
+            "model/rerouted" => {
+                if let Some(m) = p["toModel"].as_str() {
+                    self.model = m.to_owned();
+                }
             }
             "item/started" => self.item_started(&p["item"], ev),
             "item/completed" => self.item_completed(&p["item"], ev),
             "item/agentMessage/delta" => {
-                let id = s(&p["itemId"]);
-                if let Some(o) = self.open.get(&id) {
-                    ev.push(parsed(Event::TextDelta { index: o.index, text: s(&p["delta"]) }));
+                let (id, text) = (s(&p["itemId"]), s(&p["delta"]));
+                if !text.is_empty() {
+                    let index = match self.open.get(&id) {
+                        Some(o) => o.index,
+                        None => self.open_block(&id, BlockStart::Text, ev),
+                    };
+                    ev.push(parsed(Event::TextDelta { index, text }));
                     self.streamed.insert(id);
                 }
             }
@@ -211,15 +335,37 @@ impl Translator {
             }
             "thread/tokenUsage/updated" => {
                 let u = &p["tokenUsage"];
-                self.total = Usage::read(&u["total"]);
-                self.context_tokens = u["last"]["inputTokens"].as_u64().unwrap_or(0);
+                let last = Usage::read(&u["last"]);
+                let total = Usage::read(&u["total"]);
+                if !std::mem::replace(&mut self.total_known, true) {
+                    // The first figures of a resumed thread hold every earlier turn as well: this turn began before `last`.
+                    self.turn_base = total.minus(last);
+                }
+                self.total = total;
+                // After a compaction the call's own counts are zero and only the new context's size is given.
+                let context = if last.input > 0 { last.input } else { u["last"]["totalTokens"].as_u64().unwrap_or(0) };
+                self.context_tokens = if context > 0 { context } else { self.context_tokens };
                 self.context_window = u["modelContextWindow"].as_u64().unwrap_or(self.context_window);
+                ev.push(parsed(Event::Tokens { context, window: self.context_window, output: last.output }));
             }
             "account/rateLimits/updated" => ev.push(parsed(Event::RateLimit(rate_limit(&p["rateLimits"])))),
             "turn/completed" => {
                 self.close_all(ev);
-                ev.push(parsed(Event::Result(self.result(&p["turn"]))));
-                self.turn_id = None;
+                let r = self.result(&p["turn"]);
+                if r.subtype == "interrupted" {
+                    // The marker Claude writes, so both agents' stopped turns read alike.
+                    ev.push(parsed(Event::User(UserMessage { text: vec!["[Request interrupted by user]".into()], ..Default::default() })));
+                }
+                let offers = std::mem::take(&mut self.offers);
+                let done = r.subtype == "success";
+                // The turn's id is what `thread/fork` takes to go back to here.
+                ev.push(Parsed { uuid: self.turn_id.take().or_else(|| p["turn"]["id"].as_str().map(str::to_owned)), ..parsed(Event::Result(r)) });
+                // After the result, which clears whatever still waited.
+                for o in offers.into_iter().filter(|_| done) {
+                    let request_id = format!("{OFFER}{}", o.tool_use_id);
+                    ev.push(parsed(Event::ControlRequest(ControlRequest { request_id, kind: ControlKind::CanUseTool(o) })));
+                }
+                self.requests.clear();
             }
             "error" => {
                 let msg = p["error"]["message"].as_str().or_else(|| p["message"].as_str()).unwrap_or("error");
@@ -232,7 +378,8 @@ impl Translator {
     fn message_start(&mut self, id: &str, ev: &mut Vec<Parsed>) {
         // One message per turn is enough: the reducer only needs it to open the first block.
         if !std::mem::replace(&mut self.started, true) {
-            ev.push(parsed(Event::MessageStart { message_id: format!("{}:{id}", self.turn_id.as_deref().unwrap_or("turn")), model: self.model.clone(), context_tokens: self.context_tokens }));
+            // The context size comes with `thread/tokenUsage/updated`, after each model call.
+            ev.push(parsed(Event::MessageStart { message_id: format!("{}:{id}", self.turn_id.as_deref().unwrap_or("turn")), model: self.model.clone(), context_tokens: 0 }));
         }
     }
 
@@ -248,17 +395,26 @@ impl Translator {
     fn item_started(&mut self, item: &Value, ev: &mut Vec<Parsed>) {
         let id = s(&item["id"]);
         match item["type"].as_str().unwrap_or("") {
-            "agentMessage" => {
-                self.open_block(&id, BlockStart::Text, ev);
-            }
+            // `agentMessage` opens with its first text: some finish without any, and would leave an empty row.
             "reasoning" => {
                 self.open_block(&id, BlockStart::Thinking, ev);
             }
-            kind @ ("commandExecution" | "fileChange" | "mcpToolCall" | "webSearch" | "dynamicToolCall") => {
-                self.tool_started(kind, &id, item, ev);
+            "contextCompaction" => {
+                self.compact_from = self.context_tokens;
+                ev.push(parsed(Event::Status("compacting".into())));
             }
+            kind if TOOL_ITEMS.contains(&kind) => self.tool_started(kind, &id, item, ev),
             _ => {}
         }
+    }
+
+    /// A call that is already over when it is shown.
+    fn whole_tool(&mut self, id: &str, name: &str, input: Value, ev: &mut Vec<Parsed>) {
+        let index = self.open_block(id, BlockStart::ToolUse { id: id.to_owned(), name: name.to_owned() }, ev);
+        ev.push(parsed(Event::InputJsonDelta { index, partial: input.to_string() }));
+        ev.push(parsed(Event::BlockStop { index }));
+        self.open.remove(id);
+        ev.push(parsed(Event::User(UserMessage { tool_results: vec![ToolResult { tool_use_id: id.to_owned(), is_error: false, text: String::new(), images: vec![] }], ..Default::default() })));
     }
 
     /// Show a tool call: its block opens, takes its input and closes; only its result is still to come.
@@ -291,8 +447,22 @@ impl Translator {
                 if let Some(o) = self.open.remove(&id) {
                     ev.push(parsed(Event::BlockStop { index: o.index }));
                 }
+                if let Some(input) = questions(item) {
+                    self.offers.push(ToolPermissionRequest { tool_name: "AskUserQuestion".into(), tool_use_id: id, input, description: None, decision_reason: None, permission_suggestions: vec![] });
+                }
             }
-            "commandExecution" | "fileChange" | "mcpToolCall" | "webSearch" | "dynamicToolCall" => {
+            // Plan mode's result: reviewed like Claude's `ExitPlanMode`.
+            "plan" => {
+                let input = json!({"plan": s(&item["text"])});
+                self.whole_tool(&id, "ExitPlanMode", input.clone(), ev);
+                self.offers.retain(|o| o.tool_name != "ExitPlanMode");
+                self.offers.push(ToolPermissionRequest { tool_name: "ExitPlanMode".into(), tool_use_id: id, input, description: None, decision_reason: None, permission_suggestions: vec![] });
+            }
+            "contextCompaction" => {
+                let trigger = if std::mem::take(&mut self.manual_compact) { "manual" } else { "auto" };
+                ev.push(parsed(Event::CompactBoundary { trigger: trigger.into(), pre_tokens: self.compact_from }));
+            }
+            kind if TOOL_ITEMS.contains(&kind) => {
                 if !self.tools_started.remove(&id) {
                     self.tool_started(kind, &id, item, ev);
                 }
@@ -316,6 +486,9 @@ impl Translator {
         let status = turn["status"].as_str().unwrap_or("completed");
         let failed = status == "failed";
         let err = turn["error"]["message"].as_str().map(str::to_owned);
+        // `usageLimitExceeded`, `unauthorized`, `modelNotFound`, ...; some kinds are an object keyed by the name.
+        let info = &turn["error"]["codexErrorInfo"];
+        let code = info.as_str().or_else(|| info.as_object().and_then(|o| o.keys().next().map(String::as_str))).map(str::to_owned);
         let (t, b) = (self.total, self.turn_base);
         TurnResult {
             subtype: match status {
@@ -327,17 +500,49 @@ impl Translator {
             session_id: self.thread_id.clone().unwrap_or_default(),
             duration_ms: turn["durationMs"].as_u64().unwrap_or(0),
             num_turns: 1,
-            result: if failed { err.clone() } else { None },
+            result: if failed { err } else { None },
             // Codex counts cached tokens inside `inputTokens`; the ledger wants them apart, as Claude reports them.
             input_tokens: t.input.saturating_sub(b.input).saturating_sub(t.cached.saturating_sub(b.cached)),
             output_tokens: t.output.saturating_sub(b.output),
             cache_read_tokens: t.cached.saturating_sub(b.cached),
             cache_write_tokens: t.cache_write.saturating_sub(b.cache_write),
             context_window: self.context_window,
-            error_detail: err,
+            error_detail: code,
             ..Default::default()
         }
     }
+}
+
+/// The item kinds shown as tool rows.
+const TOOL_ITEMS: [&str; 8] = ["commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall", "imageView", "imageGeneration", "collabAgentToolCall"];
+
+/// The questions of an `agentMessage` item that Codex asks without waiting (`delivery: "async"`), in the shape of
+/// Claude's `AskUserQuestion` input. `None` for a plain reply.
+fn questions(item: &Value) -> Option<Value> {
+    let qs: Vec<Value> = item["questions"]
+        .as_array()?
+        .iter()
+        .filter(|q| q["title"].is_string())
+        .map(|q| json!({"question": q["title"], "header": "", "multiSelect": false, "options": q["options"].as_array().into_iter().flatten().map(|o| json!({"label": o, "description": ""})).collect::<Vec<_>>()}))
+        .collect();
+    (!qs.is_empty()).then(|| json!({"questions": qs}))
+}
+
+/// What a person can pick beyond a plain "allow", from a request's `availableDecisions`: `{"type": "codex", "decision",
+/// "label", "scope"}` with the button's text and `session` or `always`. An `always` one is Codex's own command rule.
+pub fn suggestions(available: &[Value]) -> Vec<Value> {
+    let mut out = Vec::new();
+    if available.iter().any(|d| d == "acceptForSession") {
+        out.push(json!({"type": "codex", "scope": "session", "decision": "acceptForSession", "label": "Allow for this session"}));
+    }
+    if let Some(d) = available.iter().find(|d| d["acceptWithExecpolicyAmendment"].is_object()) {
+        let words: Vec<&str> = d["acceptWithExecpolicyAmendment"]["execpolicy_amendment"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        // A raw PowerShell line is a rule for exactly that line: its text would only repeat the command above.
+        let short = words.join(" ");
+        let label = if short.is_empty() || short.chars().count() > 32 { "Always allow this command".to_owned() } else { format!("Always allow \u{201c}{short}\u{201d}") };
+        out.push(json!({"type": "codex", "scope": "always", "decision": d, "label": label}));
+    }
+    out
 }
 
 /// The command as the person would type it: the parsed actions when Codex gave them, else the raw shell line.
@@ -363,6 +568,13 @@ fn tool_call(kind: &str, item: &Value) -> (String, Value) {
         "fileChange" => ("Edit".into(), json!({"file_path": first_path(item), "changes": item["changes"]})),
         "mcpToolCall" => (format!("mcp__{}__{}", s(&item["server"]), s(&item["tool"])), item["arguments"].clone()),
         "dynamicToolCall" => (s(&item["tool"]), item["arguments"].clone()),
+        "imageView" => ("Read".into(), json!({"file_path": item["path"]})),
+        "imageGeneration" => ("ImageGeneration".into(), json!({"prompt": item["revisedPrompt"], "file_path": item["savedPath"]})),
+        "collabAgentToolCall" => {
+            let prompt = s(&item["prompt"]);
+            let first = prompt.lines().next().unwrap_or("").to_owned();
+            ("Task".into(), json!({"description": if first.is_empty() { s(&item["tool"]) } else { first }, "prompt": prompt}))
+        }
         _ => ("WebSearch".into(), json!({"query": s(&item["query"])})),
     }
 }
@@ -417,6 +629,23 @@ fn tool_result(item: &Value) -> (bool, String) {
     }
 }
 
+/// Who a Codex home is signed in as, from `account/read`: nothing more than Codex itself reports (no token is read).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccountInfo {
+    pub signed_in: bool,
+    /// `chatgpt` or `apiKey`.
+    pub kind: Option<String>,
+    pub email: Option<String>,
+    pub plan: Option<String>,
+}
+
+/// The answer to `account/read`: `account` is null when the home has no login (live 2026-12-20).
+pub fn account_info(result: &Value) -> AccountInfo {
+    let a = &result["account"];
+    let text = |k: &str| a[k].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+    AccountInfo { signed_in: a.is_object(), kind: text("type"), email: text("email"), plan: text("planType") }
+}
+
 /// The answer to `account/rateLimits/read`, as the same event the `account/rateLimits/updated` notification makes.
 /// `None` when it carries no window (an API-key login has none).
 pub fn rate_limits_result(result: &Value) -> Option<RateLimit> {
@@ -451,38 +680,64 @@ fn rate_limit(r: &Value) -> RateLimit {
 pub mod out {
     use serde_json::{json, Value};
 
+    /// `experimentalApi` opens plan mode (`collaborationMode`) and the message search (`thread/search`).
     pub fn initialize(id: u64, client: &str, version: &str) -> String {
-        json!({"id": id, "method": "initialize", "params": {"clientInfo": {"name": client, "version": version}}}).to_string()
+        json!({"id": id, "method": "initialize", "params": {"clientInfo": {"name": client, "version": version}, "capabilities": {"experimentalApi": true}}}).to_string()
     }
 
     pub fn initialized() -> String {
         json!({"method": "initialized"}).to_string()
     }
 
-    /// `approval_policy`: `untrusted`, `on-request`, `never`; `sandbox`: `read-only`, `workspace-write`, `danger-full-access`.
-    /// `instructions` becomes the thread's `developerInstructions`: extra rules the model sees ahead of AGENTS.md.
-    pub fn thread_start(id: u64, cwd: &str, model: Option<&str>, approval_policy: &str, sandbox: &str, instructions: Option<&str>) -> String {
-        let mut p = json!({"cwd": cwd, "approvalPolicy": approval_policy, "sandbox": sandbox});
-        if let Some(m) = model {
-            p["model"] = m.into();
-        }
-        if let Some(i) = instructions {
-            p["developerInstructions"] = i.into();
-        }
-        json!({"id": id, "method": "thread/start", "params": p}).to_string()
+    /// What a thread is opened with. `approval_policy`: `untrusted` or `on-request` (never `never`); `sandbox`: `read-only`
+    /// or `workspace-write` (never `danger-full-access`). `instructions` becomes the thread's `developerInstructions`:
+    /// extra rules the model sees ahead of AGENTS.md.
+    #[derive(Debug, Clone, Copy, Default)]
+    pub struct ThreadOptions<'a> {
+        pub model: Option<&'a str>,
+        pub approval_policy: &'a str,
+        pub sandbox: &'a str,
+        pub instructions: Option<&'a str>,
+        /// Read `CLAUDE.md` as the project's instructions where there is no `AGENTS.md`.
+        pub claude_md: bool,
+        /// Carry a resumed or copied thread on in this folder; `None` keeps its own.
+        pub cwd: Option<&'a str>,
     }
 
-    /// Resuming sends the instructions again, so a resumed thread follows the current settings.
-    pub fn thread_resume(id: u64, thread: &str, instructions: Option<&str>) -> String {
-        let mut p = json!({"threadId": thread});
-        if let Some(i) = instructions {
-            p["developerInstructions"] = i.into();
+    impl ThreadOptions<'_> {
+        fn params(&self, mut p: Value) -> Value {
+            p["approvalPolicy"] = self.approval_policy.into();
+            p["sandbox"] = self.sandbox.into();
+            if let Some(m) = self.model {
+                p["model"] = m.into();
+            }
+            if let Some(i) = self.instructions {
+                p["developerInstructions"] = i.into();
+            }
+            if self.claude_md {
+                p["config"] = json!({"project_doc_fallback_filenames": ["CLAUDE.md"]});
+            }
+            if let Some(c) = self.cwd {
+                p["cwd"] = c.into();
+            }
+            p
         }
-        json!({"id": id, "method": "thread/resume", "params": p}).to_string()
     }
 
-    pub fn turn_start(id: u64, thread: &str, text: &str) -> String {
-        turn_start_with(id, thread, text, &[], None, None)
+    pub fn thread_start(id: u64, cwd: &str, o: &ThreadOptions) -> String {
+        json!({"id": id, "method": "thread/start", "params": o.params(json!({"cwd": cwd}))}).to_string()
+    }
+
+    /// Resuming sends the policy and instructions again, so a resumed thread follows the current settings. Without a
+    /// model it keeps its own.
+    pub fn thread_resume(id: u64, thread: &str, o: &ThreadOptions) -> String {
+        json!({"id": id, "method": "thread/resume", "params": o.params(json!({"threadId": thread}))}).to_string()
+    }
+
+    /// A copy of `thread` that ends after `last_turn`; the original stays as it is. Without a model it takes the one in the
+    /// user's config.toml, not the thread's: always name one.
+    pub fn thread_fork(id: u64, thread: &str, last_turn: &str, o: &ThreadOptions) -> String {
+        json!({"id": id, "method": "thread/fork", "params": o.params(json!({"threadId": thread, "lastTurnId": last_turn, "excludeTurns": true}))}).to_string()
     }
 
     /// The `sandboxPolicy` object of `turn/start` for a `thread/start` sandbox name. Never `dangerFullAccess`.
@@ -490,23 +745,72 @@ pub mod out {
         json!({"type": if sandbox == "read-only" { "readOnly" } else { "workspaceWrite" }})
     }
 
-    /// A turn with images (`(media_type, base64)` pairs, sent as data URLs in front of the text) and, when the
-    /// permission mode changed since the last turn, the `(approvalPolicy, sandbox)` override that applies to this turn and
-    /// the ones after it. `effort` is the reasoning effort (`minimal`, `low`, `medium`, `high`, `xhigh`); `None` leaves
-    /// the model's own default.
-    pub fn turn_start_with(id: u64, thread: &str, text: &str, images: &[(String, String)], policy: Option<(&str, &str)>, effort: Option<&str>) -> String {
-        let mut input: Vec<Value> = images.iter().map(|(mt, data)| json!({"type": "image", "url": format!("data:{mt};base64,{data}")})).collect();
+    /// What a turn carries besides its text. Everything but the images holds for the turns after it too.
+    #[derive(Debug, Clone, Copy, Default)]
+    pub struct TurnOptions<'a> {
+        /// `(media_type, base64)` pairs, sent as data URLs in front of the text.
+        pub images: &'a [(String, String)],
+        /// `(approvalPolicy, sandbox)`, when the permission mode changed since the last turn.
+        pub policy: Option<(&'a str, &'a str)>,
+        pub model: Option<&'a str>,
+        /// Reasoning effort (`low`, `medium`, `high`, ... as `model/list` names them); `None` leaves the model's own default.
+        pub effort: Option<&'a str>,
+        /// Turn plan mode on or off, with the model: its settings replace `model` and `effort`.
+        pub plan: Option<(bool, &'a str)>,
+        /// The skill the text calls by `$name`.
+        pub skill: Option<&'a super::Skill>,
+    }
+
+    pub fn turn_start(id: u64, thread: &str, text: &str) -> String {
+        turn_start_with(id, thread, text, &TurnOptions::default())
+    }
+
+    pub fn turn_start_with(id: u64, thread: &str, text: &str, o: &TurnOptions) -> String {
+        let mut input: Vec<Value> = o.images.iter().map(|(mt, data)| json!({"type": "image", "url": format!("data:{mt};base64,{data}")})).collect();
+        input.extend(o.skill.map(|k| json!({"type": "skill", "name": k.name, "path": k.path})));
         input.push(json!({"type": "text", "text": text}));
         // `summary: auto` makes the model share its reasoning; without it Codex sends none, and the turn looks idle.
         let mut p = json!({"threadId": thread, "input": input, "summary": "auto"});
-        if let Some((approval, sandbox)) = policy {
+        if let Some((approval, sandbox)) = o.policy {
             p["approvalPolicy"] = approval.into();
             p["sandboxPolicy"] = sandbox_policy(sandbox);
         }
-        if let Some(e) = effort {
+        if let Some(m) = o.model {
+            p["model"] = m.into();
+        }
+        if let Some(e) = o.effort {
             p["effort"] = e.into();
         }
+        if let Some((on, model)) = o.plan {
+            p["collaborationMode"] = json!({"mode": if on { "plan" } else { "default" }, "settings": {"model": model, "reasoning_effort": o.effort, "developer_instructions": null}});
+        }
         json!({"id": id, "method": "turn/start", "params": p}).to_string()
+    }
+
+    /// Summarize the conversation now. Runs as a turn of its own.
+    pub fn compact_start(id: u64, thread: &str) -> String {
+        json!({"id": id, "method": "thread/compact/start", "params": {"threadId": thread}}).to_string()
+    }
+
+    /// Codex's own reviewer, as a turn of this thread: the uncommitted changes, or what `about` describes.
+    pub fn review_start(id: u64, thread: &str, about: &str) -> String {
+        let target = if about.is_empty() { json!({"type": "uncommittedChanges"}) } else { json!({"type": "custom", "instructions": about}) };
+        json!({"id": id, "method": "review/start", "params": {"threadId": thread, "delivery": "inline", "target": target}}).to_string()
+    }
+
+    /// The skills Codex offers in `cwd`.
+    pub fn skills_list(id: u64, cwd: &str) -> String {
+        json!({"id": id, "method": "skills/list", "params": {"cwds": [cwd]}}).to_string()
+    }
+
+    /// The MCP servers with their tools, without reading their resources.
+    pub fn mcp_status_list(id: u64) -> String {
+        json!({"id": id, "method": "mcpServerStatus/list", "params": {"detail": "toolsAndAuthOnly"}}).to_string()
+    }
+
+    /// Threads whose messages contain `term`, newest first, each with a snippet.
+    pub fn thread_search(id: u64, term: &str, limit: u32) -> String {
+        json!({"id": id, "method": "thread/search", "params": {"searchTerm": term, "limit": limit}}).to_string()
     }
 
     /// Add to the turn in progress instead of starting another.
@@ -523,6 +827,11 @@ pub mod out {
         json!({"id": id, "method": "thread/name/set", "params": {"threadId": thread, "name": name}}).to_string()
     }
 
+    /// `refreshToken: false`: only what Codex already knows, so asking never renews a login.
+    pub fn account_read(id: u64) -> String {
+        json!({"id": id, "method": "account/read", "params": {"refreshToken": false}}).to_string()
+    }
+
     pub fn rate_limits(id: u64) -> String {
         json!({"id": id, "method": "account/rateLimits/read", "params": null}).to_string()
     }
@@ -534,15 +843,17 @@ pub mod out {
 
     /// One page of saved threads, newest first. `cwd` keeps only threads started in exactly that folder.
     pub fn thread_list(id: u64, cwd: Option<&str>, limit: u32) -> String {
-        thread_list_page(id, cwd, limit, None, None)
+        thread_list_page(id, cwd.as_slice(), limit, None, None)
     }
 
     /// [`thread_list`] for a later page (`cursor` from the previous result's `nextCursor`) and/or only the threads whose
     /// title contains `search` (the server's own substring filter).
-    pub fn thread_list_page(id: u64, cwd: Option<&str>, limit: u32, cursor: Option<&str>, search: Option<&str>) -> String {
+    pub fn thread_list_page(id: u64, cwds: &[&str], limit: u32, cursor: Option<&str>, search: Option<&str>) -> String {
         let mut p = json!({"limit": limit});
-        if let Some(c) = cwd {
-            p["cwd"] = c.into();
+        match cwds {
+            [] => {}
+            [one] => p["cwd"] = (*one).into(),
+            many => p["cwd"] = json!(many),
         }
         if let Some(c) = cursor {
             p["cursor"] = c.into();
@@ -556,6 +867,10 @@ pub mod out {
     /// A thread with its turns and items.
     pub fn thread_read(id: u64, thread: &str) -> String {
         json!({"id": id, "method": "thread/read", "params": {"threadId": thread, "includeTurns": true}}).to_string()
+    }
+
+    pub fn thread_archive(id: u64, thread: &str) -> String {
+        json!({"id": id, "method": "thread/archive", "params": {"threadId": thread}}).to_string()
     }
 
     /// The decision to send for an allow or a deny, from the request's `availableDecisions`. Deny prefers `decline`, then
@@ -572,22 +887,90 @@ pub mod out {
         json!(pick)
     }
 
-    /// Answer an `mcpServer/elicitation/request`: `accept`, or `decline` (the model is told it was refused). `for_session`
-    /// asks Codex to remember the choice for the session (`_meta.persist`, offered by the request).
-    pub fn elicitation_response(request_id: &str, allow: bool, for_session: bool) -> String {
-        let id: Value = request_id.parse::<u64>().map_or_else(|_| json!(request_id), |n| json!(n));
-        let mut result = json!({"action": if allow { "accept" } else { "decline" }});
-        if allow && for_session {
-            result["_meta"] = json!({"persist": "session"});
-        }
-        json!({"id": id, "result": result}).to_string()
+    fn request_id(id: &str) -> Value {
+        id.parse::<u64>().map_or_else(|_| json!(id), |n| json!(n))
     }
 
     /// Answer a server request. A numeric `request_id` goes back as a number, as it came.
-    pub fn approval_response(request_id: &str, decision: Value) -> String {
-        let id: Value = request_id.parse::<u64>().map_or_else(|_| json!(request_id), |n| json!(n));
-        json!({"id": id, "result": {"decision": decision}}).to_string()
+    pub fn response(id: &str, result: Value) -> String {
+        json!({"id": request_id(id), "result": result}).to_string()
     }
+
+    /// Refuse a server request ccx has no way to serve, so the turn is not left waiting for it.
+    pub fn unsupported(id: &str, method: &str) -> String {
+        json!({"id": request_id(id), "error": {"code": -32601, "message": format!("{method} is not supported by this client")}}).to_string()
+    }
+}
+
+/// A skill Codex can load (`skills/list`), called in a message as `$name`.
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub struct Skill {
+    pub name: String,
+    pub description: String,
+    /// Its `SKILL.md`.
+    pub path: String,
+}
+
+/// The enabled skills of a `skills/list` result, by name, each once.
+pub fn parse_skills(result: &Value) -> Vec<Skill> {
+    let mut out: Vec<Skill> = result["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|d| d["skills"].as_array().into_iter().flatten())
+        .filter(|k| k["enabled"].as_bool() != Some(false) && k["name"].is_string())
+        .map(|k| Skill { name: s(&k["name"]), description: k["interface"]["shortDescription"].as_str().or(k["description"].as_str()).unwrap_or("").to_owned(), path: s(&k["path"]) })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out.dedup_by(|a, b| a.name == b.name);
+    out
+}
+
+/// The skill a message starts with (`/name ...` as picked in the menu, or Codex's own `$name ...`) and the text to send
+/// for it, which names the skill the way Codex does.
+pub fn skill_call(text: &str, skills: &[Skill]) -> Option<(Skill, String)> {
+    let t = text.trim_start();
+    let rest = t.strip_prefix(['/', '$'])?;
+    let name = rest.split(char::is_whitespace).next()?;
+    let k = skills.iter().find(|k| k.name == name)?;
+    Some((k.clone(), format!("${rest}")))
+}
+
+/// A `mcpServerStatus/list` result in the shape of Claude's `mcp_status` answer, for [`crate::mcp_status_servers`]. Only
+/// names and states: the result also has every tool's schema.
+pub fn mcp_servers(result: &Value) -> Value {
+    let servers: Vec<Value> = result["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["name"].is_string())
+        .map(|m| {
+            let status = match (m["authStatus"].as_str(), m["toolsError"].is_null()) {
+                (Some("notLoggedIn"), _) => "needs-auth",
+                (_, false) => "failed",
+                _ => "connected",
+            };
+            json!({"name": m["name"], "status": status, "source": if m["pluginId"].is_null() { "user" } else { "plugin" }})
+        })
+        .collect();
+    json!({"mcpServers": servers})
+}
+
+/// The end of a turn that Codex refused to start.
+pub fn failed_start(message: &str) -> TurnResult {
+    TurnResult { subtype: "error_failed".into(), is_error: true, result: Some(message.to_owned()), ..Default::default() }
+}
+
+/// A thread found by `thread/search`, with the text around the match.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchHit {
+    pub thread: ThreadSummary,
+    pub snippet: String,
+}
+
+/// The hits of a `thread/search` result. Sub-agent threads are left out.
+pub fn parse_search(result: &Value) -> Vec<SearchHit> {
+    result["data"].as_array().into_iter().flatten().filter(|h| h["thread"]["parentThreadId"].is_null()).filter_map(|h| Some(SearchHit { thread: summary(&h["thread"])?, snippet: s(&h["snippet"]) })).collect()
 }
 
 /// One saved thread as `thread/list` reports it.
@@ -683,38 +1066,66 @@ pub enum ThreadEntry {
     Tool { id: String, name: String, input: Value, result: Option<String>, is_error: bool },
 }
 
-/// The items of a `thread/read` result (with turns) as flat entries. Item kinds ccx has no row for are skipped.
-pub fn thread_entries(result: &Value) -> Vec<ThreadEntry> {
-    let mut out = Vec::new();
-    for item in result["thread"]["turns"].as_array().into_iter().flatten().flat_map(|t| t["items"].as_array().into_iter().flatten()) {
-        match item["type"].as_str().unwrap_or("") {
-            "userMessage" => {
-                let text: Vec<&str> = item["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect();
-                if !text.is_empty() {
-                    out.push(ThreadEntry::User(text.join("\n")));
-                }
-            }
-            "agentMessage" => {
-                if let Some(t) = item["text"].as_str().filter(|t| !t.is_empty()) {
-                    out.push(ThreadEntry::Assistant(t.to_owned()));
-                }
-            }
-            "reasoning" => {
-                let parts: Vec<&str> = item["summary"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-                if !parts.is_empty() {
-                    out.push(ThreadEntry::Thinking(parts.join("\n\n")));
-                }
-            }
-            kind @ ("commandExecution" | "fileChange" | "mcpToolCall" | "webSearch") => {
-                let (name, input) = tool_call(kind, item);
-                let (is_error, text) = tool_result(item);
-                let done = matches!(item["status"].as_str(), Some("completed" | "failed" | "declined"));
-                out.push(ThreadEntry::Tool { id: s(&item["id"]), name, input, result: done.then_some(text), is_error });
-            }
-            _ => {}
-        }
+/// One turn of a saved thread. A copy of the thread (`thread/fork`) keeps the ids of the turns it took over.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThreadTurn {
+    pub id: String,
+    /// When it began and ended, in seconds since the Unix epoch.
+    pub started: Option<u64>,
+    pub ended: Option<u64>,
+    pub entries: Vec<ThreadEntry>,
+}
+
+impl ThreadTurn {
+    /// What the turn was asked; `None` for one nobody typed (a compaction).
+    pub fn prompt(&self) -> Option<&str> {
+        self.entries.iter().find_map(|e| if let ThreadEntry::User(t) = e { Some(t.as_str()) } else { None })
     }
-    out
+
+    /// Its last answer.
+    pub fn answer(&self) -> Option<&str> {
+        self.entries.iter().rev().find_map(|e| if let ThreadEntry::Assistant(t) = e { Some(t.as_str()) } else { None })
+    }
+}
+
+/// The turns of a `thread/read` result. Item kinds ccx has no row for are skipped.
+pub fn thread_turns(result: &Value) -> Vec<ThreadTurn> {
+    let turns = result["thread"]["turns"].as_array().into_iter().flatten();
+    let turn = |t: &Value| ThreadTurn {
+        id: s(&t["id"]),
+        started: t["startedAt"].as_u64(),
+        ended: t["completedAt"].as_u64(),
+        entries: t["items"].as_array().into_iter().flatten().filter_map(thread_entry).collect(),
+    };
+    turns.map(turn).collect()
+}
+
+/// [`thread_turns`] as one flat list.
+pub fn thread_entries(result: &Value) -> Vec<ThreadEntry> {
+    thread_turns(result).into_iter().flat_map(|t| t.entries).collect()
+}
+
+fn thread_entry(item: &Value) -> Option<ThreadEntry> {
+    match item["type"].as_str().unwrap_or("") {
+        "userMessage" => {
+            let text: Vec<&str> = item["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect();
+            (!text.is_empty()).then(|| ThreadEntry::User(text.join("\n")))
+        }
+        "agentMessage" => item["text"].as_str().filter(|t| !t.is_empty()).map(|t| ThreadEntry::Assistant(t.to_owned())),
+        "reasoning" => {
+            let parts: Vec<&str> = item["summary"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            (!parts.is_empty()).then(|| ThreadEntry::Thinking(parts.join("\n\n")))
+        }
+        "plan" => Some(ThreadEntry::Tool { id: s(&item["id"]), name: "ExitPlanMode".into(), input: json!({"plan": item["text"]}), result: Some(String::new()), is_error: false }),
+        kind @ ("commandExecution" | "fileChange" | "mcpToolCall" | "webSearch" | "dynamicToolCall" | "imageView" | "imageGeneration" | "collabAgentToolCall") => {
+            let (name, input) = tool_call(kind, item);
+            let (is_error, text) = tool_result(item);
+            // Kinds without a status are only ever saved once done.
+            let done = matches!(item["status"].as_str(), None | Some("completed" | "failed" | "declined"));
+            Some(ThreadEntry::Tool { id: s(&item["id"]), name, input, result: done.then_some(text), is_error })
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -781,22 +1192,213 @@ mod tests {
         assert_eq!(p.tool_name, "Bash");
         assert_eq!(p.input["command"], "echo hi");
         assert!(p.tool_use_id.starts_with("exec-"));
-        assert_eq!(out::approval_response(&req.request_id, out::decision(true, false, &p.permission_suggestions)), r#"{"id":0,"result":{"decision":"accept"}}"#);
+        assert!(p.permission_suggestions.iter().any(|s| s["scope"] == "always"), "the recorded request offers a command rule");
     }
 
     #[test]
     fn an_mcp_tool_approval_is_a_permission_card() {
         // Live 2026-12-19 (codex 0.179.0): the approval for an MCP tool call is an elicitation request.
         let req = r#"{"method":"mcpServer/elicitation/request","id":0,"params":{"threadId":"t","turnId":"u","serverName":"ccx-peers","mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session","always"],"tool_name":"send_message","tool_params":{"to":"other","text":"hi"}},"message":"Allow the ccx-peers MCP server to run tool \"send_message\"?","requestedSchema":{"type":"object","properties":{}}}}"#;
-        let inbound = Translator::default().feed(req).unwrap().unwrap();
-        let Event::ControlRequest(c) = &inbound.events[0].event else { panic!("not a request") };
-        let ControlKind::CanUseTool(p) = &c.kind else { panic!("not a tool request") };
+        let mut t = Translator::default();
+        let p = request(&mut t, req);
         assert_eq!(p.tool_name, "mcp__ccx-peers__send_message");
         assert_eq!(p.input["to"], "other");
-        assert_eq!(out::elicitation_response("0", true, false), r#"{"id":0,"result":{"action":"accept"}}"#);
-        let session: Value = serde_json::from_str(&out::elicitation_response("0", true, true)).unwrap();
-        assert_eq!(session["result"], json!({"action": "accept", "_meta": {"persist": "session"}}));
-        assert_eq!(out::elicitation_response("0", false, false), r#"{"id":0,"result":{"action":"decline"}}"#);
+        assert_eq!(p.permission_suggestions[0]["label"], "Allow for this session");
+        assert_eq!(answered(&mut t, "0", Answer::Allow(&json!({}))), json!({"action": "accept"}));
+        request(&mut t, req);
+        assert_eq!(answered(&mut t, "0", Answer::AllowWith(&p.permission_suggestions[0])), json!({"action": "accept", "_meta": {"persist": "session"}}));
+        request(&mut t, req);
+        assert_eq!(answered(&mut t, "0", Answer::Deny), json!({"action": "decline"}));
+        assert!(t.answer("0", Answer::Deny).is_none(), "a request is answered once");
+    }
+
+    /// The permission request `line` raises.
+    fn request(t: &mut Translator, line: &str) -> ToolPermissionRequest {
+        let e = t.feed(line).unwrap().unwrap().events;
+        match &e[0].event {
+            Event::ControlRequest(ControlRequest { kind: ControlKind::CanUseTool(p), .. }) => p.clone(),
+            other => panic!("not a tool request: {other:?}"),
+        }
+    }
+
+    /// The `result` sent for request `id`.
+    fn answered(t: &mut Translator, id: &str, a: Answer) -> Value {
+        serde_json::from_str::<Value>(&t.answer(id, a).expect("an open request")).unwrap()["result"].clone()
+    }
+
+    #[test]
+    fn a_command_rule_is_offered_as_its_own_choice() {
+        // `availableDecisions` as recorded live (codex 0.179.0).
+        let rule = json!({"acceptWithExecpolicyAmendment": {"execpolicy_amendment": ["cargo", "test"]}});
+        let ask = |available: Value| json!({"id": "r1", "method": "item/commandExecution/requestApproval", "params": {"itemId": "c", "command": "cargo test", "availableDecisions": available}}).to_string();
+        let mut t = Translator::default();
+        let p = request(&mut t, &ask(json!(["accept", rule, "cancel"])));
+        assert_eq!(p.permission_suggestions.len(), 1, "nothing lasts for the session when Codex does not offer it");
+        assert_eq!(p.permission_suggestions[0]["label"], "Always allow \u{201c}cargo test\u{201d}");
+        assert_eq!(answered(&mut t, "r1", Answer::AllowWith(&p.permission_suggestions[0])), json!({"decision": rule}));
+        request(&mut t, &ask(json!(["accept", rule, "cancel"])));
+        assert_eq!(answered(&mut t, "r1", Answer::Deny), json!({"decision": "cancel"}));
+        request(&mut t, &ask(json!(["accept", "acceptForSession", "decline"])));
+        assert_eq!(answered(&mut t, "r1", Answer::Allow(&Value::Null)), json!({"decision": "accept"}));
+        let long = json!({"acceptWithExecpolicyAmendment": {"execpolicy_amendment": ["powershell.exe", "-NoProfile", "-Command", "Get-ChildItem -Recurse"]}});
+        assert_eq!(suggestions(&[long])[0]["label"], "Always allow this command");
+    }
+
+    #[test]
+    fn extra_access_is_granted_as_asked_or_not_at_all() {
+        let line = r#"{"id":3,"method":"item/permissions/requestApproval","params":{"itemId":"p","reason":"needs the network","permissions":{"network":{"enabled":true}}}}"#;
+        let asked = json!({"network": {"enabled": true}});
+        let mut t = Translator::default();
+        let p = request(&mut t, line);
+        assert_eq!((p.tool_name.as_str(), &p.input), ("Permissions", &asked));
+        assert_eq!(answered(&mut t, "3", Answer::Allow(&p.input)), json!({"permissions": asked, "scope": "turn"}));
+        request(&mut t, line);
+        assert_eq!(answered(&mut t, "3", Answer::AllowWith(&p.permission_suggestions[0])), json!({"permissions": asked, "scope": "session"}));
+        request(&mut t, line);
+        assert_eq!(answered(&mut t, "3", Answer::Deny), json!({"permissions": {}}));
+    }
+
+    #[test]
+    fn a_blocking_question_is_answered_by_question_id() {
+        let line = r#"{"id":4,"method":"item/tool/requestUserInput","params":{"itemId":"q","questions":[{"id":"colour","header":"Colour","question":"Which?","options":[{"label":"Red","description":"warm"}]},{"id":"why","header":"Why","question":"Why?","options":null}]}}"#;
+        let mut t = Translator::default();
+        let p = request(&mut t, line);
+        assert_eq!((p.tool_name.as_str(), &p.input["questions"][0]["options"][0]["label"]), ("AskUserQuestion", &json!("Red")));
+        let answers = json!({"answers": {"Which?": "Red", "Why?": "it is warm"}});
+        assert_eq!(answered(&mut t, "4", Answer::Allow(&answers)), json!({"answers": {"colour": {"answers": ["Red"]}, "why": {"answers": ["it is warm"]}}}));
+        request(&mut t, line);
+        assert_eq!(answered(&mut t, "4", Answer::Deny), json!({"answers": {}}));
+    }
+
+    #[test]
+    fn an_unknown_request_is_handed_over_to_be_refused() {
+        let e = Translator::default().feed(r#"{"id":9,"method":"attestation/generate","params":{}}"#).unwrap().unwrap().events;
+        assert_eq!(e[0].event, Event::ControlRequest(ControlRequest { request_id: "9".into(), kind: ControlKind::Other("attestation/generate".into()) }));
+        assert_eq!(serde_json::from_str::<Value>(&out::unsupported("9", "attestation/generate")).unwrap()["error"]["code"], -32601);
+    }
+
+    /// The events of a recorded file in `fixtures/codex`.
+    fn recorded(file: &str) -> Vec<Event> {
+        let mut t = Translator::new();
+        file.lines().flat_map(|l| t.feed(&serde_json::from_str::<Value>(l).unwrap()["msg"].to_string()).unwrap().unwrap().events).map(|p| p.event).collect()
+    }
+
+    fn offers(e: &[Event]) -> Vec<(usize, &ControlRequest, &ToolPermissionRequest)> {
+        e.iter()
+            .enumerate()
+            .filter_map(|(i, e)| match e {
+                Event::ControlRequest(c) if c.request_id.starts_with(OFFER) => if let ControlKind::CanUseTool(p) = &c.kind { Some((i, c, p)) } else { None },
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_recorded_plan_and_question_are_offered_once_the_turn_is_over() {
+        let e = recorded(include_str!("../../../fixtures/codex/plan_mode.jsonl"));
+        let end = e.iter().position(|e| matches!(e, Event::Result(_))).unwrap();
+        let o = offers(&e);
+        assert_eq!(o.iter().map(|o| o.2.tool_name.as_str()).collect::<Vec<_>>(), ["AskUserQuestion", "ExitPlanMode"]);
+        assert!(o.iter().all(|o| o.0 > end), "raised after the result, which clears what waited");
+        assert!(o[1].2.input["plan"].as_str().unwrap().starts_with("# Create `hello.txt`"));
+        // The plan has a row of its own, finished.
+        let row = e.iter().position(|e| matches!(e, Event::BlockStart { block: BlockStart::ToolUse { name, .. }, .. } if name == "ExitPlanMode")).unwrap();
+        assert!(row < end && e[row..end].iter().any(|e| matches!(e, Event::User(u) if u.tool_results.iter().any(|r| r.tool_use_id == o[1].2.tool_use_id))));
+        let mut t = Translator::new();
+        assert!(t.answer(&o[0].1.request_id, Answer::Deny).is_none(), "Codex waits for no reply to an offer");
+    }
+
+    #[test]
+    fn a_recorded_question_keeps_its_choices_and_leaves_no_empty_row() {
+        let e = recorded(include_str!("../../../fixtures/codex/question.jsonl"));
+        let o = offers(&e);
+        assert_eq!(o[0].2.input["questions"], json!([{"question": "Favourite colour?", "header": "", "multiSelect": false, "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}]}]));
+        assert_eq!(e.iter().filter(|e| matches!(e, Event::BlockStart { .. })).count(), 1, "the second message was empty");
+    }
+
+    #[test]
+    fn a_recorded_compaction_reports_the_size_before_and_after() {
+        let e = recorded(include_str!("../../../fixtures/codex/compact.jsonl"));
+        assert!(e.contains(&Event::Status("compacting".into())));
+        assert!(e.contains(&Event::CompactBoundary { trigger: "auto".into(), pre_tokens: 13_319 }));
+        let sizes: Vec<(u64, u64, u64)> = e.iter().filter_map(|e| if let Event::Tokens { context, window, output } = e { Some((*context, *window, *output)) } else { None }).collect();
+        assert_eq!(sizes, [(13_319, 258_400, 5), (16_107, 258_400, 0)]);
+    }
+
+    #[test]
+    fn another_threads_traffic_is_ignored() {
+        let mut t = Translator::new();
+        let n = |t: &mut Translator, v: Value| t.feed(&v.to_string()).unwrap().unwrap().events.len();
+        assert_eq!(n(&mut t, json!({"method": "thread/started", "params": {"thread": {"id": "sub", "parentThreadId": "main"}}})), 0);
+        assert_eq!(t.thread_ready(&json!({"thread": {"id": "main", "cliVersion": "1"}, "model": "gpt-x", "cwd": "C:/p"})).unwrap().model, "gpt-x");
+        assert_eq!(n(&mut t, json!({"method": "thread/started", "params": {"thread": {"id": "main", "cwd": "C:/p", "cliVersion": "1"}}})), 0, "already announced");
+        assert_eq!(n(&mut t, json!({"method": "turn/started", "params": {"threadId": "sub", "turn": {"id": "x"}}})), 0);
+        assert!(t.turn_id.is_none());
+        assert_eq!(n(&mut t, json!({"method": "turn/started", "params": {"threadId": "main", "turn": {"id": "y"}}})), 1);
+    }
+
+    #[test]
+    fn a_resumed_threads_first_turn_counts_only_itself() {
+        let mut t = Translator::new();
+        let mut feed = |v: Value| t.feed(&v.to_string()).unwrap().unwrap().events;
+        feed(json!({"method": "turn/started", "params": {"turn": {"id": "t9"}}}));
+        feed(json!({"method": "thread/tokenUsage/updated", "params": {"tokenUsage": {"total": {"inputTokens": 1000, "cachedInputTokens": 400, "outputTokens": 90}, "last": {"inputTokens": 100, "cachedInputTokens": 60, "outputTokens": 5}, "modelContextWindow": 1000}}}));
+        let e = feed(json!({"method": "turn/completed", "params": {"turn": {"id": "t9", "status": "completed"}}}));
+        assert_eq!(e[0].uuid.as_deref(), Some("t9"), "the id a fork goes back to");
+        let Event::Result(r) = &e[0].event else { panic!("{e:?}") };
+        assert_eq!((r.input_tokens, r.cache_read_tokens, r.output_tokens), (40, 60, 5));
+    }
+
+    #[test]
+    fn a_checklist_update_is_a_todo_row_and_an_interrupted_turn_says_so() {
+        let mut t = Translator::new();
+        let e = t.feed(&json!({"method": "turn/plan/updated", "params": {"turnId": "t", "plan": [{"step": "Read", "status": "completed"}, {"step": "Write", "status": "inProgress"}]}}).to_string()).unwrap().unwrap().events;
+        let input = e.iter().find_map(|p| if let Event::InputJsonDelta { partial, .. } = &p.event { serde_json::from_str::<Value>(partial).ok() } else { None }).unwrap();
+        assert_eq!(input, json!({"todos": [{"content": "Read", "status": "completed"}, {"content": "Write", "status": "in_progress"}]}));
+        let e = t.feed(r#"{"method":"turn/completed","params":{"turn":{"id":"t","status":"interrupted"}}}"#).unwrap().unwrap().events;
+        assert!(matches!(&e[0].event, Event::User(u) if u.text == ["[Request interrupted by user]"]));
+        assert!(matches!(&e[1].event, Event::Result(r) if r.subtype == "interrupted" && !r.is_error));
+    }
+
+    #[test]
+    fn a_failed_turn_names_its_cause() {
+        let mut t = Translator::new();
+        let fail = |info: Value| json!({"method": "turn/completed", "params": {"turn": {"id": "t", "status": "failed", "error": {"message": "no", "codexErrorInfo": info}}}}).to_string();
+        for (info, want) in [(json!("usageLimitExceeded"), "usageLimitExceeded"), (json!({"httpConnectionFailed": {"httpStatusCode": 500}}), "httpConnectionFailed")] {
+            let e = t.feed(&fail(info)).unwrap().unwrap().events;
+            assert!(matches!(&e[0].event, Event::Result(r) if r.is_error && r.error_detail.as_deref() == Some(want) && r.result.as_deref() == Some("no")));
+        }
+    }
+
+    #[test]
+    fn a_skill_is_called_the_way_codex_names_it() {
+        let list = json!({"data": [{"cwd": "C:/p", "skills": [
+            {"name": "pdf:pdf", "description": "long text", "interface": {"shortDescription": "Read PDFs"}, "path": "C:/s/SKILL.md", "enabled": true},
+            {"name": "off", "path": "x", "enabled": false},
+            {"name": "audit", "description": "Check it", "path": "C:/a/SKILL.md"}
+        ]}]});
+        let skills = parse_skills(&list);
+        assert_eq!(skills.iter().map(|k| (k.name.as_str(), k.description.as_str())).collect::<Vec<_>>(), [("audit", "Check it"), ("pdf:pdf", "Read PDFs")]);
+        let (k, text) = skill_call("/pdf:pdf read a.pdf\nand b", &skills).unwrap();
+        assert_eq!((k.path.as_str(), text.as_str()), ("C:/s/SKILL.md", "$pdf:pdf read a.pdf\nand b"));
+        assert_eq!(skill_call("$audit", &skills).unwrap().1, "$audit");
+        assert!(skill_call("/pdf read", &skills).is_none() && skill_call("read /audit", &skills).is_none());
+        let v: Value = serde_json::from_str(&out::turn_start_with(1, "t", &text, &out::TurnOptions { skill: Some(&k), ..Default::default() })).unwrap();
+        assert_eq!(v["params"]["input"][0], json!({"type": "skill", "name": "pdf:pdf", "path": "C:/s/SKILL.md"}));
+    }
+
+    #[test]
+    fn mcp_servers_are_listed_like_claudes() {
+        let r = json!({"data": [{"name": "a", "authStatus": "unsupported", "toolsError": null, "pluginId": null}, {"name": "b", "authStatus": "notLoggedIn", "toolsError": null, "pluginId": "x"}, {"name": "c", "authStatus": "unknown", "toolsError": "no such file"}]});
+        let l = crate::mcp_status_servers(&mcp_servers(&r)).unwrap();
+        assert_eq!(l.iter().map(|m| (m.name.as_str(), m.status.as_str(), m.source.as_str())).collect::<Vec<_>>(), [("a", "connected", "user"), ("b", "needs-auth", "plugin"), ("c", "failed", "user")]);
+    }
+
+    #[test]
+    fn a_message_search_keeps_the_snippet() {
+        let r = json!({"data": [{"snippet": "the **word** here", "thread": {"id": "a", "preview": "first", "cwd": "C:/p", "updatedAt": 5}}, {"snippet": "x", "thread": {"id": "b", "parentThreadId": "a"}}]});
+        let l = parse_search(&r);
+        assert_eq!((l.len(), l[0].thread.id.as_str(), l[0].snippet.as_str()), (1, "a", "the **word** here"));
     }
 
     #[test]
@@ -828,6 +1430,14 @@ mod tests {
         assert_eq!(results[2].subtype, "interrupted");
         assert!(!results[2].is_error);
         assert_eq!(results[2].session_id, "01a28a35-c76a-76b2-8f05-add5689f534c");
+    }
+
+    #[test]
+    fn account_read_says_who_or_nobody() {
+        let a = account_info(&json!({"account": {"type": "chatgpt", "email": "<email>", "planType": "plus"}, "requiresOpenaiAuth": true}));
+        assert_eq!(a, AccountInfo { signed_in: true, kind: Some("chatgpt".into()), email: Some("<email>".into()), plan: Some("plus".into()) });
+        assert_eq!(account_info(&json!({"account": null, "requiresOpenaiAuth": true})), AccountInfo::default());
+        assert_eq!(account_info(&json!({"account": {"type": "apiKey"}})).kind.as_deref(), Some("apiKey"));
     }
 
     #[test]
@@ -903,23 +1513,29 @@ mod tests {
     fn outgoing_lines_have_the_recorded_shape() {
         // Compared as values: key order depends on whether another crate turns on serde_json's `preserve_order`.
         let v = |s: String| serde_json::from_str::<Value>(&s).unwrap();
-        let with = v(out::turn_start_with(7, "t", "hi", &[("image/png".into(), "QQ==".into())], Some(("on-request", "workspace-write")), Some("xhigh")));
-        assert_eq!(with["params"]["effort"], json!("xhigh"));
+        let images = [("image/png".into(), "QQ==".into())];
+        let with = v(out::turn_start_with(7, "t", "hi", &out::TurnOptions { images: &images, policy: Some(("on-request", "workspace-write")), model: Some("gpt-x"), effort: Some("xhigh"), plan: Some((true, "gpt-x")), skill: None }));
+        assert_eq!((&with["params"]["effort"], &with["params"]["model"]), (&json!("xhigh"), &json!("gpt-x")));
+        assert_eq!(with["params"]["collaborationMode"], json!({"mode": "plan", "settings": {"model": "gpt-x", "reasoning_effort": "xhigh", "developer_instructions": null}}));
         assert_eq!(with["params"]["input"], json!([{"type": "image", "url": "data:image/png;base64,QQ=="}, {"type": "text", "text": "hi"}]));
         assert_eq!((&with["params"]["approvalPolicy"], &with["params"]["sandboxPolicy"]), (&json!("on-request"), &json!({"type": "workspaceWrite"})));
         assert_eq!(out::sandbox_policy("read-only"), json!({"type": "readOnly"}));
         assert_eq!(v(out::turn_start(6, "t", "hi")),json!({"id": 6, "method": "turn/start", "params": {"threadId": "t", "input": [{"type": "text", "text": "hi"}], "summary": "auto"}}));
         assert_eq!(out::initialized(), r#"{"method":"initialized"}"#);
-        assert_eq!(v(out::approval_response("abc", json!("cancel"))), json!({"id": "abc", "result": {"decision": "cancel"}}));
+        assert_eq!(v(out::response("abc", json!({"decision": "cancel"}))), json!({"id": "abc", "result": {"decision": "cancel"}}));
+        assert_eq!(v(out::compact_start(8, "t"))["params"], json!({"threadId": "t"}));
+        assert_eq!(v(out::review_start(8, "t", ""))["params"]["target"], json!({"type": "uncommittedChanges"}));
+        assert_eq!(v(out::review_start(8, "t", "the parser"))["params"]["target"], json!({"type": "custom", "instructions": "the parser"}));
     }
 
     #[test]
-    fn threads_carry_developer_instructions_when_given() {
-        let v = |s: String| serde_json::from_str::<Value>(&s).unwrap();
-        assert_eq!(v(out::thread_start(1, "C:/x", None, "never", "read-only", Some("be thorough")))["params"]["developerInstructions"], json!("be thorough"));
-        assert_eq!(v(out::thread_resume(2, "t", Some("be thorough"))), json!({"id": 2, "method": "thread/resume", "params": {"threadId": "t", "developerInstructions": "be thorough"}}));
-        assert!(v(out::thread_start(1, "C:/x", None, "never", "read-only", None))["params"].get("developerInstructions").is_none());
-        assert_eq!(v(out::thread_resume(3, "t", None))["params"], json!({"threadId": "t"}));
+    fn a_thread_opens_with_the_same_settings_new_resumed_or_copied() {
+        let v = |s: String| serde_json::from_str::<Value>(&s).unwrap()["params"].clone();
+        let o = out::ThreadOptions { approval_policy: "untrusted", sandbox: "read-only", instructions: Some("be thorough"), ..Default::default() };
+        assert_eq!(v(out::thread_start(1, "C:/x", &o)), json!({"cwd": "C:/x", "approvalPolicy": "untrusted", "sandbox": "read-only", "developerInstructions": "be thorough"}));
+        assert_eq!(v(out::thread_resume(2, "t", &o)), json!({"threadId": "t", "approvalPolicy": "untrusted", "sandbox": "read-only", "developerInstructions": "be thorough"}));
+        let o = out::ThreadOptions { model: Some("gpt-x"), instructions: None, ..o };
+        assert_eq!(v(out::thread_fork(3, "t", "turn", &o)), json!({"threadId": "t", "lastTurnId": "turn", "excludeTurns": true, "model": "gpt-x", "approvalPolicy": "untrusted", "sandbox": "read-only"}));
     }
 
     #[test]
@@ -949,9 +1565,20 @@ mod tests {
             {"type": "commandExecution", "id": "c2", "command": "rm", "status": "failed", "exitCode": 1, "aggregatedOutput": "no"},
             {"type": "commandExecution", "id": "c3", "command": "sleep", "status": "inProgress"},
             {"type": "somethingNew"}
+        ]}, {"id": "t2", "startedAt": 60, "completedAt": 65, "items": [
+            {"type": "plan", "id": "p1", "text": "1. Do it"},
+            {"type": "imageView", "id": "i1", "path": "C:\\a.png"},
+            {"type": "agentMessage", "id": "m1", "text": "done"}
         ]}]}});
+        let turns = thread_turns(&r);
+        assert_eq!((turns[0].prompt(), turns[0].answer()), (Some("a"), None));
+        assert_eq!((turns[1].id.as_str(), turns[1].prompt(), turns[1].answer()), ("t2", None, Some("done")));
+        assert_eq!((turns[0].started, turns[1].started, turns[1].ended), (None, Some(60), Some(65)));
+        assert!(matches!(&turns[1].entries[0], ThreadEntry::Tool { name, input, .. } if name == "ExitPlanMode" && input["plan"] == "1. Do it"));
+        assert!(matches!(&turns[1].entries[1], ThreadEntry::Tool { name, result: Some(_), .. } if name == "Read"));
         let e = thread_entries(&r);
-        assert_eq!(e.len(), 5);
+        assert_eq!(e.len(), 8, "the turns, one after another");
+        assert_eq!(e[7], ThreadEntry::Assistant("done".into()));
         assert_eq!(e[0], ThreadEntry::User("a".into()));
         assert_eq!(e[1], ThreadEntry::Thinking("thinking\n\nmore".into()));
         assert!(matches!(&e[2], ThreadEntry::Tool { name, result: Some(r), is_error: false, .. } if name == "Bash" && r == "out"));
@@ -974,8 +1601,9 @@ mod tests {
         let v = |s: String| serde_json::from_str::<Value>(&s).unwrap();
         assert_eq!(v(out::thread_list(3, Some("C:\\p"), 20))["params"], json!({"limit": 20, "cwd": "C:\\p"}));
         assert_eq!(v(out::thread_read(4, "a"))["params"], json!({"threadId": "a", "includeTurns": true}));
-        assert_eq!(v(out::thread_list_page(5, None, 10, Some("n"), Some("fix")))["params"], json!({"limit": 10, "cursor": "n", "searchTerm": "fix"}));
-        assert_eq!(v(out::thread_list_page(6, None, 10, None, Some("")))["params"], json!({"limit": 10}));
+        assert_eq!(v(out::thread_list_page(4, &["C:\\p", "C:\\p\\.claude\\worktrees\\w"], 20, None, None))["params"]["cwd"], json!(["C:\\p", "C:\\p\\.claude\\worktrees\\w"]));
+        assert_eq!(v(out::thread_list_page(5, &[], 10, Some("n"), Some("fix")))["params"], json!({"limit": 10, "cursor": "n", "searchTerm": "fix"}));
+        assert_eq!(v(out::thread_list_page(6, &[], 10, None, Some("")))["params"], json!({"limit": 10}));
     }
 
     #[test]
