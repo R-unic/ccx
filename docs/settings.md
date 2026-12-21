@@ -13,7 +13,7 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `settings.json` | UI settings (table below), versioned | the app; you; Claude |
 | `theme.json` | Colour overrides, see [Theme file](#theme-file) | the app; you; Claude |
 | `themes\` | Saved theme copies | Settings > Appearance > Theme bank (save, apply, import from a file or the clipboard, copy to share) |
-| `state.json` | Folder names, pins, archived sessions, the dragged order of the recent list (drag live rows too; their order lasts until exit), per-folder environment variables, each session's account tags and account pin (numbers only), the names of the MCP servers each session disconnected, and which sessions ran on ChatGPT (Codex) rather than Claude. One that does not parse is copied to `state.json.bad` before ccx starts empty | the app |
+| `state.json` | Folder names, pins, archived sessions, the dragged order of the recent list (drag live rows too; their order lasts until exit), per-folder environment variables, each session's account tags and account pin (numbers only), the names of the MCP servers each session disconnected, which sessions ran on ChatGPT (Codex) rather than Claude (`agents`), the ChatGPT logins ccx added (`codex_logins`: a number and a label), the login each ChatGPT session ran on (`codex_login_of`) and new ones start on (`codex_login_default`; 0 is Codex's own), and the separate copy a ChatGPT session works in (`codex_copy_of`). One that does not parse is copied to `state.json.bad` before ccx starts empty | the app |
 | `drafts.json` | Unsent drafts and the message queue | the app |
 | `checkpoints\` | File snapshots behind Rewind (content-addressed, size-capped) | the app |
 | `ledger.jsonl` | Token ledger: turn usage, the usage of retro and skill eval runs, and what ccx kept out of the context ([token saving](design/token-saving.md)), and session tags (`terse`, `rc`, `retro-suggested`, each with start and end times; list them with `ccx tags [tag]`; Usage shows a "Sessions by tag" panel comparing turns, output tokens and cost per turn with and without each tag) | the app |
@@ -21,8 +21,9 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `improvements.json`, `backups\`, `runs\` | Retro inbox, backups of files it edits, workflow run records ([automation](design/automation.md)) | the app |
 | `prompts\`, `workflows\` | Prompt library and global workflow files | you; the app |
 | `index.db`, `usage-series.json` | Search and token-history index; usage samples for the forecast | the app |
+| `codex\<n>\` | One folder per ChatGPT login added in ccx, used as Codex's `CODEX_HOME` ([logins](design/agents.md#chatgpt-logins)). Codex keeps that login and its conversations there; ccx never reads it. Remove on the Accounts page moves it to the Recycle Bin | `codex` |
 | `guard\blobs\`, `guard\pre\` | File content before and after each edit in a git checkout, for [`ccx commit-mine`](design/sessions.md#commit-only-my-changes). Files over 2 MB are not kept; blobs go after a week, or oldest first past 100 MB | `ccx hook guard` |
-| `guard\edits.jsonl`, `guard\peers.json`, `guard\locks\`, `guard\bash\`, `guard\said\`, `guard\log.jsonl` | Conflict guard and build lock ([sessions](design/sessions.md#conflict-guard)): which session edited which file (pruned to a week past 1 MB), the running sessions' names, build locks, shell calls' time windows (kept 10 min after the call), an empty marker per tool call the guard spoke on (so it speaks once; swept after an hour), and one line per hook run for the cost report | `ccx hook guard`, `ccx hook guard-bash`, `ccx hook build-lock`, the app |
+| `guard\edits.jsonl`, `guard\peers.json`, `guard\locks\`, `guard\bash\`, `guard\said\`, `guard\log.jsonl` | Conflict guard and build lock ([sessions](design/sessions.md#conflict-guard)): which session edited which file (pruned to a week past 1 MB), the running sessions' names and agents, build locks, shell calls' time windows (kept 10 min after the call), an empty marker per tool call the guard spoke on (so it speaks once; swept after an hour), and one line per hook run for the cost report | `ccx hook guard`, `ccx hook guard-bash`, `ccx hook build-lock`, the app |
 | `chat\` | Working folder of [No folder](design/interface.md) sessions: empty unless Claude writes a file there | the app, Claude |
 | `turns.jsonl` | One line per turn: time in the model, tools and waiting for you (`turn_timing`) | the app |
 | `dismissed-tips.json`, `updates.json` | Dismissed tips, last update check | the app |
@@ -66,7 +67,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `commit_trailer` | one line, up to 200 characters | empty | settings.json only | Trailer line added to commits made from the Git page (for example `Co-Authored-By: Name <mail>`); shown in the confirmation |
 | `onboarded` | bool | `false` for a new install | settings.json | The first-run card (which agents you use, sign in) was answered or skipped. A file from before it counts as answered |
 | `agents_used` | list of `claude`, `codex`, `local` | `[]` | settings.json | What the first-run card recorded |
-| `agent` | `claude` or `codex` | `claude` | Settings > Code > Coding agent | The coding agent new sessions drive ([design](design/agents.md)). Each session keeps the agent it started with; an edit of the file while ccx runs is refused. Codex (ChatGPT) runs `codex app-server`; hooks, accounts, rewind and Remote Control stay Claude only |
+| `agent` | `claude` or `codex` | `claude` | Settings > Code > Coding agent | The coding agent new sessions drive ([design](design/agents.md)). Each session keeps the agent it started with; an edit of the file while ccx runs is refused. Codex (ChatGPT) runs `codex app-server`; [what differs](design/agents.md#what-a-chatgpt-session-has) |
 | `rc_new_session` | bool | false | Window | A Remote Control prompt starting with `rc_prefix` opens a new session (M7). Its hook runs only in sessions with Remote Control on |
 | `rc_prefix` | non-blank string | `ccx new ` | settings.json only | The prefix above. `CCX_NEW_PREFIX` also exists |
 | `notify_done` | bool | false | Notifications | Notify when a turn ends while you are elsewhere. Permission requests always notify |
@@ -88,7 +89,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `efficiency` | bool | true | Code | Short efficiency guide appended to Claude's system prompt (`efficiency.rs`); new sessions |
 | `terse_output` | bool | true | Code | Ask Claude for shorter replies (no restating or recapping); new sessions |
 | `fast_chip` | bool | true | Code | Show the fast-mode chip |
-| `session_messaging` | bool | true | Code | Messages between local Claude sessions: shown as rows, sessions named after their titles, held messages wait for Deliver or Drop. A session [waiting for another](design/sessions.md#waiting-for-another-session) to go idle is kept running, and the conflict guard's lines say to wait. Off: sessions refuse messages (`crossSessionInbound: "refuse"`); new sessions also get no `ccx-peers` tools (ChatGPT and Claude sessions can message each other through them, see [design/agents.md](design/agents.md#messages-between-sessions-of-any-agent-built-2026-12-18)). |
+| `session_messaging` | bool | true | Code | Messages between sessions, Claude or ChatGPT: shown as rows, sessions named after their titles, held messages wait for Deliver or Drop. A session [waiting for another](design/sessions.md#waiting-for-another-session) to go idle is kept running, and the conflict guard's lines say to wait. Off: sessions refuse messages (`crossSessionInbound: "refuse"`); new sessions also get no `ccx-peers` tools (ChatGPT and Claude sessions can message each other through them, see [design/agents.md](design/agents.md#messages-between-sessions-of-any-agent-built-2026-12-18)). |
 | `thinking_summaries` | bool | true | Code | `--thinking-display summarized`, so "Thought" rows have text; new sessions |
 | `turn_timing` | bool | true | Code | Record where each turn's time went (V0.3) in `turns.jsonl`: numbers and tool names, kept on this PC. Read it with `ccx speed-report` |
 | `output_filter` | bool | true | Code | Route `git`, `cargo` and test-runner Bash calls (alone or in `&&` / `||` / `;` chains) through `ccx filter` to cut output tokens; also turns on the bulk-output guard, which refuses once a `cat` of files over 20 KB or a script that prints a `.jsonl` transcript whole (`CCX_NO_BULK_GUARD=1` bypasses it) |
@@ -115,6 +116,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `retire_proposals` | boolean | true | `settings.json` only | Offer to remove accepted CLAUDE.md lines that do nothing ([W6](design/automation.md#w6-self-improvement-loop)); no tokens, nothing removed without Accept |
 | `retro_weekly_cap_usd` | number (dollars) | 2 | Self-improvement view (cycles Off, $1, $2, $5, $10) | Most retros and skill evaluations may cost in any 7 days; a run that could pass it does not start. 0 = no cap. The spend is kept in `%APPDATA%\ccx\retro_spend.json`. Edits to this key in `settings.json` are refused while ccx runs, like `auto_retro` |
 | `retro_agent` | `"claude"` or `"codex"` | `"claude"` | Self-improvement view, "Run retros with" | The agent that runs retros: `claude -p`, or `codex exec` on the ChatGPT login (no weekly cap check, no cost shown, no account pin). Gated like `auto_retro` |
+| `codex_model`, `codex_effort` | string or null | null (Codex's default) | model list, with ChatGPT chosen | Model and effort new ChatGPT sessions start with. Kept apart from `model` and `effort`, which are Claude's |
 | `retro_codex_model` | string | empty (Codex's default) | none (edit the file) | Model `codex exec` uses for retros. Set it when Codex's default model is rejected by your plan (`gpt-6-luna` worked). Gated like `auto_retro` |
 | `workflow_agent` | `"claude"` or `"codex"` | `"claude"` | Workflows card, "Run workflows with" | Agent for a workflow's job session unless the workflow file sets `agent`. A Codex job ignores the file's `model` and `allowed_tools`. Gated like `agent` |
 | `retro_account` | number (cswap account) | none (the active account) | Self-improvement view, "Run on account" (shown with two or more accounts) | Stored account retros and skill evaluations run on, through `cswap run`, so they draw on its plan limits and leave the active account and your sessions alone. The active account, a missing account or a missing cswap run them as plain `claude`. Gated like `auto_retro` |
@@ -260,10 +262,11 @@ ccx [--cwd DIR] [--claude PATH] [--env KEY=VALUE]... [--model haiku|sonnet|opus]
 A relaunch adds `--adopt` itself (running sessions arrive on stdin); do not pass it by hand.
 `--idle-exit SECS` overrides Settings > Code (`idle_exit_mins`, default 15 min) for that run (0 = never); changing the setting while running replaces it and skips sessions with Remote Control on. The full list with comments is the header of `crates/ccx-app/src/main.rs`.
 `ccx commit-mine -m <message> [-m <paragraph>] [-F <file>|-] [--session <id>] -- <paths>...` commits only the calling
-Claude session's changes ([sessions](design/sessions.md#commit-only-my-changes)). It exits 0 when it committed (also
+session's changes ([sessions](design/sessions.md#commit-only-my-changes)). It exits 0 when it committed (also
 when it left some named files out, which it lists; see `partial_commits`), 1 when it committed nothing, 2 for a usage
-error. The session comes from `CLAUDE_CODE_SESSION_ID`, which Claude Code sets for
-its shell tools.
+error. The session comes from `CODEX_THREAD_ID` or `CLAUDE_CODE_SESSION_ID`, which Codex and
+Claude Code set for their shell tools. In PowerShell, end the command with `| Out-String`: without a pipe PowerShell does not
+wait for `ccx.exe` or show what it says.
 
 `ccx speed-report [DIR]` prints where time went: from past transcripts (`DIR`, default `~/.claude/projects`), then from the
 turns ccx timed itself.
