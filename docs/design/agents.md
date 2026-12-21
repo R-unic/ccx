@@ -128,6 +128,10 @@ the first sandboxed command can take about a minute. a `fileChange` item and an 
 - **Opening.** `thread/read` (with turns) on a worker thread fills the transcript: user text, assistant text, reasoning
   summaries and tool cards (`ccx_proto::codex::thread_entries`). The session is a Codex one whatever agent new sessions
   use, and the next message resumes the thread. Opening a saved Claude session likewise forces Claude.
+- **Global search (built 2026-12-20, unit tests only).** The Ctrl+Shift+F overlay appends ChatGPT threads whose title
+  matches, from one `thread/list` with `searchTerm`, after the indexed Claude hits (only when ChatGPT is in use and the
+  query is plain words: any `tool:`/`file:`/`env:`... filter skips it). A hit opens the thread like a sidebar row; it has
+  no message to scroll to. Message text of ChatGPT threads is still not searched.
 - **Not done.** Search does not index Codex threads, `thread/list` is not paged beyond 30, the live process does not update
   an open thread that another app writes, and no real `codex` run has exercised `thread/list` (the list shape follows the
   generated schema; `thread/read` follows `fixtures/codex/session.jsonl`).
