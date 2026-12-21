@@ -78,45 +78,22 @@ Built so far: the grouped model list with installed Ollama models, the local spa
    limit wrap-up, hot reload).** Transcript rows, chips, tips, tray text, workflows and retro screens still say "Claude" in
    places; convert them to `{agent}`/`agent.name()`. Update README and the screenshots.
 
-## Local models through Ollama (planned, unverified)
+## Local models through Ollama (built, blocked by the models' chat templates)
 
-Goal: run a session on a model served by a local Ollama, with no cloud account or usage cost. **Gain to prove:** none
-claimed; this is breadth and offline use. Quality and speed of local models will differ a lot, so show that in the UI
-rather than hide it.
+The model list, the spawn through Claude Code (route A) and the check that greys out a model Claude Code cannot run on are
+built ([design](../design/agents.md), "Model list and local models"). No local model has completed a turn yet: the three
+installed here cannot, through Claude Code
+([findings](../findings/m15-spikes-2026-12-18.md)) or through Codex
+([findings](../findings/m15-chatgpt-2026-12-21.md), section C). **Gain to prove:** none claimed; this is breadth and
+offline use.
 
-Two routes; pick by spike, not by guess:
+Open, and all waiting for a model that passes the check:
 
-- **A. Claude Code against Ollama.** Ollama advertises an Anthropic-compatible endpoint. Spawn `claude` with
-  `ANTHROPIC_BASE_URL=http://localhost:11434` and `--model <ollama model>` through the existing driver, so every ccx
-  feature (hooks, permission cards, retros, messaging) keeps working unchanged. ccx only sets env for the child process;
-  it still never calls an API itself and never touches tokens (use a dummy auth value only if the CLI insists, and check
-  that it does not overwrite stored credentials). Cheapest route; risk is tool-use quality and missing features
-  (thinking, caching, images) on small models.
-- **B. Codex `--oss`.** Codex can target a local Ollama provider; reuse the Codex driver from step 2 above. Depends on
-  M15 steps 1-2 landing first.
-
-Steps:
-
-1. **Spike (done 2026-12-18, route A blocked for the two installed tool models by their chat template:
-   [findings](../findings/m15-spikes-2026-12-18.md)).** Check the installed Ollama version and that its Anthropic-compatible route exists; list models
-   from `GET /api/tags` (local, no auth). Run 2-3 short turns through route A with a tool-capable model and record
-   scrubbed fixtures under `fixtures/ollama/`. Never run the account-bound `claude` login path for this: use an isolated
-   config dir so stored accounts are untouched. State the model, turns and expected time and wait for the owner's OK.
-2. **`Agent::Local` (or an `endpoint` field on the session).** Extend the `Agent` type with a provider that carries base
-   URL and model; `Capabilities` marks what is missing (usage meter, accounts, cache stats, images, thinking).
-3. **Detection.** Probe `localhost:11434` on demand (settings open, new-session flow), never in the background; hidden
-   spawn and no console flash if `ollama` has to be run. Show "Ollama not running" with the start command, not an error
-   toast.
-4. **Picker.** Model list from `/api/tags` in the new-session flow and Settings; label transcript replies with the model
-   name, not "Claude". Context window comes from the model, so the context gauge reads it from `/api/show`.
-5. **Usage.** Tokens counted from the stream, cost shown as local (zero), no `cswap`, no rate-limit meter.
-6. **Guards and safety.** Keep permission cards on; small models mis-call tools more often, so default to asking, and
-   never offer `--dangerously-skip-permissions`.
-7. **Docs.** `docs/design/agents.md`, `docs/settings.md` (setting, env), README once shipped; screenshot via a mock
-   scenario with an Ollama-labelled agent.
-
-Open: does Claude Code accept a non-Anthropic model id without a version check? Which Ollama models handle Claude Code's
-tool schema well enough to be worth listing as "recommended"? Both need the spike.
+1. **First working turn.** Install a model with `tools` whose template accepts later system messages (a download, so ask
+   the owner), run 2-3 short turns and record scrubbed fixtures under `fixtures/ollama/`.
+2. **Labels.** Replies carry the model's name, not "Claude".
+3. **Context gauge** from `serving_context_length` in `/api/show`; `model_info`'s maximum is not what Ollama loads.
+4. **Route B in the UI** (Codex with `model_provider=ollama`), only if a model works there and not through Claude Code.
 
 ## Open questions
 
