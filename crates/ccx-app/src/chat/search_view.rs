@@ -268,15 +268,17 @@ impl ChatView {
         let gen = self.gsearch.gen;
         self.gsearch.busy = true;
         let db = self.idx.db.clone();
+        let codex = self.codex_program();
         cx.spawn(async move |this, cx| {
             let qq = q.clone();
             let r = cx
                 .background_executor()
                 .spawn(async move {
-                    if !db.exists() {
-                        return Ok(vec![]);
+                    let mut hits = if db.exists() { Index::open(&db).and_then(|ix| ix.search(&qq, 40)).map_err(|e| e.to_string())? } else { vec![] };
+                    if let Some(program) = codex {
+                        hits.extend(super::history::codex_overlay_hits(&program, &qq));
                     }
-                    Index::open(&db).and_then(|ix| ix.search(&qq, 40)).map_err(|e| e.to_string())
+                    Ok::<_, String>(hits)
                 })
                 .await;
             let _ = this.update(cx, |t, cx| {
@@ -314,6 +316,14 @@ impl ChatView {
 
     /// Open the hit's session and scroll to the message.
     pub(super) fn open_hit(&mut self, hit: &Hit, cx: &mut Context<Self>) {
+        if hit.kind == super::history::CODEX_HIT_KIND {
+            self.gsearch.open = false;
+            if let Some(i) = &self.gsearch.input {
+                i.update(cx, |c, _| c.menu_open = false);
+            }
+            self.open_saved(super::history::codex_hit_info(hit), cx);
+            return cx.notify();
+        }
         let Some(root) = self.idx.projects.clone() else { return };
         let Some(path) = ccx_history::session_path(&root, &hit.session) else {
             self.transcript.push_notice(Notice::Error("That session's history file is gone.".into()));

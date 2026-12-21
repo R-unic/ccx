@@ -472,6 +472,50 @@ fn codex_search(program: &std::path::Path, query: &str) -> Vec<ccx_history::Sear
         .collect()
 }
 
+/// The `Hit::kind` of a saved ChatGPT thread in the global search overlay.
+pub(super) const CODEX_HIT_KIND: &str = "codex_thread";
+
+/// Overlay hits for saved ChatGPT threads whose title matches `query`: only for plain words (a filter such as
+/// `tool:` or `file:` means the index, which has no ChatGPT rows). Empty when `codex` cannot be asked.
+pub(super) fn codex_overlay_hits(program: &std::path::Path, query: &str) -> Vec<ccx_index::Hit> {
+    let parsed = ccx_index::parse_query(query);
+    let words = parsed.terms.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(" ");
+    let plain = ccx_index::Query { terms: parsed.terms.clone(), ..Default::default() };
+    if words.trim().is_empty() || parsed != plain {
+        return Vec::new();
+    }
+    codex_search(program, &words).into_iter().map(|h| codex_hit(&h.session, h.snippet)).collect()
+}
+
+/// A saved thread as an overlay hit: the title stands in for the project name.
+fn codex_hit(s: &ccx_history::SessionInfo, snippet: String) -> ccx_index::Hit {
+    ccx_index::Hit {
+        session: s.id.clone(),
+        env: s.env.id.display().to_string(),
+        env_name: s.title.clone(),
+        ts: s.modified.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64),
+        role: "user".into(),
+        kind: CODEX_HIT_KIND.into(),
+        tool: String::new(),
+        uuid: String::new(),
+        snippet,
+    }
+}
+
+/// The saved-session row a ChatGPT overlay hit opens.
+pub(super) fn codex_hit_info(hit: &ccx_index::Hit) -> ccx_history::SessionInfo {
+    ccx_history::SessionInfo {
+        path: PathBuf::from(format!("{CODEX_PATH_PREFIX}{}", hit.session)),
+        env: ccx_history::Environment::from_path(&hit.env),
+        title: hit.env_name.clone(),
+        renamed: false,
+        last_prompt: None,
+        modified: std::time::UNIX_EPOCH + Duration::from_secs(hit.ts.max(0) as u64),
+        bytes: 0,
+        id: hit.session.clone(),
+    }
+}
+
 /// Add `threads` to a folder's list, newest first with archived rows last (the order `recent_sessions` returns).
 fn merge_codex_threads(list: &mut Vec<ccx_history::SessionInfo>, threads: Vec<ccx_history::SessionInfo>, archived: impl Fn(&str) -> bool) {
     if threads.is_empty() {
@@ -532,5 +576,23 @@ mod codex_tests {
         assert!(is_codex_thread(&info.path));
         assert_eq!((info.id.as_str(), info.title.as_str(), info.renamed), ("t9", "Fix build", true));
         assert_eq!(info.last_prompt.as_deref(), Some("why does it fail"));
+    }
+
+    #[test]
+    fn a_thread_overlay_hit_reopens_as_the_same_thread() {
+        let hit = codex_hit(&row("t9", 7), "why does it fail".into());
+        assert_eq!((hit.kind.as_str(), hit.session.as_str(), hit.ts), (CODEX_HIT_KIND, "t9", 7));
+        let info = codex_hit_info(&hit);
+        assert!(is_codex_thread(&info.path));
+        assert_eq!((info.id.as_str(), info.title.as_str()), ("t9", "t9"));
+        assert_eq!(info.env.id, row("t9", 7).env.id);
+    }
+
+    #[test]
+    fn filters_and_empty_queries_skip_the_chatgpt_thread_search() {
+        let nowhere = std::path::Path::new("D:/no-such-codex");
+        for q in ["", "   ", "tool:Bash", "build file:chat.rs", "env:ccx role:user"] {
+            assert!(codex_overlay_hits(nowhere, q).is_empty(), "{q}");
+        }
     }
 }
