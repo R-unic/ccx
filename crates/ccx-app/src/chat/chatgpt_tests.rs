@@ -338,3 +338,16 @@ fn chatgpt_drafts_the_commit_message(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |v, _| v.git.result.is_none()));
     assert_eq!(msg.read_with(cx, |c, _| c.text().to_string()), "Draft from the mock ChatGPT");
 }
+
+/// "Default" in the model list is Claude's: a ChatGPT session's own model is never named there.
+#[gpui::test]
+fn the_claude_default_is_not_named_after_a_chatgpt_model(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, &log("default"));
+    send(&view, cx, "hello");
+    wait(&view, cx, "the reply", |v| idle(v) && v.turns == 1);
+    view.update(cx, |v, _| {
+        let own = v.transcript.init.as_ref().map(|i| i.model.clone());
+        assert_eq!(own.as_deref(), Some("gpt-mock"));
+        assert_ne!(v.claude_default_now(), own);
+    });
+}

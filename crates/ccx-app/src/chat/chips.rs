@@ -226,6 +226,13 @@ impl ChatView {
         self.model.map(str::to_owned).or_else(|| self.transcript.init.as_ref().map(|i| i.model.clone()).filter(|m| !m.is_empty())).or_else(|| self.with_cli_defaults(|d| d.model.clone()))
     }
 
+    /// What "Default" in the Claude list resolves to: a running Claude session's report, else env / settings. A ChatGPT
+    /// session reports its own model, which says nothing about it.
+    pub(super) fn claude_default_now(&self) -> Option<String> {
+        let running = self.transcript.init.as_ref().filter(|_| self.agent == ccx_session::Agent::Claude && self.model.is_none());
+        running.map(|i| i.model.clone()).filter(|m| !m.is_empty()).or_else(|| self.with_cli_defaults(|d| d.model.clone()))
+    }
+
     /// (effort the CLI runs at, forced by `CLAUDE_CODE_EFFORT_LEVEL`). None when it depends on a model not known yet.
     pub(super) fn effective_effort(&self) -> (Option<String>, bool) {
         if self.agent == ccx_session::Agent::Codex {
@@ -452,9 +459,8 @@ impl ChatView {
         // No action and no glyph: a group heading. No action with a glyph: a row that cannot be picked.
         let rows: Vec<(&'static str, Hsla, String, Option<String>, bool, Option<Act>)> = match which {
             Pop::Model => {
-                // What "Default" resolves to: the running CLI's report, else env / settings.
                 let switch_cost = crate::tips::model_switch_cost(self.transcript.context_tokens);
-                let default_now = self.transcript.init.as_ref().map(|i| i.model.clone()).filter(|m| !m.is_empty() && self.model.is_none()).or_else(|| self.with_cli_defaults(|d| d.model.clone()));
+                let default_now = self.claude_default_now();
                 let head = |t: &str, note: Option<&str>| ("", theme::dim(), t.to_owned(), note.map(str::to_owned), false, None::<Act>);
                 // A different model starts from a cold cache, and the other agent from an empty conversation: said once, on
                 // the heading, not on every row.
@@ -481,6 +487,7 @@ impl ChatView {
                             t.set_model(m, cx)
                         }) as Act))
                     }));
+                let claude = std::mem::take(&mut rows);
                 rows.push(head("ChatGPT", note(ccx_session::Agent::Codex).as_deref()));
                 let codex_sub = match ccx_session::Agent::Codex.unavailable() {
                     Some(why) => why,
@@ -503,6 +510,12 @@ impl ChatView {
                         let sub = if loading { "Reading the models your ChatGPT login can use…".to_owned() } else { codex_sub };
                         rows.push(("◈", theme::dim(), "ChatGPT (Codex)".to_owned(), Some(sub), self.agent == ccx_session::Agent::Codex, Some(Box::new(|t: &mut Self, cx: &mut Context<Self>| t.use_agent_here(ccx_session::Agent::Codex, cx)) as Act)));
                     }
+                }
+                // The session's own agent comes first, so the model it runs is in view when the list opens.
+                if self.agent == ccx_session::Agent::Codex {
+                    rows.extend(claude);
+                } else {
+                    rows.splice(0..0, claude);
                 }
                 rows.push(head("Local", Some("Run on this computer through Ollama: no account, no usage cost")));
                 match &self.local_probe {
@@ -531,7 +544,11 @@ impl ChatView {
                 // ChatGPT's own levels for the model in use, as the login lists them.
                 let levels = self.codex_efforts();
                 if levels.is_empty() {
-                    let why = if self.codex_listing { "Reading the levels your ChatGPT login offers…" } else { "The levels appear once the model list is read" };
+                    let why = match &self.codex_models {
+                        _ if self.codex_listing => "Reading the levels your ChatGPT login offers…",
+                        Some(l) if !l.is_empty() => "This model has no other levels",
+                        _ => "The levels appear once the model list is read",
+                    };
                     vec![("◔", theme::dim(), "Auto".to_owned(), Some(why.to_owned()), true, None::<Act>)]
                 } else {
                     let default = self.codex_model_info().and_then(|m| m.default_effort.clone());

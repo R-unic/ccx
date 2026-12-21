@@ -43,7 +43,8 @@ pub fn run() {
         let (id, p) = (msg["id"].clone(), &msg["params"]);
         match msg["method"].as_str() {
             Some("initialize") => send(json!({"id": id, "result": {"userAgent": "mock-codex", "codexHome": "<home>"}})),
-            Some("model/list") => send(json!({"id": id, "result": {"data": [{"id": "gpt-mock", "model": "gpt-mock", "displayName": "GPT Mock", "description": "The mock's model", "hidden": false, "isDefault": true}], "nextCursor": null}})),
+            Some("model/list") => send(json!({"id": id, "result": {"data": [{"id": "gpt-mock", "model": "gpt-mock", "displayName": "GPT Mock", "description": "The mock's model", "hidden": false, "isDefault": true,
+                "defaultReasoningEffort": "medium", "supportedReasoningEfforts": [{"reasoningEffort": "low", "description": "Quick answers, light reasoning"}, {"reasoningEffort": "medium", "description": "Balances speed and depth"}, {"reasoningEffort": "high", "description": "Deeper reasoning for hard problems"}]}], "nextCursor": null}})),
             Some(m @ ("thread/start" | "thread/resume" | "thread/fork")) => {
                 log_request(&msg);
                 let from = p["threadId"].as_str().unwrap_or("mock-thread");
