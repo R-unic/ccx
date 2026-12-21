@@ -446,7 +446,7 @@ impl ChatView {
         let auto_on = self.auto_retro_enabled(&self.cwd);
         review = review.child(
             div().flex().items_center().gap_2().child(ui::button("imp-auto", if auto_on { "Automatic retros: on for this folder" } else { "Automatic retros: off" }, if auto_on { Kind::Primary } else { Kind::Ghost })
-                .tooltip(ui::tip("When a session in this folder ends with corrections, denials, repeated failures or wasted context, run one short capped claude retro (at most one an hour) and put the proposals here. Nothing is applied without you."))
+                .tooltip(ui::tip_owned(format!("When a session in this folder ends with corrections, denials, repeated failures or wasted context, run one short {} retro (at most one an hour) and put the proposals here. Nothing is applied without you.", self.settings.retro_agent.name())))
                 .on_click(cx.listener(|t, _, _, cx| {
                     let cwd = t.cwd.clone();
                     t.toggle_auto_retro(&cwd);

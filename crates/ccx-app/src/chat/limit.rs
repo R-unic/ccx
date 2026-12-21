@@ -284,7 +284,7 @@ impl ChatView {
                                     div()
                                         .text_xs()
                                         .text_color(theme::dim())
-                                        .child("ccx sends \u{201c}Continue\u{201d} in this conversation once the limit resets, so Claude picks up where it stopped. Untick the box any time before then to stop it."),
+                                        .child(format!("ccx sends \u{201c}Continue\u{201d} in this conversation once the limit resets, so {} picks up where it stopped. Untick the box any time before then to stop it.", self.agent.name())),
                                 )
                                 .child(ui::checkbox("limit-auto", auto_label, auto).on_click(cx.listener(move |this, _, _, cx| this.limit_arm(!auto, cx)))),
                         )

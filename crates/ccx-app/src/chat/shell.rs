@@ -501,7 +501,7 @@ impl ChatView {
                         .child(div().min_w_0().truncate().child(ui::ellipsis(r.title.clone())))
                         .child(div().flex_none().text_color(theme::dim()).child(format!("pid {} · {} proc · {}", r.pid, r.count, mb(r.bytes))))
                 }))
-                .child(div().text_color(theme::dim()).child(format!("Total {} (private bytes). The ccx row is ccx.exe plus its helper processes; the rest are its `claude` children.", mb(total)))),
+                .child(div().text_color(theme::dim()).child(format!("Total {} (private bytes). The ccx row is ccx.exe plus its helper processes; the rest are the sessions' agents and what they run.", mb(total)))),
         )
     }
 }

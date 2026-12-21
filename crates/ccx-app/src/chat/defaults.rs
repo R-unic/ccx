@@ -124,7 +124,7 @@ impl ChatView {
             ("Default effort", "How hard new sessions think. Auto leaves it to the model.", efforts),
             ("Default Ultracode", "Start new sessions with Ultracode on.", ultracode),
             ("Default permission mode", "What new sessions may do without asking. --mode overrides it for one launch.", modes),
-            ("Reset defaults", "Go back to Claude Code's own model, effort and mode.", reset),
+            ("Reset defaults", "Go back to the agent's own model, effort and mode.", reset),
         ]
     }
 }

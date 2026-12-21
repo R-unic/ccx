@@ -355,7 +355,7 @@ impl ChatView {
         let tip = match &hint {
             _ if running => "A retro of this session is running".to_owned(),
             Some(h) if busy => format!("Friction in this session: {h}. Run a retro once this turn ends."),
-            Some(h) => format!("Friction in this session: {h}. Click to run a retro; it asks first (one short claude run, capped at ${RETRO_BUDGET_USD:.2}); proposals wait for your review."),
+            Some(h) => format!("Friction in this session: {h}. Click to run a retro; it asks first (one short {}); proposals wait for your review.", if self.settings.retro_agent == ccx_session::Agent::Codex { "ChatGPT run".to_owned() } else { format!("Claude run, capped at ${RETRO_BUDGET_USD:.2}") }),
             None => String::new(),
         };
         let armed = !running && !busy && self.improve.retro_confirm.as_deref() == Some(id.as_str());

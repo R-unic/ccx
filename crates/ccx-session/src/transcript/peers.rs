@@ -155,7 +155,7 @@ impl Transcript {
         match h.state {
             // Without a handle there is nothing to answer: say it arrived.
             HoldState::Held if h.hold_id.is_empty() => {
-                self.push_notice(Notice::Warn(format!("A message from {} is held and has not reached Claude.", h.from_name)));
+                self.push_notice(Notice::Warn(format!("A message from {} is held and has not been delivered.", h.from_name)));
             }
             HoldState::Held => match at {
                 Some(i) => {
@@ -173,7 +173,7 @@ impl Transcript {
                 }
                 // "denied" is the person's own choice, which needs no report.
                 if h.state == HoldState::Dropped && h.outcome != "denied" {
-                    self.push_notice(Notice::Warn(format!("A message from {} was not delivered to Claude ({}).", h.from_name, h.outcome)));
+                    self.push_notice(Notice::Warn(format!("A message from {} was not delivered ({}).", h.from_name, h.outcome)));
                 }
             }
         }
