@@ -276,6 +276,49 @@ fn real_codex_thread_list_pages_and_searches_with_no_turn() {
     }
 }
 
+/// The usage meter's two reads on the real Codex: `account/rateLimits/read` once the thread is ready (before any turn),
+/// and again when a turn ends. One tiny turn.
+#[test]
+#[ignore]
+fn real_codex_rate_limits_are_read_before_and_after_a_turn() {
+    let codex = ccx_proc::resolve_program("codex").expect("codex not found");
+    let cwd = std::env::temp_dir().join("ccx-real-codex");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let (tx, wake) = mpsc::channel();
+    let q = EventQueue::new(move || {
+        let _ = tx.send(());
+    });
+    let mut cfg = SessionConfig::new(&codex, &cwd);
+    cfg.agent = Agent::Codex;
+    cfg.model = Some("gpt-6-luna".into());
+    let s = Session::start(cfg, q.clone()).unwrap();
+    let mut t = Transcript::new(None);
+    let pump = |t: &mut Transcript| {
+        let _ = wake.recv_timeout(Duration::from_millis(100));
+        for e in q.drain() {
+            t.apply(&e);
+        }
+        t.end_frame();
+    };
+    let end = Instant::now() + Duration::from_secs(60);
+    while t.rate_limits.is_empty() {
+        assert!(Instant::now() < end, "no rate limits before a turn; stderr={:?}", s.stderr_tail());
+        pump(&mut t);
+    }
+    let before: Vec<_> = t.rate_limits.values().map(|w| (w.kind.clone(), w.utilization)).collect();
+    println!("before the turn: {before:?}");
+    t.rate_limits.clear();
+    turn(&s, &q, &wake, &mut t, "Reply with just: ok");
+    // The second read is sent when the turn ends, so it lands a moment after the result.
+    let end = Instant::now() + Duration::from_secs(30);
+    while t.rate_limits.is_empty() {
+        assert!(Instant::now() < end, "no rate limits after the turn; stderr={:?}", s.stderr_tail());
+        pump(&mut t);
+    }
+    let after: Vec<_> = t.rate_limits.values().map(|w| (w.kind.clone(), w.utilization)).collect();
+    println!("after the turn: {after:?}");
+}
+
 /// One turn that is steered while it runs: ask for a long count, then add an instruction with `turn/steer` after 3 s.
 /// Passes when the steer is accepted (no `error:` status), the turn ends normally and the answer shows the new
 /// instruction was seen. One turn on the real Codex.
