@@ -177,7 +177,10 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    takes its place. These
    thresholds are untuned guesses, not measured. The retro suggestion thresholds were checked against 200 real sessions
    and the inbox's outcomes ([findings](../findings/retro-thresholds-2026-12-09.md)): 4 clashes with other sessions
-   (was 3) now suggest one; the rest stayed.
+   (was 3) now suggest one; the rest stayed. Failed calls, huge outputs, repeated reads, clashes and refetched filtered
+   outputs must also come at 1 per 20 tool calls or more, so a session of hundreds of calls (long Opus runs) is not
+   flagged by length alone ([findings](../findings/retro-long-sessions-2026-12-21.md)); corrections, interrupts,
+   denials and repeated failures stay plain counts.
 
 **Guardrails.** Transcripts may contain injected text, so proposals are data and are never executed. Broad or
 destructive allow rules are dropped whatever the model says; proposed workflows are manual-trigger only with narrow
