@@ -566,7 +566,7 @@ impl ChatView {
             Pop::Effort => "Effort",
             Pop::Mode => "Permission mode",
             Pop::Account => "Account",
-            Pop::Login => "Login",
+            Pop::Login => "ChatGPT login",
         };
         let mut skipping = false;
         let items = rows.into_iter().enumerate().filter_map(|(i, (g, c, label, sub, on, act))| {

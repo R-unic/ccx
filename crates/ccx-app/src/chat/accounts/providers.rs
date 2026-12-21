@@ -122,27 +122,29 @@ impl ChatView {
         let use_here = if default {
             pages::chip("New sessions", theme::ok()).into_any_element()
         } else {
-            ui::button(("chatgpt-default", n), "Use for new sessions", ui::Kind::Ghost)
-                .text_xs()
+            ui::button(("chatgpt-default", n), "Use for new sessions", ui::Kind::Secondary)
                 .tooltip(ui::tip("New ChatGPT sessions start on this login. A session can still pick another before its first message."))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_default_login(id, cx)))
                 .into_any_element()
         };
+        // The ✕ of a Claude account card; the first click arms it, the second removes.
         let remove = (id > 0).then(|| {
-            let armed = self.logins.remove_armed == Some(id);
-            ui::button(("chatgpt-remove", n), if armed { "Remove? Click again" } else { "Remove" }, if armed { ui::Kind::Danger } else { ui::Kind::Ghost })
-                .tooltip(ui::tip("Moves this login's folder, with the login and the conversations Codex kept there, to the Recycle Bin."))
-                .on_click(cx.listener(move |this, _, _, cx| this.remove_chatgpt_login(id, cx)))
-                .into_any_element()
+            let tip = ui::tip("Moves this login's folder, with the login and the conversations Codex kept there, to the Recycle Bin.");
+            let click = cx.listener(move |this, _, _, cx| this.remove_chatgpt_login(id, cx));
+            if self.logins.remove_armed == Some(id) {
+                ui::button(("chatgpt-remove", n), "Remove? Click again", ui::Kind::Danger).tooltip(tip).on_click(click).into_any_element()
+            } else {
+                ui::icon_button(("chatgpt-remove", n), "✕", false).tooltip(tip).on_click(click).into_any_element()
+            }
         });
-        let title = if id == 0 { "Codex's login".to_owned() } else { self.login_label(id) };
+        let title = div().flex().items_baseline().gap_1p5().child(div().font_weight(FontWeight::SEMIBOLD).child(self.login_label(id))).children((id == 0).then(|| div().text_xs().text_color(theme::dim()).child("the codex CLI's own")));
         let installed = codex.is_some_and(|t| t.installed);
         let mut card = pages::card().child(
             div()
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(div().flex_1().min_w_0().flex().flex_col().child(div().font_weight(FontWeight::SEMIBOLD).child(title)).child(div().min_w_0().truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(line))))
+                .child(div().flex_1().min_w_0().flex().flex_col().child(title).child(div().min_w_0().truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(line))))
                 .children(installed.then_some(use_here))
                 .children(if installed { self.chatgpt_buttons(id, signed_in, cx) } else { vec![] })
                 .children(remove),

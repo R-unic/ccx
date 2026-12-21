@@ -94,11 +94,11 @@ impl ChatView {
         std::iter::once(0).chain(self.state.codex_logins.iter().map(|l| l.id)).collect()
     }
 
-    /// The login's name: "Codex's login" for 0, else its label.
+    /// The login's name: "Login 1" for Codex's own (0), so the ones added after it read "Login 2", "Login 3"…
     pub(super) fn login_label(&self, id: u32) -> String {
         match self.state.codex_login(id) {
             Some(l) => l.label.clone(),
-            None => "Codex's login".to_owned(),
+            None => "Login 1".to_owned(),
         }
     }
 
@@ -224,7 +224,7 @@ impl ChatView {
         let label = self.login_label(self.codex_login);
         let fresh = self.blank_session();
         let tip = if fresh {
-            "The ChatGPT login this session runs on  ·  click to pick another".to_owned()
+            "The ChatGPT login this session runs on; Codex keeps each login's conversations apart  ·  click to pick another".to_owned()
         } else {
             format!("This conversation runs on {label}. Codex keeps each login's history apart, so it stays there; pick a login before the first message of a new session.")
         };
@@ -242,15 +242,16 @@ impl ChatView {
         })
     }
 
-    /// The login popover: each login with who is signed in there.
+    /// The login popover ("ChatGPT login"): each login with who is signed in there.
     pub(super) fn login_rows(&self) -> Vec<PopRow> {
-        let mut rows: Vec<PopRow> = vec![("", theme::dim(), "ChatGPT login".into(), Some("Codex keeps each login's conversations apart".into()), false, None)];
-        for id in self.chatgpt_login_ids() {
-            let sub = status_line(self.login_status(id).as_ref());
-            let pick: Box<dyn Fn(&mut ChatView, &mut Context<ChatView>)> = Box::new(move |t, cx| t.set_session_login(id, cx));
-            rows.push(("◉", if self.login_signed_in(id) == Some(false) { theme::warn() } else { theme::dim() }, self.login_label(id), Some(sub), id == self.codex_login, Some(pick)));
-        }
-        rows
+        self.chatgpt_login_ids()
+            .into_iter()
+            .map(|id| {
+                let sub = status_line(self.login_status(id).as_ref());
+                let pick: Box<dyn Fn(&mut ChatView, &mut Context<ChatView>)> = Box::new(move |t, cx| t.set_session_login(id, cx));
+                ("◉", if self.login_signed_in(id) == Some(false) { theme::warn() } else { theme::dim() }, self.login_label(id), Some(sub), id == self.codex_login, Some(pick))
+            })
+            .collect()
     }
 }
 
