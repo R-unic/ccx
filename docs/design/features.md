@@ -30,10 +30,12 @@ Claude command. The queue itself is W1.
   Files are ticked one by one, all at once (**Select all** / **Deselect all**) or with **Select Claude's edits**.
 - **Commit** and **push** each need a confirmation showing the exact commands. Never `--no-verify` or `--force`.
   Optional one-line `commit_trailer`.
-- **Draft with Claude:** one `claude -p` run on haiku with no tools, fed the diff (capped at 12 KB). The text is shown
-  for editing.
+- **Draft with Claude / ChatGPT:** the session's own agent writes a commit message from the diff (capped at 12 KB). Claude does
+  it in one `claude -p` run on haiku with no tools, ChatGPT in one `codex exec` run on the session's model at low effort. The
+  text is shown for editing.
 - Worktree sessions use `claude --worktree`, with `worktree.baseRef` set to `head` in ccx's inline settings, so the
-  copy starts at the current commit (the CLI's default is the remote's default branch). Merge and Remove refuse on
+  copy starts at the current commit (the CLI's default is the remote's default branch). For a ChatGPT session ccx makes the
+  worktree itself ([agents](agents.md#separate-copies)). Merge and Remove refuse on
   uncommitted or unmerged work unless you choose "Remove anyway".
 - **Merge separate copies** (`auto_merge_worktree`, off by default): after a successful turn, a worktree under
   `.claude/worktrees` with commits and nothing uncommitted is merged into the main checkout's current branch. ccx does

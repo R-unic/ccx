@@ -26,7 +26,7 @@ into `target-shot\` the first time. `shots\` is gitignored.
 | [design/terminal.md](design/terminal.md) | Side terminal and the Run button on shell code blocks (M8.0 to M8.2) |
 | [design/sessions.md](design/sessions.md) | Several live sessions, idle exit, background efficiency, accounts, Remote Control, WSL |
 | [design/automation.md](design/automation.md) | Queue, drafts, tray, workflows, retro loop (W1 to W6) |
-| [design/agents.md](design/agents.md) | Agent type, capabilities, wording tokens (M15 foundation) |
+| [design/agents.md](design/agents.md) | ChatGPT (Codex) beside Claude: what a ChatGPT session has, driver, saved conversations, logins, messages, guards, local models (M15) |
 | [design/benchmark.md](design/benchmark.md) | Outcome benchmark: past commits redone and scored, one setup against another (M10.0) |
 | [design/features.md](design/features.md) | Theme, prompts, git, search, usage, permissions, extensions, branches, routing (X0 to X10) |
 
@@ -44,6 +44,7 @@ into `target-shot\` the first time. `shots\` is gitignored.
 | [findings/m15-spikes-2026-12-18.md](findings/m15-spikes-2026-12-18.md) | Live Codex app-server run and Claude Code on Ollama (blocked by chat template) |
 | [findings/codex-live-approvals-2026-12-18.md](findings/codex-live-approvals-2026-12-18.md) | Live Codex approvals, deny, interrupt and mode change |
 | [findings/codex-live-patch-image-2026-12-19.md](findings/codex-live-patch-image-2026-12-19.md) | Live Codex file patch (`fileChange` approval carries no paths) and image turn |
+| [findings/m15-chatgpt-2026-12-21.md](findings/m15-chatgpt-2026-12-21.md) | ChatGPT sessions live: rewind, plan mode, committing from the sandbox, worktrees, messages; second logins; Ollama through Codex |
 | [findings/codex-commit-guard-2026-12-19.md](findings/codex-commit-guard-2026-12-19.md) | The commit guard on Codex's shell tool: fires, warns, costs about 4 ms per call |
 | [findings/big-reads-2026-12-10.md](findings/big-reads-2026-12-10.md) | What big whole-file reads cost (M10.5 replay) |
 | [findings/test-wait-2026-12-12.md](findings/test-wait-2026-12-12.md) | Where the wait for `cargo test --workspace` goes |

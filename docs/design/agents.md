@@ -1,59 +1,85 @@
-# Agents (M15, foundation built)
+# Agents (M15, built)
 
-ccx drives one coding agent per session. `Claude` (the `claude` CLI) is the original. `Codex` (OpenAI's CLI, signed in with a
-ChatGPT account, shown as "ChatGPT") has a driver in `Session` but no way to pick it in the app yet: see
-[roadmap/agents.md](../roadmap/agents.md). What the protocol offers is in
-[findings/codex-protocol.md](../findings/codex-protocol.md).
+ccx drives one coding agent per session: Claude through the `claude` CLI, or ChatGPT through OpenAI's `codex` CLI, signed in with
+a ChatGPT account. Both kinds run side by side in one window. ccx is only the client: each reply carries its agent's name.
+What the protocol offers is in [findings/codex-protocol.md](../findings/codex-protocol.md), what ran live in
+[findings/m15-chatgpt-2026-12-21.md](../findings/m15-chatgpt-2026-12-21.md), and what is left in
+[roadmap/agents.md](../roadmap/agents.md). No gain over Claude is claimed for ChatGPT sessions.
 
-## What exists
+## What a ChatGPT session has
+
+| Feature | In a ChatGPT session |
+|---|---|
+| Chat, tool cards, Thought rows, images | Same as Claude |
+| Permissions | Same cards, over three modes in Codex's terms: "Ask before running", "Workspace write", "Plan mode" |
+| Plan review, questions | Same plan panel and question cards |
+| Model and effort | Changed in place; the next turn uses them |
+| `/` menu | `/compact`, `/review` and Codex's skills |
+| Queue and Send now | Same queue; **Send now** joins the running turn (`turn/steer`) instead of interrupting it |
+| Rewind, edit a message, Branches | Same, through copies of the Codex thread |
+| History, search, rename, archive | Same list; search asks Codex. Delete moves the thread to Codex's archive |
+| Separate copy, merge back | Same; ccx makes the git worktree itself |
+| Messages between sessions | Both directions between any two sessions, through ccx's own tools |
+| Conflict guard, commit guard, `ccx commit-mine`, output filter | Built as Codex hooks. No gain measured on Codex |
+| Accounts | Several ChatGPT logins, one per session; plan and usage windows on the Accounts page |
+| Commit message drafts, retros, workflows, handoff, follow-up sessions | Run on ChatGPT too |
+| Hot reload | Running sessions are handed to the new build |
+
+**Claude only**, hidden or dimmed for ChatGPT: Remote Control, fast mode and Ultracode, cost in dollars, account switching and
+auto-switch through `cswap`, the build lock and the failed-build note (Codex has no event for a failed tool), read dedup and
+the bulk-output hook (they act on Claude's `Read`), and edits made through shell commands in the guard's ledger.
+
+## The agent of a session
 
 - **`ccx_session::Agent`** (`agent.rs`): `Claude` | `Codex`, with `name()` (what replies are attributed to: "Claude",
   "ChatGPT"), `product()` ("Claude Code", "Codex"), `cli()` (`claude`, `codex`), `key()` (the settings value) and
   `capabilities()`.
-- **`Capabilities`**: `driver`, `hooks`, `native_messaging`, `cswap_accounts`, `permission_prompts`, `resume_at`,
-  `cli_worktree`, `remote_control`. A feature whose flag is off for an agent is to be hidden or disabled for its
-  sessions rather than fail when used. Today only the flags themselves exist; nothing reads them but `driver`.
-- **`SessionConfig::agent`** (default `Claude`). `Session::start` returns an `Unsupported` error for an agent without a
-  driver, so an agent can never be spawned with another agent's flags (`args()` is `app-server` for Codex).
+- **`Capabilities`**: what the agent's own CLI offers (`cswap_accounts`, `resume_at`, `remote_control`, ...). A feature whose
+  flag is off is hidden or dimmed for that agent's sessions rather than failing when used.
+- **`SessionConfig::agent`** (default `Claude`) decides the program and its arguments (`app-server` for Codex), so an agent can
+  never be spawned with the other's flags.
 - **Setting `agent`** (`"claude"` or `"codex"`, default `claude`): the agent new sessions use. It decides what is
   spawned, so a hand or Claude edit while ccx runs is refused like `env` (see `refuse_gated`) and it is read at startup.
   Settings > Code > "Coding agent" sets it (`ChatView::set_agent`). Each session (`LiveSession::agent`) takes the agent
   active when it is created and keeps it; a blank session on screen follows a change (its warmed-up process is dropped).
-  Codex sessions run `codex` from PATH (the mock stands in under `--mock`), ignore the Claude model list and effort
-  (their own effort levels are under *ChatGPT effort* below), and show the Remote Control switch dimmed (`Capabilities::remote_control`). Sidebar live rows carry a generic mark
+  Codex sessions run `codex` from PATH (the mock stands in under `--mock`), have their own models and effort levels
+  (below), and show the Remote Control switch dimmed (`Capabilities::remote_control`). Sidebar live rows carry a generic mark
   (diamond Claude, triangle ChatGPT; tooltip `Agent::name()`) once the first-run picks name both agents or a live row
   is not Claude's (`show_agent_marks`).
-- **ChatGPT models.** Opening the model list reads `model/list` once on a worker thread (`codex_history::list_models`) and shows one row per model the login can use under *GPT*; picking one runs Codex on it (`ChatView::codex_model`, kept for the app run; a started thread keeps its model, so a new pick after the first message opens a new session). With no pick, a Codex session asks `model/list` itself before `thread/start` and uses the login's default: without it Codex takes the model named in the user's own `config.toml`, which a ChatGPT login may not be allowed to use. Stopping a warm process on purpose (changing agent) no longer reports its exit as "Session process exited with code 1". **ChatGPT effort.** In a Codex session the effort chip lists the levels the session's model reports in `model/list` (`supportedReasoningEfforts`, e.g. low / medium / high / xhigh, with Codex's descriptions), and *Auto* shows the model's `defaultReasoningEffort`; Claude's levels, the `CLAUDE_CODE_EFFORT_LEVEL` note and Ultracode are not shown. The pick (`ChatView::codex_effort`, kept for the app run, separate from the saved Claude effort) goes out as `effort` on every `turn/start`, and only while the current model lists it, so a level of another model or Claude's `max` is never sent.
+- **ChatGPT models.** Opening the model list reads `model/list` once on a worker thread (`codex_history::list_models`) and shows one row per model the login can use under *GPT*; picking one runs Codex on it, in a started session from its next turn on (`codex_model`, saved for new ones). The list opens on the session's own agent. With no pick, a Codex session asks `model/list` itself before `thread/start` and uses the login's default: without it Codex takes the model named in the user's own `config.toml`, which a ChatGPT login may not be allowed to use. Stopping a warm process on purpose (changing agent) no longer reports its exit as "Session process exited with code 1". **ChatGPT effort.** In a Codex session the effort chip lists the levels the session's model reports in `model/list` (`supportedReasoningEfforts`, e.g. low / medium / high / xhigh, with Codex's descriptions), and *Auto* shows the model's `defaultReasoningEffort`; Claude's levels, the `CLAUDE_CODE_EFFORT_LEVEL` note and Ultracode are not shown. The pick (`codex_effort`, saved apart from the Claude effort) goes out as `effort` on every `turn/start`, and only while the current model lists it, so a level of another model or Claude's `max` is never sent.
 - **Picking in the session.** The model list's "ChatGPT (Codex)" row sets the agent like the setting does (same rules: a
   blank session follows, a started one keeps its own); picking a Claude or local model while ChatGPT is the default goes
   back to Claude. Reply bylines read `Agent::name()` with a generic glyph (sparkle Claude, triangle ChatGPT). The agent of
   a live session is saved in `state.json` (`agents`, session id -> key, only non-Claude; none means Claude), so recent rows
-  get the same mark. Capability gates in use: `cswap_accounts` hides the account chip, `resume_at` hides Edit and Rewind
-  and makes them no-ops, `remote_control` dims the Remote Control switch.
-- **Wording.** Settings text that is about the agent in general uses the tokens `{agent}`, `{product}` and `{cli}`,
-  expanded by `ccx_session::agent::expand` for the active agent when a row, heading or search is rendered
-  (`settings_view.rs`). Text about a thing only Claude has stays literal: `CLAUDE.md`, `~/.claude/...`, the claude.ai
-  connectors, `cswap`, and the legal notice (which now also names OpenAI's trademarks).
+  get the same mark.
+- **Wording.** Settings text about the agent in general uses the tokens `{agent}`, `{product}` and `{cli}`, expanded by
+  `ccx_session::agent::expand` for the active agent. Notices, tips, cards and tooltips in a session name that session's agent.
+  Text about a thing only Claude has stays literal: `CLAUDE.md`, `~/.claude/...`, the claude.ai connectors, `cswap`, and the
+  legal notice (which also names OpenAI's trademarks).
+- **Side panel.** A ChatGPT session shows its model by Codex's display name, its context and token counts and its MCP servers. The
+  price, Remote Control and read-dedup rows are left out.
 
-## Model list and local models (built 2026-12-18)
+## Model list and local models
 
-- **Picker.** The composer's model list is grouped: *Claude* (the fixed list), *GPT* (one disabled row: the Codex driver does
-  not exist yet) and *Local*. *Local* lists only what Ollama has installed (`GET /api/tags`, embedding models left out). It is
+- **Picker.** The composer's model list is grouped: *Claude* (the fixed list), *GPT* (what `model/list` says the login can use)
+  and *Local*. *Local* lists only what Ollama has installed (`GET /api/tags`, embedding models left out). It is
   asked on a worker thread (the window never waits on it) while the list is open, every 2 s until it closes
   (`local_models.rs`, `chips.rs`). If nothing answers and `ollama` is installed, ccx starts a hidden `ollama serve` once
   (local address only; it keeps running after ccx exits). Not installed shows that; an empty install shows how to pull one.
 - **Id.** A local pick is stored as `ollama:<name>` in `model` (settings and per-session). `--model` gets the bare name.
-- **Spawn.** Route A of [roadmap/agents.md](../roadmap/agents.md): the same `claude` driver with `ANTHROPIC_BASE_URL` (Ollama's
-  address, `OLLAMA_HOST` honoured), `ANTHROPIC_AUTH_TOKEN=ollama` and `CLAUDE_CONFIG_DIR=%APPDATA%\ccx\ollama-config`, set last
-  so settings cannot override them. Stored accounts are never touched, no `cswap` pin, no ledger line. Changing to or from a
-  local model restarts the process (the address is spawn-time).
-- **Known limit.** The spike found the two installed 9B tool models fail with `System message must be at the beginning`
-  ([findings](../findings/m15-spikes-2026-12-18.md)). They are listed because they are installed; the first send may fail
-  that way. Not fixed yet.
+- **Spawn.** The same `claude` driver with `ANTHROPIC_BASE_URL` (Ollama's address, `OLLAMA_HOST` honoured),
+  `ANTHROPIC_AUTH_TOKEN=ollama` and `CLAUDE_CONFIG_DIR=%APPDATA%\ccx\ollama-config`, set last so settings cannot override
+  them. Stored accounts are never touched, no `cswap` pin, no ledger line. Changing to or from a local model restarts the
+  process (the address is spawn-time).
+- **Models that cannot work are greyed out, with the reason.** For each installed model ccx asks `POST /api/show` once per
+  digest. One without `tools` cannot run an agent, and one whose chat template takes only a single leading system message
+  fails on every request ([findings](../findings/m15-chatgpt-2026-12-21.md#c-local-models-through-codex-route-b-ollama-04021)).
+  An older Ollama that does not report this greys nothing out. No local model has completed a turn yet
+  ([roadmap](../roadmap/agents.md)).
 - **First run.** Until answered or skipped (`onboarded` in settings; a settings file from before it counts as answered), the
   start screen shows a card: which of Claude Code, ChatGPT (Codex) and local models you use, whether each CLI is installed and
   signed in (`claude auth status`, `codex login status`; only the yes/no is read), and a Sign in button that runs the CLI's own
-  `claude auth login` / `codex login` hidden and opens the printed URL. More accounts are added later through cswap.
+  `claude auth login` / `codex login` hidden and opens the printed URL. More accounts are added on the Accounts page.
 
 ## Codex protocol layer (built 2026-12-18)
 
@@ -78,8 +104,9 @@ ChatGPT account, shown as "ChatGPT") has a driver in `Session` but no way to pic
 - **Out.** `codex::out` builds `initialize`, `initialized`, `thread/start`, `thread/resume`, `turn/start`, `turn/steer`,
   `turn/interrupt`, `account/rateLimits/read` and approval replies (`decision`: allow is `accept`/`acceptForSession`, deny
   prefers `decline` then `cancel`, from what the request offers).
-- **Not done.** No recorded fixture has a file change yet; the shape comes from Codex's generated schema, so the card input is
-  checked against a mock only.
+- **More kinds.** Plans and Codex's questions become the plan panel and question cards, compaction and sub-agents become their
+  rows, and a model that Codex swapped is named. A server request nobody can answer is refused, so the turn does not hang.
+  Fixtures: `fixtures/codex/` (`plan_mode`, `question` and `compact` recorded by `tools/spike_codex_features.py`).
 
 ## Codex driver in `Session` (built 2026-12-18)
 
@@ -94,47 +121,79 @@ the first sandboxed command can take about a minute. a `fileChange` item and an 
 - **Handshake.** `initialize` is written at start; its answer triggers `initialized` and `thread/start` (or `thread/resume` when
   `resume` holds a thread id). A text sent earlier waits in a queue and goes out as a `turn/start` when the thread answers. A
   failed request shows as `error: <message>` and frees the composer.
-- **Policy.** The permission mode picks `(approvalPolicy, sandbox)` (`SessionConfig::codex_policy`): Default `untrusted` +
-  `workspace-write`, Accept edits and Auto `on-request` + `workspace-write`, Plan `untrusted` + `read-only`. Never `never` or
-  `danger-full-access`. The picker (and Shift+Tab) offers Codex three modes in its own terms, `PermissionMode::modes_for`:
-  "Ask before running", "Workspace write" and "Read-only", each with a hint on what the sandbox and approval policy do.
-  Auto has no Codex counterpart, so it is not listed and a remembered Auto shows as Workspace write.
+- **Policy.** The permission mode picks `(approvalPolicy, sandbox)` (`SessionConfig::codex_policy`): "Ask before running"
+  `untrusted` + `workspace-write`, "Workspace write" `on-request` + `workspace-write`, "Plan mode" `untrusted` + `read-only` with
+  Codex's own plan mode. Never `never` or `danger-full-access`. Auto has no Codex counterpart, so it is not listed and a
+  remembered Auto shows as Workspace write.
 - **Turns.** `send_user_text` starts a turn, `interrupt` sends `turn/interrupt` for the current turn (nothing when none is
   running), `busy` clears on `turn/completed`. The ledger gets one `Turn` line per turn from the change in token totals.
 - **Approvals.** `allow_tool`, `allow_tool_for_session` and `deny_tool` answer the request with `accept`, `acceptForSession` or
   `decline`/`cancel`, chosen from that request's `availableDecisions`.
-- **Images.** Pasted images go in front of the text as `{"type":"image","url":"data:<type>;base64,..."}` (shape from
-  `codex app-server generate-json-schema`; not yet sent to the real `codex`).
-- **Live mode changes.** `set_permission_mode` remembers the new `(approvalPolicy, sandboxPolicy)`; the next `turn/start`
+- **Images.** Pasted images go in front of the text as `{"type":"image","url":"data:<type>;base64,..."}`.
+- **Steering.** `turn/steer` adds a message to the running turn. If the turn ends just before it arrives, the message starts
+  the next one.
+- **Commands.** `/compact` runs `thread/compact/start` and `/review` runs `review/start` (the uncommitted changes, or what you
+  write after it). A message that starts with a skill's name carries that skill.
+- **Live changes.** A new permission mode, model or effort needs no restart: the next `turn/start`
   carries it once (`turn/start` overrides apply to that turn and later ones). Plan maps to `readOnly`, the rest to `workspaceWrite`.
 - **File changes.** `fileChange` items are `Edit` cards: `file_path` is the first change's `path`, `changes` holds the real
   `[{path, kind: {type: add|delete|update, move_path}, diff}]` list (schema `FileUpdateChange`). The approval request
   names only `itemId`, so the translator keeps each item's input from `item/started` and fills the permission card from it.
-- **Dropped for Codex.** The Claude control lines (context usage, MCP status, model switches, held-message calls,
-  Remote Control) are not written; a cswap pin is ignored; `detach` returns `None`, so a
-  rebuild restarts a Codex session instead of handing its process over.
-- **Not wired yet.** The saved-session list does not record an agent (recent rows get no mark), and the transcript
-  wording, history and the rest are steps 4 to 9 of [roadmap/agents.md](../roadmap/agents.md).
+- **A thread that cannot be opened** (another program has it open) ends the turn with Codex's error; the next message tries again.
+- **Hot reload.** The process, its connection state, model and effort go to the new build, which reads the rows back with
+  `thread/read`. Parked sessions reopen through Codex.
+- **Not sent to Codex.** Claude's control lines (context breakdown, held-message calls, Remote Control) and a `cswap` pin.
+- **Shell guidance** (`customize::CODEX_SHELL`, about 60 words, ChatGPT sessions only). The sandbox keeps `.git` read-only, so an
+  approved `git commit` still failed and the model stopped. It is told to ask for escalated permissions on the first call, and
+  to join commands with `;` because Windows PowerShell rejects `&&`
+  ([findings](../findings/m15-chatgpt-2026-12-21.md#e-codexs-sandbox-and-git-windows)).
 
-## Saved ChatGPT threads (built 2026-12-18, checked against the mock only)
+## Saved ChatGPT conversations
 
-- **Listing.** `ccx_session::codex_history::list_threads` starts a short-lived hidden `codex app-server`, runs `initialize`
-  and one `thread/list` (filtered to the folder, newest first, sub-agent threads left out) and ends the process; it runs on
-  the same worker thread as the Claude history scan. It runs only when ChatGPT is the chosen agent or a recorded session
-  used it, so a Claude-only user never starts `codex` for it. Nothing reads `~/.codex`.
-- **Rows.** Each thread becomes a `SessionInfo` whose `path` is `codex-thread:<id>` (no file), merged into the folder's
-  list by recency, archived last, and recorded as a `codex` session in `state.json` so it gets the agent mark. Archive,
-  pin-less ordering and rename work as for any row.
-- **Opening.** `thread/read` (with turns) on a worker thread fills the transcript: user text, assistant text, reasoning
-  summaries and tool cards (`ccx_proto::codex::thread_entries`). The session is a Codex one whatever agent new sessions
-  use, and the next message resumes the thread. Opening a saved Claude session likewise forces Claude.
-- **Global search (built 2026-12-20, unit tests only).** The Ctrl+Shift+F overlay appends ChatGPT threads whose title
-  matches, from one `thread/list` with `searchTerm`, after the indexed Claude hits (only when ChatGPT is in use and the
-  query is plain words: any `tool:`/`file:`/`env:`... filter skips it). A hit opens the thread like a sidebar row; it has
-  no message to scroll to. Message text of ChatGPT threads is still not searched.
-- **Not done.** Search does not index Codex threads, `thread/list` is not paged beyond 30, the live process does not update
-  an open thread that another app writes, and no real `codex` run has exercised `thread/list` (the list shape follows the
-  generated schema; `thread/read` follows `fixtures/codex/session.jsonl`).
+Codex keeps them; ccx asks its app-server (`ccx_session::codex_history`) and never reads `~/.codex`. One hidden server per login is
+kept for these calls, so only the first pays the start. All of it runs on worker threads, and only once ChatGPT is the chosen
+agent or a session has used it, so a Claude-only user never starts `codex`.
+
+- **List.** `thread/list` for the project's folder and its separate copies, merged with the Claude sessions by recency. **Show
+  older ChatGPT sessions** at the end of the list loads 30 more. Pins, rename, archive and order work as for any row.
+- **Open.** `thread/read` fills the transcript with rows, plans and tool cards, each with its turn's time, and messages from other sessions read back as
+  such. The session is a ChatGPT one whatever new sessions use, and the next message resumes the thread. Opening a saved Claude
+  session likewise forces Claude.
+- **Rewind, edit, Branches.** Going back to a message copies the thread up to the turn before it (`thread/fork` with `lastTurnId`,
+  on the session's model). The copy knows nothing of the cut turns, and the original stays. Codex keeps the turn ids in a copy,
+  which is how the Branches page joins the two.
+- **Search.** The sidebar box and Ctrl+Shift+F ask Codex (`thread/search` for message text, `thread/list` for titles), so ccx
+  keeps no index of its own. A hit opens the conversation at the match. Filters such as `tool:` cover Claude sessions only.
+- **Delete** moves the thread to Codex's archive (`codex unarchive <id>` brings it back). For a session that is still
+  open, ccx closes it and waits up to 5 s for Codex to let go of the thread.
+
+## Separate copies
+
+Codex has no `--worktree`, so with "Separate copy" on ccx makes the git worktree itself
+(`ccx_git::add_session_worktree`, `.claude/worktrees/chatgpt-<word>-<word>` on a branch of that name, from the current commit)
+while Codex starts, and then starts the thread in it. From there the chip, the Git card, merging back and follow-ups treat it
+like a Claude copy. `.claude/worktrees/` goes into `.git/info/exclude`, the line Claude Code adds as well.
+
+- A worktree holds only committed files, so an `AGENTS.md` that ccx made in the main checkout is missing there. Codex is told
+  to read `CLAUDE.md` instead (`project_doc_fallback_filenames`); nothing is written into the copy.
+- `state.json` keeps which session ran in which copy. That is how the project's list finds it, also after the copy is gone. The
+  conversation then goes on in the project's folder, and a notice says so.
+- If the copy cannot be made (a repository without a commit), the session ends with the reason. It never falls back to the main
+  checkout.
+
+## ChatGPT logins
+
+Codex's own login (`~/.codex`) is "Login 1". **Add login** on the Accounts page makes `%APPDATA%\ccx\codex\<n>`, which Codex
+uses as its `CODEX_HOME`: `codex login` signs in there, and that login's conversations stay there. ccx stores a number and a
+label, and never reads what is in the folder (`chat/chatgpt_logins.rs`).
+
+- **Accounts page.** Who is signed in, the plan and its usage windows, from `account/read` and `account/rateLimits/read`. Buttons:
+  Sign in, Sign out, Use for new sessions, and Remove. Remove takes a second click, is refused while a session runs on the
+  login, and moves the folder to the Recycle Bin.
+- **Per session.** With more than one login a chip under the message box picks it before the first message. After that the
+  conversation stays on its login, because Codex cannot open a thread from another home. Rewind, search, hot reload and
+  reopening all use the login the thread ran on. A follow-up session can name one ("on account 2").
+- **Not `cswap`.** Two ChatGPT sessions can run on two logins at once with nothing switched globally. There is no auto-switch.
 
 ## Instruction-file counterparts (built 2026-12-18)
 Before a Codex session starts, `ccx_session::instructions::ensure_counterparts` looks at the session folder and at `~/.codex`:
@@ -151,8 +210,8 @@ message each other (`ccx_session::broker`, wired in `chat/peers_broker.rs`; tool
 
 - **Tools.** `ccx.exe mcp peers` is a hidden stdio MCP server (`ccx-peers`) with `list_sessions` and
   `send_message(to, text, notify_when_idle?)`. It holds no state: each call goes over loopback TCP to the running ccx with
-  the secret `<app token>.<session uid>`, so a call is attributed to the session whose process made it. Both tools go through the
-  agent's normal permission card. The tool definitions are 703 characters (about 175 tokens, estimated), paid on every request of
+  the secret `<app token>.<session uid>`, so a call is attributed to the session whose process made it. A message goes through the
+  agent's normal permission card. `list_sessions` is marked read-only, so ChatGPT lists without asking. The tool definitions are 703 characters (about 175 tokens, estimated), paid on every request of
   a session that has them.
 - **Who gets them.** With `session_messaging` on: every ChatGPT session, and a Claude session only when ChatGPT is the chosen agent
   or a ChatGPT session is live (a Claude-only user pays nothing, and Claude keeps its own `SendMessage` for Claude to Claude).
@@ -166,15 +225,20 @@ message each other (`ccx_session::broker`, wired in `chat/peers_broker.rs`; tool
   agent) or Drop, and nothing is sent without the click. The tool answers `delivered`, `queued behind a running turn`, `held for the
   user` or `refused: <why>` so the sender does not poll.
 - **Idle subscriptions.** `notify_when_idle` makes the broker send the waiter a notice turn ("<name> is idle now") when the target
-  next goes idle, once; it is queued if the waiter is busy then. Closing either session drops the subscription.
-- **Not done.** Claude to Claude still uses the CLI's own mechanism, and the "Waiting for" row and idle-exit rules read only that,
-  so a Codex waiter is not kept alive by its subscription. The build lock and the conflict guard's commit and failed-build notes stay Claude-only (they are hooks that
-  select shell commands with `if`), so their wording keeps naming `SendMessage`. The guard's edit hooks do run on Codex, see the
-  next section. A live run of a Codex model calling `send_message` through the real `ccx mcp peers` server, with a stand-in broker, passed
-2026-12-19 ([findings](../findings/codex-mcp-send-message-2026-12-19.md)); it found that Codex asks for an MCP tool's approval
-with `mcpServer/elicitation/request`, which is now a permission card (`mcp__<server>__<tool>`, answered with `action`).
+  next goes idle, once; it is queued if the waiter is busy then.
+- **Waiting.** A sender that asked for a notice shows "Waiting for <name>" like a Claude session does, with **Stop waiting**, and is
+  not stopped by the idle exit meanwhile. `send_message` with `notify_when_idle` and no text only subscribes. Closing the other
+  session, or dropping a held message, ends the wait and says so.
+- **Guard wording.** The conflict guard names `send_message` when either side is a ChatGPT session, because Claude's `SendMessage`
+  reaches only Claude sessions. Claude to Claude still uses the CLI's own mechanism.
+- **Wording.** For both agents the rows read "Sent a message" and "Listed the open sessions", and the card "ChatGPT wants to send a
+  message", whichever tool was used.
+- **Checked live** between two ChatGPT sessions in a ccx window
+  ([findings](../findings/m15-chatgpt-2026-12-21.md#g-messages-between-two-chatgpt-sessions-in-a-ccx-window)). Between Claude and ChatGPT it is
+  tested on the mocks only. Codex asks for an MCP tool's approval with
+  `mcpServer/elicitation/request`, which is a permission card (`mcp__<server>__<tool>`, answered with `action`).
 
-## Conflict guard on Codex edits (built 2026-12-19)
+## Guards and committing
 
 With "Conflict guard" on, a Codex process gets two more hooks beside the output filter (`ccx_app::guard::codex_hook_groups`,
 joined in `filter_cmd::codex_hook_groups`): `PreToolUse` and an async `PostToolUse` on the matcher `apply_patch`, both running
@@ -190,6 +254,13 @@ failed-build note and the build lock (Codex has no failed-tool event, only `post
 hook (they act on Claude's `Read` and result shapes; Codex reads files through the shell). Verified live once for
 `apply_patch` ([findings](../findings/codex-live-patch-image-2026-12-19.md)); no gain is measured.
 
+**`ccx commit-mine`** works from ChatGPT's shell. It takes the session from `CODEX_THREAD_ID`, and the guard names it in the form
+that shell needs: `& '<ccx.exe>' commit-mine ... | Out-String`, with escalated permissions. Run live, it committed ChatGPT's
+hunk and left the other session's line.
+
+**Commit message drafts** in the Git card come from the session's own agent (`ccx_git::draft`): `claude -p` on haiku, or
+`codex exec --ephemeral --ignore-user-config` on the session's model at low effort.
+
 The hooks need a trust hash from a hidden no-turn `hooks/list` run (about 3 s, cached per hook set). A warm-up never waits for
 it on the window thread: `prewarm` hands the lookup to a worker (`codex_hooks::trust_in_background`), which wakes the window
 when done, and the warm process starts on that frame. Only a message sent before the lookup finished still waits. A `submit`
@@ -198,7 +269,8 @@ that waited over 50 ms for the process start logs a warning, to find any other f
 ## Rules for later work
 
 - Replies are attributed to `agent.name()`, never to ccx (hard rule 10 in [handoff.md](../handoff.md)).
-- New UI text that says "Claude" in the sense of "the agent" uses the tokens. A grep for `Claude` in `crates/ccx-app`
-  strings is the checklist; what is left is either Claude-only by nature or not yet converted (transcript rows, chips,
-  tips, workflows, retro prompts).
+- New UI text that says "Claude" in the sense of "the agent" uses the session's agent name or the tokens. A grep for `Claude` in
+  `crates/ccx-app` strings is the checklist; what is left there is Claude's by nature.
 - Agent-specific code lives behind the `Agent` value or in a driver, not in `if cfg` branches in the UI.
+- A session's agent is `LiveSession::agent`, never the `agent` setting: a new session that continues another one (handoff,
+  follow-up, copy) takes the agent, model, effort and login from it.
