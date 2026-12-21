@@ -105,6 +105,10 @@ pub fn run() {
                 let data: Vec<Value> = data.into_iter().filter(|d| d["preview"].as_str().unwrap_or("").contains(term)).collect();
                 send(json!({"id": id, "result": {"data": data, "nextCursor": next}}));
             }
+            Some("thread/archive") => {
+                log_request(&msg);
+                send(json!({"id": id, "result": {}}));
+            }
             Some("thread/read") => {
                 let tid = p["threadId"].as_str().unwrap_or("");
                 let items = json!([

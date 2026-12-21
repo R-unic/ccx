@@ -700,7 +700,7 @@ fn codex_without_a_model_starts_on_the_logins_default() {
     let mut h = codex(&[]);
     h.until("init", |t| t.init.is_some());
     assert_eq!(h.t.init.as_ref().unwrap().model, "gpt-mock");
-    let models = ccx_session::codex_history::list_models(&mock_exe()).unwrap();
+    let models = ccx_session::codex_history::list_models(&mock_exe().into()).unwrap();
     assert_eq!((models.len(), models[0].id.as_str(), models[0].is_default), (1, "gpt-mock", true));
 }
 
@@ -810,7 +810,7 @@ fn codex_claude_only_calls_are_harmless() {
 #[test]
 fn codex_saved_threads_are_listed_and_read_through_the_app_server() {
     use ccx_proto::codex::ThreadEntry;
-    let mock = mock_exe();
+    let mock = ccx_session::codex_history::Codex::from(mock_exe());
     let list = ccx_session::codex_history::list_threads(&mock, Some(std::path::Path::new("C:\\proj")), 10).unwrap();
     assert_eq!(list.len(), 1, "the sub-agent thread is left out");
     assert_eq!((list[0].id.as_str(), list[0].title().as_str(), list[0].cwd.as_str()), ("old-thread", "earlier question", "C:\\proj"));
@@ -819,7 +819,7 @@ fn codex_saved_threads_are_listed_and_read_through_the_app_server() {
     assert_eq!(entries[0], ThreadEntry::User("earlier question".into()));
     assert!(matches!(&entries[1], ThreadEntry::Tool { name, result: Some(r), .. } if name == "Bash" && r == "hi\n"));
     assert_eq!(entries[2], ThreadEntry::Assistant("earlier answer".into()));
-    assert!(ccx_session::codex_history::list_threads(std::path::Path::new("Z:\\no\\such\\codex.exe"), None, 1).is_err());
+    assert!(ccx_session::codex_history::list_threads(&"Z:\\no\\such\\codex.exe".into(), None, 1).is_err());
     // Paging and the server-side title search.
     let (first, next) = ccx_session::codex_history::list_threads_page(&mock, None, 10, None, None).unwrap();
     assert_eq!((first.len(), next.as_deref()), (1, Some("page2")));

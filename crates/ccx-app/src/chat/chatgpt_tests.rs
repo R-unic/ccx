@@ -184,7 +184,7 @@ fn the_slash_menu_lists_codex_commands_and_skills(cx: &mut TestAppContext) {
     let turns = log("menu");
     let (view, cx) = open(cx, &turns);
     let composer = view.read_with(cx, |v, _| v.composer.clone());
-    let mut items = |cx: &mut VisualTestContext| {
+    let items = |cx: &mut VisualTestContext| {
         composer.update(cx, |c, cx| c.clear(cx));
         composer.update(cx, |c, cx| c.apply_edit("/", 1, cx));
         cx.run_until_parked();

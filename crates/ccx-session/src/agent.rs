@@ -85,8 +85,8 @@ impl Agent {
     pub fn capabilities(self) -> Capabilities {
         match self {
             Agent::Claude => Capabilities { driver: true, hooks: true, native_messaging: true, cswap_accounts: true, permission_prompts: true, resume_at: true, cli_worktree: true, remote_control: true },
-            // The driver exists (`Session`, roadmap/agents.md step 2); nothing else may claim a feature until it is built.
-            Agent::Codex => Capabilities { driver: true, hooks: false, native_messaging: false, cswap_accounts: false, permission_prompts: true, resume_at: false, cli_worktree: false, remote_control: false },
+            // `hooks` and `native_messaging` are Claude's own mechanisms; ccx's broker and Codex's hooks cover the shared parts.
+            Agent::Codex => Capabilities { driver: true, hooks: false, native_messaging: false, cswap_accounts: false, permission_prompts: true, resume_at: true, cli_worktree: false, remote_control: false },
         }
     }
 

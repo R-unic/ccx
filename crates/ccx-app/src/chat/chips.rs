@@ -82,12 +82,10 @@ impl ChatView {
         if self.codex_models.is_some() || self.codex_listing || cfg!(test) {
             return;
         }
-        let mock = self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude");
-        let found = if mock { Some(self.opts.claude.clone()) } else { ccx_proc::resolve_program(ccx_session::Agent::Codex.cli()) };
-        let Some(program) = found else { return };
+        let Some(codex) = self.codex_bin() else { return };
         self.codex_listing = true;
         cx.spawn(async move |this, cx| {
-            let list = cx.background_executor().spawn(async move { ccx_session::codex_history::list_models(&program) }).await;
+            let list = cx.background_executor().spawn(async move { ccx_session::codex_history::list_models(&codex) }).await;
             let _ = this.update(cx, |t, cx| {
                 t.codex_listing = false;
                 match list {

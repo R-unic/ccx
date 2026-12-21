@@ -258,7 +258,7 @@ impl ChatView {
             return;
         }
         self.improve.clear_suggested(&id);
-        let reviewed_codex = self.state.agents.get(&id).is_some_and(|k| k == "codex") || (self.current_session_id().as_deref() == Some(id.as_str()) && self.agent == ccx_session::Agent::Codex);
+        let reviewed_codex = self.is_chatgpt(&id);
         let file = ccx_history::LocalBackend::default_dir().and_then(|dir| ccx_history::session_path(&dir, &id));
         if file.is_none() && !reviewed_codex {
             self.transcript.push_notice(Notice::Info("This session has no history yet, so there is nothing to review.".into()));
@@ -272,7 +272,7 @@ impl ChatView {
                 return cx.notify();
             }
         }
-        let codex_program = ccx_proc::resolve_program(ccx_session::Agent::Codex.cli()).unwrap_or_else(|| ccx_session::Agent::Codex.cli().into());
+        let codex = self.codex_bin();
         let fallback = self.cwd.clone();
         let thread = id.clone();
         self.improve.running.insert(id.clone());
@@ -283,9 +283,10 @@ impl ChatView {
                 .background_executor()
                 .spawn(async move {
                     if reviewed_codex {
-                        let entries = ccx_session::codex_history::read_thread(&codex_program, &thread).map_err(|e| format!("could not read the ChatGPT thread: {e}"))?;
+                        let codex = codex.ok_or("`codex` was not found")?;
+                        let entries = ccx_session::codex_history::read_thread(&codex, &thread).map_err(|e| format!("could not read the ChatGPT thread: {e}"))?;
                         // The thread's own folder (so its proposals are filed under the right project), else the one on screen.
-                        let folder = ccx_session::codex_history::list_threads(&codex_program, None, 200)
+                        let folder = ccx_session::codex_history::list_threads(&codex, None, 200)
                             .ok()
                             .and_then(|l| l.into_iter().find(|t| t.id == thread))
                             .map(|t| PathBuf::from(t.cwd))

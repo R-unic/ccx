@@ -93,7 +93,7 @@ fn real_codex_workflow_then_retro_of_its_thread() {
     let id = t.init.as_ref().unwrap().session_id.clone();
     drop(s);
     // The thread comes back through thread/read, and a retro of it runs through codex exec.
-    let mut entries = ccx_session::codex_history::read_thread(&codex, &id).unwrap();
+    let mut entries = ccx_session::codex_history::read_thread(&codex.clone().into(), &id).unwrap();
     println!("thread entries: {}", entries.len());
     assert!(!entries.is_empty());
     entries.push(ccx_proto::codex::ThreadEntry::User("No, use rtk for every command.".into()));
@@ -260,7 +260,7 @@ fn real_codex_apply_patch_reaches_the_guard_ledger() {
 #[test]
 #[ignore]
 fn real_codex_thread_list_pages_and_searches_with_no_turn() {
-    let codex = ccx_proc::resolve_program("codex").expect("codex not found");
+    let codex = codex_history::Codex::from(ccx_proc::resolve_program("codex").expect("codex not found"));
     let (first, next) = codex_history::list_threads_page(&codex, None, 2, None, None).unwrap();
     println!("page 1: {} threads, next cursor: {}", first.len(), next.is_some());
     if let Some(c) = next {

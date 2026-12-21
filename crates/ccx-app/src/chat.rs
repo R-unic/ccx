@@ -698,6 +698,7 @@ mod history;
 mod hot_reload;
 mod git_view;
 mod branches_view;
+mod chatgpt_history;
 mod search_view;
 mod usage_view;
 mod improve_view;
@@ -848,13 +849,21 @@ fn load_history_into(t: &mut Transcript, path: &std::path::Path) -> Option<Strin
     ccx_history::last_reply(path)
 }
 
+/// A saved user turn: the person's own words, or messages from other sessions that ccx passed on as one.
+fn push_saved_user(t: &mut Transcript, text: &str) {
+    match ccx_session::broker::unframe(text) {
+        Some(rows) => rows.iter().for_each(|m| t.push_peer(m)),
+        None => t.push_user(text),
+    }
+}
+
 /// How many entries "load everything" means (a search jump to a message older than the usual window).
 const FULL_HISTORY: usize = 200_000;
 
 fn load_history_into_max(t: &mut Transcript, path: &std::path::Path, max: usize) {
     for e in ccx_history::load_history(path, max) {
         match e {
-            ccx_history::HistoryEntry::Message(ccx_history::Role::User, text) => t.push_user(&text),
+            ccx_history::HistoryEntry::Message(ccx_history::Role::User, text) => push_saved_user(t, &text),
             ccx_history::HistoryEntry::Message(ccx_history::Role::Assistant, text) => t.push_history_text(&text),
             ccx_history::HistoryEntry::Thinking(text) => t.push_history_thinking(text),
             ccx_history::HistoryEntry::Peer(m) => t.push_peer(&m),
@@ -1321,7 +1330,7 @@ impl ChatView {
             saved: Vec::new(),
             saved_for: PathBuf::new(),
             saved_loaded: false,
-            codex_limit: history::CODEX_PAGE,
+            codex_limit: chatgpt_history::CODEX_PAGE,
             codex_more: false,
             saved_cache: HashMap::new(),
             saved_stale: false,

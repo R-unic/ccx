@@ -835,6 +835,10 @@ pub mod out {
         json!({"id": id, "method": "thread/read", "params": {"threadId": thread, "includeTurns": true}}).to_string()
     }
 
+    pub fn thread_archive(id: u64, thread: &str) -> String {
+        json!({"id": id, "method": "thread/archive", "params": {"threadId": thread}}).to_string()
+    }
+
     /// The decision to send for an allow or a deny, from the request's `availableDecisions`. Deny prefers `decline`, then
     /// `cancel`. Live (codex 0.179.0) a decline ends the turn as `interrupted`; see findings/codex-live-approvals-2026-12-18.md.
     pub fn decision(allow: bool, for_session: bool, available: &[Value]) -> Value {
@@ -1028,38 +1032,57 @@ pub enum ThreadEntry {
     Tool { id: String, name: String, input: Value, result: Option<String>, is_error: bool },
 }
 
-/// The items of a `thread/read` result (with turns) as flat entries. Item kinds ccx has no row for are skipped.
-pub fn thread_entries(result: &Value) -> Vec<ThreadEntry> {
-    let mut out = Vec::new();
-    for item in result["thread"]["turns"].as_array().into_iter().flatten().flat_map(|t| t["items"].as_array().into_iter().flatten()) {
-        match item["type"].as_str().unwrap_or("") {
-            "userMessage" => {
-                let text: Vec<&str> = item["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect();
-                if !text.is_empty() {
-                    out.push(ThreadEntry::User(text.join("\n")));
-                }
-            }
-            "agentMessage" => {
-                if let Some(t) = item["text"].as_str().filter(|t| !t.is_empty()) {
-                    out.push(ThreadEntry::Assistant(t.to_owned()));
-                }
-            }
-            "reasoning" => {
-                let parts: Vec<&str> = item["summary"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-                if !parts.is_empty() {
-                    out.push(ThreadEntry::Thinking(parts.join("\n\n")));
-                }
-            }
-            kind @ ("commandExecution" | "fileChange" | "mcpToolCall" | "webSearch") => {
-                let (name, input) = tool_call(kind, item);
-                let (is_error, text) = tool_result(item);
-                let done = matches!(item["status"].as_str(), Some("completed" | "failed" | "declined"));
-                out.push(ThreadEntry::Tool { id: s(&item["id"]), name, input, result: done.then_some(text), is_error });
-            }
-            _ => {}
-        }
+/// One turn of a saved thread. A copy of the thread (`thread/fork`) keeps the ids of the turns it took over.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThreadTurn {
+    pub id: String,
+    pub entries: Vec<ThreadEntry>,
+}
+
+impl ThreadTurn {
+    /// What the turn was asked; `None` for one nobody typed (a compaction).
+    pub fn prompt(&self) -> Option<&str> {
+        self.entries.iter().find_map(|e| if let ThreadEntry::User(t) = e { Some(t.as_str()) } else { None })
     }
-    out
+
+    /// Its last answer.
+    pub fn answer(&self) -> Option<&str> {
+        self.entries.iter().rev().find_map(|e| if let ThreadEntry::Assistant(t) = e { Some(t.as_str()) } else { None })
+    }
+}
+
+/// The turns of a `thread/read` result. Item kinds ccx has no row for are skipped.
+pub fn thread_turns(result: &Value) -> Vec<ThreadTurn> {
+    let turns = result["thread"]["turns"].as_array().into_iter().flatten();
+    turns.map(|t| ThreadTurn { id: s(&t["id"]), entries: t["items"].as_array().into_iter().flatten().filter_map(thread_entry).collect() }).collect()
+}
+
+/// [`thread_turns`] as one flat list.
+pub fn thread_entries(result: &Value) -> Vec<ThreadEntry> {
+    thread_turns(result).into_iter().flat_map(|t| t.entries).collect()
+}
+
+fn thread_entry(item: &Value) -> Option<ThreadEntry> {
+    match item["type"].as_str().unwrap_or("") {
+        "userMessage" => {
+            let text: Vec<&str> = item["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect();
+            (!text.is_empty()).then(|| ThreadEntry::User(text.join("\n")))
+        }
+        "agentMessage" => item["text"].as_str().filter(|t| !t.is_empty()).map(|t| ThreadEntry::Assistant(t.to_owned())),
+        "reasoning" => {
+            let parts: Vec<&str> = item["summary"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            (!parts.is_empty()).then(|| ThreadEntry::Thinking(parts.join("\n\n")))
+        }
+        "plan" => Some(ThreadEntry::Tool { id: s(&item["id"]), name: "ExitPlanMode".into(), input: json!({"plan": item["text"]}), result: Some(String::new()), is_error: false }),
+        kind @ ("commandExecution" | "fileChange" | "mcpToolCall" | "webSearch" | "dynamicToolCall" | "imageView" | "imageGeneration" | "collabAgentToolCall") => {
+            let (name, input) = tool_call(kind, item);
+            let (is_error, text) = tool_result(item);
+            // Kinds without a status are only ever saved once done.
+            let done = matches!(item["status"].as_str(), None | Some("completed" | "failed" | "declined"));
+            Some(ThreadEntry::Tool { id: s(&item["id"]), name, input, result: done.then_some(text), is_error })
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -1491,9 +1514,19 @@ mod tests {
             {"type": "commandExecution", "id": "c2", "command": "rm", "status": "failed", "exitCode": 1, "aggregatedOutput": "no"},
             {"type": "commandExecution", "id": "c3", "command": "sleep", "status": "inProgress"},
             {"type": "somethingNew"}
+        ]}, {"id": "t2", "items": [
+            {"type": "plan", "id": "p1", "text": "1. Do it"},
+            {"type": "imageView", "id": "i1", "path": "C:\\a.png"},
+            {"type": "agentMessage", "id": "m1", "text": "done"}
         ]}]}});
+        let turns = thread_turns(&r);
+        assert_eq!((turns[0].prompt(), turns[0].answer()), (Some("a"), None));
+        assert_eq!((turns[1].id.as_str(), turns[1].prompt(), turns[1].answer()), ("t2", None, Some("done")));
+        assert!(matches!(&turns[1].entries[0], ThreadEntry::Tool { name, input, .. } if name == "ExitPlanMode" && input["plan"] == "1. Do it"));
+        assert!(matches!(&turns[1].entries[1], ThreadEntry::Tool { name, result: Some(_), .. } if name == "Read"));
         let e = thread_entries(&r);
-        assert_eq!(e.len(), 5);
+        assert_eq!(e.len(), 8, "the turns, one after another");
+        assert_eq!(e[7], ThreadEntry::Assistant("done".into()));
         assert_eq!(e[0], ThreadEntry::User("a".into()));
         assert_eq!(e[1], ThreadEntry::Thinking("thinking\n\nmore".into()));
         assert!(matches!(&e[2], ThreadEntry::Tool { name, result: Some(r), is_error: false, .. } if name == "Bash" && r == "out"));

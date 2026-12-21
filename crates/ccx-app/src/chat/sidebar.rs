@@ -622,7 +622,7 @@ impl ChatView {
                                 .hover(|d| d.text_color(theme::accent()))
                                 .child(ui::spaced_glyph("More ChatGPT", 12., theme::sidebar_dim()))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.codex_limit += history::CODEX_PAGE;
+                                    this.codex_limit += chatgpt_history::CODEX_PAGE;
                                     this.refresh_saved(cx);
                                 }))
                         }))

@@ -599,9 +599,9 @@ fn agent_pick_applies_to_blank_and_new_sessions_only(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert_eq!(v.agent, ccx_session::Agent::Claude));
 }
 
-/// Picking a Claude model while ChatGPT is the default goes back to the Claude driver; a ChatGPT session shows no rewind.
+/// Picking a Claude model while ChatGPT is the default goes back to the Claude driver; a ChatGPT session can rewind too.
 #[gpui::test]
-fn claude_model_pick_leaves_chatgpt_and_codex_has_no_rewind(cx: &mut TestAppContext) {
+fn claude_model_pick_leaves_chatgpt_and_chatgpt_can_rewind(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
     view.update(cx, |v, cx| v.set_agent(ccx_session::Agent::Codex, cx));
@@ -610,7 +610,8 @@ fn claude_model_pick_leaves_chatgpt_and_codex_has_no_rewind(cx: &mut TestAppCont
         assert_eq!(v.agent, ccx_session::Agent::Codex);
     });
     view.update(cx, |v, cx| v.open_rewind("u1", cx));
-    view.read_with(cx, |v, _| assert!(v.rewind.is_none(), "no rewind for an agent without resume_at"));
+    view.read_with(cx, |v, _| assert!(v.rewind.is_some(), "Codex forks a thread at a turn, so ChatGPT rewinds like Claude"));
+    view.update(cx, |v, _| v.rewind = None);
     view.update(cx, |v, cx| v.pick_claude(cx));
     view.read_with(cx, |v, _| {
         assert_eq!(v.settings.agent, ccx_session::Agent::Claude);
