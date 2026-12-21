@@ -124,7 +124,7 @@ impl ChatView {
     }
 
     /// Its name for the chip: the list's, else the id the thread reports.
-    fn codex_model_name(&self) -> Option<String> {
+    pub(super) fn codex_model_name(&self) -> Option<String> {
         self.codex_model_info().map(|m| m.name.clone()).or_else(|| self.codex_model.clone()).or_else(|| self.transcript.init.as_ref().map(|i| i.model.clone()).filter(|m| !m.is_empty()))
     }
 

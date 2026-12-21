@@ -54,8 +54,9 @@ pub(super) fn read_dedup_line(on: bool, (n, bytes, _recent): &(u64, u64, Vec<(u6
     format!("on · {n} skipped · {} saved (~{} tokens)", super::settings_pages::fmt_bytes(*bytes), human(ccx_usage::est_tokens_for("read", *bytes)))
 }
 
-/// `(label, value)` pairs for the Context card.
-pub(super) fn ledger_lines(ledger: &ccx_usage::SessionLedger, filter_status: &str, saved: &ccx_usage::FilterSummary) -> Vec<(&'static str, String)> {
+/// `(label, value)` pairs for the Context card: the session's token figures and the output filter's savings. `priced`: the agent reports what a turn costs (a ChatGPT
+/// plan does not, so only the turns are counted).
+pub(super) fn ledger_lines(ledger: &ccx_usage::SessionLedger, priced: bool, filter_status: &str, saved: &ccx_usage::FilterSummary) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
     if !ledger.turns.is_empty() {
         let t = ledger.totals();
@@ -63,7 +64,8 @@ pub(super) fn ledger_lines(ledger: &ccx_usage::SessionLedger, filter_status: &st
         if let Some(r) = ledger.cache_hit_rate() {
             out.push(("Cache", format!("{:.0}% hit · {}", r * 100.0, human(t.cache_read))));
         }
-        out.push(("Cost", format!("${:.3} · {} turn{}", t.cost_usd, ledger.turns.len(), if ledger.turns.len() == 1 { "" } else { "s" })));
+        let n = ledger.turns.len();
+        out.push(if priced { ("Cost", format!("${:.3} · {n} turn{}", t.cost_usd, if n == 1 { "" } else { "s" })) } else { ("Turns", n.to_string()) });
     }
     let filter = if saved.runs == 0 {
         filter_status.to_owned()
@@ -77,9 +79,14 @@ pub(super) fn ledger_lines(ledger: &ccx_usage::SessionLedger, filter_status: &st
 impl ChatView {
     pub(super) fn ledger_rows(&self) -> Vec<AnyElement> {
         let row = |k: &str, v: String| div().flex().items_baseline().justify_between().gap_2().child(div().flex_none().text_color(theme::dim()).child(k.to_owned())).child(div().min_w_0().truncate().child(ui::ellipsis(v)));
-        let lines = ledger_lines(&self.transcript.ledger, crate::filter_cmd::status(&self.settings), &filter_summary_24h());
-        let dedup = read_dedup_24h();
+        let claude = self.agent == ccx_session::Agent::Claude;
+        let lines = ledger_lines(&self.transcript.ledger, claude, crate::filter_cmd::status(&self.settings), &filter_summary_24h());
         let mut rows: Vec<AnyElement> = lines.into_iter().map(|(k, v)| row(k, v).into_any_element()).collect();
+        // Read dedup works on Claude's Read tool; Codex reads files through its shell.
+        if !claude {
+            return rows;
+        }
+        let dedup = read_dedup_24h();
         let mut r = row("Read dedup", read_dedup_line(self.settings.read_dedup, &dedup)).id("ctx-read-dedup");
         if self.settings.read_dedup && dedup.0 > 0 {
             let mut tip = "Reads refused in the last 24 h (estimated savings). Latest:".to_string();
@@ -111,11 +118,12 @@ mod ledger_tests {
     fn rows_show_exact_session_figures_and_estimated_savings() {
         let mut l = ccx_usage::SessionLedger::default();
         let none = ccx_usage::FilterSummary::default();
-        assert_eq!(ledger_lines(&l, "on", &none), vec![("Output filter", "on".to_owned())]);
+        assert_eq!(ledger_lines(&l, true, "on", &none), vec![("Output filter", "on".to_owned())]);
         l.push(ccx_usage::TurnUsage { input: 4, output: 153, cache_write: 17_843, cache_read: 45_120, cost_usd: 0.0041, duration_ms: 1 });
         let mut saved = ccx_usage::FilterSummary::default();
         saved.add(&ccx_usage::FilterRun { ts: 0, filter: "git-log".into(), raw_bytes: 40_000, filtered_bytes: 8_000, exit: 0 });
-        let rows = ledger_lines(&l, "on", &saved);
+        assert_eq!(ledger_lines(&l, false, "on", &none)[2], ("Turns", "1".to_owned()), "a ChatGPT plan has no price per turn");
+        let rows = ledger_lines(&l, true, "on", &saved);
         let get = |k: &str| rows.iter().find(|r| r.0 == k).map(|r| r.1.clone()).unwrap();
         assert_eq!(get("Cache"), "72% hit · 45.1K");
         assert_eq!(get("Cost"), "$0.004 · 1 turn");

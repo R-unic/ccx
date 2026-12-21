@@ -338,8 +338,8 @@ impl ChatView {
                             let fit = m.iter().filter(|m| m.unfit.is_none()).count();
                             let what = match fit {
                                 _ if fit == m.len() => String::new(),
-                                0 => ", none of which Claude Code can run on (the model list says why)".to_owned(),
-                                n => format!(", {n} of which Claude Code can run on"),
+                                0 => ", none usable with Claude Code".to_owned(),
+                                n => format!(", {n} usable with Claude Code"),
                             };
                             format!("{} model{} installed{what}", m.len(), if m.len() == 1 { "" } else { "s" })
                         }
