@@ -39,11 +39,22 @@ pub const AUTO_MERGE: &str = "# Worktree merge
 ccx merges a session worktree's commits into the main checkout itself after each turn. Commit your work there; don't merge into master, and don't say it is unmerged.
 ";
 
+/// ChatGPT sessions only, for two stumbles seen live (docs/findings/m15-chatgpt-2026-12-21.md). Codex's sandbox runs commands
+/// with `.git` read-only: an approved `git commit` still failed there, and in "Ask before running" the model gave up after it.
+/// Asked for up front, the approval covers it. And it joined commands with `&&`, which Windows PowerShell rejects.
+pub const CODEX_SHELL: &str = "# Shell
+- Commands run in a sandbox that keeps `.git` read-only. Run a command that writes it (`git add`, `git commit`, `ccx commit-mine`...) with escalated permissions on the first call, with a one-line justification. If the user declines, stop and say so.
+- Join commands with `;`: Windows PowerShell rejects `&&` and `||`.
+";
+
 /// The text appended to the agent's system prompt, or `None` when every part is off. `rtk`: the global rtk hook is on.
 pub fn system_prompt(agent: Agent, efficiency: bool, terse: bool, customize: bool, rtk: bool, custom: &str) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if rtk {
         parts.push(RTK.to_owned());
+    }
+    if agent == Agent::Codex {
+        parts.push(CODEX_SHELL.to_owned());
     }
     if efficiency {
         parts.push(crate::efficiency::prompt(agent));
@@ -98,6 +109,13 @@ mod tests {
     fn both_parts_can_be_off() {
         assert!(system_prompt(Agent::Claude, false, false, false, false, "").is_none());
         assert_eq!(system_prompt(Agent::Claude, true, false, false, false, "").as_deref(), Some(crate::efficiency::PROMPT));
+    }
+
+    #[test]
+    fn only_chatgpt_hears_about_its_sandbox() {
+        assert_eq!(system_prompt(Agent::Codex, false, false, false, false, "").as_deref(), Some(CODEX_SHELL));
+        assert!(!system_prompt(Agent::Claude, true, true, false, true, "").unwrap().contains("sandbox"));
+        assert!(CODEX_SHELL.len() < 400, "rides along with every call: {} bytes", CODEX_SHELL.len());
     }
 
     #[test]
