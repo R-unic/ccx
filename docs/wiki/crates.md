@@ -221,6 +221,7 @@ Incremental markdown for the transcript: block model, parser, streaming accumula
 | `html` | HTML -> markdown for the preview of embedded HTML: a small tag walker for the common document tags, with no scripts, styles, images or network, so the result is shown by the ordinary markdown view. |
 | `incremental` | Streaming markdown: finished blocks are parsed once and never touched again; only the open tail is re-parsed. |
 | `parse` | pulldown-cmark events -> [`Block`]s. |
+| `rich` | Parsers for the transcript's "pretty" fences (`stats`, `chips`), callout quotes (`> [!NOTE]`) and source-pill links. Pure text in, plain data out, so the UI only draws and every rule is tested here. |
 
 ## ccx-proc
 

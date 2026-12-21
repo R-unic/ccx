@@ -113,6 +113,11 @@ fn styled(i: &Inline) -> StyledText {
         }
         if s.link.is_some() {
             h.color = Some(theme::link());
+            // A link that is only a site name reads as a source pill.
+            if ccx_md::is_source_pill(&i.text[r.clone()]) {
+                h.color = Some(theme::dim());
+                h.background_color = Some(theme::surface());
+            }
         }
         (r.clone(), h)
     });
@@ -163,6 +168,32 @@ fn render_block(b: &Block, id: usize, p: &mut Pieces) -> AnyElement {
                     .child(div().flex_1().min_w_0().flex().flex_col().gap_1().children(item.iter().enumerate().map(|(i, b)| render_block(b, id * 64 + n * 8 + i + 1, p))))
             }))
             .into_any_element(),
+        Block::Quote(bs) if ccx_md::callout(bs).is_some() => {
+            let (kind, body) = ccx_md::callout(bs).unwrap();
+            let (glyph, color) = match kind {
+                ccx_md::CalloutKind::Note => ("ⓘ", theme::link()),
+                ccx_md::CalloutKind::Tip => ("✦", theme::ok()),
+                ccx_md::CalloutKind::Important => ("◆", theme::accent()),
+                ccx_md::CalloutKind::Warning => ("⚠", theme::warn()),
+                ccx_md::CalloutKind::Caution => ("⛔", theme::danger()),
+            };
+            div()
+                .w_full()
+                .my_1()
+                .px_3()
+                .py_2()
+                .rounded(ui::radius(8.))
+                .border_1()
+                .border_l_4()
+                .border_color(color)
+                .bg(color.opacity(0.08))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(color).child(format!("{glyph} {}", kind.title())))
+                .children(body.iter().enumerate().map(|(i, b)| render_block(b, id * 64 + i + 1, p)))
+                .into_any_element()
+        }
         Block::Quote(bs) => div()
             .w_full()
             .pl_3()
@@ -207,7 +238,78 @@ fn heading(level: u8, text: &Inline, p: &mut Pieces) -> AnyElement {
     .into_any_element()
 }
 
+fn tone_color(t: ccx_md::Tone) -> Hsla {
+    match t {
+        ccx_md::Tone::Ok => theme::ok(),
+        ccx_md::Tone::Info => theme::link(),
+        ccx_md::Tone::Warn => theme::warn(),
+        ccx_md::Tone::Err => theme::danger(),
+        ccx_md::Tone::Plain => theme::dim(),
+    }
+}
+
+/// A ```stats fence as a card of big-number tiles, two to a row.
+fn stat_card(card: &ccx_md::StatCard) -> AnyElement {
+    let tile = |s: &ccx_md::Stat| {
+        div()
+            .w_1_2()
+            .min_w_0()
+            .pr_3()
+            .pb_2()
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .child(div().text_xs().text_color(theme::dim()).child(s.label.clone()))
+            .child(div().text_2xl().font_weight(FontWeight::BOLD).text_color(if s.best { theme::ok() } else { theme::text() }).child(s.value.clone()))
+            .children((!s.unit.is_empty()).then(|| div().text_sm().text_color(theme::dim()).child(s.unit.clone())))
+    };
+    div()
+        .w_full()
+        .my_1()
+        .p_3()
+        .rounded(ui::radius(12.))
+        .border_1()
+        .border_color(theme::border())
+        .bg(theme::panel())
+        .flex()
+        .flex_col()
+        .gap_2()
+        .children((!card.title.is_empty()).then(|| div().font_weight(FontWeight::BOLD).text_color(theme::heading()).child(card.title.clone())))
+        .child(div().w_full().flex().flex_wrap().children(card.stats.iter().map(tile).collect::<Vec<_>>()))
+        .children((!card.source.is_empty()).then(|| div().text_xs().text_color(theme::dim()).child(card.source.clone())))
+        .into_any_element()
+}
+
+/// A ```chips fence as a row of tinted status pills.
+fn chip_row(chips: &[(ccx_md::Tone, String)]) -> AnyElement {
+    div()
+        .w_full()
+        .my_1()
+        .flex()
+        .flex_wrap()
+        .gap_2()
+        .children(chips.iter().map(|(t, s)| {
+            let c = tone_color(*t);
+            div().px_2p5().py(px(2.)).rounded_full().border_1().border_color(c.opacity(0.45)).bg(c.opacity(0.12)).text_xs().text_color(c).child(s.clone())
+        }).collect::<Vec<_>>())
+        .into_any_element()
+}
+
 fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
+    match c.lang.as_deref().map(|l| l.trim().to_ascii_lowercase()).as_deref() {
+        Some("stats") => {
+            if let Some(card) = ccx_md::parse_stats(&c.text) {
+                return stat_card(&card);
+            }
+        }
+        Some("chips") => {
+            let chips = ccx_md::parse_chips(&c.text);
+            if !chips.is_empty() {
+                return chip_row(&chips);
+            }
+        }
+        _ => {}
+    }
     let text = SharedString::from(c.text.clone());
     let body = match c.hl.get() {
         Some(runs) => {
