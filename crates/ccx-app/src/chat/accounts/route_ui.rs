@@ -110,7 +110,8 @@ impl ChatView {
             return;
         }
         let Some(id) = self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()) else { return };
-        if self.state.set_agent_key(&id, self.agent.key()) {
+        let login = self.agent == ccx_session::Agent::Codex && self.state.set_codex_login_of(&id, self.codex_login);
+        if self.state.set_agent_key(&id, self.agent.key()) | login {
             self.save_state();
         }
     }

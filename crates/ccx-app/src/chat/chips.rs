@@ -82,7 +82,7 @@ impl ChatView {
         if self.codex_models.is_some() || self.codex_listing || cfg!(test) {
             return;
         }
-        let Some(codex) = self.codex_bin() else { return };
+        let Some(codex) = self.codex_for(self.codex_login) else { return };
         self.codex_listing = true;
         cx.spawn(async move |this, cx| {
             let list = cx.background_executor().spawn(async move { ccx_session::codex_history::list_models(&codex) }).await;
@@ -295,6 +295,8 @@ impl ChatView {
         labels.extend(worktree.then(|| worktree_label(self.worktree_chip_on())));
         let switches = usize::from(fast.is_some()) + usize::from(worktree);
         labels.extend(self.account_chip(cx).is_some().then_some("#1"));
+        let login = self.login_chip(cx).is_some().then(|| self.login_label(self.codex_login));
+        labels.extend(login.as_deref());
         labels.extend(retro.is_some().then_some("Retro suggested"));
         let compact = too_wide(&labels, room - switches as f32 * SWITCH_EXTRA_W);
         self.chips_compact.set(compact);
@@ -317,6 +319,7 @@ impl ChatView {
             .children(self.fast_chip(cx).map(shrink))
             .children(self.worktree_chip(cx).map(shrink))
             .children(self.account_chip(cx))
+            .children(self.login_chip(cx).map(shrink))
             .children(retro)
     }
 
@@ -399,7 +402,7 @@ impl ChatView {
     }
 
     /// A warm process was started for the other worktree choice: drop it, and warm again when the worktree is off.
-    fn drop_warm_process(&mut self) {
+    pub(super) fn drop_warm_process(&mut self) {
         self.stop_session();
         self.outbox.prewarm_seen = false;
     }
@@ -556,12 +559,14 @@ impl ChatView {
                 })
                 .collect(),
             Pop::Account => return None, // `account_pop`
+            Pop::Login => self.login_rows(),
         };
         let title = match which {
             Pop::Model => "Model",
             Pop::Effort => "Effort",
             Pop::Mode => "Permission mode",
             Pop::Account => "Account",
+            Pop::Login => "Login",
         };
         let mut skipping = false;
         let items = rows.into_iter().enumerate().filter_map(|(i, (g, c, label, sub, on, act))| {
@@ -676,7 +681,7 @@ impl ChatView {
             match which {
                 Pop::Model => "pop-model",
                 Pop::Effort => "pop-effort",
-                Pop::Mode | Pop::Account => "pop-mode",
+                Pop::Mode | Pop::Account | Pop::Login => "pop-mode",
             },
             Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
             |el, d| el.opacity(d).relative().top(px((1.0 - d) * 6.0)),

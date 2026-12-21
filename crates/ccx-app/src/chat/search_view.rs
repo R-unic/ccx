@@ -268,15 +268,15 @@ impl ChatView {
         let gen = self.gsearch.gen;
         self.gsearch.busy = true;
         let db = self.idx.db.clone();
-        let codex = self.codex_program();
+        let codex = self.codex_programs();
         cx.spawn(async move |this, cx| {
             let qq = q.clone();
             let r = cx
                 .background_executor()
                 .spawn(async move {
                     let mut hits = if db.exists() { Index::open(&db).and_then(|ix| ix.search(&qq, 40)).map_err(|e| e.to_string())? } else { vec![] };
-                    if let Some(program) = codex {
-                        hits.extend(super::chatgpt_history::codex_overlay_hits(&program, &qq));
+                    for (login, program) in &codex {
+                        hits.extend(super::chatgpt_history::codex_overlay_hits(program, *login, &qq));
                     }
                     Ok::<_, String>(hits)
                 })

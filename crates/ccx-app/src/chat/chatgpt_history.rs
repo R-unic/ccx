@@ -25,11 +25,14 @@ pub(super) fn is_codex_thread(path: &std::path::Path) -> bool {
 }
 
 impl ChatView {
-    /// `codex` when Codex saved threads should be listed: it is the chosen agent or a session ran on it. Never in tests,
-    /// where nobody asked for the list.
-    pub(super) fn codex_program(&self) -> Option<Codex> {
+    /// Each login's Codex (Codex's own first) when saved ChatGPT threads should be listed: ChatGPT is the chosen agent
+    /// or a session ran on it. Never in tests, where nobody asked for the list.
+    pub(super) fn codex_programs(&self) -> Vec<(u32, Codex)> {
         let used = self.settings.agent == ccx_session::Agent::Codex || self.state.agents.values().any(|k| k == "codex");
-        if cfg!(test) || !used { None } else { self.codex_bin() }
+        if cfg!(test) || !used {
+            return Vec::new();
+        }
+        self.chatgpt_login_ids().into_iter().filter_map(|n| Some((n, self.codex_for(n)?))).collect()
     }
 
     /// The `codex` program, if there is one. The mock stands in under `--mock` and in tests.
@@ -47,11 +50,17 @@ impl ChatView {
 
     /// Open a saved Codex thread: its turns come from `thread/read` on a worker thread; the next message resumes it.
     pub(super) fn open_codex_thread(&mut self, info: ccx_history::SessionInfo, at: OpenAt, cx: &mut Context<Self>) {
+        // A thread lives in the folder of the login it ran on, and only that login's Codex can resume it.
+        let login = path_login(&info.path).unwrap_or_else(|| self.state.codex_login_of(&info.id));
+        if self.state.set_codex_login_of(&info.id, login) {
+            self.save_state();
+        }
         self.new_session(info.env.id.clone(), cx);
         if self.agent != ccx_session::Agent::Codex {
             self.session = None;
             self.agent = ccx_session::Agent::Codex;
         }
+        self.codex_login = login;
         self.live_from = self.transcript.items.len();
         self.resume = Some(info.id.clone());
         if let Some((turn, _)) = &at.turn {
@@ -67,7 +76,7 @@ impl ChatView {
     /// Fill session `uid` with a saved thread's rows, as long as nothing was sent in it yet.
     pub(super) fn read_codex_thread(&mut self, uid: u64, id: String, at: OpenAt, cx: &mut Context<Self>) {
         cx.notify();
-        let Some(codex) = self.codex_bin() else { return };
+        let Some(codex) = self.codex_for(self.state.codex_login_of(&id)) else { return };
         cx.spawn(async move |this, cx| {
             let read = cx.background_executor().spawn(async move { codex_history::read_turns(&codex, &id).map_err(|e| e.to_string()) }).await;
             let _ = this.update(cx, |this, cx| {
@@ -134,20 +143,20 @@ pub(super) fn thread_lines(turns: &[ThreadTurn]) -> Vec<ccx_history::Line> {
     out
 }
 
-/// The saved Codex threads started in `folder`, as sidebar rows. Empty when `codex` cannot be asked.
-pub(super) fn codex_saved(codex: &Codex, folder: &std::path::Path, limit: u32) -> (Vec<ccx_history::SessionInfo>, bool) {
+/// The saved Codex threads of login `login` started in `folder`, as sidebar rows. Empty when `codex` cannot be asked.
+pub(super) fn codex_saved(codex: &Codex, login: u32, folder: &std::path::Path, limit: u32) -> (Vec<ccx_history::SessionInfo>, bool) {
     let (threads, next) = codex_history::list_threads_page(codex, Some(folder), limit, None, None).unwrap_or_else(|e| {
         ccx_log::warn!("codex thread list failed: {e}");
         (Vec::new(), None)
     });
     let env = ccx_history::Environment::from_path(folder);
-    (threads.into_iter().map(|t| thread_info(t, env.clone())).collect(), next.is_some())
+    (threads.into_iter().map(|t| thread_info(t, env.clone(), login)).collect(), next.is_some())
 }
 
-/// A saved thread as a session row.
-fn thread_info(t: ThreadSummary, env: ccx_history::Environment) -> ccx_history::SessionInfo {
+/// A saved thread of login `login` as a session row.
+fn thread_info(t: ThreadSummary, env: ccx_history::Environment, login: u32) -> ccx_history::SessionInfo {
     ccx_history::SessionInfo {
-        path: thread_path(&t.id),
+        path: thread_path_on(&t.id, login),
         env,
         title: t.title(),
         renamed: t.name.as_deref().is_some_and(|n| !n.trim().is_empty()),
@@ -159,15 +168,28 @@ fn thread_info(t: ThreadSummary, env: ccx_history::Environment) -> ccx_history::
 }
 
 pub(super) fn thread_path(id: &str) -> PathBuf {
-    PathBuf::from(format!("{CODEX_PATH_PREFIX}{id}"))
+    thread_path_on(id, 0)
+}
+
+/// The row path of thread `id` of login `login`: `codex-thread:<id>`, with `@<login>` for an extra login.
+pub(super) fn thread_path_on(id: &str, login: u32) -> PathBuf {
+    match login {
+        0 => PathBuf::from(format!("{CODEX_PATH_PREFIX}{id}")),
+        n => PathBuf::from(format!("{CODEX_PATH_PREFIX}{id}@{n}")),
+    }
+}
+
+/// The login a thread row's path names; `None` when it names none (then the recorded one applies).
+pub(super) fn path_login(path: &std::path::Path) -> Option<u32> {
+    path.to_str()?.strip_prefix(CODEX_PATH_PREFIX)?.rsplit_once('@')?.1.parse().ok()
 }
 
 /// Saved ChatGPT threads (any folder) that contain `query` in a message, then those with it in the title only. Codex
 /// searches its own history, so ccx keeps no index of it. Empty when `codex` cannot be asked.
-pub(super) fn codex_search(codex: &Codex, query: &str) -> Vec<ccx_history::SearchHit> {
+pub(super) fn codex_search(codex: &Codex, login: u32, query: &str) -> Vec<ccx_history::SearchHit> {
     let hit = |t: ThreadSummary, snippet: String| {
         let env = ccx_history::Environment::from_path(std::path::Path::new(&t.cwd));
-        ccx_history::SearchHit { session: thread_info(t, env), snippet }
+        ccx_history::SearchHit { session: thread_info(t, env, login), snippet }
     };
     // The message search is an experimental call: without it, titles still match.
     let mut out: Vec<_> = codex_history::search_text(codex, query, 50)
@@ -214,18 +236,18 @@ pub(super) const CODEX_HIT_KIND: &str = "codex_thread";
 
 /// Overlay hits for saved ChatGPT threads that match `query`: only for plain words (a filter such as `tool:` or
 /// `file:` means the index, which has no ChatGPT rows). Empty when `codex` cannot be asked.
-pub(super) fn codex_overlay_hits(codex: &Codex, query: &str) -> Vec<ccx_index::Hit> {
+pub(super) fn codex_overlay_hits(codex: &Codex, login: u32, query: &str) -> Vec<ccx_index::Hit> {
     let parsed = ccx_index::parse_query(query);
     let words = parsed.terms.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(" ");
     let plain = ccx_index::Query { terms: parsed.terms.clone(), ..Default::default() };
     if words.trim().is_empty() || parsed != plain {
         return Vec::new();
     }
-    codex_search(codex, &words).into_iter().map(|h| codex_hit(&h.session, &h.snippet, &words)).collect()
+    codex_search(codex, login, &words).into_iter().map(|h| codex_hit(&h.session, &h.snippet, &words)).collect()
 }
 
-/// A saved thread as an overlay hit: the title stands in for the project name, and the match is marked like the
-/// index marks it.
+/// A saved thread as an overlay hit: the title stands in for the project name, the match is marked like the index
+/// marks it, and `uuid` carries the login (`@<n>`) for an extra one.
 fn codex_hit(s: &ccx_history::SessionInfo, snippet: &str, query: &str) -> ccx_index::Hit {
     let snippet = match find_ci(snippet, query) {
         Some((a, b)) => format!("{}«{}»{}", &snippet[..a], &snippet[a..b], &snippet[b..]),
@@ -239,7 +261,7 @@ fn codex_hit(s: &ccx_history::SessionInfo, snippet: &str, query: &str) -> ccx_in
         role: "user".into(),
         kind: CODEX_HIT_KIND.into(),
         tool: String::new(),
-        uuid: String::new(),
+        uuid: path_login(&s.path).map_or(String::new(), |n| format!("@{n}")),
         snippet,
     }
 }
@@ -247,7 +269,7 @@ fn codex_hit(s: &ccx_history::SessionInfo, snippet: &str, query: &str) -> ccx_in
 /// The saved-session row a ChatGPT overlay hit opens.
 pub(super) fn codex_hit_info(hit: &ccx_index::Hit) -> ccx_history::SessionInfo {
     ccx_history::SessionInfo {
-        path: thread_path(&hit.session),
+        path: thread_path_on(&hit.session, hit.uuid.strip_prefix('@').and_then(|n| n.parse().ok()).unwrap_or(0)),
         env: ccx_history::Environment::from_path(&hit.env),
         title: hit.env_name.clone(),
         renamed: false,
@@ -329,7 +351,7 @@ mod tests {
     fn a_thread_summary_becomes_a_session_row_that_opens_as_a_codex_thread() {
         let r = serde_json::json!({"data": [{"id": "t9", "name": "Fix build", "preview": "why does it fail", "cwd": "C:\\p", "createdAt": 5, "updatedAt": 7}]});
         let t = ccx_proto::codex::parse_thread_list(&r).0.remove(0);
-        let info = thread_info(t, ccx_history::Environment::from_path("C:\\p"));
+        let info = thread_info(t, ccx_history::Environment::from_path("C:\\p"), 0);
         assert!(is_codex_thread(&info.path));
         assert_eq!((info.id.as_str(), info.title.as_str(), info.renamed), ("t9", "Fix build", true));
         assert_eq!(info.last_prompt.as_deref(), Some("why does it fail"));
@@ -343,13 +365,25 @@ mod tests {
         assert!(is_codex_thread(&info.path));
         assert_eq!((info.id.as_str(), info.title.as_str()), ("t9", "t9"));
         assert_eq!(info.env.id, row("t9", 7).env.id);
+        assert_eq!(path_login(&info.path), None, "Codex's own login");
+    }
+
+    /// A thread of an extra login keeps naming that login, through a search hit too, so it reopens there.
+    #[test]
+    fn a_thread_of_another_login_reopens_on_that_login() {
+        let r = serde_json::json!({"data": [{"id": "t9", "name": null, "preview": "q", "cwd": "C:\\p", "createdAt": 5, "updatedAt": 7}]});
+        let info = thread_info(ccx_proto::codex::parse_thread_list(&r).0.remove(0), ccx_history::Environment::from_path("C:\\p"), 2);
+        assert!(is_codex_thread(&info.path));
+        assert_eq!(path_login(&info.path), Some(2));
+        let back = codex_hit_info(&codex_hit(&info, "q", "q"));
+        assert_eq!((back.id.as_str(), path_login(&back.path)), ("t9", Some(2)));
     }
 
     #[test]
     fn filters_and_empty_queries_skip_the_chatgpt_thread_search() {
         let nowhere = Codex::from("D:/no-such-codex");
         for q in ["", "   ", "tool:Bash", "build file:chat.rs", "env:ccx role:user"] {
-            assert!(codex_overlay_hits(&nowhere, q).is_empty(), "{q}");
+            assert!(codex_overlay_hits(&nowhere, 0, q).is_empty(), "{q}");
         }
     }
 }

@@ -49,6 +49,7 @@ impl ChatView {
             effort: defaults::effort_id(self.settings.effort.as_deref()),
             codex_model: self.settings.codex_model.clone(),
             codex_effort: self.settings.codex_effort.clone(),
+            codex_login: Some(self.state.codex_login_default).filter(|n| self.state.codex_login(*n).is_some()).unwrap_or(0),
             ultracode: self.settings.ultracode,
             fast: self.fast,
             mode: self.default_mode(),

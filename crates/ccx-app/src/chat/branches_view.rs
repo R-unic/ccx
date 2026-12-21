@@ -174,7 +174,7 @@ impl ChatView {
         }
         match self.agent {
             ccx_session::Agent::Claude => ccx_history::LocalBackend::default_dir().map(Source::Claude),
-            ccx_session::Agent::Codex => self.codex_bin().map(Source::Codex),
+            ccx_session::Agent::Codex => self.codex_for(self.codex_login).map(Source::Codex),
         }
     }
 

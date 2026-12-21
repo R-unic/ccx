@@ -96,6 +96,7 @@ impl ChatView {
             agent: self.agent,
             codex_model: self.codex_model.clone(),
             codex_effort: self.codex_effort.clone(),
+            codex_login: self.codex_login,
             model: self.model.map(str::to_owned),
             effort: self.effort.map(str::to_owned),
             ultracode: self.ultracode,
@@ -139,9 +140,10 @@ impl ChatView {
             let mut live = self.blank_live(state.cwd);
             let id = state.resume.clone().or_else(|| state.transcript.session_id().map(str::to_owned));
             live.agent = state.agent;
+            live.codex_login = state.codex_login;
             let last = match (id, state.agent) {
                 // Asked here and now (about a second, only after a rebuild): what the process says next follows these rows.
-                (Some(id), ccx_session::Agent::Codex) => self.codex_bin().and_then(|c| {
+                (Some(id), ccx_session::Agent::Codex) => self.codex_for(state.codex_login).and_then(|c| {
                     let turns = ccx_session::codex_history::read_turns(&c, &id).inspect_err(|e| ccx_log::warn!("could not read a running ChatGPT session's history: {e}")).ok()?;
                     chatgpt_history::push_turns(&mut live.transcript, turns)
                 }),

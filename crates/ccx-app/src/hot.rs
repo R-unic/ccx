@@ -398,6 +398,7 @@ pub struct LiveState {
     pub effort: Option<String>,
     pub codex_model: Option<String>,
     pub codex_effort: Option<String>,
+    pub codex_login: u32,
     pub ultracode: bool,
     pub fast: Option<bool>,
     pub mode: PermissionMode,

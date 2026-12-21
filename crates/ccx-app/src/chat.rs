@@ -491,6 +491,10 @@ pub struct ChatView {
     /// The reasoning effort picked for Codex sessions (`None`: the model's default). Kept apart from the Claude
     /// `effort`, whose levels (`max`) Codex rejects; only used while the model lists it.
     codex_effort: Option<String>,
+    /// The ChatGPT login this session runs on (`State::codex_logins`; 0 is Codex's own). Fixed once it has a thread.
+    codex_login: u32,
+    /// ChatGPT logins: what Codex last said about each (`chatgpt_logins.rs`).
+    logins: chatgpt_logins::Logins,
     /// The first-run card (`onboarding.rs`).
     onboard: onboarding::Onboard,
     /// What the CLI picks for model and effort when ccx leaves them unset: (read at, for cwd, result). Re-read every few seconds.
@@ -610,6 +614,7 @@ struct LiveSession {
     model: Option<&'static str>,
     codex_model: Option<String>,
     codex_effort: Option<String>,
+    codex_login: u32,
     effort: Option<&'static str>,
     ultracode: bool,
     /// Fast mode picked in the Fast chip for this session; `None` = whatever the CLI reports (its own settings).
@@ -668,7 +673,7 @@ struct LiveSession {
 /// Exchange every per-session field of `$a` and `$b` (same names on both).
 macro_rules! swap_live {
     ($a:expr, $b:expr) => {
-        swap_live!(@ $a, $b; uid, transcript, list, session, queue, agent, model, effort, codex_model, codex_effort, ultracode, fast, mode, worktree, copy_picked, copy_for_busy, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, keep_list_pinned, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer, term, mcp_off, mcp_off_sent)
+        swap_live!(@ $a, $b; uid, transcript, list, session, queue, agent, model, effort, codex_model, codex_effort, codex_login, ultracode, fast, mode, worktree, copy_picked, copy_for_busy, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, keep_list_pinned, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer, term, mcp_off, mcp_off_sent)
     };
     (@ $a:expr, $b:expr; $($f:ident),*) => { $( std::mem::swap(&mut $a.$f, &mut $b.$f); )* };
 }
@@ -699,6 +704,7 @@ mod hot_reload;
 mod git_view;
 mod branches_view;
 mod chatgpt_history;
+mod chatgpt_logins;
 mod search_view;
 mod usage_view;
 mod improve_view;
@@ -823,6 +829,8 @@ enum Pop {
     Effort,
     Mode,
     Account,
+    /// The ChatGPT login of a new session (`chatgpt_logins.rs`).
+    Login,
 }
 
 /// True when `dir` or a parent has a `.git` entry (a folder, or a file for a worktree). No git process is spawned.
@@ -1300,6 +1308,8 @@ impl ChatView {
             codex_listing: false,
             codex_model: None,
             codex_effort: None,
+            codex_login: 0,
+            logins: Default::default(),
             onboard: Default::default(),
             cli_defaults: Default::default(),
             chips_compact: Default::default(),
@@ -1414,6 +1424,7 @@ impl ChatView {
             this.effort = defaults::effort_id(this.settings.effort.as_deref());
             this.ultracode = this.settings.ultracode;
             (this.codex_model, this.codex_effort) = (this.settings.codex_model.clone(), this.settings.codex_effort.clone());
+            this.codex_login = Some(this.state.codex_login_default).filter(|n| this.state.codex_login(*n).is_some()).unwrap_or(0);
         }
         this.worktree = this.settings.worktree_default();
         this.launch = defaults::LaunchFlags::of(&this.opts, &this.settings);

@@ -629,6 +629,23 @@ fn tool_result(item: &Value) -> (bool, String) {
     }
 }
 
+/// Who a Codex home is signed in as, from `account/read`: nothing more than Codex itself reports (no token is read).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccountInfo {
+    pub signed_in: bool,
+    /// `chatgpt` or `apiKey`.
+    pub kind: Option<String>,
+    pub email: Option<String>,
+    pub plan: Option<String>,
+}
+
+/// The answer to `account/read`: `account` is null when the home has no login (live 2026-12-20).
+pub fn account_info(result: &Value) -> AccountInfo {
+    let a = &result["account"];
+    let text = |k: &str| a[k].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+    AccountInfo { signed_in: a.is_object(), kind: text("type"), email: text("email"), plan: text("planType") }
+}
+
 /// The answer to `account/rateLimits/read`, as the same event the `account/rateLimits/updated` notification makes.
 /// `None` when it carries no window (an API-key login has none).
 pub fn rate_limits_result(result: &Value) -> Option<RateLimit> {
@@ -798,6 +815,11 @@ pub mod out {
     /// Name a thread (`thread/name/set`); Codex never names one itself over app-server.
     pub fn thread_name_set(id: u64, thread: &str, name: &str) -> String {
         json!({"id": id, "method": "thread/name/set", "params": {"threadId": thread, "name": name}}).to_string()
+    }
+
+    /// `refreshToken: false`: only what Codex already knows, so asking never renews a login.
+    pub fn account_read(id: u64) -> String {
+        json!({"id": id, "method": "account/read", "params": {"refreshToken": false}}).to_string()
     }
 
     pub fn rate_limits(id: u64) -> String {
@@ -1387,6 +1409,14 @@ mod tests {
         assert_eq!(results[2].subtype, "interrupted");
         assert!(!results[2].is_error);
         assert_eq!(results[2].session_id, "01a28a35-c76a-76b2-8f05-add5689f534c");
+    }
+
+    #[test]
+    fn account_read_says_who_or_nobody() {
+        let a = account_info(&json!({"account": {"type": "chatgpt", "email": "<email>", "planType": "plus"}, "requiresOpenaiAuth": true}));
+        assert_eq!(a, AccountInfo { signed_in: true, kind: Some("chatgpt".into()), email: Some("<email>".into()), plan: Some("plus".into()) });
+        assert_eq!(account_info(&json!({"account": null, "requiresOpenaiAuth": true})), AccountInfo::default());
+        assert_eq!(account_info(&json!({"account": {"type": "apiKey"}})).kind.as_deref(), Some("apiKey"));
     }
 
     #[test]

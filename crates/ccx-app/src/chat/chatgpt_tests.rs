@@ -249,3 +249,53 @@ fn a_rebuild_keeps_a_chatgpt_session_on_its_process(cx: &mut TestAppContext) {
     assert_eq!(texts(&turns), ["one", "two"]);
     let _ = std::fs::remove_file(&turns);
 }
+
+/// A session on an extra ChatGPT login runs Codex in that login's folder and is remembered on it; once it has a
+/// thread it stays there, and the login cannot be removed under it.
+#[gpui::test]
+fn a_session_on_another_login_runs_codex_in_its_folder(cx: &mut TestAppContext) {
+    let (turns, threads) = (log("login"), log("login-threads"));
+    let (view, cx) = open_env(cx, vec![("MOCK_CLAUDE_TURNS_LOG".into(), turns.clone().into()), ("MOCK_CLAUDE_THREADS_LOG".into(), threads.clone().into())]);
+    let (id, dir) = view.update(cx, |v, cx| {
+        assert!(v.login_chip(cx).is_none() || !v.state.codex_logins.is_empty(), "one login: nothing to pick");
+        let id = v.state.add_codex_login();
+        assert!(v.login_chip(cx).is_some(), "two logins to choose from");
+        v.set_session_login(id, cx);
+        assert_eq!(v.codex_login, id);
+        (id, v.login_home(id).unwrap())
+    });
+    send(&view, cx, "hi");
+    wait(&view, cx, "the turn", |v| idle(v) && v.turns == 1);
+    // Read as text: the process warmed before the pick may still be writing, and its lines can interleave.
+    let home = serde_json::to_string(&dir.to_string_lossy()).unwrap();
+    assert!(std::fs::read_to_string(&threads).unwrap_or_default().contains(&format!("\"home\":{home}")), "Codex ran in the login's folder");
+    view.update(cx, |v, cx| {
+        assert_eq!(v.state.codex_login_of("mock-thread"), id, "remembered, so the thread reopens on its login");
+        v.set_session_login(0, cx);
+        assert_eq!(v.codex_login, id, "a conversation stays on its login");
+        v.remove_chatgpt_login(id, cx);
+        v.remove_chatgpt_login(id, cx);
+        assert!(v.state.codex_login(id).is_some(), "not removed under a running session");
+    });
+    for p in [&turns, &threads] {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// The Accounts page asks each login's Codex who is signed in, with the plan and its windows.
+#[gpui::test]
+fn each_login_says_who_is_signed_in_with_plan_and_usage(cx: &mut TestAppContext) {
+    let turns = log("login-status");
+    let (view, cx) = open(cx, &turns);
+    view.update(cx, |v, _| {
+        v.state.add_codex_login();
+        v.refresh_logins();
+    });
+    wait(&view, cx, "both answers", |v| v.chatgpt_login_ids().iter().all(|id| v.login_status(*id).is_some_and(|s| s.account.is_some())));
+    view.read_with(cx, |v, _| {
+        for id in v.chatgpt_login_ids() {
+            assert_eq!(chatgpt_logins::status_line(v.login_status(id).as_ref()), "mock@example.com · Plus · 5-hour 12% · weekly 34%");
+        }
+    });
+    let _ = std::fs::remove_file(&turns);
+}

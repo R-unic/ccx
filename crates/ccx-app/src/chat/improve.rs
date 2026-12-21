@@ -272,7 +272,7 @@ impl ChatView {
                 return cx.notify();
             }
         }
-        let codex = self.codex_bin();
+        let codex = self.codex_for(self.state.codex_login_of(&id));
         let fallback = self.cwd.clone();
         let thread = id.clone();
         self.improve.running.insert(id.clone());

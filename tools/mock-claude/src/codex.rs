@@ -30,7 +30,7 @@ fn log(var: &str, v: &Value) {
 }
 
 fn log_request(msg: &Value) {
-    log("MOCK_CLAUDE_THREADS_LOG", &json!({"method": msg["method"], "params": msg["params"]}));
+    log("MOCK_CLAUDE_THREADS_LOG", &json!({"method": msg["method"], "params": msg["params"], "home": std::env::var("CODEX_HOME").ok()}));
 }
 
 pub fn run() {

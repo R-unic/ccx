@@ -289,6 +289,7 @@ impl ChatView {
         if self.is_chatgpt(&id) {
             let mut live = self.blank_live(cwd);
             live.agent = ccx_session::Agent::Codex;
+            live.codex_login = self.state.codex_login_of(&id);
             live.resume = Some(id.clone());
             live.worktree = false;
             let uid = live.uid;

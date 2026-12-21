@@ -2,7 +2,8 @@
 //! starts a short-lived hidden process, asks once and ends it, so it blocks: call it from a worker thread.
 
 use ccx_proc::{spawn_hidden, SpawnSpec};
-use ccx_proto::codex::{out, parse_search, parse_thread_list, thread_turns, SearchHit, ThreadEntry, ThreadSummary, ThreadTurn, Translator};
+use ccx_proto::codex::{account_info, out, parse_search, parse_thread_list, rate_limits_result, thread_turns, AccountInfo, SearchHit, ThreadEntry, ThreadSummary, ThreadTurn, Translator};
+use ccx_proto::RateLimit;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -207,6 +208,20 @@ pub fn read_turns(codex: &Codex, thread: &str) -> std::io::Result<Vec<ThreadTurn
 /// history, so there is no index here.
 pub fn search_text(codex: &Codex, term: &str, limit: u32) -> std::io::Result<Vec<SearchHit>> {
     Ok(parse_search(&call(codex, |id| out::thread_search(id, term, limit))?))
+}
+
+/// Who this home is signed in as, and its plan windows (`None` without a login, or for an API key, which has none).
+pub fn account(codex: &Codex) -> std::io::Result<(AccountInfo, Option<RateLimit>)> {
+    let who = account_info(&call(codex, out::account_read)?);
+    // Codex refuses the windows without a login ("authentication required"): not an error here.
+    let limits = if who.signed_in { call(codex, out::rate_limits).ok().and_then(|r| rate_limits_result(&r)) } else { None };
+    Ok((who, limits))
+}
+
+/// Stop the kept server of `codex`, so the next call starts one that reads the home afresh (after a sign-in or a
+/// sign-out by the CLI, which the running server would not see).
+pub fn forget(codex: &Codex) {
+    SERVERS.lock().unwrap_or_else(|e| e.into_inner()).retain(|k| k.codex != *codex);
 }
 
 /// Move a thread to Codex's archive, out of its list (`codex unarchive <id>` brings it back).

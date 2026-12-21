@@ -52,6 +52,22 @@ pub struct State {
     /// M15: session id -> the coding agent's key (`"codex"`) for sessions that did not run on Claude. The CLI's files
     /// do not say which agent wrote them; no entry means Claude, which is every session that predates agents.
     pub agents: BTreeMap<String, String>,
+    /// M15: ChatGPT logins ccx keeps besides Codex's own, each a `CODEX_HOME` folder `%APPDATA%\ccx\codex\<id>`.
+    /// Labels only: what Codex writes in those folders (its login included) is never read.
+    pub codex_logins: Vec<CodexLogin>,
+    /// Session id -> the `codex_logins` id it ran on. No entry: Codex's own login (`~/.codex`).
+    pub codex_login_of: BTreeMap<String, u32>,
+    /// The login new ChatGPT sessions start on: 0 is Codex's own.
+    pub codex_login_default: u32,
+    /// The highest login number handed out. Numbers are never reused, so a folder left behind is never taken over.
+    pub codex_login_last: u32,
+}
+
+/// One extra ChatGPT login: its folder is named by `id`, never by anything read from a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodexLogin {
+    pub id: u32,
+    pub label: String,
 }
 
 /// Move `items[from]` to index `to` (the others shift). Out-of-range or equal indices do nothing; true if it moved.
@@ -147,6 +163,42 @@ impl State {
         self.mcp_off.remove(session_id);
         self.forks.remove(session_id);
         self.agents.remove(session_id);
+        self.codex_login_of.remove(session_id);
+    }
+
+    /// A new extra ChatGPT login, numbered after the highest one ever handed out (from 1); its id.
+    pub fn add_codex_login(&mut self) -> u32 {
+        let id = self.codex_logins.iter().map(|l| l.id).max().unwrap_or(0).max(self.codex_login_last) + 1;
+        self.codex_login_last = id;
+        self.codex_logins.push(CodexLogin { id, label: format!("Login {}", id + 1) });
+        id
+    }
+
+    /// Forget an extra login: sessions that ran on it, and the default if it was one, go back to Codex's own.
+    pub fn remove_codex_login(&mut self, id: u32) {
+        self.codex_logins.retain(|l| l.id != id);
+        self.codex_login_of.retain(|_, l| *l != id);
+        if self.codex_login_default == id {
+            self.codex_login_default = 0;
+        }
+    }
+
+    /// The extra login `id` still listed; `None` for 0 (Codex's own) or one removed since.
+    pub fn codex_login(&self, id: u32) -> Option<&CodexLogin> {
+        self.codex_logins.iter().find(|l| l.id == id)
+    }
+
+    /// The login a ChatGPT session ran on: 0 for Codex's own, and for an extra login removed since.
+    pub fn codex_login_of(&self, session_id: &str) -> u32 {
+        self.codex_login_of.get(session_id).copied().filter(|id| self.codex_login(*id).is_some()).unwrap_or(0)
+    }
+
+    /// Remember the login `session_id` runs on (0 clears the entry). True when something changed.
+    pub fn set_codex_login_of(&mut self, session_id: &str, id: u32) -> bool {
+        if id == 0 {
+            return self.codex_login_of.remove(session_id).is_some();
+        }
+        self.codex_login_of.insert(session_id.to_owned(), id) != Some(id)
     }
 
     /// The agent key `session_id` ran on, `None` for Claude (and for sessions ccx never recorded).
@@ -273,6 +325,19 @@ mod tests {
         assert!(!move_item(&mut v, 1, 1));
         assert!(!move_item(&mut v, 3, 0));
         assert!(!move_item(&mut v, 0, 3));
+    }
+
+    #[test]
+    fn chatgpt_logins_number_up_and_removing_one_sends_its_sessions_home() {
+        let mut s = State::default();
+        assert_eq!((s.add_codex_login(), s.add_codex_login()), (1, 2));
+        assert_eq!(s.codex_login(2).map(|l| l.label.as_str()), Some("Login 3"), "Codex's own is login 1");
+        assert!(s.set_codex_login_of("t", 2) && !s.set_codex_login_of("t", 2));
+        s.codex_login_default = 2;
+        s.remove_codex_login(2);
+        assert_eq!((s.codex_login_of("t"), s.codex_login_default), (0, 0));
+        assert_eq!(s.add_codex_login(), 3, "a removed number never comes back");
+        assert!(s.set_codex_login_of("u", 1) && s.set_codex_login_of("u", 0) && s.codex_login_of.is_empty());
     }
 
     #[test]

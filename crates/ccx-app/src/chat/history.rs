@@ -175,7 +175,7 @@ impl ChatView {
         let cancel = Arc::new(AtomicBool::new(false));
         self.search_cancel = cancel.clone();
         let cached = self.all_sessions.clone();
-        let codex = self.codex_program();
+        let codex = self.codex_programs();
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(250)).await;
@@ -187,8 +187,8 @@ impl ChatView {
                 .spawn(async move {
                     let all = cached.unwrap_or_else(|| Arc::new(ccx_history::LocalBackend::default_dir().map(|d| ccx_history::scan_dir(&d)).unwrap_or_default()));
                     let mut hits = ccx_history::search(&all, &q, &cancel);
-                    if let Some(program) = codex.filter(|_| !cancel.load(Ordering::Relaxed)) {
-                        hits.extend(codex_search(&program, &q));
+                    for (login, program) in codex.iter().filter(|_| !cancel.load(Ordering::Relaxed)) {
+                        hits.extend(codex_search(program, *login, &q));
                     }
                     (hits, all)
                 })
@@ -233,7 +233,7 @@ impl ChatView {
     fn load_saved(&mut self, folders: Vec<PathBuf>, cx: &mut Context<Self>) {
         self.swap_saved();
         let archived = self.state.archived.clone();
-        let codex = self.codex_program();
+        let codex = self.codex_programs();
         let limit = self.codex_limit;
         cx.spawn(async move |this, cx| {
             let (found, more) = cx
@@ -244,9 +244,9 @@ impl ChatView {
                     let lists = ccx_history::LocalBackend::default_dir().map(|d| ccx_history::recent_sessions(&d, &envs, 30, |id| archived.contains(id))).unwrap_or_default();
                     let mut found = folders.into_iter().zip(lists).collect::<Vec<_>>();
                     let mut more = Vec::new();
-                    if let Some(program) = codex {
+                    for (login, program) in &codex {
                         for (folder, list) in &mut found {
-                            let (rows, has_more) = codex_saved(&program, folder, limit);
+                            let (rows, has_more) = codex_saved(program, *login, folder, limit);
                             more.push((folder.clone(), has_more));
                             merge_codex_threads(list, rows, |id| archived.contains(id));
                         }
@@ -262,9 +262,8 @@ impl ChatView {
                 if changed {
                     this.save_state();
                 }
-                if let Some((_, m)) = more.iter().find(|(f, _)| *f == this.saved_for) {
-                    this.codex_more = *m;
-                }
+                // More on any login shows the link.
+                this.codex_more = more.iter().any(|(f, m)| *f == this.saved_for && *m);
                 for (folder, list) in found {
                     if folder == this.saved_for {
                         this.saved = list;

@@ -86,7 +86,7 @@ impl ChatView {
             self.state.forget(&id);
             return; // tests must never touch the real history
         }
-        let codex = self.is_chatgpt(&id).then(|| self.codex_bin());
+        let codex = self.is_chatgpt(&id).then(|| self.codex_for(self.state.codex_login_of(&id)));
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
