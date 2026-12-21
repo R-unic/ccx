@@ -2,6 +2,42 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.56.0] - 2026-12-21
+
+### Features
+
+- chat: Show how long a thought took in its Thought row, for agents that send no thinking text (`4e50c93`)
+- codex: Send ccx's guidance to Codex as developer instructions and tell agents that "continue X" means do the work (`07bc8c7`)
+- accounts: Show the ChatGPT sign-in link and one-time code, add a device-code sign-in and Sign out (`55a219e`)
+- chat: Show a working line under the last message while a turn runs and nothing else shows progress (`6210349`)
+- codex: Offer each ChatGPT model's own reasoning levels in the effort chip and send the pick with every turn (`a7ec00a`)
+- codex: Name a ChatGPT session from the first sentence of its prompt and save it as the thread name (`1e3b2e2`)
+- chat: Show an image's file path in its thumbnail tooltip and in the full-size view (`4c3c608`)
+- chat: Count shell-written files as edits in the run summary and the Edited-files card (`d98bfe2`)
+- accounts: Split the Accounts page into Claude and ChatGPT sections (`ac4bca5`)
+
+### Fixes
+
+- chat: Remove redundant working footer (`5085465`)
+- chat: Show message token counts on hover again by restoring the visibility-based reveal (`a735ab4`)
+- chat: Name the agent in the permission prompt title instead of always saying Claude (`00c075f`)
+- chat: Leave files another session edited off this session's Edited-files card (`0910218`)
+- settings: Stop the Plan limits row naming 5-hour and weekly windows for accounts with other windows (`0220ee9`)
+- chat: Stop the plan usage chip tooltip naming 5-hour and weekly limits for accounts with other windows (`993ff7f`)
+- chat: Stop showing another session's file changes as this turn's Edited files card (`2915650`)
+- codex: Look up hook trust off the window thread so unticking Separate copy on a ChatGPT session no longer freezes it for 3 seconds (`0163158`)
+- chat: Show message token counts by pushing messages aside instead of overlapping or leaving a gap (`160ed61`)
+- codex: Show reasoning, replies and tool calls as they happen and use Codex's thread name as the title (`43a963b`)
+- agents: Warm a process after switching agent so the first ChatGPT message does not freeze the window (`7c1d222`)
+- markdown: Render links to file paths containing spaces as links (`b2e67cb`)
+- drafts: Refresh the stored draft when a message is sent so the sidebar stops showing a stale draft (`49b3a9c`)
+- agents: List ChatGPT models, start on the login's default and stop reporting a deliberate exit as a crash (`6da9e8a`)
+
+### Other changes
+
+- chat: Read a folder's git HEAD off the UI thread when switching or closing sessions (`c521b62`)
+- codex: Keep one app-server for history reads so opening an old ChatGPT thread skips the process start (`a39009e`)
+
 ## [0.55.0] - 2026-12-19
 
 ### Features
