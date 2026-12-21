@@ -615,17 +615,6 @@ impl ChatView {
                                     cx.notify();
                                 }))
                         }))
-                        .children((!searching && !self.show_archived && self.codex_more).then(|| {
-                            div()
-                                .id("saved-codex-more")
-                                .cursor_pointer()
-                                .hover(|d| d.text_color(theme::accent()))
-                                .child(ui::spaced_glyph("More ChatGPT", 12., theme::sidebar_dim()))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.codex_limit += chatgpt_history::CODEX_PAGE;
-                                    this.refresh_saved(cx);
-                                }))
-                        }))
                         .children((!searching && (archived_here > 0 || self.show_archived)).then(|| {
                             div()
                                 .id("saved-archived-toggle")
@@ -726,6 +715,22 @@ impl ChatView {
                                 this.open_session_menu(e.position, Some(mid.clone()), None, mtitle.clone(), cx)
                             }));
                         headed(head, row)
+                    }))
+                    // Codex lists its threads a page at a time: the next page loads from the end of the list.
+                    .children((!searching && !self.show_archived && self.codex_more).then(|| {
+                        div()
+                            .id("saved-codex-more")
+                            .w_full()
+                            .px_2()
+                            .py_1()
+                            .rounded(ui::radius(8.))
+                            .cursor_pointer()
+                            .hover(|d| d.bg(theme::hover_bg()))
+                            .child(ui::spaced_glyph("Show older ChatGPT sessions", 12., theme::sidebar_dim()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.codex_limit += chatgpt_history::CODEX_PAGE;
+                                this.refresh_saved(cx);
+                            }))
                     })),
             ).child(ui::scrollbar("saved", self.scrolls.saved.clone())))
             .child(self.page_buttons(cx))

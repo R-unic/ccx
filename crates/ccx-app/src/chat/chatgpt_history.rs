@@ -5,7 +5,7 @@ use super::*;
 use ccx_proto::codex::{ThreadEntry, ThreadSummary, ThreadTurn};
 use ccx_session::codex_history::{self, Codex};
 
-/// Saved ChatGPT threads listed per folder at first, and added by each "More ChatGPT" click.
+/// Saved ChatGPT threads listed per folder at first, and added by each "Show older ChatGPT sessions" click at the end of the list.
 pub(super) const CODEX_PAGE: u32 = 30;
 
 /// A saved Codex thread has no file: its `SessionInfo::path` is this prefix and the thread id.
