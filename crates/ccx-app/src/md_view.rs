@@ -16,6 +16,40 @@ use std::time::{Duration, Instant};
 /// The code block whose Copy button was clicked last, and when: drives the short "Copied" state.
 static COPIED: Mutex<Option<(usize, Instant)>> = Mutex::new(None);
 
+/// Code blocks (by row id) switched to their Preview; markdown and html fences start on Source.
+static PREVIEWING: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+/// Parsed previews by (is html, source), so a repaint does not parse again.
+type PreviewCache = Mutex<Option<std::collections::HashMap<(bool, String), PreviewBlocks>>>;
+type PreviewBlocks = std::sync::Arc<Vec<Block>>;
+static PREVIEWS: PreviewCache = Mutex::new(None);
+
+/// `Some(is_html)` for fences that have a preview.
+fn preview_kind(lang: Option<&str>) -> Option<bool> {
+    match lang?.trim().to_ascii_lowercase().as_str() {
+        "markdown" | "md" => Some(false),
+        "html" | "htm" => Some(true),
+        _ => None,
+    }
+}
+
+fn preview_blocks(html: bool, src: &str) -> PreviewBlocks {
+    let key = (html, src.to_string());
+    if let Some(hit) = PREVIEWS.lock().ok().and_then(|g| g.as_ref().and_then(|m| m.get(&key).cloned())) {
+        return hit;
+    }
+    let md = if html { ccx_md::html_to_markdown(src) } else { src.to_string() };
+    let blocks = std::sync::Arc::new(ccx_md::parse_blocks(&md));
+    if let Ok(mut g) = PREVIEWS.lock() {
+        let m = g.get_or_insert_with(Default::default);
+        if m.len() >= 32 {
+            m.clear();
+        }
+        m.insert(key, blocks.clone());
+    }
+    blocks
+}
+
 /// A list item's marker column, in rems so it grows with the interface font like the text beside it.
 const MARKER_W: Rems = Rems(1.375);
 const MARKER_H: Rems = Rems(1.25);
@@ -187,6 +221,9 @@ fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
         None => StyledText::new(text.clone()),
     };
     let diagram = crate::mermaid::is_mermaid(c.lang.as_deref()).then(|| crate::mermaid::picture(&c.text)).flatten();
+    let kind = preview_kind(c.lang.as_deref());
+    let previewing = kind.is_some() && PREVIEWING.lock().is_ok_and(|g| g.contains(&id));
+    let preview = kind.filter(|_| previewing).map(|html| preview_blocks(html, &c.text));
     let copy_text = c.text.clone();
     let copied = COPIED.lock().ok().and_then(|g| *g).is_some_and(|(i, t)| i == id && t.elapsed() < Duration::from_millis(1500));
     let lang = c.lang.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| "text".into());
@@ -217,7 +254,33 @@ fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
                 .text_color(theme::dim())
                 .child(div().font_family(ui::MONO).child(lang))
                 .child(
-                    div().flex().items_center().gap_1().children(run_info.map(|info| {
+                    div().flex().items_center().gap_1().children(kind.map(|_| {
+                        div()
+                            .id(("preview", id))
+                            .flex()
+                            .items_center()
+                            .px_2()
+                            .py(px(2.))
+                            .rounded(ui::radius(6.))
+                            .cursor_pointer()
+                            .text_color(theme::accent())
+                            .hover(|s| s.bg(theme::surface()))
+                            .active(|s| s.opacity(0.7))
+                            .tooltip(ui::tip("Switch between the source and how it looks rendered"))
+                            .child(ui::spaced_glyph(if previewing { "</> Source" } else { "◉ Preview" }, 14., theme::accent()))
+                            .on_click(move |_, w, _| {
+                                if let Ok(mut g) = PREVIEWING.lock() {
+                                    match g.iter().position(|&i| i == id) {
+                                        Some(p) => {
+                                            g.remove(p);
+                                        }
+                                        None => g.push(id),
+                                    }
+                                }
+                                w.refresh();
+                            })
+                    }))
+                    .children(run_info.map(|info| {
                         let code = c.text.clone();
                         div()
                             .id(("run", id))
@@ -269,6 +332,20 @@ fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
                 ),
         )
         .child(match diagram {
+            _ if preview.is_some() => {
+                let blocks = preview.unwrap_or_default();
+                div()
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .font_family(ui::SANS)
+                    .text_color(theme::text())
+                    .children(blocks.iter().enumerate().map(|(i, b)| render_block(b, id * 64 + i + 1, p)))
+                    .into_any_element()
+            }
             // A Mermaid fence that parses is shown as its picture; the source stays one Copy click away.
             Some(image) => div().w_full().p_3().flex().justify_center().child(img(image).max_w_full().max_h(px(560.)).object_fit(ObjectFit::Contain)).into_any_element(),
             None => div().px_3().py_2().font_family(ui::MONO).text_size(ui::code_size()).child(select::text(p.next(), body, text)).into_any_element(),

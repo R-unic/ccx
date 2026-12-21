@@ -41,6 +41,10 @@ The crate list is in [handoff.md](handoff.md#repository-layout).
 - A `mermaid` fence that parses is drawn as a picture (`ccx-app/src/mermaid.rs`: `mermaid-rs-renderer` lays it out to
   SVG in pure Rust, GPUI rasterizes it, cached by source). Source that does not parse, such as a half-streamed block,
   stays a normal code block; Copy always copies the source.
+- `markdown`/`md` and `html`/`htm` fences get a Source/Preview toggle (starts on Source). Markdown is rendered by the
+  normal block view; HTML goes through `ccx_md::html_to_markdown` first, a small tag walker that keeps headings,
+  paragraphs, lists, links, tables, `pre` and inline styles and drops scripts, styles and images (shown as
+  `[image: alt]`). There is no web engine, so CSS and layout are not applied.
 - History is read lazily and never written to.
 - No timers while idle where avoidable; animation stops when the window is not active.
 

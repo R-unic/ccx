@@ -212,12 +212,13 @@ Tiny dependency-free file logger.
 
 `crates/ccx-md`
 
-Incremental markdown for the transcript: block model, parser, streaming accumulator, worker-thread highlighting.
+Incremental markdown for the transcript: block model, parser, streaming accumulator, worker-thread highlighting, HTML-to-markdown for previews.
 
 | Module | Purpose |
 |---|---|
 | `block` | UI-agnostic markdown block model. No GPUI types here, so it is cheap to test. |
 | `hl` | Syntax highlighting on a worker thread. |
+| `html` | HTML -> markdown for the preview of embedded HTML: a small tag walker for the common document tags, with no scripts, styles, images or network, so the result is shown by the ordinary markdown view. |
 | `incremental` | Streaming markdown: finished blocks are parsed once and never touched again; only the open tail is re-parsed. |
 | `parse` | pulldown-cmark events -> [`Block`]s. |
 
