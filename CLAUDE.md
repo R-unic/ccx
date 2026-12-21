@@ -67,3 +67,5 @@ When behavior, settings, UI or commands change, update docs in the same turn (se
 - After adding a field to `settings::Settings` (or another widely built struct), Grep for `Settings {` and update every full initializer, including the test literal in `crates/ccx-app/src/settings.rs`, before running tests.
 - Before committing, run `rtk proxy git status --short` the first time (not the filtered form), and read diffs with `rtk proxy git diff -- <paths>` a few files at a time, not the whole tree.
 - Ignored real-`codex` tests (`--run-ignored all`, `--test real_codex -- --ignored`) can take ~45 s and fail on a timeout: run one by name, once, and write its output to a file under `D:/ccx-probe/<task>` instead of re-running with different `Select-String` filters.
+- Read fixtures (`fixtures/**/*.jsonl`) from Python with `encoding='utf-8-sig'`: some start with a BOM and `json.loads` fails on it.
+- Also too big to Read whole: `ccx-session/src/session.rs`, `ccx-proto/src/codex.rs`, `ccx-app/src/chat/{session_ctl,rewind,limit}.rs` and `docs/design/agents.md`. Grep for the symbol or heading, then Read with offset/limit.
