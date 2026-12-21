@@ -110,13 +110,17 @@ impl ChatView {
         }
     }
 
-    /// The ChatGPT model this session runs: the pick, else the login's default (once the list is known).
+    /// The ChatGPT model this session runs: the pick, else what its thread reports, else the login's default (once the
+    /// list is known).
     fn codex_model_info(&self) -> Option<&ccx_proto::codex::CodexModel> {
         let list = self.codex_models.as_ref()?;
-        match self.codex_model_for_spawn() {
-            Some(id) => list.iter().find(|m| m.id == id),
-            None => list.iter().find(|m| m.is_default),
-        }
+        let id = self.codex_model_for_spawn().or_else(|| self.transcript.init.as_ref().map(|i| i.model.clone()));
+        id.and_then(|id| list.iter().find(|m| m.id == id)).or_else(|| list.iter().find(|m| m.is_default))
+    }
+
+    /// Its name for the chip: the list's, else the id the thread reports.
+    fn codex_model_name(&self) -> Option<String> {
+        self.codex_model_info().map(|m| m.name.clone()).or_else(|| self.codex_model.clone()).or_else(|| self.transcript.init.as_ref().map(|i| i.model.clone()).filter(|m| !m.is_empty()))
     }
 
     /// The reasoning efforts the session's ChatGPT model accepts, as (level, description); empty until the list is read.
@@ -124,11 +128,11 @@ impl ChatView {
         self.codex_model_info().map_or(&[], |m| m.efforts.as_slice())
     }
 
-    /// The effort sent to Codex: the pick, only while the model lists it (a level of another model, or Claude's `max`,
-    /// would be rejected). `None` leaves the model's default.
+    /// The effort sent to Codex: the pick, only while the model lists it (a level of another model would be rejected);
+    /// before the list is read, the pick as it was last made. `None` leaves the model's default.
     pub(super) fn codex_effort_for_spawn(&self) -> Option<String> {
         let pick = self.codex_effort.as_ref()?;
-        self.codex_efforts().iter().any(|(l, _)| l == pick).then(|| pick.clone())
+        (self.codex_models.is_none() || self.codex_efforts().iter().any(|(l, _)| l == pick)).then(|| pick.clone())
     }
 
     /// The effort a ChatGPT session runs at: the valid pick, else the model's own default.
@@ -136,32 +140,34 @@ impl ChatView {
         self.codex_effort_for_spawn().or_else(|| self.codex_model_info().and_then(|m| m.default_effort.clone()))
     }
 
-    /// Pick a Codex reasoning effort (`None`: the model's default). Sent with every turn, so a respawn is enough.
-    fn set_codex_effort(&mut self, e: Option<String>, cx: &mut Context<Self>) {
+    /// Pick a Codex reasoning effort (`None`: the model's default) for this session and new ones.
+    pub(super) fn set_codex_effort(&mut self, e: Option<String>, cx: &mut Context<Self>) {
         if self.busy() || self.codex_effort == e {
             return;
         }
+        self.settings.codex_effort = e.clone();
+        self.settings.save();
         self.codex_effort = e;
-        self.restart_for_settings(cx);
+        self.apply_codex_pick(cx);
     }
 
-    /// Pick a ChatGPT model: this session (or a new one in the same folder) runs on Codex with it.
-    fn pick_codex_model(&mut self, id: &str, cx: &mut Context<Self>) {
+    /// Pick a ChatGPT model for this session (or a new one in the same folder, if this one is Claude's) and new ones.
+    pub(super) fn pick_codex_model(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.busy() {
             return;
         }
-        let changed = self.codex_model.as_deref() != Some(id);
-        self.codex_model = Some(id.to_owned());
-        let was_codex = self.agent == ccx_session::Agent::Codex;
+        self.settings.codex_model = Some(id.to_owned());
+        self.settings.save();
         self.use_agent_here(ccx_session::Agent::Codex, cx);
-        // A thread keeps the model it started on: a new model means a fresh process, or a new session once the
-        // conversation has begun.
-        if was_codex && changed {
-            if self.blank_session() {
-                self.drop_warm_process();
-            } else {
-                self.new_session(self.cwd.clone(), cx);
-            }
+        self.codex_model = Some(id.to_owned());
+        self.apply_codex_pick(cx);
+    }
+
+    /// The next turn takes the picks: no restart, and the thread goes on. "Auto" is sent as the model's own level, since a
+    /// thread keeps the last one it was told.
+    fn apply_codex_pick(&mut self, cx: &mut Context<Self>) {
+        if let Some(s) = self.session.as_ref().filter(|s| s.is_alive()) {
+            s.set_codex_model(self.codex_model_for_spawn().as_deref(), self.codex_effort_now().as_deref());
         }
         cx.notify();
     }
@@ -234,12 +240,7 @@ impl ChatView {
         let (model_label, model_short) = match MODELS.iter().find(|(_, m)| *m == self.model) {
             // A ChatGPT session ignores the Claude / local pick: name the agent, not the leftover model.
             _ if self.agent == ccx_session::Agent::Codex => {
-                // The picked model's name, else the login's default once the list is known.
-                let name = self.codex_models.as_ref().and_then(|l| match self.codex_model_for_spawn() {
-                    Some(id) => l.iter().find(|m| m.id == id),
-                    None => l.iter().find(|m| m.is_default),
-                });
-                name.map_or(("ChatGPT".to_owned(), "ChatGPT".to_owned()), |m| (format!("ChatGPT · {}", m.name), m.name.clone()))
+                self.codex_model_name().map_or(("ChatGPT".to_owned(), "ChatGPT".to_owned()), |n| (format!("ChatGPT · {n}"), n))
             }
             Some((l, Some(_))) => (l.to_string(), l.to_string()),
             _ if self.model.and_then(crate::local_models::local_name).is_some() => {
@@ -323,7 +324,8 @@ impl ChatView {
 
     /// The Fast chip's text, or `None` when it is switched off in Settings. Compact: without speeds or the reason.
     fn fast_label(&self) -> Option<String> {
-        if !self.settings.fast_chip {
+        // Fast mode is Claude Code's; the Codex speed tiers belong to plans this build has not seen.
+        if !self.settings.fast_chip || self.agent != ccx_session::Agent::Claude {
             return None;
         }
         let compact = self.chips_compact.get();
@@ -446,7 +448,16 @@ impl ChatView {
                 let switch_cost = crate::tips::model_switch_cost(self.transcript.context_tokens);
                 let default_now = self.transcript.init.as_ref().map(|i| i.model.clone()).filter(|m| !m.is_empty() && self.model.is_none()).or_else(|| self.with_cli_defaults(|d| d.model.clone()));
                 let head = |t: &str, note: Option<&str>| ("", theme::dim(), t.to_owned(), note.map(str::to_owned), false, None::<Act>);
-                let mut rows = vec![head("Claude", switch_cost.as_deref())]; // a different model starts from a cold cache: say so once, not on every row
+                // A different model starts from a cold cache, and the other agent from an empty conversation: said once, on
+                // the heading, not on every row.
+                let note = |a: ccx_session::Agent| {
+                    if a == self.agent {
+                        switch_cost.clone()
+                    } else {
+                        (!self.blank_session()).then(|| format!("Opens a new {} session in this folder", a.name()))
+                    }
+                };
+                let mut rows = vec![head("Claude", note(ccx_session::Agent::Claude).as_deref())];
                 rows.extend(MODELS
                     .iter()
                     .map(|(l, m)| {
@@ -462,7 +473,7 @@ impl ChatView {
                             t.set_model(m, cx)
                         }) as Act))
                     }));
-                rows.push(head("GPT", None));
+                rows.push(head("ChatGPT", note(ccx_session::Agent::Codex).as_deref()));
                 let codex_sub = match ccx_session::Agent::Codex.unavailable() {
                     Some(why) => why,
                     None if self.agent == ccx_session::Agent::Codex => "This session runs on ChatGPT; the model is the one your Codex login picks".to_owned(),
@@ -471,10 +482,10 @@ impl ChatView {
                 };
                 match self.codex_models.as_ref().filter(|l| !l.is_empty()).filter(|_| ccx_session::Agent::Codex.unavailable().is_none()) {
                     Some(list) => {
-                        let picked = self.codex_model_for_spawn();
+                        let now = self.codex_model_info().map(|m| m.id.clone());
                         for m in list {
                             let id = m.id.clone();
-                            let on = self.agent == ccx_session::Agent::Codex && picked.as_deref().map_or(m.is_default, |p| p == m.id);
+                            let on = self.agent == ccx_session::Agent::Codex && now.as_deref() == Some(m.id.as_str());
                             let sub = if m.description.is_empty() { None } else { Some(m.description.clone()) };
                             rows.push(("◈", theme::dim(), m.name.clone(), sub, on, Some(Box::new(move |t: &mut Self, cx: &mut Context<Self>| t.pick_codex_model(&id, cx)) as Act)));
                         }

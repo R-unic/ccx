@@ -1,0 +1,199 @@
+//! ChatGPT sessions in the app, against the mock `codex app-server`: what differs from a Claude session, end to end.
+
+use super::*;
+use core::prelude::v1::test;
+
+fn log(name: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("ccx-app-codex-{name}-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&p);
+    p
+}
+
+fn logged(p: &std::path::Path) -> Vec<Value> {
+    std::fs::read_to_string(p).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
+/// A window on a ChatGPT session whose turns the mock writes to `turns`.
+fn open<'a>(cx: &'a mut TestAppContext, turns: &std::path::Path) -> (Entity<ChatView>, &'a mut VisualTestContext) {
+    cx.executor().allow_parking();
+    let env = vec![("MOCK_CLAUDE_TURNS_LOG".into(), turns.into())];
+    let opts = Arc::new(Options { claude: crate::test_mock::exe("mock-claude"), cwd: std::env::temp_dir(), env, model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    view.update(cx, |v, cx| v.set_agent(ccx_session::Agent::Codex, cx));
+    (view, cx)
+}
+
+fn wait(view: &Entity<ChatView>, cx: &mut VisualTestContext, what: &str, done: impl Fn(&ChatView) -> bool) {
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        view.update(cx, |v, cx| v.pump(cx));
+        if view.read_with(cx, |v, _| done(v)) {
+            return;
+        }
+        assert!(Instant::now() < until, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn idle(v: &ChatView) -> bool {
+    !v.turn_active && !v.busy() && v.outbox.items.is_empty()
+}
+
+fn send(view: &Entity<ChatView>, cx: &mut VisualTestContext, text: &str) {
+    assert!(view.update(cx, |v, cx| v.submit(text.into(), cx)), "{text} was not taken");
+}
+
+fn texts(turns: &std::path::Path) -> Vec<String> {
+    logged(turns).iter().map(|t| t["input"].as_array().unwrap().last().unwrap()["text"].as_str().unwrap().to_owned()).collect()
+}
+
+fn users(v: &ChatView) -> Vec<String> {
+    v.transcript.items.iter().filter_map(|i| if let Item::User { text } = i { Some(text.clone()) } else { None }).collect()
+}
+
+/// A plan is reviewed in the same panel as Claude's; approving it leaves plan mode and sends the go-ahead.
+#[gpui::test]
+fn a_plan_is_approved_with_a_message(cx: &mut TestAppContext) {
+    let turns = log("plan");
+    let (view, cx) = open(cx, &turns);
+    view.update(cx, |v, cx| v.set_mode(PermissionMode::Plan, cx));
+    send(&view, cx, "tidy the module");
+    wait(&view, cx, "the plan", |v| idle(v) && !v.transcript.permissions.is_empty());
+    view.update_in(cx, |v, w, cx| {
+        v.plan_sync(cx);
+        assert!(v.plan_showing());
+        // A change is typed feedback: it goes out as the next message, still in plan mode.
+        v.plan_keep_planning("shorter please".into(), w, cx);
+        assert!(!v.plan_showing() && v.mode == PermissionMode::Plan);
+    });
+    wait(&view, cx, "the second plan", |v| idle(v) && v.turns == 2 && !v.transcript.permissions.is_empty());
+    view.update_in(cx, |v, w, cx| {
+        v.plan_sync(cx);
+        v.plan_approve(PermissionMode::AcceptEdits, w, cx);
+        assert!(v.transcript.permissions.is_empty());
+    });
+    wait(&view, cx, "the work", |v| idle(v) && v.turns == 3);
+    let t = logged(&turns);
+    assert_eq!(texts(&turns), ["tidy the module", "shorter please", "Implement the plan."]);
+    assert_eq!(t.iter().map(|t| t["collaborationMode"]["mode"].as_str().unwrap()).collect::<Vec<_>>(), ["plan", "plan", "default"]);
+    assert_eq!((t[2]["approvalPolicy"].as_str(), t[2]["sandboxPolicy"]["type"].as_str()), (Some("on-request"), Some("workspaceWrite")));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.mode, PermissionMode::AcceptEdits);
+        assert!(v.transcript.items.iter().all(|i| !matches!(i, Item::Tool(t) if t.status != ToolStatus::Done)), "no plan row is left waiting");
+    });
+    let _ = std::fs::remove_file(&turns);
+}
+
+/// A question Codex asked without waiting is answered by the next message, shown once.
+#[gpui::test]
+fn a_question_is_answered_by_the_next_message(cx: &mut TestAppContext) {
+    let turns = log("ask");
+    let (view, cx) = open(cx, &turns);
+    send(&view, cx, "a question please");
+    wait(&view, cx, "the question", |v| idle(v) && !v.transcript.permissions.is_empty());
+    view.update_in(cx, |v, w, cx| {
+        v.ask_sync(cx);
+        v.ask.as_mut().unwrap().pick(1);
+        v.ask_submit(w, cx);
+        assert!(v.transcript.permissions.is_empty() && !v.ask_showing());
+    });
+    wait(&view, cx, "the reply", |v| idle(v) && v.turns == 2);
+    assert_eq!(texts(&turns), ["a question please", "Spaces"]);
+    assert_eq!(view.read_with(cx, |v, _| users(v)), ["a question please", "Spaces"]);
+    // Typing something else instead overtakes it.
+    send(&view, cx, "another question");
+    wait(&view, cx, "the second question", |v| idle(v) && !v.transcript.permissions.is_empty());
+    send(&view, cx, "never mind");
+    view.read_with(cx, |v, _| assert!(v.transcript.permissions.is_empty()));
+    wait(&view, cx, "the end", idle);
+    let _ = std::fs::remove_file(&turns);
+}
+
+/// "Tell ChatGPT what to do instead": a refusal ends a Codex turn, so the words follow as a message.
+#[gpui::test]
+fn a_refusal_with_words_sends_them_next(cx: &mut TestAppContext) {
+    let turns = log("deny");
+    let (view, cx) = open(cx, &turns);
+    send(&view, cx, "approve this");
+    wait(&view, cx, "the request", |v| !v.transcript.permissions.is_empty());
+    view.update(cx, |v, cx| {
+        // The buttons are Codex's own choices, never a Claude permission rule.
+        let s = &v.transcript.permissions[0].suggestions;
+        assert_eq!(suggestions_label(cards::for_session(s)), "Allow for this session");
+        assert!(codex_choice(s, "always").is_some());
+        v.deny_with_message("use the other script".into(), cx);
+    });
+    wait(&view, cx, "the next turn", |v| idle(v) && v.turns == 2);
+    assert_eq!(texts(&turns), ["approve this", "use the other script"]);
+    let _ = std::fs::remove_file(&turns);
+}
+
+/// "Send now" on a queued message joins the running turn instead of stopping it.
+#[gpui::test]
+fn send_now_joins_the_running_turn(cx: &mut TestAppContext) {
+    let turns = log("steer");
+    let (view, cx) = open(cx, &turns);
+    send(&view, cx, "wait for me");
+    wait(&view, cx, "streaming", |v| v.transcript.is_streaming());
+    view.update(cx, |v, cx| {
+        v.enqueue("also this".into(), cx);
+        v.send_now(0, cx);
+        assert!(v.outbox.items.is_empty() && v.busy());
+    });
+    wait(&view, cx, "the end", idle);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.turns, 1, "one turn, not two");
+        assert_eq!(users(v), ["wait for me", "also this"]);
+        assert!(v.transcript.items.iter().all(|i| !matches!(i, Item::Notice(Notice::Info(n)) if n == "Interrupted")));
+    });
+    let _ = std::fs::remove_file(&turns);
+}
+
+/// Model and effort change on the running thread: no new session, no restart, and new sessions start with the picks.
+#[gpui::test]
+fn model_and_effort_change_in_place(cx: &mut TestAppContext) {
+    let turns = log("model");
+    let (view, cx) = open(cx, &turns);
+    send(&view, cx, "ping");
+    wait(&view, cx, "the first turn", |v| idle(v) && v.codex_models.is_some());
+    let first = view.read_with(cx, |v, _| (v.uid, v.session.as_ref().unwrap().pid()));
+    view.update(cx, |v, cx| {
+        // As if the login had two models.
+        let mut other = v.codex_models.as_ref().unwrap()[0].clone();
+        (other.id, other.is_default, other.efforts) = ("gpt-other".into(), false, vec![("low".into(), String::new()), ("high".into(), String::new())]);
+        v.codex_models.as_mut().unwrap().push(other);
+        v.pick_codex_model("gpt-other", cx);
+        v.set_codex_effort(Some("high".into()), cx);
+    });
+    send(&view, cx, "again");
+    wait(&view, cx, "the second turn", |v| idle(v) && v.turns == 2);
+    let t = logged(&turns);
+    assert_eq!((t[1]["model"].as_str(), t[1]["effort"].as_str()), (Some("gpt-other"), Some("high")));
+    view.update(cx, |v, cx| {
+        assert_eq!((v.uid, v.session.as_ref().unwrap().pid()), first);
+        assert_eq!(v.fast_chip(cx).is_some(), false, "fast mode is Claude Code's");
+        v.new_session(std::env::temp_dir().join("ccx-other-folder"), cx);
+        assert_eq!((v.codex_model.as_deref(), v.codex_effort.as_deref()), (Some("gpt-other"), Some("high")));
+    });
+    let _ = std::fs::remove_file(&turns);
+}
+
+/// The `/` menu lists what works in a ChatGPT session: its two commands and Codex's skills, with what they do.
+#[gpui::test]
+fn the_slash_menu_lists_codex_commands_and_skills(cx: &mut TestAppContext) {
+    let turns = log("menu");
+    let (view, cx) = open(cx, &turns);
+    let composer = view.read_with(cx, |v, _| v.composer.clone());
+    let mut items = |cx: &mut VisualTestContext| {
+        composer.update(cx, |c, cx| c.clear(cx));
+        composer.update(cx, |c, cx| c.apply_edit("/", 1, cx));
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| v.menu.as_ref().map(|m| m.items[m.n_prompts..].to_vec()).unwrap_or_default())
+    };
+    view.update(cx, |v, _| v.transcript.commands.clear());
+    assert_eq!(items(cx), ["compact", "review"], "before a process has said what it has");
+    wait(&view, cx, "the skills", |v| v.transcript.commands.len() == 3);
+    assert_eq!(items(cx), ["compact", "review", "audit"]);
+    view.read_with(cx, |v, _| assert_eq!(v.transcript.command_notes["audit"], "Check the project"));
+    let _ = std::fs::remove_file(&turns);
+}

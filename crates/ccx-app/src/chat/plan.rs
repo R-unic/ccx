@@ -7,12 +7,17 @@
 //! `updatedPermissions: [{type: "setMode", mode, destination: "session"}]` picks the mode the session continues in
 //! (the same shape the CLI itself suggests for "allow edits for this session"). Change and Cancel are both a deny: its
 //! message carries the user's feedback, or says the plan was cancelled.
+//!
+//! A Codex plan ends its turn, so it is an offer (`PendingPermission::is_offer`) and every answer is a message: approving
+//! leaves plan mode and says so in the words Codex's own app uses, a change is sent as typed.
 
 use super::*;
 use ccx_md::IncrementalMd;
 
 pub(super) const PLAN_TOOL: &str = "ExitPlanMode";
 const KEEP_PLANNING: &str = "The user wants to keep planning and did not approve the plan yet. Stay in plan mode: ask what they would like changed, or refine the plan and present it again.";
+/// What approving a Codex plan sends: the message Codex's own "Yes, implement this plan" sends.
+const IMPLEMENT: &str = "Implement the plan.";
 const CANCELLED: &str = "The user cancelled this plan. Do not carry it out and do not propose another one yet. Stop here and wait for their next message.";
 /// Selection keys of the plan's text: far above any transcript row, so they never collide with list rows, yet small
 /// enough for `md_view`, which multiplies ids by 64 per nesting level.
@@ -83,8 +88,18 @@ impl ChatView {
             return;
         }
         ccx_log::info!("plan approved, continuing in {}", mode.as_str());
-        self.answer_permission(Decision::AllowSetMode(mode), cx);
+        if self.offered() {
+            self.set_mode(mode, cx);
+            self.send_typed(IMPLEMENT.to_owned(), cx);
+        } else {
+            self.answer_permission(Decision::AllowSetMode(mode), cx);
+        }
         w.focus(&self.composer.focus_handle(cx));
+    }
+
+    /// The plan under review ended its turn: nothing waits for the answer.
+    fn offered(&self) -> bool {
+        self.transcript.permissions.first().is_some_and(|p| p.is_offer())
     }
 
     /// Deny with the feedback (or a default "keep planning" note when there is none).
@@ -93,6 +108,16 @@ impl ChatView {
             return;
         }
         let f = feedback.trim();
+        if self.offered() {
+            // No feedback: the plan is put away and the box is open for the next thought, still in plan mode.
+            if f.is_empty() {
+                self.transcript.close_offers(None);
+            } else {
+                self.send_typed(f.to_owned(), cx);
+            }
+            self.plan_feedback.update(cx, |c, cx| c.clear(cx));
+            return w.focus(&self.composer.focus_handle(cx));
+        }
         let msg = if f.is_empty() { KEEP_PLANNING.to_owned() } else { format!("The user did not approve the plan yet. Stay in plan mode and revise it. Their feedback: {f}") };
         self.answer_permission(Decision::Deny(msg), cx);
         self.plan_feedback.update(cx, |c, cx| c.clear(cx));
@@ -133,7 +158,8 @@ impl ChatView {
         let more = self.transcript.permissions.len() - 1;
 
         let mut approve = div().flex().flex_wrap().items_center().gap_2();
-        for (i, (mode, label, tip)) in APPROVE_MODES.iter().enumerate() {
+        let modes = PermissionMode::modes_for(self.agent);
+        for (i, (mode, label, tip)) in APPROVE_MODES.iter().filter(|m| modes.contains(&m.0)).enumerate() {
             let mode = *mode;
             let kind = if i == 0 { Kind::Primary } else { Kind::Secondary };
             approve = approve.child(ui::button(("plan-approve", i), *label, kind).tooltip(ui::tip(tip)).on_click(cx.listener(move |this, _, w, cx| this.plan_approve(mode, w, cx))));

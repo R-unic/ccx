@@ -11,7 +11,7 @@ use crate::menu;
 use ccx_checkpoint::{edit_paths, Checkpoints, Status};
 use ccx_diff::{diff_text, preview_for_tool, EditPreview};
 use ccx_md::{Block, Highlighter};
-use ccx_session::transcript::{suggestion_mode, suggestions_label};
+use ccx_session::transcript::{codex_choice, suggestion_mode, suggestions_label};
 use ccx_proto::Event;
 use crate::hot;
 use ccx_session::{EventQueue, Item, Notice, SessionEvent, PermissionMode, Session, SessionConfig, ToolItem, ToolStatus, Transcript};
@@ -146,6 +146,7 @@ fn effort_name(e: &str) -> String {
     match e {
         "minimal" => return "Minimal".into(),
         "none" => return "None".into(),
+        "ultra" => return "Ultra".into(),
         _ => {}
     }
     EFFORTS.iter().find(|(_, v, _)| *v == Some(e)).map_or_else(|| e.to_owned(), |(l, _, _)| l.to_string())
@@ -209,6 +210,8 @@ enum Decision {
     /// Allow with a changed input (the answers of an `AskUserQuestion`).
     AllowWith(Value),
     AllowForSession,
+    /// Allow, and let Codex keep a rule for commands like this one.
+    AllowAlways,
     /// Approve an `ExitPlanMode` plan and continue in this mode.
     AllowSetMode(PermissionMode),
     Deny(String),
@@ -483,7 +486,7 @@ pub struct ChatView {
     codex_models: Option<Vec<ccx_proto::codex::CodexModel>>,
     /// A background read of `codex_models` is running.
     codex_listing: bool,
-    /// The ChatGPT model picked for Codex sessions (`None`: the login's default).
+    /// The ChatGPT model picked for this session (`None`: the thread's own, or the login's default for a new one).
     codex_model: Option<String>,
     /// The reasoning effort picked for Codex sessions (`None`: the model's default). Kept apart from the Claude
     /// `effort`, whose levels (`max`) Codex rejects; only used while the model lists it.
@@ -605,6 +608,8 @@ struct LiveSession {
     queue: Arc<EventQueue>,
     agent: ccx_session::Agent,
     model: Option<&'static str>,
+    codex_model: Option<String>,
+    codex_effort: Option<String>,
     effort: Option<&'static str>,
     ultracode: bool,
     /// Fast mode picked in the Fast chip for this session; `None` = whatever the CLI reports (its own settings).
@@ -663,7 +668,7 @@ struct LiveSession {
 /// Exchange every per-session field of `$a` and `$b` (same names on both).
 macro_rules! swap_live {
     ($a:expr, $b:expr) => {
-        swap_live!(@ $a, $b; uid, transcript, list, session, queue, agent, model, effort, ultracode, fast, mode, worktree, copy_picked, copy_for_busy, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, keep_list_pinned, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer, term, mcp_off, mcp_off_sent)
+        swap_live!(@ $a, $b; uid, transcript, list, session, queue, agent, model, effort, codex_model, codex_effort, ultracode, fast, mode, worktree, copy_picked, copy_for_busy, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, keep_list_pinned, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer, term, mcp_off, mcp_off_sent)
     };
     (@ $a:expr, $b:expr; $($f:ident),*) => { $( std::mem::swap(&mut $a.$f, &mut $b.$f); )* };
 }
@@ -1035,7 +1040,7 @@ impl ChatView {
         .detach();
         let deny_composer = cx.new(|cx| Composer::new(cx, "Tell Claude what to do instead"));
         cx.subscribe(&deny_composer, |this, _, ev: &ComposerEvent, cx| match ev {
-            ComposerEvent::Submit(text) => this.answer_permission(Decision::Deny(text.trim().to_owned()), cx),
+            ComposerEvent::Submit(text) => this.deny_with_message(text.trim().to_owned(), cx),
             _ => {}
         })
         .detach();
@@ -1397,6 +1402,7 @@ impl ChatView {
             // Model and mode come in through `opts` (main.rs applies the saved ones unless flags override them).
             this.effort = defaults::effort_id(this.settings.effort.as_deref());
             this.ultracode = this.settings.ultracode;
+            (this.codex_model, this.codex_effort) = (this.settings.codex_model.clone(), this.settings.codex_effort.clone());
         }
         this.worktree = this.settings.worktree_default();
         this.launch = defaults::LaunchFlags::of(&this.opts, &this.settings);
@@ -1513,3 +1519,5 @@ fn _assert_block_is_send(_: &Block) {}
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod chatgpt_tests;

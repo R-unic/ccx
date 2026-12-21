@@ -1,9 +1,12 @@
-//! Claude's `AskUserQuestion` tool as a modal, like the official app, instead of an "Allow AskUserQuestion?" card.
+//! The agent's `AskUserQuestion` call as a modal, like the official app, instead of an "Allow AskUserQuestion?" card.
 //!
 //! Wire format (checked in the CLI 2.1.336 bundle): the CLI asks through the normal `can_use_tool` permission request
 //! with `input.questions = [{question, header, options: [{label, description}], multiSelect}]`. The answer is an
 //! *allow* whose `updatedInput` is the original input plus `answers: {<question text>: <label>}`; several labels of a
 //! multi-select question are joined with ", ", and free text ("Other") is sent as the label. Declining is a deny.
+//!
+//! Codex's questions come in the same shape (`ccx_proto::codex`). One it asked without waiting is an offer
+//! (`PendingPermission::is_offer`): the answer is sent as the next message.
 
 use super::*;
 use serde_json::Map;
@@ -202,6 +205,11 @@ impl ChatView {
         let Some(p) = self.transcript.permissions.first() else { return };
         let Some((v, reply)) = self.ask.as_ref().filter(|a| a.request_id == p.request_id).and_then(|a| Some((a.updated_input(&p.input)?, a.reply_text()))) else { return };
         self.ask = None;
+        if p.is_offer() {
+            // Nobody waits for this answer: it is the next message.
+            self.send_typed(reply, cx);
+            return w.focus(&self.composer.focus_handle(cx));
+        }
         // Show the answer as the user's own message; the CLI already gets it through the tool result.
         self.transcript.push_user(&reply);
         self.answer_permission(Decision::AllowWith(v), cx);

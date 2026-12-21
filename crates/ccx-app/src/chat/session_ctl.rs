@@ -86,7 +86,7 @@ impl ChatView {
             (cfg.model, cfg.effort, cfg.ultracode, cfg.fast) = (self.codex_model_for_spawn(), self.codex_effort_for_spawn(), false, None);
         }
         cfg.thinking_display = self.settings.thinking_summaries.then(|| "summarized".to_owned());
-        cfg.append_system_prompt = crate::customize::system_prompt(self.settings.efficiency, self.settings.terse_output, self.settings.claude_customize, self.agent == ccx_session::Agent::Claude && crate::filter_cmd::rtk_hook_present(), &self.settings.system_prompt);
+        cfg.append_system_prompt = crate::customize::system_prompt(self.agent, self.settings.efficiency, self.settings.terse_output, self.settings.claude_customize, self.agent == ccx_session::Agent::Claude && crate::filter_cmd::rtk_hook_present(), &self.settings.system_prompt);
         if self.settings.auto_merge_worktree {
             let rest = cfg.append_system_prompt.take().unwrap_or_default();
             cfg.append_system_prompt = Some(format!("{}\n{rest}", crate::customize::AUTO_MERGE));
@@ -125,6 +125,10 @@ impl ChatView {
             cfg.worktree = j.worktree && cfg.resume.is_none() && in_git_repo(&self.cwd);
         }
         cfg.resume_at = self.resume_at.take().filter(|_| cfg.resume.is_some());
+        if self.agent == ccx_session::Agent::Codex && cfg.resume_at.is_some() && cfg.model.is_none() {
+            // A copied thread does not take over its model by itself.
+            cfg.model = self.transcript.init.as_ref().map(|i| i.model.clone()).filter(|m| !m.is_empty());
+        }
         // After the workflow block, which replaces the allowed tools.
         crate::task_list::enable(&mut cfg);
         // settings.json, then this folder's own variables, then `--env` and mock options (later ones override).
@@ -175,7 +179,7 @@ impl ChatView {
                 true
             }
             Err(e) => {
-                self.transcript.push_notice(Notice::Error(format!("Could not start `{}`: {e}", self.opts.claude.display())));
+                self.transcript.push_notice(Notice::Error(format!("Could not start `{}`: {e}", program.display())));
                 false
             }
         }
@@ -243,6 +247,8 @@ impl ChatView {
             cx.notify();
             return false;
         }
+        // A plan or question nobody waits for is overtaken by this message (or answered by it).
+        self.transcript.close_offers(None);
         self.last_active = Instant::now();
         self.accounts.route_dismissed.remove(&self.uid);
         self.heavy_prompt = false;
@@ -468,7 +474,12 @@ impl ChatView {
 
     pub(super) fn answer_permission(&mut self, d: Decision, cx: &mut Context<Self>) {
         let Some(p) = self.transcript.permissions.first().cloned() else { return };
-        ccx_log::info!("permission answered tool={} request={} decision={}", p.tool_name, p.request_id, match &d { Decision::Allow => "allow", Decision::AllowWith(_) => "allow-with", Decision::AllowForSession => "allow-session", Decision::AllowSetMode(_) => "allow-set-mode", Decision::Deny(_) => "deny" });
+        ccx_log::info!("permission answered tool={} request={} decision={}", p.tool_name, p.request_id, match &d { Decision::Allow => "allow", Decision::AllowWith(_) => "allow-with", Decision::AllowForSession => "allow-session", Decision::AllowAlways => "allow-always", Decision::AllowSetMode(_) => "allow-set-mode", Decision::Deny(_) => "deny" });
+        if p.is_offer() {
+            // Its card sends a message when there is something to say; here it is only put away.
+            self.transcript.close_offers(Some(&p.request_id));
+            return cx.notify();
+        }
         // Snapshot before the allow goes out: after it the tool may run at once.
         if !matches!(d, Decision::Deny(_)) {
             self.track_edit(&p.tool_use_id, &p.tool_name, &p.input);
@@ -479,7 +490,8 @@ impl ChatView {
             let r = match &d {
                 Decision::Allow => s.allow_tool(&p.request_id, &p.input),
                 Decision::AllowWith(v) => s.allow_tool(&p.request_id, v),
-                Decision::AllowForSession => s.allow_tool_for_session(&p.request_id, &p.input, &p.suggestions),
+                Decision::AllowForSession => s.allow_tool_for_session(&p.request_id, &p.input, cards::for_session(&p.suggestions)),
+                Decision::AllowAlways => s.allow_tool_for_session(&p.request_id, &p.input, codex_choice(&p.suggestions, "always").map_or(&[], std::slice::from_ref)),
                 Decision::AllowSetMode(m) => s.allow_tool_for_session(&p.request_id, &p.input, &[plan::set_mode_update(*m)]),
                 Decision::Deny(m) => s.deny_tool(&p.request_id, if m.is_empty() { DENY_DEFAULT } else { m }),
             };
@@ -604,8 +616,14 @@ impl ChatView {
             }
             self.last_active = Instant::now();
             if let SessionEvent::Proto(p) = &ev {
-                if let (Event::Assistant(_), None, Some(u)) = (&p.event, &p.parent_tool_use_id, &p.uuid) {
-                    self.turn_end.insert(self.turns, u.clone());
+                // Where going back to the end of this turn continues from: Claude's last message, Codex's turn.
+                if let (Event::Assistant(_) | Event::Result(_), None, Some(u)) = (&p.event, &p.parent_tool_use_id, &p.uuid) {
+                    if self.agent == ccx_session::Agent::Codex || matches!(p.event, Event::Assistant(_)) {
+                        self.turn_end.insert(self.turns, u.clone());
+                    }
+                }
+                if let Event::Models(l) = &p.event {
+                    self.codex_models = Some(l.clone());
                 }
                 // Plan usage is per account: the figures go to the account this session's process runs on.
                 // ChatGPT's windows are another plan's: filing them under the active Claude account would overwrite its meter.
@@ -614,8 +632,9 @@ impl ChatView {
                 }
             }
             match &ev {
-                // `init` opens every turn; some turns the CLI starts by itself announce nothing else.
-                SessionEvent::Proto(p) if p.event == Event::CommandStarted || matches!(p.event, Event::Init(_)) => {
+                // Claude's `init` opens every turn; some turns the CLI starts by itself announce nothing else. Codex's only
+                // says that the thread is open.
+                SessionEvent::Proto(p) if p.event == Event::CommandStarted || (matches!(p.event, Event::Init(_)) && self.agent == ccx_session::Agent::Claude) => {
                     busy = true;
                     if !self.turn_active && !self.preparing {
                         self.begin_outside_turn();

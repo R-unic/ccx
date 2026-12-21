@@ -40,6 +40,19 @@ whether to continue the work you were asked to do.
 next open part, finish and test it, commit per the project's rules. A report alone is for when one was asked for.
 ";
 
+/// The one rule that is about Claude Code's own `Read` tool. Codex reads files through the shell.
+const READ_RULE: &str = "- Line ranges: Read's offset is the first line shown and limit is a count, so lines a..b are offset=a, limit=b-a+1. \
+Line numbers";
+const SHELL_RULE: &str = "- Line numbers";
+
+/// [`PROMPT`] for `agent`, without rules about tools it does not have.
+pub fn prompt(agent: ccx_session::Agent) -> String {
+    match agent {
+        ccx_session::Agent::Claude => PROMPT.to_owned(),
+        ccx_session::Agent::Codex => PROMPT.replace(READ_RULE, SHELL_RULE),
+    }
+}
+
 /// Opt-in (Settings > Behaviour): cuts output tokens, the slowest resource. Never trims what the user needs to verify.
 pub const TERSE: &str = "# Terse replies (from the ccx app)
 - Do not restate the request or narrate what you are about to do; start with the action. No text between tool calls unless it changes the plan.
@@ -53,6 +66,14 @@ pub const TERSE: &str = "# Terse replies (from the ccx app)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_is_told_nothing_about_claudes_read_tool() {
+        let p = prompt(ccx_session::Agent::Codex);
+        assert!(p.contains("- Line numbers shift after an edit") && !p.contains("offset="), "{p}");
+        assert_eq!(p.lines().count(), PROMPT.lines().count(), "every other rule stays");
+        assert_eq!(prompt(ccx_session::Agent::Claude), PROMPT);
+    }
 
     #[test]
     fn prompt_stays_small() {

@@ -47,6 +47,8 @@ impl ChatView {
             agent: ccx_session::agent::active(),
             model: self.default_model(),
             effort: defaults::effort_id(self.settings.effort.as_deref()),
+            codex_model: self.settings.codex_model.clone(),
+            codex_effort: self.settings.codex_effort.clone(),
             ultracode: self.settings.ultracode,
             fast: self.fast,
             mode: self.default_mode(),
