@@ -618,6 +618,31 @@ fn claude_model_pick_leaves_chatgpt_and_codex_has_no_rewind(cx: &mut TestAppCont
     });
 }
 
+/// An empty Claude session whose process is already warm changes to ChatGPT in place: no second session is left behind.
+#[gpui::test]
+fn warm_blank_claude_session_switches_to_chatgpt_in_place(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    wait_for(&view, cx, "warm process", |v| v.session.is_some());
+    let first = view.read_with(cx, |v, _| v.uid);
+    view.update(cx, |v, cx| v.use_agent_here(ccx_session::Agent::Codex, cx));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.agent, ccx_session::Agent::Codex);
+        assert_eq!(v.uid, first, "the same session, not a new one");
+        assert!(v.parked.is_empty(), "no old session left open");
+    });
+    // And back and forth, each time once the new agent's process is warm.
+    for a in [ccx_session::Agent::Claude, ccx_session::Agent::Codex, ccx_session::Agent::Claude] {
+        wait_for(&view, cx, "warm process", |v| v.session.is_some());
+        view.update(cx, |v, cx| v.use_agent_here(a, cx));
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.agent, a);
+            assert_eq!(v.uid, first);
+            assert!(v.parked.is_empty(), "no old session left open after switching to {a:?}");
+        });
+    }
+}
+
 /// A started ChatGPT session cannot change agent, so picking a Claude model opens a new Claude session in its folder.
 #[gpui::test]
 fn claude_pick_in_started_chatgpt_session_opens_new_session(cx: &mut TestAppContext) {
