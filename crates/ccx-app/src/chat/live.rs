@@ -374,7 +374,15 @@ impl ChatView {
     }
 
     fn drop_wait(&mut self) {
+        let ours = self.transcript.waits_on_broker_only();
+        self.broker.unsubscribe(&self.uid.to_string());
         self.transcript.stop_waiting();
+        // ccx's own subscriptions can be taken back, so the process may stay.
+        if ours {
+            self.last_active = Instant::now();
+            self.toast(Notice::Info("Stopped waiting.".into()));
+            return;
+        }
         let quiet = !self.holds_work() && !self.transcript.remote.wanted;
         if quiet && self.stop_session() {
             self.toast(Notice::Info("Stopped waiting. The session's process was stopped so the other session cannot start a turn in it; your next message resumes it.".into()));

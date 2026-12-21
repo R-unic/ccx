@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::peers_mcp::{Call, Incoming};
-use ccx_proto::peer::{peer_name, HoldState, Inbound, PeerHold};
+use ccx_proto::peer::{peer_name, HoldState, PeerHold};
 use ccx_session::broker::{Action, Message, Outcome, Peer, State};
 use ccx_session::Agent;
 
@@ -89,11 +89,11 @@ impl ChatView {
     fn sync_broker(&mut self) -> Vec<Action> {
         self.broker.set_enabled(self.settings.session_messaging);
         let snap = self.peer_snapshot();
+        let mut actions = Vec::new();
         let gone: Vec<String> = self.broker.peers().iter().filter(|p| !snap.iter().any(|s| s.id == p.id)).map(|p| p.id.clone()).collect();
         for id in gone {
-            self.broker.remove(&id);
+            actions.extend(self.broker.remove(&id));
         }
-        let mut actions = Vec::new();
         for p in snap {
             let known = self.broker.peers().iter().find(|q| q.id == p.id).map(|q| q.state);
             let (id, state) = (p.id.clone(), p.state);
@@ -128,7 +128,12 @@ impl ChatView {
                 Ok(if rows.is_empty() { "No other session is open.".to_owned() } else { rows.join("\n") })
             }
             Call::Send { to, text, notify_when_idle } => {
+                let name = self.broker.resolve(&to).map(|p| p.name.clone()).unwrap_or_default();
                 let (outcome, acts) = self.broker.send(&from, &to, &text, notify_when_idle);
+                // Shown as "Waiting for ..." on the sender, whose process idle exit then leaves alone.
+                if !matches!(outcome, Outcome::Refused(_)) {
+                    let _ = self.with_session(uid, |v| v.transcript.wait_for(&name, notify_when_idle));
+                }
                 if let Outcome::Held(id) = &outcome {
                     self.show_broker_hold(*id);
                 }
@@ -160,11 +165,7 @@ impl ChatView {
             return;
         }
         for m in &messages {
-            if m.idle {
-                self.transcript.push_peer(&Inbound::Notice { idle: true, problem: false, text: format!("{} is idle now.", m.from_name) });
-            } else {
-                self.transcript.push_peer(&Inbound::Message { from: m.from_id.clone(), name: m.from_name.clone(), body: m.text.clone() });
-            }
+            self.transcript.push_peer(&m.row());
         }
         self.last_active = Instant::now();
         self.turns += 1;
@@ -226,6 +227,13 @@ impl ChatView {
                 self.transcript.push_notice(Notice::Warn(format!("The held message was not delivered: {why}.")));
             }
         } else {
+            // The sender must not wait for an answer to words nobody will read.
+            if let Some(h) = self.broker.held().iter().find(|h| h.id == id).cloned() {
+                let name = self.broker.peers().iter().find(|p| p.id == h.to).map(|p| p.name.clone()).unwrap_or_default();
+                if let Ok(uid) = h.message.from_id.parse::<u64>() {
+                    let _ = self.with_session(uid, |v| v.transcript.stop_waiting_for(&name));
+                }
+            }
             self.broker.drop_held(id);
         }
         cx.notify();

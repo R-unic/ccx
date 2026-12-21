@@ -18,6 +18,8 @@ pub struct Waiting {
     pub(super) since: Instant,
     /// A message with no subscription: any answer from that session ends it, and so does [`REPLY_LIMIT`].
     pub(super) reply: bool,
+    /// Sent through ccx's own broker, which can take a subscription back. The rest are the CLI's.
+    pub(super) broker: bool,
 }
 
 impl Waiting {
@@ -82,7 +84,26 @@ impl Transcript {
 
     /// The `SendMessage` calls whose subscriptions are outstanding.
     pub fn waiting_calls(&self) -> Vec<String> {
-        self.waiting.iter().filter(|w| !w.reply).map(|w| w.call.clone()).collect()
+        self.waiting.iter().filter(|w| !w.reply && !w.broker).map(|w| w.call.clone()).collect()
+    }
+
+    /// This session sent `name` a message through ccx's broker: a subscription, or a message that may be answered.
+    pub fn wait_for(&mut self, name: &str, subscribed: bool) {
+        if !subscribed && self.waiting.iter().any(|w| !w.reply && w.name == name) {
+            return;
+        }
+        self.waiting.retain(|w| w.name != name);
+        self.waiting.push(Waiting { call: String::new(), name: name.to_owned(), since: Instant::now(), reply: !subscribed, broker: true });
+    }
+
+    /// No answer from `name` is coming: the person dropped the message.
+    pub fn stop_waiting_for(&mut self, name: &str) {
+        self.waiting.retain(|w| !(w.broker && w.name == name));
+    }
+
+    /// Whether every outstanding wait is one ccx's broker holds, so ending it needs nothing from the CLI.
+    pub fn waits_on_broker_only(&self) -> bool {
+        self.waiting.iter().filter(|w| w.outstanding()).all(|w| w.broker)
     }
 
     /// A notice the CLI saved after `call`, in the line `uuid`: add it if it answers that subscription. Reading the
@@ -114,7 +135,7 @@ impl Transcript {
         }
         ccx_log::info!("waiting to hear from another session (reply: {reply})");
         self.waiting.retain(|w| w.name != name);
-        self.waiting.push(Waiting { call: tool_use_id.to_owned(), name, since: Instant::now(), reply });
+        self.waiting.push(Waiting { call: tool_use_id.to_owned(), name, since: Instant::now(), reply, broker: false });
     }
 
     /// An idle notice (idle, exited, expired or refused) ends the wait for the session it names, its answer included.
@@ -220,6 +241,25 @@ mod tests {
         for line in [call, done] {
             t.apply(&SessionEvent::Proto(parse_line(&line.to_string()).unwrap().unwrap()));
         }
+    }
+
+    /// ccx's own messages: the wait shows, ends on the answer or the notice, and is never looked for in the CLI's file.
+    #[test]
+    fn a_wait_on_the_broker_ends_with_its_answer_or_notice() {
+        let mut t = Transcript::new(None);
+        t.wait_for("audit", true);
+        t.wait_for("audit", false); // a later plain message does not shorten the subscription
+        t.wait_for("fix", false);
+        assert_eq!(waits(&t), ["audit", "fix"]);
+        assert!(t.waiting_calls().is_empty() && t.waits_on_broker_only());
+        t.push_peer(&Inbound::Message { from: "3".into(), name: "fix".into(), body: "done".into() });
+        t.push_peer(&Inbound::Message { from: "2".into(), name: "audit".into(), body: "still going".into() });
+        assert_eq!(waits(&t), ["audit"], "a subscription outlasts an answer");
+        t.push_peer(&Inbound::Notice { idle: true, problem: false, text: "\"audit\" is idle now.".into() });
+        assert!(waits(&t).is_empty());
+        t.wait_for("gone", true);
+        t.stop_waiting_for("gone");
+        assert!(waits(&t).is_empty());
     }
 
     fn notice(t: &mut Transcript, text: &str) {

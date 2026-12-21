@@ -2,6 +2,7 @@
 //! Pure state machine (no process, no UI); the app feeds it session state and carries out the [`Action`]s it returns.
 
 use crate::Agent;
+use ccx_proto::peer::Inbound;
 
 /// What a live session is doing, as far as delivery cares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,18 +38,71 @@ pub struct Message {
     pub from_name: String,
     pub from_agent: Agent,
     pub text: String,
-    /// An idle subscription's notice, not something the sender wrote.
-    pub idle: bool,
+    /// The end of an idle subscription, not something the sender wrote.
+    pub notice: Option<Notice>,
+}
+
+/// Why a subscription ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notice {
+    Idle,
+    /// The session was closed: it will not answer any more.
+    Closed,
 }
 
 impl Message {
     /// The user-turn text for an agent that has no inbound channel: attributed, never the user's own words.
     pub fn framed(&self) -> String {
-        if self.idle {
-            return format!("[ccx notice] {} ({}) is idle now: it has finished its turn.", self.from_name, self.from_agent.name());
+        let from = format!("{} ({})", self.from_name, self.from_agent.name());
+        match self.notice {
+            Some(Notice::Idle) => format!("{NOTICE}{from} is idle now: it has finished its turn."),
+            Some(Notice::Closed) => format!("{NOTICE}{from} has closed: it will not answer."),
+            None => format!("{FROM}{from}] {}", self.text),
         }
-        format!("[from {} ({})] {}", self.from_name, self.from_agent.name(), self.text)
     }
+
+    /// The row it makes in the target's transcript.
+    pub fn row(&self) -> Inbound {
+        match self.notice {
+            Some(n) => notice_row(&self.from_name, n),
+            None => Inbound::Message { from: self.from_id.clone(), name: self.from_name.clone(), body: self.text.clone() },
+        }
+    }
+}
+
+const NOTICE: &str = "[ccx notice] ";
+const FROM: &str = "[from ";
+
+fn notice_row(name: &str, n: Notice) -> Inbound {
+    let what = if n == Notice::Idle { "is idle now." } else { "has closed." };
+    Inbound::Notice { idle: true, problem: n == Notice::Closed, text: format!("\"{name}\" {what}") }
+}
+
+/// The rows of a user turn that [`Message::framed`] made, read back from a saved conversation; `None` for the person's
+/// own words.
+pub fn unframe(text: &str) -> Option<Vec<Inbound>> {
+    let mut rows = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let end = [FROM, NOTICE].iter().filter_map(|m| rest.find(&format!("\n\n{m}"))).min().unwrap_or(rest.len());
+        rows.push(unframe_one(&rest[..end])?);
+        rest = rest[end..].trim_start_matches('\n');
+    }
+    (!rows.is_empty()).then_some(rows)
+}
+
+fn unframe_one(text: &str) -> Option<Inbound> {
+    // "<name> (<agent>)" up to `end`, and what follows it.
+    let split = |t: &str, end: &str| {
+        let hit = Agent::ALL.iter().filter_map(|a| t.split_once(&format!(" ({}){end}", a.name()))).min_by_key(|(n, _)| n.len());
+        hit.map(|(n, r)| (n.to_owned(), r.to_owned()))
+    };
+    if let Some(t) = text.strip_prefix(NOTICE) {
+        let (name, rest) = split(t, " ")?;
+        return Some(notice_row(&name, if rest.starts_with("has closed") { Notice::Closed } else { Notice::Idle }));
+    }
+    let (name, body) = split(text.strip_prefix(FROM)?, "] ")?;
+    Some(Inbound::Message { from: String::new(), name, body })
 }
 
 /// The answer a sender gets back, so it need not poll.
@@ -133,16 +187,44 @@ impl Broker {
         }
     }
 
-    /// A session closed: its queue, held messages and subscriptions (as waiter or target) go with it.
-    pub fn remove(&mut self, id: &str) {
-        self.peers.retain(|p| p.id != id);
+    /// A session closed: its queue, held messages and subscriptions go with it, and whoever waited for it is told.
+    pub fn remove(&mut self, id: &str) -> Vec<Action> {
         self.queued.retain(|(to, m)| to != id && m.from_id != id);
         self.held.retain(|h| h.to != id && h.message.from_id != id);
-        self.subs.retain(|(w, t)| w != id && t != id);
+        self.unsubscribe(id);
+        let actions = self.fire(id, Notice::Closed);
+        self.peers.retain(|p| p.id != id);
+        actions
+    }
+
+    /// `waiter` no longer wants to hear from anyone.
+    pub fn unsubscribe(&mut self, waiter: &str) {
+        self.subs.retain(|(w, _)| w != waiter);
+        self.queued.retain(|(to, m)| to != waiter || m.notice.is_none());
+    }
+
+    /// End every subscription on `id`: an idle waiter gets the notice now, a busy one when its turn ends.
+    fn fire(&mut self, id: &str, why: Notice) -> Vec<Action> {
+        let (about_name, about_agent) = self.peers.iter().find(|p| p.id == id).map(|p| (p.name.clone(), p.agent)).unwrap_or_default();
+        let waiters: Vec<String> = self.subs.iter().filter(|(_, t)| t == id).map(|(w, _)| w.clone()).collect();
+        self.subs.retain(|(_, t)| t != id);
+        let mut actions = Vec::new();
+        for w in waiters {
+            let notice = Message { from_id: id.to_owned(), from_name: about_name.clone(), from_agent: about_agent, text: String::new(), notice: Some(why) };
+            match self.peers.iter().find(|p| p.id == w).map(|p| p.state) {
+                Some(State::Idle) => {
+                    self.set_peer_state(&w, State::Busy);
+                    actions.push(Action::Deliver { to: w, messages: vec![notice] });
+                }
+                Some(State::Busy | State::WaitingPermission) => self.queued.push((w, notice)),
+                _ => {}
+            }
+        }
+        actions
     }
 
     /// Resolve `to` as an id, else a unique name (case-insensitive).
-    fn resolve(&self, to: &str) -> Result<&Peer, String> {
+    pub fn resolve(&self, to: &str) -> Result<&Peer, String> {
         if let Some(p) = self.peers.iter().find(|p| p.id == to) {
             return Ok(p);
         }
@@ -176,7 +258,7 @@ impl Broker {
         if target.state == State::Parked {
             return refuse("that session is not running");
         }
-        let message = Message { from_id: sender.id.clone(), from_name: sender.name.clone(), from_agent: sender.agent, text: text.to_owned(), idle: false };
+        let message = Message { from_id: sender.id.clone(), from_name: sender.name.clone(), from_agent: sender.agent, text: text.to_owned(), notice: None };
         if sender.context != target.context {
             let id = self.next_held;
             self.next_held += 1;
@@ -242,22 +324,7 @@ impl Broker {
             self.set_peer_state(id, State::Busy);
             return vec![Action::Deliver { to: id.to_owned(), messages }];
         }
-        let (about_name, about_agent) = self.peers.iter().find(|p| p.id == id).map(|p| (p.name.clone(), p.agent)).unwrap_or_default();
-        let waiters: Vec<String> = self.subs.iter().filter(|(_, t)| t == id).map(|(w, _)| w.clone()).collect();
-        self.subs.retain(|(_, t)| t != id);
-        let mut actions = Vec::new();
-        for w in waiters {
-            let notice = Message { from_id: id.to_owned(), from_name: about_name.clone(), from_agent: about_agent, text: String::new(), idle: true };
-            match self.peers.iter().find(|p| p.id == w).map(|p| p.state) {
-                Some(State::Idle) => {
-                    self.set_peer_state(&w, State::Busy);
-                    actions.push(Action::Deliver { to: w, messages: vec![notice] });
-                }
-                Some(State::Busy | State::WaitingPermission) => self.queued.push((w, notice)),
-                _ => {}
-            }
-        }
-        actions
+        self.fire(id, Notice::Idle)
     }
 
     /// The `list_sessions` tool: every live session but the asker, with its state.
@@ -361,7 +428,7 @@ mod tests {
         assert_eq!(b.queued_for("a"), 1);
         let acts = b.set_state("a", State::Idle);
         let [Action::Deliver { to, messages }] = &acts[..] else { panic!("{acts:?}") };
-        assert_eq!((to.as_str(), messages.len(), messages[0].idle, messages[0].from_name.as_str()), ("a", 1, true, "name-b"));
+        assert_eq!((to.as_str(), messages.len(), messages[0].notice, messages[0].from_name.as_str()), ("a", 1, Some(Notice::Idle), "name-b"));
         assert!(messages[0].framed().contains("is idle now"));
         assert!(b.set_state("b", State::Busy).is_empty());
         assert!(b.set_state("b", State::Idle).is_empty(), "a subscription fires once");
@@ -385,17 +452,42 @@ mod tests {
     }
 
     #[test]
-    fn closing_a_session_drops_its_queue_holds_and_subscriptions() {
+    fn closing_a_session_drops_its_queue_and_tells_whoever_waited_for_it() {
         let mut b = two(State::Idle, State::Busy);
         b.send("a", "b", "x", true);
-        b.remove("a");
+        assert!(b.remove("a").is_empty());
         assert_eq!(b.queued_for("b"), 0);
         assert!(b.set_state("b", State::Idle).is_empty());
         let mut b = two(State::Idle, State::Busy);
         b.send("a", "b", "x", true);
-        b.remove("b");
+        let acts = b.remove("b");
+        let [Action::Deliver { to, messages }] = &acts[..] else { panic!("{acts:?}") };
+        assert_eq!((to.as_str(), messages[0].notice), ("a", Some(Notice::Closed)));
+        b.set_state("a", State::Idle);
         assert_eq!(b.queued_for("b"), 0);
         assert_eq!(b.send("a", "b", "x", false).0, Outcome::Refused("no live session \"b\"".into()));
+    }
+
+    #[test]
+    fn a_waiter_that_stopped_waiting_hears_nothing() {
+        let mut b = two(State::Idle, State::Busy);
+        b.send("a", "b", "x", true);
+        b.unsubscribe("a");
+        assert!(matches!(&b.set_state("b", State::Idle)[..], [Action::Deliver { to, .. }] if to == "b"), "the message itself still goes out");
+        assert!(b.set_state("b", State::Idle).is_empty());
+    }
+
+    #[test]
+    fn framed_messages_read_back_as_the_rows_they_made() {
+        let m = |name: &str, text: &str, notice| Message { from_id: "7".into(), from_name: name.into(), from_agent: Agent::Codex, text: text.into(), notice };
+        let turn = [m("fix (tests)", "look at a.rs\n\nthanks", None), m("audit", "", Some(Notice::Idle)), m("audit", "", Some(Notice::Closed))];
+        let text = turn.iter().map(Message::framed).collect::<Vec<_>>().join("\n\n");
+        let rows = unframe(&text).unwrap();
+        assert!(matches!(&rows[0], Inbound::Message { name, body, .. } if name == "fix (tests)" && body == "look at a.rs\n\nthanks"), "{rows:?}");
+        assert_eq!(rows[1..], turn[1..].iter().map(Message::row).collect::<Vec<_>>());
+        for own in ["", "hello", "[from here on, use rtk] ok", "[from x (someone)] hi", "[ccx notice] whatever"] {
+            assert_eq!(unframe(own), None, "{own}");
+        }
     }
 
     #[test]
