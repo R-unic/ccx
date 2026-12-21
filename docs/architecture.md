@@ -38,6 +38,9 @@ The crate list is in [handoff.md](handoff.md#repository-layout).
   `content_block_stop`.
 - Highlighting is tree-sitter (rust, python, js/ts, json, bash, toml) on a worker thread, lazy per language, capped at
   64 KB per block.
+- A `mermaid` fence that parses is drawn as a picture (`ccx-app/src/mermaid.rs`: `mermaid-rs-renderer` lays it out to
+  SVG in pure Rust, GPUI rasterizes it, cached by source). Source that does not parse, such as a half-streamed block,
+  stays a normal code block; Copy always copies the source.
 - History is read lazily and never written to.
 - No timers while idle where avoidable; animation stops when the window is not active.
 

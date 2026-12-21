@@ -36,6 +36,7 @@ mod lean;
 mod link_preview;
 mod local_models;
 mod md_view;
+mod mermaid;
 mod menu;
 mod prompts;
 mod new_session;

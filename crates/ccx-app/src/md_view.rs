@@ -186,6 +186,7 @@ fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
         }
         None => StyledText::new(text.clone()),
     };
+    let diagram = crate::mermaid::is_mermaid(c.lang.as_deref()).then(|| crate::mermaid::picture(&c.text)).flatten();
     let copy_text = c.text.clone();
     let copied = COPIED.lock().ok().and_then(|g| *g).is_some_and(|(i, t)| i == id && t.elapsed() < Duration::from_millis(1500));
     let lang = c.lang.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| "text".into());
@@ -267,6 +268,10 @@ fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
                 ),
                 ),
         )
-        .child(div().px_3().py_2().font_family(ui::MONO).text_size(ui::code_size()).child(select::text(p.next(), body, text)))
+        .child(match diagram {
+            // A Mermaid fence that parses is shown as its picture; the source stays one Copy click away.
+            Some(image) => div().w_full().p_3().flex().justify_center().child(img(image).max_w_full().max_h(px(560.)).object_fit(ObjectFit::Contain)).into_any_element(),
+            None => div().px_3().py_2().font_family(ui::MONO).text_size(ui::code_size()).child(select::text(p.next(), body, text)).into_any_element(),
+        })
         .into_any_element()
 }
