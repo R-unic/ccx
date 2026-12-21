@@ -2,6 +2,14 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.57.0] - 2026-12-21
+
+### Features
+
+- search: List matching ChatGPT threads in the global search overlay (`45f4565`)
+- codex: Offer Codex its own permission modes (ask, workspace write, read-only) in the picker (`5d699c4`)
+- discord: Describe ccx as a client for coding agents in Rich Presence (`f9f9d4f`)
+
 ## [0.56.0] - 2026-12-21
 
 ### Features
