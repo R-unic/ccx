@@ -116,6 +116,13 @@ impl ChatView {
         id.and_then(|id| list.iter().find(|m| m.id == id)).or_else(|| list.iter().find(|m| m.is_default))
     }
 
+    /// Model and effort for a one-off run beside this session (a commit draft): the session's model at its lowest effort.
+    pub(super) fn codex_draft_model(&self) -> (Option<String>, Option<String>) {
+        let known = self.codex_model_info();
+        let model = known.map(|m| m.id.clone()).or_else(|| self.transcript.init.as_ref().map(|i| i.model.clone()).filter(|m| !m.is_empty()));
+        (model, known.and_then(|m| m.efforts.iter().find(|(l, _)| l == "low")).map(|(l, _)| l.clone()))
+    }
+
     /// Its name for the chip: the list's, else the id the thread reports.
     fn codex_model_name(&self) -> Option<String> {
         self.codex_model_info().map(|m| m.name.clone()).or_else(|| self.codex_model.clone()).or_else(|| self.transcript.init.as_ref().map(|i| i.model.clone()).filter(|m| !m.is_empty()))

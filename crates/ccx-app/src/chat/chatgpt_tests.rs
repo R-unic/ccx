@@ -35,6 +35,7 @@ fn wait(view: &Entity<ChatView>, cx: &mut VisualTestContext, what: &str, done: i
         }
         assert!(Instant::now() < until, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(10));
+        cx.run_until_parked();
     }
 }
 
@@ -318,4 +319,22 @@ fn a_chatgpt_context_window_stays_out_of_claude_sessions(cx: &mut TestAppContext
         v.set_agent(ccx_session::Agent::Codex, cx);
         assert_eq!(v.context_window(), 200_000);
     });
+}
+
+/// A commit message is drafted by the session's own agent: ChatGPT's through `codex exec`.
+#[gpui::test]
+fn chatgpt_drafts_the_commit_message(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, &log("draft"));
+    let msg = view.update_in(cx, |v, _, cx| {
+        let msg = cx.new(|cx| Composer::new(cx, "Commit message"));
+        v.git.message = Some(msg.clone());
+        v.git.selected.insert("a.txt".into());
+        v.git.pending = Some(super::git_view::GitAction::Commit);
+        v.git_draft(cx);
+        assert!(v.git.drafting);
+        msg
+    });
+    wait(&view, cx, "the draft", |v| !v.git.drafting);
+    assert!(view.read_with(cx, |v, _| v.git.result.is_none()));
+    assert_eq!(msg.read_with(cx, |c, _| c.text().to_string()), "Draft from the mock ChatGPT");
 }
