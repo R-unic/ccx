@@ -286,6 +286,15 @@ impl ChatView {
 
     /// After a relaunch: bring back a session that was parked, idle, with its text; the next message `--resume`s it.
     pub(super) fn restore_parked(&mut self, id: String, cwd: PathBuf, cx: &mut Context<Self>) {
+        if self.is_chatgpt(&id) {
+            let mut live = self.blank_live(cwd);
+            live.agent = ccx_session::Agent::Codex;
+            live.resume = Some(id.clone());
+            live.worktree = false;
+            let uid = live.uid;
+            self.parked.push(live);
+            return self.read_codex_thread(uid, id, Default::default(), cx);
+        }
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_executor()
@@ -317,6 +326,11 @@ impl ChatView {
 
     /// After a relaunch: show the old conversation's text and `--resume` it on the next message.
     pub(super) fn restore_session(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.is_chatgpt(&id) {
+            let info = ccx_history::SessionInfo { path: chatgpt_history::thread_path(&id), env: ccx_history::Environment::from_path(&self.cwd), title: String::new(), renamed: false, last_prompt: None, modified: SystemTime::now(), bytes: 0, id };
+            self.open_codex_thread(info, Default::default(), cx);
+            return self.toast(Notice::Info("Relaunched with the new build.".into()));
+        }
         let cwd = self.cwd.clone();
         cx.spawn(async move |this, cx| {
             let found = cx

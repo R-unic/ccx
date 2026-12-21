@@ -393,8 +393,11 @@ pub struct LiveState {
     /// The session on screen.
     pub front: bool,
     pub cwd: PathBuf,
+    pub agent: ccx_session::Agent,
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub codex_model: Option<String>,
+    pub codex_effort: Option<String>,
     pub ultracode: bool,
     pub fast: Option<bool>,
     pub mode: PermissionMode,

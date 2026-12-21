@@ -226,3 +226,26 @@ fn rewinding_forks_the_thread_at_the_turn_before(cx: &mut TestAppContext) {
         let _ = std::fs::remove_file(p);
     }
 }
+
+/// A rebuild hands a running ChatGPT session to the new build on the same process, still a ChatGPT one.
+#[gpui::test]
+fn a_rebuild_keeps_a_chatgpt_session_on_its_process(cx: &mut TestAppContext) {
+    let turns = log("rebuild");
+    let (old, cx1) = open(cx, &turns);
+    old.update(cx1, |v, _| v.codex_effort = Some("high".into()));
+    send(&old, cx1, "one");
+    wait(&old, cx1, "the first turn", |v| idle(v) && v.turns == 1);
+    let (pid, moving) = old.update(cx1, |v, _| (v.session.as_ref().unwrap().pid(), v.detach_sessions()));
+    let sessions: Vec<_> = moving.into_iter().map(|m| (m.state, m.process)).collect();
+    let opts = old.read_with(cx1, |v, _| v.opts.clone());
+    let (new, cx2) = cx1.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    new.update(cx2, |v, cx| {
+        assert!(v.adopt_sessions(sessions, cx));
+        assert_eq!((v.agent, v.session.as_ref().unwrap().pid(), v.codex_effort.as_deref()), (ccx_session::Agent::Codex, pid, Some("high")));
+        assert_eq!(users(v), ["earlier question"], "the thread's saved turns, read from Codex");
+    });
+    send(&new, cx2, "two");
+    wait(&new, cx2, "the turn in the new build", |v| idle(v) && v.turns == 2);
+    assert_eq!(texts(&turns), ["one", "two"]);
+    let _ = std::fs::remove_file(&turns);
+}
