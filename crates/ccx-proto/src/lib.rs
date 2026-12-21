@@ -46,6 +46,11 @@ pub enum Event {
     /// `output_tokens` is the message's running total (0 when the line carries no usage).
     MessageDelta { stop_reason: Option<String>, output_tokens: u64 },
     MessageStop,
+    /// Codex: what the model call that just ended used. `context` is the prompt size (after a compaction, the size of
+    /// what is left), `window` the model's limit, `output` this call's reply.
+    Tokens { context: u64, window: u64, output: u64 },
+    /// Codex: the models the login can use (`model/list`).
+    Models(Vec<codex::CodexModel>),
     /// The complete assistant message. Duplicates the stream, kept so a resumed or non-streaming run still works.
     Assistant(AssistantMessage),
     /// A `user` line: tool results (and the "[Request interrupted by user]" echo).
@@ -222,7 +227,7 @@ pub enum ControlKind {
     Other(String),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ToolPermissionRequest {
     pub tool_name: String,
     pub tool_use_id: String,

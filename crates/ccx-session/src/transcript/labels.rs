@@ -107,8 +107,17 @@ pub fn suggestion_mode(v: &Value) -> Option<&str> {
     (v["type"] == "setMode").then(|| v["mode"].as_str()).flatten()
 }
 
+/// The one of Codex's choices (see `ccx_proto::codex::suggestions`) that lasts for `scope`: `session` or `always`.
+pub fn codex_choice<'a>(sugg: &'a [Value], scope: &str) -> Option<&'a Value> {
+    sugg.iter().find(|v| v["type"] == "codex" && v["scope"] == scope)
+}
+
 /// Button text for a set of suggestions, so the user sees exactly what "for this session" will change.
 pub fn suggestions_label(sugg: &[Value]) -> String {
+    // Codex names its own choices, and each is a button of its own.
+    if let Some(l) = sugg.first().filter(|v| v["type"] == "codex").and_then(|v| v["label"].as_str()) {
+        return l.to_owned();
+    }
     let mut parts: Vec<String> = Vec::new();
     for v in sugg {
         match v["type"].as_str().unwrap_or("") {

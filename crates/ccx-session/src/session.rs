@@ -18,9 +18,10 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-mod codex;
+pub mod codex;
 
 use codex::{on_codex_line, CodexState, Wait};
+use ccx_proto::codex::Answer;
 
 /// Modes the picker offers. `bypassPermissions` is deliberately not here (hard rule 5).
 /// `Auto` is the CLI's classifier-checked mode: it is not a bypass, actions it judges risky still come back as
@@ -66,7 +67,7 @@ impl PermissionMode {
     }
 
     /// The modes worth offering for an agent. Codex has no classifier mode: `Auto` maps to the same policy as
-    /// `AcceptEdits` (`SessionConfig::codex_policy`), so it is left out rather than shown as a duplicate.
+    /// `AcceptEdits` (`Self::codex_policy`), so it is left out rather than shown as a duplicate.
     pub fn modes_for(agent: crate::agent::Agent) -> &'static [PermissionMode] {
         match agent {
             crate::agent::Agent::Codex => &[PermissionMode::Default, PermissionMode::AcceptEdits, PermissionMode::Plan],
@@ -77,6 +78,15 @@ impl PermissionMode {
     pub fn effective_for(self, agent: crate::agent::Agent) -> Self {
         if agent == crate::agent::Agent::Codex && self == PermissionMode::Auto { PermissionMode::AcceptEdits } else { self }
     }
+    /// Codex's `(approvalPolicy, sandbox)` for a mode. Never `never` or `danger-full-access` (hard rule 5): every mode
+    /// keeps the sandbox, and only `Plan` is read-only.
+    pub fn codex_policy(self) -> (&'static str, &'static str) {
+        match self {
+            PermissionMode::Default => ("untrusted", "workspace-write"),
+            PermissionMode::AcceptEdits | PermissionMode::Auto => ("on-request", "workspace-write"),
+            PermissionMode::Plan => ("untrusted", "read-only"),
+        }
+    }
     /// Picker label in the agent's own terms: Codex's are its approval policy and sandbox.
     pub fn label_for(self, agent: crate::agent::Agent) -> &'static str {
         if agent != crate::agent::Agent::Codex {
@@ -84,7 +94,7 @@ impl PermissionMode {
         }
         match self.effective_for(agent) {
             PermissionMode::Default => "Ask before running",
-            PermissionMode::Plan => "Read-only",
+            PermissionMode::Plan => "Plan mode",
             _ => "Workspace write",
         }
     }
@@ -95,7 +105,7 @@ impl PermissionMode {
         }
         match self.effective_for(agent) {
             PermissionMode::Default => "Sandboxed to the project; asks before any command not known to be safe",
-            PermissionMode::Plan => "Reads only: no edits, and commands cannot write",
+            PermissionMode::Plan => "Reads only and proposes a plan; nothing changes until you approve it",
             _ => "Edits and commands in the project run freely; asks when it needs more access",
         }
     }
@@ -189,16 +199,6 @@ impl Default for SessionConfig {
 impl SessionConfig {
     pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
         Self { agent: crate::agent::Agent::Claude, program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false, pin: None, mcp_config: None, codex_hooks: Vec::new(), codex_trust: None, terse: false }
-    }
-
-    /// Codex's `(approvalPolicy, sandbox)` for a mode. Never `never` or `danger-full-access` (hard rule 5): every mode
-    /// keeps the sandbox, and only `Plan` is read-only.
-    pub fn codex_policy(&self) -> (&'static str, &'static str) {
-        match self.permission_mode {
-            PermissionMode::Default => ("untrusted", "workspace-write"),
-            PermissionMode::AcceptEdits | PermissionMode::Auto => ("on-request", "workspace-write"),
-            PermissionMode::Plan => ("untrusted", "read-only"),
-        }
     }
 
     /// `-c mcp_servers.<name>={...}` overrides for Codex from the same inline JSON Claude gets as `--mcp-config`, so the
@@ -512,6 +512,9 @@ struct Carried {
     /// Absent from a build that did not name sessions.
     #[serde(default)]
     name: Option<String>,
+    /// A Codex session's connection: thread, open turn and requests.
+    #[serde(default)]
+    codex: Option<CodexState>,
 }
 
 /// A running `claude` that no thread is reading. Dropping it kills the process tree.
@@ -736,14 +739,11 @@ impl Session {
         ccx_log::debug!("spawn args={:?}", config.args());
         let shows_held = config.messaging == Some(true) && config.agent == crate::agent::Agent::Claude;
         let name = config.name.clone().filter(|_| shows_held);
-        let carried = Carried { config, busy: false, next_id: 1, identity: Default::default(), stderr_tail: Vec::new(), stdout_pending: Vec::new(), stderr_pending: Vec::new(), name };
+        let carried = Carried { config, busy: false, next_id: 1, identity: Default::default(), stderr_tail: Vec::new(), stdout_pending: Vec::new(), stderr_pending: Vec::new(), name, codex: None };
         let session = Session::adopt(Detached { child, carried }, queue)?;
         if let Some(cx) = &session.shared.codex {
             // The rest of the handshake (`initialized`, `thread/start`) follows the answer, on the reader thread.
-            let mut g = cx.lock().unwrap();
-            let id = session.shared.next_id.fetch_add(1, Ordering::SeqCst);
-            let line = ccx_proto::codex::out::initialize(id, "ccx", env!("CARGO_PKG_VERSION"));
-            g.send(&session.shared, session.pid, id, Some(Wait::Initialize), &line)?;
+            cx.lock().unwrap().send(&session.shared, session.pid, Some(Wait::Initialize), |id| ccx_proto::codex::out::initialize(id, "ccx", env!("CARGO_PKG_VERSION")))?;
         }
         if shows_held {
             // Before any message can arrive, so a held one carries its preview and waits for an answer.
@@ -758,7 +758,7 @@ impl Session {
     /// Start reading a process that has no readers: a new one, or one taken over from a [`detach`](Session::detach).
     pub fn adopt(d: Detached, queue: Arc<EventQueue>) -> std::io::Result<Session> {
         let Detached { mut child, carried } = d;
-        let Carried { config, busy, next_id, identity, stderr_tail, stdout_pending, stderr_pending, name } = carried;
+        let Carried { config, busy, next_id, identity, stderr_tail, stdout_pending, stderr_pending, name, codex } = carried;
         let stdin = child.stdin.take();
         let mut stdout = child.stdout.take().expect("piped");
         let mut stderr = child.stderr.take().expect("piped");
@@ -775,7 +775,7 @@ impl Session {
             stop: AtomicBool::new(false),
             name: Mutex::new(name),
             rc_on: AtomicBool::new(false),
-            codex: (config.agent == crate::agent::Agent::Codex).then(|| Mutex::new(CodexState::new(&config))),
+            codex: (config.agent == crate::agent::Agent::Codex).then(|| Mutex::new(codex.unwrap_or_else(|| CodexState::new(&config)))),
         });
 
         let (out_handle, err_handle) = (stdout.as_raw_handle() as usize, stderr.as_raw_handle() as usize);
@@ -823,8 +823,7 @@ impl Session {
     /// [`Detached::export`], in another process). Everything read so far is in the queue. `None` when the process has
     /// already ended; the session is closed as usual then.
     pub fn detach(mut self) -> Option<Detached> {
-        // A Codex session's connection state (thread, turn, queued texts) is not carried over yet.
-        if !self.is_alive() || self.shared.codex.is_some() {
+        if !self.is_alive() {
             return None;
         }
         let (out, err) = (self.stdout.take()?, self.stderr.take()?);
@@ -847,6 +846,7 @@ impl Session {
             stdout_pending,
             stderr_pending,
             name: self.shared.name.lock().unwrap().clone(),
+            codex: self.shared.codex.as_ref().map(|c| c.lock().unwrap().clone()),
         };
         Some(Detached { child, carried })
     }
@@ -901,11 +901,7 @@ impl Session {
     pub fn interrupt(&self) -> std::io::Result<()> {
         ccx_log::info!("pid={} interrupt", self.pid);
         if let Some(cx) = &self.shared.codex {
-            let mut g = cx.lock().unwrap();
-            // No turn in progress (or its start not announced yet): nothing to interrupt.
-            let (Some(thread), Some(turn)) = (g.tr.thread_id.clone(), g.tr.turn_id.clone()) else { return Ok(()) };
-            let id = self.shared.next_id.fetch_add(1, Ordering::SeqCst);
-            return g.send(&self.shared, self.pid, id, None, &ccx_proto::codex::out::interrupt(id, &thread, &turn));
+            return self.codex_interrupt(cx);
         }
         self.write_line(&out::interrupt(&self.next_request_id("int")))
     }
@@ -938,6 +934,10 @@ impl Session {
 
     /// Ask for the MCP servers' status. The transcript keeps the answer (`Transcript::mcp_servers`).
     pub fn request_mcp_status(&self) -> std::io::Result<()> {
+        if let Some(cx) = &self.shared.codex {
+            self.codex_refresh(cx);
+            return Ok(());
+        }
         self.write_line(&out::mcp_status(&self.next_request_id("mcp")))
     }
 
@@ -954,17 +954,7 @@ impl Session {
     /// arrives as an `Event::ControlResponse` carrying `title`.
     pub fn generate_title(&self, description: &str) -> std::io::Result<()> {
         if let Some(cx) = &self.shared.codex {
-            // Codex names no thread itself: take a short title from the prompt, show it and save it as the thread's name.
-            let title = ccx_proto::codex::tidy_title(description);
-            let mut g = cx.lock().unwrap();
-            let Some(thread) = g.tr.thread_id.clone() else { return Err(std::io::Error::new(std::io::ErrorKind::NotConnected, "no Codex thread yet")) };
-            if title.is_empty() {
-                return Ok(());
-            }
-            let id = self.shared.next_id.fetch_add(1, Ordering::SeqCst);
-            g.send(&self.shared, self.pid, id, None, &ccx_proto::codex::out::thread_name_set(id, &thread, &title))?;
-            self.shared.queue.push(SessionEvent::Proto(Parsed { parent_tool_use_id: None, uuid: None, event: Event::ControlResponse { request_id: "thread-name".into(), success: true, response: serde_json::json!({"title": title}) } }));
-            return Ok(());
+            return self.codex_title(cx, description);
         }
         let description: String = description.chars().take(1000).collect();
         self.write_line(&out::generate_session_title(&self.next_request_id("title"), &description, true))
@@ -1013,13 +1003,7 @@ impl Session {
 
     pub fn set_permission_mode(&self, mode: PermissionMode) -> std::io::Result<()> {
         if let Some(cx) = &self.shared.codex {
-            // Codex takes the policy with the next `turn/start`, so a change is remembered until then.
-            let mut g = cx.lock().unwrap();
-            let policy = SessionConfig { permission_mode: mode, ..SessionConfig::new("", "") }.codex_policy();
-            if policy != g.policy {
-                g.policy = policy;
-                g.policy_dirty = true;
-            }
+            self.codex_mode(cx, mode);
             return Ok(());
         }
         self.write_line(&out::set_permission_mode(&self.next_request_id("mode"), mode.as_str()))
@@ -1027,7 +1011,7 @@ impl Session {
 
     pub fn allow_tool(&self, request_id: &str, original_input: &serde_json::Value) -> std::io::Result<()> {
         if let Some(cx) = &self.shared.codex {
-            return self.codex_decide(cx, request_id, true, false);
+            return self.codex_answer(cx, request_id, Answer::Allow(original_input));
         }
         self.write_line(&out::permission_allow(request_id, original_input))
     }
@@ -1036,14 +1020,14 @@ impl Session {
     /// untouched; callers pass them through [`crate::transcript::usable_suggestions`] first.
     pub fn allow_tool_for_session(&self, request_id: &str, original_input: &serde_json::Value, suggestions: &[serde_json::Value]) -> std::io::Result<()> {
         if let Some(cx) = &self.shared.codex {
-            return self.codex_decide(cx, request_id, true, true);
+            return self.codex_answer(cx, request_id, suggestions.first().map_or(Answer::Allow(original_input), Answer::AllowWith));
         }
         self.write_line(&out::permission_allow_with(request_id, original_input, suggestions))
     }
 
     pub fn deny_tool(&self, request_id: &str, message: &str) -> std::io::Result<()> {
         if let Some(cx) = &self.shared.codex {
-            return self.codex_decide(cx, request_id, false, false);
+            return self.codex_answer(cx, request_id, Answer::Deny);
         }
         self.write_line(&out::permission_deny(request_id, message))
     }
@@ -1090,12 +1074,12 @@ mod tests {
     #[test]
     fn codex_offers_three_distinct_policies_and_folds_auto_into_workspace_write() {
         let modes = PermissionMode::modes_for(Agent::Codex);
-        let policies: Vec<_> = modes.iter().map(|m| SessionConfig { permission_mode: *m, ..SessionConfig::new("", "") }.codex_policy()).collect();
+        let policies: Vec<_> = modes.iter().map(|m| m.codex_policy()).collect();
         assert_eq!(policies.len(), 3);
         assert!(policies.iter().enumerate().all(|(i, p)| policies.iter().skip(i + 1).all(|q| p != q)));
         assert_eq!(PermissionMode::Auto.effective_for(Agent::Codex), PermissionMode::AcceptEdits);
         assert_eq!(PermissionMode::Auto.label_for(Agent::Codex), "Workspace write");
-        assert_eq!(PermissionMode::Plan.label_for(Agent::Codex), "Read-only");
+        assert_eq!(PermissionMode::Plan.label_for(Agent::Codex), "Plan mode");
         assert_eq!(PermissionMode::modes_for(Agent::Claude), &PermissionMode::ALL);
         assert_eq!(PermissionMode::Auto.label_for(Agent::Claude), "Auto mode");
     }

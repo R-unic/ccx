@@ -10,6 +10,7 @@ pub mod instructions;
 pub mod timing;
 pub mod transcript;
 
+pub use session::codex::COMMANDS as CODEX_COMMANDS;
 pub use session::{Detached, EventQueue, Exported, PermissionMode, Pin, Session, SessionConfig, SessionEvent};
 pub use timing::{TurnClock, TurnTimes};
 pub use transcript::{memory_op, memory_title, MemoryOp};

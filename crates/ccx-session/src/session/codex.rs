@@ -2,141 +2,256 @@
 //! and the methods that write to it. The reader threads, the process and the event queue are the parent module's.
 
 use super::*;
+use ccx_proto::codex::{out as cout, Answer, Skill};
 
 /// What a request we sent to `codex app-server` is waiting for.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) enum Wait {
     Initialize,
     Thread,
     Turn,
+    /// A `turn/steer` with this text. The turn can end before it arrives: the text then starts a turn of its own.
+    Steer(String),
     /// `account/rateLimits/read`, asked once the thread is ready so the meter shows before the first turn.
     Limits,
-    /// `model/list`, asked before `thread/start` when no model was chosen: without one Codex takes the model named in
-    /// the user's own `config.toml`, which the login may not be allowed to use.
+    /// `model/list`. Asked before `thread/start` when no model was chosen: without one Codex takes the model named in the
+    /// user's own `config.toml`, which the login may not be allowed to use. Else once the thread is ready.
     Models,
+    /// `skills/list`, for the `/` menu and for turns that start with a skill's name.
+    Skills,
+    /// `mcpServerStatus/list`, for the server list in the context panel and the settings.
+    Mcp,
+}
+
+/// Something typed in the message box, as the request it becomes.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+enum Send {
+    Turn(String, Vec<(String, String)>),
+    /// `/compact`
+    Compact,
+    /// `/review`, with what to look at (empty: the uncommitted changes).
+    Review(String),
+}
+
+/// The commands ccx runs itself for a Codex session, with their menu text. Codex's own terminal app has the same two.
+pub const COMMANDS: [(&str, &str); 2] = [("compact", "Summarize the conversation to free up context"), ("review", "Review the uncommitted changes, or what you describe after it")];
+
+impl Send {
+    fn of(text: &str, images: &[(String, String)]) -> Send {
+        let t = text.trim();
+        let (cmd, rest) = t.split_once(char::is_whitespace).unwrap_or((t, ""));
+        match cmd {
+            "/compact" if images.is_empty() && rest.trim().is_empty() => Send::Compact,
+            "/review" if images.is_empty() => Send::Review(rest.trim().to_owned()),
+            _ => Send::Turn(text.to_owned(), images.to_vec()),
+        }
+    }
 }
 
 /// A Codex session's connection state. Lock order: this, then `Shared::stdin`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct CodexState {
     pub(super) tr: ccx_proto::codex::Translator,
-    /// `thread/start` or `thread/resume` was answered: turns can start.
+    /// `thread/start`, `thread/resume` or `thread/fork` was answered: turns can start.
     ready: bool,
-    /// Texts sent before the thread was ready, in order.
-    queued: Vec<(String, Vec<(String, String)>)>,
-    /// The permission mode changed after `thread/start`: the next turn carries the new policy.
-    pub(super) policy_dirty: bool,
+    /// Sent before the thread was ready, in order.
+    queued: Vec<Send>,
     waiting: std::collections::HashMap<u64, Wait>,
-    /// `availableDecisions` of each open approval request, by request id.
-    decisions: std::collections::HashMap<String, Vec<serde_json::Value>>,
-    /// Open requests that are MCP tool approvals (`mcpServer/elicitation/request`), answered with `action`.
-    elicitations: std::collections::HashSet<String>,
     cwd: String,
+    /// The model picked in ccx; `None` = the thread's own.
     model: Option<String>,
     /// Reasoning effort sent with every turn; `None` = the model's own default.
     effort: Option<String>,
-    pub(super) policy: (&'static str, &'static str),
+    mode: PermissionMode,
+    /// Changed since the last turn, which then carries the new value. It holds for the turns after it as well.
+    model_dirty: bool,
+    policy_dirty: bool,
+    /// Plan mode is a setting of its own beside the policy (`collaborationMode`), off in a new thread.
+    plan_sent: bool,
     resume: Option<String>,
+    /// Continue `resume` as a copy that ends after this turn (`thread/fork`).
+    resume_at: Option<String>,
     /// ccx's own guidance (`SessionConfig::append_system_prompt`), sent as the thread's `developerInstructions`.
     instructions: Option<String>,
+    skills: Vec<Skill>,
+    models_known: bool,
 }
 
 impl CodexState {
     pub(super) fn new(c: &SessionConfig) -> Self {
-        CodexState { tr: Default::default(), ready: false, queued: Vec::new(), policy_dirty: false, waiting: Default::default(), decisions: Default::default(), elicitations: Default::default(), cwd: c.cwd.display().to_string(), model: c.model.clone(), effort: c.effort.clone(), policy: c.codex_policy(), resume: c.resume.clone(), instructions: c.append_system_prompt.clone().filter(|p| !p.trim().is_empty()) }
+        CodexState {
+            tr: Default::default(),
+            ready: false,
+            queued: Vec::new(),
+            waiting: Default::default(),
+            cwd: c.cwd.display().to_string(),
+            model: c.model.clone(),
+            effort: c.effort.clone(),
+            mode: c.permission_mode,
+            model_dirty: false,
+            policy_dirty: false,
+            plan_sent: false,
+            resume: c.resume.clone(),
+            resume_at: c.resume_at.clone().filter(|_| c.resume.is_some()),
+            instructions: c.append_system_prompt.clone().filter(|p| !p.trim().is_empty()),
+            skills: Vec::new(),
+            models_known: false,
+        }
     }
 
     /// Write one line and remember what its answer is for.
-    pub(super) fn send(&mut self, sh: &Shared, pid: u32, id: u64, wait: Option<Wait>, line: &str) -> std::io::Result<()> {
+    pub(super) fn send(&mut self, sh: &Shared, pid: u32, wait: Option<Wait>, line: impl FnOnce(u64) -> String) -> std::io::Result<()> {
+        let id = sh.next_id.fetch_add(1, Ordering::SeqCst);
         if let Some(w) = wait {
             self.waiting.insert(id, w);
         }
-        sh.write_raw(pid, line).inspect_err(|_| {
+        sh.write_raw(pid, &line(id)).inspect_err(|_| {
             self.waiting.remove(&id);
         })
     }
 
-    /// `thread/start` (or `thread/resume`) with request id `id`.
-    fn start_thread(&mut self, sh: &Shared, pid: u32, id: u64) -> std::io::Result<()> {
-        use ccx_proto::codex::out;
-        let start = match &self.resume {
-            Some(t) => out::thread_resume(id, t, self.instructions.as_deref()),
-            None => out::thread_start(id, &self.cwd, self.model.as_deref(), self.policy.0, self.policy.1, self.instructions.as_deref()),
-        };
-        self.send(sh, pid, id, Some(Wait::Thread), &start)
+    /// [`Self::send`] for a request the session can do without: a failed write is only logged.
+    fn ask(&mut self, sh: &Shared, pid: u32, wait: Wait, line: impl FnOnce(u64) -> String) {
+        if let Err(e) = self.send(sh, pid, Some(wait), line) {
+            ccx_log::warn!("pid={pid} codex request failed: {e}");
+        }
     }
 
-    fn start_turn(&mut self, sh: &Shared, pid: u32, text: &str, images: &[(String, String)]) -> std::io::Result<()> {
+    /// Start, resume or copy the thread. All three carry the current permission mode and instructions, so a thread
+    /// opened again follows today's settings and not the ones it was made with.
+    fn start_thread(&mut self, sh: &Shared, pid: u32) {
+        let policy = self.mode.codex_policy();
+        let (model, instructions) = (self.model.clone(), self.instructions.clone());
+        let o = cout::ThreadOptions { model: model.as_deref(), approval_policy: policy.0, sandbox: policy.1, instructions: instructions.as_deref() };
+        let (resume, at, cwd) = (self.resume.clone(), self.resume_at.clone(), self.cwd.clone());
+        self.ask(sh, pid, Wait::Thread, |id| match (resume, at) {
+            (Some(t), Some(turn)) => cout::thread_fork(id, &t, &turn, &o),
+            (Some(t), None) => cout::thread_resume(id, &t, &o),
+            (None, _) => cout::thread_start(id, &cwd, &o),
+        });
+    }
+
+    fn start(&mut self, sh: &Shared, pid: u32, what: Send) -> std::io::Result<()> {
         let Some(thread) = self.tr.thread_id.clone() else { return Err(std::io::Error::new(std::io::ErrorKind::NotConnected, "no Codex thread yet")) };
+        let (text, images) = match what {
+            Send::Compact => {
+                self.tr.manual_compact = true;
+                return self.send(sh, pid, Some(Wait::Turn), |id| cout::compact_start(id, &thread));
+            }
+            Send::Review(about) => return self.send(sh, pid, Some(Wait::Turn), |id| cout::review_start(id, &thread, &about)),
+            Send::Turn(t, i) => (t, i),
+        };
+        let plan = self.mode == PermissionMode::Plan;
+        let model = self.model.clone().unwrap_or_else(|| self.tr.model().to_owned());
+        let skill = ccx_proto::codex::skill_call(&text, &self.skills);
+        let o = cout::TurnOptions {
+            images: &images,
+            policy: self.policy_dirty.then(|| self.mode.codex_policy()),
+            model: self.model.as_deref().filter(|_| self.model_dirty),
+            effort: self.effort.as_deref(),
+            // Its settings win over the model and effort above, so a plan turn always repeats them.
+            plan: (plan || self.plan_sent).then_some((plan, model.as_str())),
+            skill: skill.as_ref().map(|(s, _)| s),
+        };
+        let text = skill.as_ref().map_or(text.as_str(), |(_, t)| t.as_str());
+        let line = |id| cout::turn_start_with(id, &thread, text, &o);
         let id = sh.next_id.fetch_add(1, Ordering::SeqCst);
-        let policy = self.policy_dirty.then_some(self.policy);
-        let line = ccx_proto::codex::out::turn_start_with(id, &thread, text, images, policy, self.effort.as_deref());
-        self.send(sh, pid, id, Some(Wait::Turn), &line)?;
-        self.policy_dirty = false;
+        let line = line(id);
+        self.waiting.insert(id, Wait::Turn);
+        sh.write_raw(pid, &line).inspect_err(|_| {
+            self.waiting.remove(&id);
+        })?;
+        (self.policy_dirty, self.model_dirty, self.plan_sent) = (false, false, plan);
         Ok(())
+    }
+
+    /// Start `what`, or keep it until the thread is ready.
+    fn start_or_queue(&mut self, sh: &Shared, pid: u32, what: Send) -> std::io::Result<()> {
+        if self.ready {
+            return self.start(sh, pid, what);
+        }
+        self.queued.push(what);
+        // The thread could not be opened before (another program had it open): sending is a new try.
+        if !self.waiting.values().any(|w| matches!(w, Wait::Initialize | Wait::Models | Wait::Thread)) {
+            self.start_thread(sh, pid);
+        }
+        Ok(())
+    }
+
+    fn failed(&mut self, sh: &Shared, pid: u32, wait: Option<Wait>, message: String) {
+        match wait {
+            // Only a list or the meter is missing: the session goes on without a notice.
+            Some(Wait::Limits | Wait::Skills | Wait::Mcp) => return,
+            Some(Wait::Models) if self.ready => return,
+            // No list: start the thread and let Codex choose.
+            Some(Wait::Models) => return self.start_thread(sh, pid),
+            Some(Wait::Steer(text)) => {
+                sh.busy.store(true, Ordering::SeqCst);
+                if self.start(sh, pid, Send::Turn(text, Vec::new())).is_ok() {
+                    return;
+                }
+                sh.busy.store(false, Ordering::SeqCst);
+            }
+            // The turn (or the whole start) cannot go on: free the composer.
+            Some(_) => {
+                self.queued.clear();
+                if sh.busy.load(Ordering::SeqCst) {
+                    sh.emit(Event::Result(ccx_proto::codex::failed_start(&message)));
+                    sh.busy.store(false, Ordering::SeqCst);
+                    return;
+                }
+            }
+            None => {}
+        }
+        sh.emit(Event::Status(format!("error: {message}")));
     }
 
     /// The answer to one of our requests.
     fn on_response(&mut self, sh: &Shared, pid: u32, r: ccx_proto::codex::Response) {
-        use ccx_proto::codex::out;
         let wait = self.waiting.remove(&r.id);
         let result = match r.result {
             Ok(v) => v,
             Err(message) => {
                 ccx_log::warn!("pid={pid} codex request {} failed: {message}", r.id);
-                if matches!(wait, Some(Wait::Limits)) {
-                    // Only the meter is missing: the session goes on without a notice.
-                    return;
-                }
-                if matches!(wait, Some(Wait::Models)) {
-                    // No list: start the thread and let Codex choose.
-                    let id = sh.next_id.fetch_add(1, Ordering::SeqCst);
-                    if let Err(e) = self.start_thread(sh, pid, id) {
-                        ccx_log::warn!("pid={pid} codex thread start failed: {e}");
-                    }
-                    return;
-                }
-                if wait.is_some() {
-                    // The turn (or the whole start) cannot go on: free the composer.
-                    self.queued.clear();
-                    sh.busy.store(false, Ordering::SeqCst);
-                }
-                sh.queue.push(SessionEvent::Proto(Parsed { parent_tool_use_id: None, uuid: None, event: Event::Status(format!("error: {message}")) }));
-                return;
+                return self.failed(sh, pid, wait, message);
             }
         };
         match wait {
             Some(Wait::Initialize) => {
-                let id = sh.next_id.fetch_add(1, Ordering::SeqCst);
-                let sent = sh.write_raw(pid, &out::initialized()).and_then(|_| {
-                    if self.resume.is_none() && self.model.is_none() {
-                        return self.send(sh, pid, id, Some(Wait::Models), &out::model_list(id));
-                    }
-                    self.start_thread(sh, pid, id)
-                });
-                if let Err(e) = sent {
+                if let Err(e) = sh.write_raw(pid, &cout::initialized()) {
                     ccx_log::warn!("pid={pid} codex handshake write failed: {e}");
                 }
+                // A resumed thread knows its model; a new one or a copy would take the one in the user's config.toml.
+                if self.model.is_none() && (self.resume.is_none() || self.resume_at.is_some()) {
+                    return self.ask(sh, pid, Wait::Models, cout::model_list);
+                }
+                self.start_thread(sh, pid);
             }
             Some(Wait::Models) => {
                 // The login's own default; none listed leaves the choice to Codex.
                 let models = ccx_proto::codex::parse_model_list(&result);
-                self.model = models.iter().find(|m| m.is_default).or(models.first()).map(|m| m.id.clone());
-                let id = sh.next_id.fetch_add(1, Ordering::SeqCst);
-                if let Err(e) = self.start_thread(sh, pid, id) {
-                    ccx_log::warn!("pid={pid} codex thread start failed: {e}");
+                if !self.ready {
+                    self.model = models.iter().find(|m| m.is_default).or(models.first()).map(|m| m.id.clone());
+                    self.start_thread(sh, pid);
                 }
+                self.models_known = true;
+                sh.emit(Event::Models(models));
             }
             Some(Wait::Thread) => {
-                // The `thread/started` notification normally sets this first; the response is the fallback.
-                if self.tr.thread_id.is_none() {
-                    self.tr.thread_id = result["thread"]["id"].as_str().map(str::to_owned);
+                if let Some(init) = self.tr.thread_ready(&result) {
+                    sh.identify(&init);
+                    sh.emit(Event::Init(init));
                 }
                 self.ready = true;
-                let id = sh.next_id.fetch_add(1, Ordering::SeqCst);
-                if let Err(e) = self.send(sh, pid, id, Some(Wait::Limits), &out::rate_limits(id)) {
-                    ccx_log::warn!("pid={pid} codex rate-limit read failed: {e}");
+                self.ask(sh, pid, Wait::Limits, cout::rate_limits);
+                let cwd = self.cwd.clone();
+                self.ask(sh, pid, Wait::Skills, |id| cout::skills_list(id, &cwd));
+                self.ask(sh, pid, Wait::Mcp, cout::mcp_status_list);
+                if !self.models_known {
+                    self.ask(sh, pid, Wait::Models, cout::model_list);
                 }
-                for (text, images) in std::mem::take(&mut self.queued) {
-                    if let Err(e) = self.start_turn(sh, pid, &text, &images) {
+                for what in std::mem::take(&mut self.queued) {
+                    if let Err(e) = self.start(sh, pid, what) {
                         ccx_log::warn!("pid={pid} queued codex turn failed: {e}");
                         sh.busy.store(false, Ordering::SeqCst);
                     }
@@ -144,11 +259,30 @@ impl CodexState {
             }
             Some(Wait::Limits) => {
                 if let Some(limit) = ccx_proto::codex::rate_limits_result(&result) {
-                    sh.queue.push(SessionEvent::Proto(Parsed { parent_tool_use_id: None, uuid: None, event: Event::RateLimit(limit) }));
+                    sh.emit(Event::RateLimit(limit));
                 }
             }
-            Some(Wait::Turn) | None => {}
+            Some(Wait::Skills) => {
+                self.skills = ccx_proto::codex::parse_skills(&result);
+                let own = COMMANDS.iter().map(|(n, d)| serde_json::json!({"name": n, "description": d}));
+                let commands: Vec<_> = own.chain(self.skills.iter().map(|s| serde_json::json!({"name": s.name, "description": s.description}))).collect();
+                sh.emit(Event::ControlResponse { request_id: "codex-skills".into(), success: true, response: serde_json::json!({"commands": commands}) });
+            }
+            Some(Wait::Mcp) => {
+                sh.emit(Event::ControlResponse { request_id: "codex-mcp".into(), success: true, response: ccx_proto::codex::mcp_servers(&result) });
+            }
+            Some(Wait::Turn | Wait::Steer(_)) | None => {}
         }
+    }
+}
+
+impl Shared {
+    fn emit(&self, event: Event) {
+        self.queue.push(SessionEvent::Proto(Parsed { parent_tool_use_id: None, uuid: None, event }));
+    }
+
+    fn identify(&self, i: &ccx_proto::InitInfo) {
+        *self.identity.lock().unwrap() = (i.session_id.clone(), i.model.clone());
     }
 }
 
@@ -171,19 +305,13 @@ pub(super) fn on_codex_line(sh: &Shared, cx: &Mutex<CodexState>, pid: u32, ledge
     }
     for p in inbound.events {
         match &p.event {
-            Event::Init(i) => *sh.identity.lock().unwrap() = (i.session_id.clone(), i.model.clone()),
-            Event::ControlRequest(ccx_proto::ControlRequest { request_id, kind: ccx_proto::ControlKind::CanUseTool(t) }) => {
-                g.decisions.insert(request_id.clone(), t.permission_suggestions.clone());
-                // An MCP tool approval is an elicitation: it is answered with `action`, not `decision`.
-                if t.tool_name.starts_with("mcp__") {
-                    g.elicitations.insert(request_id.clone());
-                }
-            }
-            Event::ControlRequest(ccx_proto::ControlRequest { request_id, kind: ccx_proto::ControlKind::Other(m) }) if m == "mcpServer/elicitation/request" => {
-                // A form we have no card for: cancel it so the turn is not left waiting.
-                let line = serde_json::json!({"id": request_id.parse::<u64>().map_or_else(|_| serde_json::json!(request_id), |n| serde_json::json!(n)), "result": {"action": "cancel"}}).to_string();
+            Event::Init(i) => sh.identify(i),
+            Event::ControlRequest(ccx_proto::ControlRequest { request_id, kind: ccx_proto::ControlKind::Other(m) }) => {
+                // Nothing here can serve it: say so, or the turn waits for an answer for ever.
+                let line = if m == "mcpServer/elicitation/request" { cout::response(request_id, serde_json::json!({"action": "cancel"})) } else { cout::unsupported(request_id, m) };
+                ccx_log::warn!("pid={pid} codex asked for {m}, which has no card");
                 if let Err(e) = sh.write_raw(pid, &line) {
-                    ccx_log::warn!("pid={pid} codex elicitation cancel failed: {e}");
+                    ccx_log::warn!("pid={pid} codex refusal write failed: {e}");
                 }
             }
             Event::Result(r) => {
@@ -195,55 +323,106 @@ pub(super) fn on_codex_line(sh: &Shared, cx: &Mutex<CodexState>, pid: u32, ledge
                     }
                 }
             }
+            Event::Other { kind } if kind == "skills/changed" => {
+                if g.ready {
+                    let cwd = g.cwd.clone();
+                    g.ask(sh, pid, Wait::Skills, |id| cout::skills_list(id, &cwd));
+                }
+            }
             _ => {}
         }
         let ended = matches!(p.event, Event::Result(_));
         sh.queue.push(SessionEvent::Proto(p));
         if ended {
+            // After the result is queued: "not busy" without one would read as a session that stopped mid-turn.
             sh.busy.store(false, Ordering::SeqCst);
             // The windows moved during the turn: read them again so the meter is right while the session idles.
-            let id = sh.next_id.fetch_add(1, Ordering::SeqCst);
-            if let Err(e) = g.send(sh, pid, id, Some(Wait::Limits), &ccx_proto::codex::out::rate_limits(id)) {
-                ccx_log::warn!("pid={pid} codex rate-limit read failed: {e}");
-            }
+            g.ask(sh, pid, Wait::Limits, cout::rate_limits);
         }
     }
 }
 
 impl Session {
-    /// A Codex turn now, or queued until the thread is ready.
+    /// A Codex turn now, or queued until the thread is ready. `/compact` and `/review` are requests of their own.
     pub(super) fn codex_turn(&self, cx: &Mutex<CodexState>, text: &str, images: &[(String, String)]) -> std::io::Result<()> {
-        let mut g = cx.lock().unwrap();
-        if g.ready {
-            g.start_turn(&self.shared, self.pid, text, images)
-        } else {
-            g.queued.push((text.to_owned(), images.to_vec()));
-            Ok(())
-        }
+        cx.lock().unwrap().start_or_queue(&self.shared, self.pid, Send::of(text, images))
     }
 
     /// Add `text` to the turn in progress without ending it (`turn/steer`). Returns `false` when there is nothing to
-    /// steer (Claude, or no Codex turn running): the caller sends a normal turn instead. A refused steer only adds a
-    /// status line; the turn goes on.
+    /// steer (Claude, or no Codex turn running): the caller sends a normal turn instead. If the turn ends just before
+    /// the text reaches it, the text becomes the next turn.
     pub fn steer_text(&self, text: &str) -> std::io::Result<bool> {
         let Some(cx) = &self.shared.codex else { return Ok(false) };
         let mut g = cx.lock().unwrap();
         let (Some(thread), Some(turn)) = (g.tr.thread_id.clone(), g.tr.turn_id.clone()) else { return Ok(false) };
-        let id = self.shared.next_id.fetch_add(1, Ordering::SeqCst);
-        g.send(&self.shared, self.pid, id, None, &ccx_proto::codex::out::turn_steer(id, &thread, &turn, text))?;
+        g.send(&self.shared, self.pid, Some(Wait::Steer(text.to_owned())), |id| cout::turn_steer(id, &thread, &turn, text))?;
         Ok(true)
     }
 
-    /// Answer a Codex approval request. `false`: decline, so the turn goes on and the model sees the refusal.
-    pub(super) fn codex_decide(&self, cx: &Mutex<CodexState>, request_id: &str, allow: bool, for_session: bool) -> std::io::Result<()> {
-        use ccx_proto::codex::out as cout;
-        let (available, elicitation) = {
-            let mut g = cx.lock().unwrap();
-            (g.decisions.remove(request_id).unwrap_or_default(), g.elicitations.remove(request_id))
-        };
-        if elicitation {
-            return self.shared.write_raw(self.pid, &cout::elicitation_response(request_id, allow, for_session && available.iter().any(|d| d == "acceptForSession")));
+    /// Use this model (and effort) from the next turn on, without a restart. Returns `false` for a Claude session.
+    pub fn set_codex_model(&self, model: Option<&str>, effort: Option<&str>) -> bool {
+        let Some(cx) = &self.shared.codex else { return false };
+        let mut g = cx.lock().unwrap();
+        if let Some(m) = model.filter(|m| g.model.as_deref().unwrap_or(g.tr.model()) != *m) {
+            g.model = Some(m.to_owned());
+            g.model_dirty = true;
         }
-        self.shared.write_raw(self.pid, &cout::approval_response(request_id, cout::decision(allow, for_session, &available)))
+        g.effort = effort.map(str::to_owned);
+        true
+    }
+
+    /// Answer a Codex request. Nothing is written for one that is no longer open.
+    pub(super) fn codex_answer(&self, cx: &Mutex<CodexState>, request_id: &str, a: Answer) -> std::io::Result<()> {
+        let line = cx.lock().unwrap().tr.answer(request_id, a);
+        line.map_or(Ok(()), |l| self.shared.write_raw(self.pid, &l))
+    }
+
+    pub(super) fn codex_interrupt(&self, cx: &Mutex<CodexState>) -> std::io::Result<()> {
+        let mut g = cx.lock().unwrap();
+        // No turn in progress (or its start not announced yet): nothing to interrupt.
+        let (Some(thread), Some(turn)) = (g.tr.thread_id.clone(), g.tr.turn_id.clone()) else { return Ok(()) };
+        g.send(&self.shared, self.pid, None, |id| cout::interrupt(id, &thread, &turn))
+    }
+
+    /// Codex names no thread itself: take a short title from the prompt, show it and save it as the thread's name.
+    pub(super) fn codex_title(&self, cx: &Mutex<CodexState>, prompt: &str) -> std::io::Result<()> {
+        let title = ccx_proto::codex::tidy_title(prompt);
+        let mut g = cx.lock().unwrap();
+        let Some(thread) = g.tr.thread_id.clone() else { return Err(std::io::Error::new(std::io::ErrorKind::NotConnected, "no Codex thread yet")) };
+        if title.is_empty() {
+            return Ok(());
+        }
+        g.send(&self.shared, self.pid, None, |id| cout::thread_name_set(id, &thread, &title))?;
+        self.shared.emit(Event::ControlResponse { request_id: "thread-name".into(), success: true, response: serde_json::json!({"title": title}) });
+        Ok(())
+    }
+
+    pub(super) fn codex_mode(&self, cx: &Mutex<CodexState>, mode: PermissionMode) {
+        // Codex takes the policy with the next `turn/start`, so a change is remembered until then.
+        let mut g = cx.lock().unwrap();
+        g.policy_dirty |= mode.codex_policy() != g.mode.codex_policy();
+        g.mode = mode;
+    }
+
+    pub(super) fn codex_refresh(&self, cx: &Mutex<CodexState>) {
+        let mut g = cx.lock().unwrap();
+        if g.ready {
+            g.ask(&self.shared, self.pid, Wait::Mcp, cout::mcp_status_list);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_commands_become_their_own_requests() {
+        assert_eq!(Send::of(" /compact ", &[]), Send::Compact);
+        assert_eq!(Send::of("/review", &[]), Send::Review(String::new()));
+        assert_eq!(Send::of("/review the parser\nonly", &[]), Send::Review("the parser\nonly".into()));
+        for text in ["/compact now please", "compact", "/reviewer", "fix /review"] {
+            assert_eq!(Send::of(text, &[]), Send::Turn(text.into(), vec![]), "{text}");
+        }
     }
 }
