@@ -36,6 +36,7 @@ fn log_request(msg: &Value) {
 pub fn run() {
     let mut lines = std::io::stdin().lock().lines().map_while(Result::ok).filter_map(|l| serde_json::from_str::<Value>(l.trim_start_matches('\u{feff}')).ok());
     let mut thread = String::from("mock-thread");
+    let mut refusals = 0;
     let mut model = String::from("gpt-mock");
     let mut plan = false;
     let mut turns = 0u32;
@@ -110,6 +111,12 @@ pub fn run() {
             }
             Some("thread/archive") => {
                 log_request(&msg);
+                // Its session was just closed: Codex refuses until that process is gone.
+                if p["threadId"] == "closing-thread" && refusals < 2 {
+                    refusals += 1;
+                    send(json!({"id": id, "error": {"code": -32600, "message": "thread closing-thread already has an active writer"}}));
+                    continue;
+                }
                 send(json!({"id": id, "result": {}}));
             }
             Some("thread/read") => {

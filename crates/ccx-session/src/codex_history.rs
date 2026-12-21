@@ -89,24 +89,25 @@ impl Server {
         let mut s = Server { child, stdin, rx, tr: Translator::new(), next_id: 2 };
         writeln!(s.stdin, "{}", out::initialize(1, "ccx", env!("CARGO_PKG_VERSION")))?;
         s.stdin.flush()?;
-        s.wait_for(1, Instant::now() + TIMEOUT)?;
+        s.wait_for(1, Instant::now() + TIMEOUT)?.map_err(refused)?;
         writeln!(s.stdin, "{}", out::initialized())?;
         s.stdin.flush()?;
         Ok(s)
     }
 
-    fn wait_for(&mut self, id: u64, deadline: Instant) -> std::io::Result<Value> {
+    /// The answer to request `id`: its result, or Codex's own error message. `Err`: no answer came.
+    fn wait_for(&mut self, id: u64, deadline: Instant) -> std::io::Result<Result<Value, String>> {
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let line = self.rx.recv_timeout(left).map_err(|_| other("codex did not answer in time"))?;
             let Ok(Some(inbound)) = self.tr.feed(&line) else { continue };
             if let Some(r) = inbound.response.filter(|r| r.id == id) {
-                return r.result.map_err(|m| other(format!("codex: {m}")));
+                return Ok(r.result);
             }
         }
     }
 
-    fn ask(&mut self, request: impl FnOnce(u64) -> String) -> std::io::Result<Value> {
+    fn ask(&mut self, request: impl FnOnce(u64) -> String) -> std::io::Result<Result<Value, String>> {
         let id = self.next_id;
         self.next_id += 1;
         writeln!(self.stdin, "{}", request(id))?;
@@ -115,8 +116,13 @@ impl Server {
     }
 }
 
-/// One request (built from its id) on the kept server, started on first use; the request's result. A failed call
-/// drops the server, so the next one starts fresh. It ends with the app (the process dies with its job object).
+/// Codex answered with an error.
+fn refused(message: String) -> std::io::Error {
+    other(format!("codex: {message}"))
+}
+
+/// One request (built from its id) on the kept server, started on first use; the request's result. A server that does
+/// not answer is dropped, so the next call starts fresh. It ends with the app (the process dies with its job object).
 fn call(codex: &Codex, request: impl FnOnce(u64) -> String) -> std::io::Result<Value> {
     let server = kept(codex);
     let mut slot = server.lock().unwrap_or_else(|e| e.into_inner());
@@ -130,7 +136,7 @@ fn call(codex: &Codex, request: impl FnOnce(u64) -> String) -> std::io::Result<V
     if result.is_err() {
         *slot = None;
     }
-    result
+    result?.map_err(refused)
 }
 
 /// Start the kept server ahead of the first history call (blocks: call from a worker thread).
@@ -224,7 +230,17 @@ pub fn forget(codex: &Codex) {
     SERVERS.lock().unwrap_or_else(|e| e.into_inner()).retain(|k| k.codex != *codex);
 }
 
-/// Move a thread to Codex's archive, out of its list (`codex unarchive <id>` brings it back).
+/// How long to wait for a session that was just closed to let go of its thread.
+const RELEASE: Duration = Duration::from_secs(5);
+
+/// Move a thread to Codex's archive, out of its list (`codex unarchive <id>` brings it back). A session closed a moment
+/// ago still holds its thread until its process is gone, and Codex refuses meanwhile: that is waited out.
 pub fn archive(codex: &Codex, thread: &str) -> std::io::Result<()> {
-    call(codex, |id| out::thread_archive(id, thread)).map(|_| ())
+    let end = Instant::now() + RELEASE;
+    loop {
+        match call(codex, |id| out::thread_archive(id, thread)) {
+            Err(e) if e.to_string().contains("active writer") && Instant::now() < end => std::thread::sleep(Duration::from_millis(100)),
+            r => return r.map(|_| ()),
+        }
+    }
 }

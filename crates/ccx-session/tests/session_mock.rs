@@ -642,6 +642,13 @@ fn codex_resume_and_copy_follow_the_current_settings() {
 }
 
 #[test]
+fn codex_archive_waits_for_a_closing_session() {
+    // The mock counts its refusals per process, so this also needs the kept server to outlive an error answer.
+    let codex: codex_history::Codex = mock_exe().into();
+    codex_history::archive(&codex, "closing-thread").unwrap();
+}
+
+#[test]
 fn codex_thread_that_cannot_open_ends_the_turn_and_is_tried_again() {
     let log = temp_log("busy");
     let mut h = start("simple", &[("MOCK_CLAUDE_THREADS_LOG", log.to_str().unwrap())], |c| {
