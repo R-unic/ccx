@@ -304,7 +304,7 @@ impl ChatView {
                     return;
                 }
                 let mut live = this.blank_live(cwd);
-                load_history_into(&mut live.transcript, &info.path);
+                live.turn_end.extend(load_history_into(&mut live.transcript, &info.path).map(|u| (0, u)));
                 live.live_from = live.transcript.items.len();
                 live.resume = Some(id);
                 live.worktree = false;
@@ -332,7 +332,7 @@ impl ChatView {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(info) = found {
-                    load_history_into(&mut this.transcript, &info.path);
+                    this.turn_end.extend(load_history_into(&mut this.transcript, &info.path).map(|u| (0, u)));
                 }
                 this.live_from = this.transcript.items.len();
                 this.resume = Some(id);

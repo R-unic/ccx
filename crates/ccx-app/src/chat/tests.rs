@@ -1200,6 +1200,33 @@ fn opening_a_saved_session_lists_its_unfinished_tasks(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert_eq!(v.transcript.background.len(), 1));
 }
 
+/// Going back to before the first message sent after reopening a session continues the saved conversation (a fork
+/// after its last reply) instead of starting an empty one.
+#[gpui::test]
+fn rewinding_the_first_new_message_of_a_reopened_session_keeps_what_was_saved(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.jsonl");
+    let text = [
+        r#"{"type":"user","uuid":"q1","message":{"role":"user","content":"saved question"}}"#,
+        r#"{"type":"assistant","uuid":"a-last","message":{"role":"assistant","content":[{"type":"text","text":"saved answer"}]}}"#,
+    ];
+    std::fs::write(&path, text.join("\n")).unwrap();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    view.update(cx, |v, cx| v.open_saved(ccx_history::SessionInfo { id: "s".into(), path, env: ccx_history::Environment::from_path(&std::env::temp_dir()), title: "t".into(), renamed: false, last_prompt: None, modified: std::time::SystemTime::now(), bytes: 0 }, cx));
+    view.update(cx, |v, _| {
+        assert_eq!(v.turn_end.get(&0).map(String::as_str), Some("a-last"));
+        // The first new turn ran: its message is u1.
+        v.user_anchors.insert(v.transcript.items.len(), "u1".into());
+        v.transcript.push_user("new question");
+        v.transcript.init = Some(ccx_proto::InitInfo { session_id: "s".into(), ..Default::default() });
+        v.turns = 1;
+        v.rewind_conversation("u1", false).unwrap();
+        assert_eq!((v.resume.as_deref(), v.resume_at.as_deref()), (Some("s"), Some("a-last")));
+        assert!(v.transcript.items.iter().any(|i| matches!(i, Item::User { text, .. } if text == "saved question")), "the saved rows stay");
+    });
+}
+
 /// X0: an edited `settings.json` applies live, an echo of our own save does nothing, and a broken file is refused.
 #[gpui::test]
 fn settings_file_edits_apply_live(cx: &mut TestAppContext) {

@@ -209,6 +209,7 @@ impl ChatView {
         self.history_seen.insert(session.to_owned(), std::fs::metadata(path).map(|m| m.len()).unwrap_or(0));
         self.resume = Some(session.to_owned());
         self.worktree = false;
+        self.turn_end.insert(0, reply.to_owned());
         self.resume_at = Some(reply.to_owned());
         self.pending_fork = Some((session.to_owned(), reply.to_owned()));
         self.outbox = Default::default();

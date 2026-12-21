@@ -841,9 +841,11 @@ fn title_from(t: &Transcript) -> String {
         .unwrap_or_else(|| "New session".into())
 }
 
-/// Fill a transcript from a saved session file: messages and tool calls, in order.
-fn load_history_into(t: &mut Transcript, path: &std::path::Path) {
-    load_history_into_max(t, path, 800)
+/// Fill a transcript from a saved session file: messages and tool calls, in order. Returns its last reply, where going
+/// back to before the first new message continues from.
+fn load_history_into(t: &mut Transcript, path: &std::path::Path) -> Option<String> {
+    load_history_into_max(t, path, 800);
+    ccx_history::last_reply(path)
 }
 
 /// How many entries "load everything" means (a search jump to a message older than the usual window).

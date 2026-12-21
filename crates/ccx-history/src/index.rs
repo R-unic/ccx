@@ -250,6 +250,34 @@ pub fn session_name(root: &Path, id: &str) -> Option<String> {
     tail_names(&mut f, len)?.0.map(|t| one_line(&t, 120))
 }
 
+/// The uuid of a session file's last reply (`--resume-session-at` continues after it). Read from the end, since these
+/// files grow into the hundreds of MB.
+pub fn last_reply(path: &Path) -> Option<String> {
+    let mut f = File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let mut size = TAIL_BYTES;
+    loop {
+        let start = len.saturating_sub(size);
+        f.seek(SeekFrom::Start(start)).ok()?;
+        let mut tail = Vec::new();
+        f.by_ref().take(size).read_to_end(&mut tail).ok()?;
+        let tail = String::from_utf8_lossy(&tail);
+        // Before the first line break is probably only part of a line.
+        let whole = if start == 0 { &tail[..] } else { tail.split_once('\n').map_or("", |t| t.1) };
+        let reply = |l: &str| {
+            let v = l.contains("\"type\":\"assistant\"").then(|| serde_json::from_str::<Value>(l).ok())??;
+            (v["type"] == "assistant" && !is_meta(&v)).then(|| v["uuid"].as_str().map(str::to_owned))?
+        };
+        if let Some(uuid) = whole.lines().rev().find_map(reply) {
+            return Some(uuid);
+        }
+        if start == 0 {
+            return None;
+        }
+        size *= 8;
+    }
+}
+
 /// Lines the CLI injects as "user" turns that are not something the person typed.
 pub(crate) fn is_meta(v: &Value) -> bool {
     v.get("isMeta").and_then(Value::as_bool) == Some(true) || v.get("isSidechain").and_then(Value::as_bool) == Some(true)
@@ -675,6 +703,19 @@ pub fn pending_tasks(path: &Path) -> Vec<PendingTask> {
 #[cfg(test)]
 mod load_tests {
     use super::*;
+
+    #[test]
+    fn last_reply_is_found_behind_a_long_tail_and_skips_subagents() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("s.jsonl");
+        let line = |ty: &str, uuid: &str, side: bool, text: &str| serde_json::json!({"type": ty, "uuid": uuid, "isSidechain": side, "message": {"content": text}}).to_string();
+        let big = "x".repeat(400_000);
+        std::fs::write(&p, [line("user", "u1", false, "hi"), line("assistant", "a1", false, "hello"), line("assistant", "side", true, "sub"), line("user", "u2", false, &big)].join("\n")).unwrap();
+        assert_eq!(last_reply(&p).as_deref(), Some("a1"));
+        std::fs::write(&p, line("user", "u1", false, "says \"type\":\"assistant\"")).unwrap();
+        assert_eq!(last_reply(&p), None);
+        assert_eq!(last_reply(&dir.path().join("none")), None);
+    }
 
     #[test]
     fn messages_from_other_sessions_come_back_from_a_saved_session() {

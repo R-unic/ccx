@@ -447,8 +447,9 @@ impl ChatView {
         }
         let n: u64 = anchor.trim_start_matches('u').parse().map_err(|_| "Unknown message.".to_owned())?;
         let ix = self.anchor_item(anchor).ok_or("This message is not part of this session's checkpoints.")?;
-        // Where the CLI continues from: the last assistant message of the latest earlier turn that had one.
-        let at = (1..n).rev().find_map(|k| self.turn_end.get(&k).cloned());
+        // Where the CLI continues from: the end of the latest earlier turn that had an answer. 0 is what the session held
+        // when it was opened.
+        let at = (0..n).rev().find_map(|k| self.turn_end.get(&k).cloned());
         let sid = self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty());
         if at.is_some() && sid.is_none() {
             return Err("No session id yet, so the conversation cannot be forked.".into());

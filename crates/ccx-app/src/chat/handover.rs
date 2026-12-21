@@ -135,9 +135,9 @@ impl ChatView {
         for (state, process) in sessions {
             let mut live = self.blank_live(state.cwd);
             let id = state.resume.clone().or_else(|| state.transcript.session_id().map(str::to_owned));
-            if let Some(path) = id.zip(root.as_deref()).and_then(|(id, root)| ccx_history::session_path(root, &id)) {
-                load_history_into(&mut live.transcript, &path);
-            }
+            let path = id.zip(root.as_deref()).and_then(|(id, root)| ccx_history::session_path(root, &id));
+            let last = path.and_then(|path| load_history_into(&mut live.transcript, &path));
+            live.turn_end.extend(last.map(|u| (0, u)));
             live.transcript.restore(state.transcript);
             live.live_from = live.transcript.items.len();
             live.model = defaults::model_id(state.model.as_deref());
