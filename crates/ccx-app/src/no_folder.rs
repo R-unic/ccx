@@ -31,12 +31,23 @@ pub fn is(p: &Path) -> bool {
     dir() == Some(p)
 }
 
-/// The folder's short name as the UI shows it.
+/// The folder's short name as the UI shows it. A session's separate copy (`<repo>/.claude/worktrees/<name>`, or a
+/// folder inside it) is named `<repo>/<name>`, so it reads as part of its repo instead of as a stray generated name.
 pub fn label(p: &Path) -> String {
     if is(p) {
         return LABEL.to_owned();
     }
+    if let Some(l) = worktree_label(p) {
+        return l;
+    }
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string())
+}
+
+/// `<repo>/<name>` for a path in `<repo>/.claude/worktrees/<name>`. Reads only the path (this runs on every render).
+fn worktree_label(p: &Path) -> Option<String> {
+    let parts: Vec<_> = p.components().map(|c| c.as_os_str().to_string_lossy()).collect();
+    let i = parts.windows(4).position(|w| w[1] == ".claude" && w[2] == "worktrees" && !w[0].is_empty() && !w[3].is_empty())?;
+    Some(format!("{}/{}", parts[i], parts[i + 3]))
 }
 
 /// The second line under the name: the full path, or what "No folder" means.
@@ -62,5 +73,16 @@ mod tests {
         assert!(!is(other));
         assert_eq!(label(other), "ccx-test");
         assert_eq!(detail(other), other.display().to_string());
+    }
+
+    #[test]
+    fn a_separate_copy_is_named_after_its_repo() {
+        let wt = Path::new("C:\\dev\\ccx\\.claude\\worktrees\\amber-heron");
+        assert_eq!(label(wt), "ccx/amber-heron");
+        assert_eq!(label(&wt.join("crates").join("x")), "ccx/amber-heron");
+        // The repo's own folder and a lookalike without the worktrees folder keep their plain names.
+        assert_eq!(label(Path::new("C:\\dev\\ccx")), "ccx");
+        assert_eq!(label(Path::new("C:\\dev\\ccx\\.claude\\worktrees")), "worktrees");
+        assert_eq!(label(Path::new("C:\\dev\\ccx\\.claude")), ".claude");
     }
 }
