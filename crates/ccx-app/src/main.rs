@@ -44,6 +44,7 @@ mod no_folder;
 mod paste_filter;
 mod select;
 mod stall;
+mod frame_stats;
 mod selfupdate;
 mod settings;
 mod task_list;

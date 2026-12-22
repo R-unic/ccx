@@ -81,6 +81,7 @@ impl Waker {
 
     fn wake(&self) {
         if !self.pending.swap(true, Ordering::SeqCst) {
+            crate::frame_stats::wake();
             let _ = self.tx.try_send(());
         }
     }
@@ -1223,6 +1224,9 @@ impl ChatView {
         let list = ListState::new(0, ListAlignment::Top, px(800.));
         list.set_scroll_handler(|_, window, _| window.refresh());
 
+        if opts.stats {
+            crate::frame_stats::enable();
+        }
         if opts.stats || opts.exit_after.is_some() {
             let o = opts.clone();
             cx.spawn(async move |this, cx| {
@@ -1232,7 +1236,7 @@ impl ChatView {
                     let Ok(r) = this.read_with(cx, |t, _| (t.renders, t.transcript.items.len())) else { break };
                     if o.stats {
                         let dt = last.0.elapsed().as_secs_f32();
-                        eprintln!("[ccx] t={:>5.1}s renders/s={:>5.1} rows={}", o.started.elapsed().as_secs_f32(), (r.0 - last.1) as f32 / dt, r.1);
+                        eprintln!("[ccx] t={:>5.1}s renders/s={:>5.1} rows={} {}", o.started.elapsed().as_secs_f32(), (r.0 - last.1) as f32 / dt, r.1, crate::frame_stats::take_line(dt));
                         last = (Instant::now(), r.0);
                     }
                     if o.exit_after.is_some_and(|d| o.started.elapsed() >= d) {

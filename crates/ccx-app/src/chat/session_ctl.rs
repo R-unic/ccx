@@ -531,6 +531,7 @@ impl ChatView {
     /// Once per frame: take everything the reader threads queued, apply it, and sync the list with one `splice`.
     pub(super) fn pump(&mut self, cx: &mut Context<Self>) {
         crate::stall::step("pump");
+        let _span = crate::frame_stats::time(crate::frame_stats::Span::Pump);
         self.pump_accounts();
         if let Some(p) = self.pending_auto.take() {
             self.submit(p.clone(), cx);
@@ -587,6 +588,7 @@ impl ChatView {
         if self.parked.is_empty() {
             return;
         }
+        let _span = crate::frame_stats::time(crate::frame_stats::Span::Parked);
         let mut parked = std::mem::take(&mut self.parked);
         for p in parked.iter_mut() {
             swap_live!(self, p);

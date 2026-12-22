@@ -260,6 +260,9 @@ ccx [--cwd DIR] [--claude PATH] [--env KEY=VALUE]... [--model haiku|sonnet|opus]
 
 `--mock` runs `mock-claude` and `mock-cswap` (no tokens, no real account). `--hot` enables rebuild-and-relaunch.
 A relaunch adds `--adopt` itself (running sessions arrive on stdin); do not pass it by hand.
+`--stats` prints a line to stderr every 2 s: redraws a second, rows, and the median and longest `render`, `pump` and
+`pump_parked` times in milliseconds (`pump` runs inside `render`) and UI wakes a second. `tools\measure_sessions.ps1`
+runs it at 1, 2, 4 and 8 streaming mock sessions ([M9.0](roadmap/parallel-sessions.md)).
 `--idle-exit SECS` overrides Settings > Code (`idle_exit_mins`, default 15 min) for that run (0 = never); changing the setting while running replaces it and skips sessions with Remote Control on. The full list with comments is the header of `crates/ccx-app/src/main.rs`.
 `ccx commit-mine -m <message> [-m <paragraph>] [-F <file>|-] [--session <id>] -- <paths>...` commits only the calling
 session's changes ([sessions](design/sessions.md#commit-only-my-changes)). It exits 0 when it committed (also
