@@ -61,7 +61,10 @@ against 11.0 %, 7 transcripts). Few sessions use the existing worktree option, s
 - **Built (2026-12-13):** a new session turns the separate copy on while another works in the folder
   ([design](../design/sessions.md#separate-copy-for-a-busy-folder)). Not measured: rerun
   `tools/usage_audit/interference.py` after two weeks and compare with 12.2 %.
-- On finishing, offer **Merge and remove** in the git panel; conflicts stop and are shown.
+- **Built (2026-12-22):** **Merge and remove** in the git panel; conflicts stop and are shown
+  ([design](../design/features.md#x2-git-and-worktrees)). Not checked: removal while a real `claude` has just stopped
+  (the folder may stay locked for a moment; ccx retries for 5 s), and continuing the conversation afterwards (its folder
+  is gone, so it is a new session today).
 - Give each worktree its own build output where the project pins a shared one (here: set `CARGO_TARGET_DIR`). Record
   the disk and cold-build cost before keeping this.
 - Rules that say "commit on the current branch" mean the worktree branch there; check that Claude follows them.

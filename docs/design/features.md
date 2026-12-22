@@ -37,6 +37,12 @@ Claude command. The queue itself is W1.
   copy starts at the current commit (the CLI's default is the remote's default branch). For a ChatGPT session ccx makes the
   worktree itself ([agents](agents.md#separate-copies)). Merge and Remove refuse on
   uncommitted or unmerged work unless you choose "Remove anyway".
+- **Merge and remove** (Git card of a session in a worktree, with a confirmation showing the three commands): the same
+  checks as the auto-merge above (conflicts found first, main untouched, nothing merged over uncommitted work), then
+  `git worktree remove` and `git branch -d`, so nothing is removed unless it is all merged. Only when those checks pass
+  does ccx stop the session's process, which holds the folder (a refusal costs it nothing); a turn in progress blocks the
+  action. The conversation's folder is gone afterwards, so the notice says to start a new session. Not yet run through the
+  real window with a live `claude` (the tests use the mock, which does not lock the folder).
 - **Merge separate copies** (`auto_merge_worktree`, off by default): after a successful turn, a worktree under
   `.claude/worktrees` with commits and nothing uncommitted is merged into the main checkout's current branch. ccx does
   it because the CLI keeps a worktree session's git inside its worktree. A trial merge (`git merge-tree`) finds
