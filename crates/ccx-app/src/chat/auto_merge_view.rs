@@ -230,6 +230,37 @@ mod tests {
         view.read_with(cx, |v, _| assert!(v.outbox.merge_ask.is_none()));
     }
 
+    fn ask_merge_remove(v: &mut ChatView, main: PathBuf, branch: &str, cx: &mut Context<ChatView>) {
+        v.git.pending = Some(super::git_view::GitAction::MergeRemove { main, branch: branch.into() });
+        v.git_confirm(cx);
+    }
+
+    #[gpui::test]
+    fn merge_and_remove_ends_the_copy_and_says_so(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (d, wt) = repo();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts(wt.clone())));
+        let main = d.path().to_path_buf();
+        view.update(cx, |v, cx| ask_merge_remove(v, main, "w1", cx));
+        wait_for(&view, cx, "the removal", |v| said(v, "removed the worktree"));
+        assert!(d.path().join("b.txt").exists() && !wt.exists());
+        view.read_with(cx, |v, _| assert!(v.git.pending.is_none() && matches!(v.git.result, Some(Ok(_)))));
+    }
+
+    #[gpui::test]
+    fn merge_and_remove_keeps_the_copy_on_a_conflict(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (d, wt) = repo();
+        commit_file(d.path(), "b.txt", "from main\n");
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts(wt.clone())));
+        let main = d.path().to_path_buf();
+        view.update(cx, |v, cx| ask_merge_remove(v, main, "w1", cx));
+        wait_for(&view, cx, "the refusal", |v| matches!(&v.git.result, Some(Err(e)) if e.contains("conflicts with main in b.txt")));
+        assert!(wt.exists());
+        assert_eq!(std::fs::read_to_string(d.path().join("b.txt")).unwrap(), "from main\n");
+        view.read_with(cx, |v, _| assert!(v.git.pending.is_some(), "the card stays up with the reason"));
+    }
+
     #[gpui::test]
     fn a_conflict_is_sent_to_claude_once(cx: &mut TestAppContext) {
         cx.executor().allow_parking();

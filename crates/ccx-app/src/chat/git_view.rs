@@ -13,6 +13,8 @@ pub(super) enum GitAction {
     /// Publish or update the current branch on its remote (never forced).
     Push { branch: String, has_upstream: bool },
     Merge { main: PathBuf, branch: String },
+    /// Merge the branch (conflicts found first, main untouched), then remove the folder and the branch.
+    MergeRemove { main: PathBuf, branch: String },
     Remove { main: PathBuf, base: String, force: bool },
 }
 
@@ -277,6 +279,9 @@ impl ChatView {
     /// Run the confirmed action on a background thread, then refresh.
     pub(super) fn git_confirm(&mut self, cx: &mut Context<Self>) {
         let Some(action) = self.git.pending.clone() else { return };
+        if matches!(action, GitAction::MergeRemove { .. }) {
+            return self.git_merge_remove(cx);
+        }
         let cwd = self.cwd.clone();
         let mut files: Vec<String> = self.git.selected.iter().cloned().collect();
         files.sort();
@@ -297,6 +302,7 @@ impl ChatView {
                             if o.ok { Ok(o.stdout.lines().last().unwrap_or("merged").to_owned()) } else { Err(o.stderr.lines().chain(o.stdout.lines()).find(|l| !l.trim().is_empty()).unwrap_or("merge failed").to_owned()) }
                         }
                         GitAction::Remove { main, base, force } => ccx_git::remove_worktree(&main, &cwd, &base, force, force).map(|()| "Worktree removed.".to_owned()),
+                        GitAction::MergeRemove { .. } => unreachable!("handled by git_merge_remove"),
                     }
                 })
                 .await;
@@ -316,6 +322,53 @@ impl ChatView {
                             t.git.pending = Some(GitAction::Remove { main, base, force: false });
                         }
                     }
+                }
+                t.git.result = Some(r);
+                t.git.stamp = None;
+                t.git_refresh(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// "Merge and remove": the checks run first and the session's process, which holds the folder, is only stopped when
+    /// they pass, so a conflict or unfinished work costs nothing. It starts again on the next message.
+    fn git_merge_remove(&mut self, cx: &mut Context<Self>) {
+        if self.turn_active {
+            self.git.result = Some(Err("A turn is running here. Merge and remove once it has finished.".into()));
+            cx.notify();
+            return;
+        }
+        let dir = self.cwd.clone();
+        cx.spawn(async move |this, cx| {
+            let d = dir.clone();
+            let clear = cx.background_executor().spawn(async move { matches!(ccx_git::auto_merge_preview(&d), ccx_git::AutoMerge::Merged { .. } | ccx_git::AutoMerge::Nothing) }).await;
+            if clear {
+                let _ = this.update(cx, |t, _| {
+                    t.stop_session();
+                });
+            }
+            let r = cx
+                .background_executor()
+                .spawn(async move {
+                    // The process tree needs a moment to release the folder; repeating is safe, the merge is done once.
+                    let until = Instant::now() + Duration::from_secs(5);
+                    loop {
+                        let r = ccx_git::merge_and_remove(&dir);
+                        if clear && Instant::now() < until && r.as_ref().is_err_and(|e| e.contains("the worktree stays")) {
+                            std::thread::sleep(Duration::from_millis(250));
+                            continue;
+                        }
+                        return r;
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |t, cx| {
+                if let Ok(said) = &r {
+                    t.git.pending = None;
+                    t.git.selected.clear();
+                    t.transcript.push_notice(Notice::Info(format!("{said} This conversation's folder is gone: start a new session to go on.")));
                 }
                 t.git.result = Some(r);
                 t.git.stamp = None;
@@ -426,6 +479,14 @@ impl ChatView {
                         t.git.result = None;
                         cx.notify();
                     })))
+                    .child(ui::button("git-merge-remove", "Merge and remove", ui::Kind::Primary).text_xs().tooltip(ui::tip("Merge the branch into the main checkout, then remove this folder and the branch. A conflict, unfinished work or a commit that did not merge stops it before anything is removed.")).on_click(cx.listener({
+                        let (m, br) = (main.clone(), s.branch.clone().unwrap_or_default());
+                        move |t, _, _, cx| {
+                            t.git.pending = Some(GitAction::MergeRemove { main: m.clone(), branch: br.clone() });
+                            t.git.result = None;
+                            cx.notify();
+                        }
+                    })))
                     .child(ui::button("git-remove", "Remove worktree", ui::Kind::Ghost).text_xs().on_click(cx.listener(move |t, _, _, cx| {
                         t.git.pending = Some(GitAction::Remove { main: main_of(t), base: b2.clone(), force: false });
                         t.git.result = None;
@@ -510,6 +571,7 @@ impl ChatView {
             }
             GitAction::Push { branch, has_upstream } => ("Push", format!("git -C \"{}\" {}", self.cwd.display(), &ccx_git::push_command(branch, *has_upstream)["git ".len()..])),
             GitAction::Merge { main, branch } => ("Merge", format!("git -C \"{}\" merge --no-edit {branch}", main.display())),
+            GitAction::MergeRemove { main, branch } => ("Merge and remove", format!("git -C \"{m}\" merge --no-edit {branch}\ngit -C \"{m}\" worktree remove \"{}\"\ngit -C \"{m}\" branch -d {branch}\n(conflicts are looked for first; nothing is removed unless all of it is merged)", self.cwd.display(), m = main.display())),
             GitAction::Remove { main, force, .. } => ("Remove worktree", format!("git -C \"{}\" worktree remove{} \"{}\"", main.display(), if *force { " --force" } else { "" }, self.cwd.display())),
         };
         let force_remove = matches!(a, GitAction::Remove { .. });
