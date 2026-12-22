@@ -162,6 +162,50 @@ fn auto_merge_leaves_the_main_checkout_alone_on_a_conflict() {
 }
 
 #[test]
+fn merge_and_remove_takes_the_work_home_and_clears_the_copy() {
+    let d = repo();
+    commit_file(d.path(), ".gitignore", ".claude/\n");
+    let wt = add_worktree(d.path(), "w1").unwrap();
+    commit_file(&wt, "b.txt", "b\n");
+    let said = merge_and_remove(&wt).unwrap();
+    assert_eq!(said, "Merged 1 commit from w1 into main and removed the worktree and its branch.");
+    assert!(d.path().join("b.txt").exists() && !wt.exists());
+    assert_eq!(list_worktrees(d.path()).unwrap().len(), 1);
+    assert!(!run(d.path(), &["rev-parse", "-q", "--verify", "refs/heads/w1"]).unwrap().ok, "the branch went with it");
+    // A copy with nothing new is only removed.
+    let empty = add_worktree(d.path(), "w2").unwrap();
+    assert_eq!(merge_and_remove(&empty).unwrap(), "Nothing to merge and removed the worktree and its branch.");
+    assert!(!empty.exists());
+}
+
+#[test]
+fn merge_and_remove_stops_before_removing_anything_it_could_lose() {
+    let d = repo();
+    commit_file(d.path(), ".gitignore", ".claude/\n");
+    let wt = add_worktree(d.path(), "w1").unwrap();
+    commit_file(&wt, "a.txt", "from the worktree\n");
+    commit_file(d.path(), "a.txt", "from main\n");
+    let head = run(d.path(), &["rev-parse", "HEAD"]).unwrap().stdout;
+    let e = merge_and_remove(&wt).unwrap_err();
+    assert!(e.contains("conflicts with main in a.txt") && e.contains("nothing was changed"), "{e}");
+    assert!(wt.exists() && run(d.path(), &["rev-parse", "HEAD"]).unwrap().stdout == head);
+    // Uncommitted work in the copy is never merged or thrown away.
+    git(&wt, &["reset", "-q", "--hard", "main"]);
+    commit_file(&wt, "e.txt", "e\n");
+    std::fs::write(wt.join("c.txt"), "unfinished").unwrap();
+    let e = merge_and_remove(&wt).unwrap_err();
+    assert!(e.contains("uncommitted") && wt.exists() && !d.path().join("e.txt").exists(), "{e}");
+    // The main checkout is not a worktree, and a copy made by hand is not merged: its commits stop the removal.
+    assert!(merge_and_remove(d.path()).unwrap_err().contains("main checkout"));
+    let other = tempfile::tempdir().unwrap();
+    let hand = other.path().join("hand");
+    git(d.path(), &["worktree", "add", "-q", hand.to_str().unwrap(), "-b", "hand"]);
+    commit_file(&hand, "h.txt", "h\n");
+    let e = merge_and_remove(&hand).unwrap_err();
+    assert!(e.contains("not merged into main") && hand.exists(), "{e}");
+}
+
+#[test]
 fn auto_merge_ignores_a_worktree_made_by_hand() {
     let d = repo();
     let other = tempfile::tempdir().unwrap();

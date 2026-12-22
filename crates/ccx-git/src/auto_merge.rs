@@ -26,6 +26,37 @@ pub fn auto_merge_preview(dir: &Path) -> AutoMerge {
     try_merge(dir, true).unwrap_or_else(AutoMerge::Skipped)
 }
 
+/// Finish with a worktree: merge its branch into the main checkout like [`auto_merge`], then remove the folder and
+/// delete the branch. Stops at the first thing that is not safe and says what it did and did not do; a conflict leaves
+/// both checkouts as they were, and nothing is removed unless everything is committed and merged. Returns a sentence
+/// for the user. The branch is deleted with `-d`, which git itself refuses for unmerged work.
+pub fn merge_and_remove(worktree: &Path) -> Result<String, String> {
+    let top = run(worktree, &["rev-parse", "--show-toplevel"])?;
+    if !top.ok {
+        return Err(why(&top));
+    }
+    let top = PathBuf::from(top.stdout.trim());
+    let trees = list_worktrees(&top)?;
+    let main = trees.first().ok_or("git lists no worktrees")?;
+    let tree = trees.iter().find(|t| same_dir(&t.path, &top)).ok_or("this folder is not a worktree")?;
+    if same_dir(&main.path, &top) {
+        return Err("this is the main checkout, not a worktree".into());
+    }
+    let (Some(branch), Some(base)) = (tree.branch.clone(), main.branch.clone()) else {
+        return Err("the worktree or the main checkout is not on a branch".into());
+    };
+    let merged = match auto_merge(&top) {
+        AutoMerge::Nothing => "Nothing to merge".to_owned(),
+        AutoMerge::Merged { commits, .. } => format!("Merged {commits} commit{} from {branch} into {base}", if commits == 1 { "" } else { "s" }),
+        AutoMerge::Skipped(why) => return Err(format!("not merged, so nothing was removed: {why}")),
+        AutoMerge::Conflict { files, .. } => return Err(format!("{branch} conflicts with {base} in {}; nothing was changed", files.join(", "))),
+    };
+    super::remove_worktree(&main.path, &top, &base, false, false).map_err(|e| format!("{merged}, but the worktree stays: {e}"))?;
+    // Only a merged branch goes; `-d` refuses anything else, and a failure here costs nothing.
+    let deleted = run(&main.path, &["branch", "-d", &branch]).is_ok_and(|o| o.ok);
+    Ok(format!("{merged} and removed the worktree{}.", if deleted { " and its branch" } else { "" }))
+}
+
 /// The first line git printed about a failure.
 fn why(o: &super::Out) -> String {
     o.stderr.lines().chain(o.stdout.lines()).map(str::trim).find(|l| !l.is_empty()).unwrap_or("git failed").to_owned()
