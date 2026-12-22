@@ -2,6 +2,16 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.60.0] - 2026-12-22
+
+### Features
+
+- git: Carry on a conversation in the main checkout after Merge and remove (`dec79bf`)
+- sidebar: List a separate copy under its repo in the folder picker (`9acc828`)
+- sidebar: Name a separate copy after its repo, not only its generated name (`0f8387b`)
+- git: Add Merge and remove to the git card of a worktree session (`f295a4b`)
+- git: Merge a session worktree and remove it in one safe step (`3ed4fa7`)
+
 ## [0.59.0] - 2026-12-22
 
 ### Features
