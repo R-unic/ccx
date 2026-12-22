@@ -594,6 +594,8 @@ mod tests {
         // What the person felt does not depend on length.
         let mut h = vec![user("go")];
         h.extend((0..200).map(|i| tool("Bash", &format!("ls {i}"), "ok", false)));
+        // A correction answers something the agent said.
+        h.push(asst("Done."));
         h.push(user("No, not like that."));
         h.push(user("No, stop."));
         assert!(from_history("felt", &h).worth_a_retro());
