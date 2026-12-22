@@ -393,6 +393,8 @@ impl ChatView {
                         let pinned = self.state.pinned.contains(p);
                         let name = crate::no_folder::label(p);
                         let (p2, p3) = (p.clone(), p.clone());
+                        // A separate copy listed under its repo is indented.
+                        let nested = crate::no_folder::copy_of(p).is_some_and(|r| self.envs.contains(&r));
                         div()
                             .w_full()
                             .flex_none()
@@ -401,6 +403,7 @@ impl ChatView {
                             .gap_1()
                             .rounded(ui::radius(8.))
                             .overflow_hidden()
+                            .when(nested, |d| d.ml_4().w_auto())
                             .bg(if cur { theme::selected_bg() } else { theme::panel() })
                             .child(
                                 div()

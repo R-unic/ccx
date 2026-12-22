@@ -155,7 +155,8 @@ impl ChatView {
         }
         // Keep unpinned entries after pinned ones without disturbing their order.
         let (a, b): (Vec<_>, Vec<_>) = out.into_iter().partition(|p| pinned(p));
-        a.into_iter().chain(b).collect()
+        // A separate copy sits under its repo, within its own pinned or unpinned half.
+        crate::no_folder::nest_copies(a).into_iter().chain(crate::no_folder::nest_copies(b)).collect()
     }
 
     /// Debounced, cancellable full-text search over every saved session.
@@ -351,8 +352,7 @@ impl ChatView {
                                 }
                             }
                         }
-                        
-                        envs
+                        crate::no_folder::nest_copies(envs)
                     })
                     .await;
                 let _ = this.update(cx, |this, cx| {

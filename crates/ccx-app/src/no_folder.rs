@@ -46,8 +46,37 @@ pub fn label(p: &Path) -> String {
 /// `<repo>/<name>` for a path in `<repo>/.claude/worktrees/<name>`. Reads only the path (this runs on every render).
 fn worktree_label(p: &Path) -> Option<String> {
     let parts: Vec<_> = p.components().map(|c| c.as_os_str().to_string_lossy()).collect();
-    let i = parts.windows(4).position(|w| w[1] == ".claude" && w[2] == "worktrees" && !w[0].is_empty() && !w[3].is_empty())?;
+    let i = copy_index(&parts)?;
     Some(format!("{}/{}", parts[i], parts[i + 3]))
+}
+
+/// Index of the repo's name in the parts of a path `<repo>/.claude/worktrees/<name>[/...]`.
+fn copy_index(parts: &[std::borrow::Cow<str>]) -> Option<usize> {
+    parts.windows(4).position(|w| w[1] == ".claude" && w[2] == "worktrees" && !w[0].is_empty() && !w[3].is_empty())
+}
+
+/// The repo folder of a session's separate copy (`<repo>/.claude/worktrees/<name>`, or a folder inside it).
+pub fn copy_of(p: &Path) -> Option<PathBuf> {
+    let parts: Vec<_> = p.components().collect();
+    let names: Vec<_> = parts.iter().map(|c| c.as_os_str().to_string_lossy()).collect();
+    let i = copy_index(&names)?;
+    Some(parts[..=i].iter().collect())
+}
+
+/// Moves each separate copy right after its repo, when the repo is in the list too; everything else keeps its order.
+/// A copy whose repo is not listed stays where it was.
+pub fn nest_copies(folders: Vec<PathBuf>) -> Vec<PathBuf> {
+    let has_repo = |p: &PathBuf| copy_of(p).is_some_and(|r| folders.contains(&r));
+    let (copies, rest): (Vec<_>, Vec<_>) = folders.iter().cloned().partition(has_repo);
+    let mut out = Vec::with_capacity(folders.len());
+    for p in rest {
+        out.push(p.clone());
+        out.extend(copies.iter().filter(|c| copy_of(c).as_ref() == Some(&p)).cloned());
+    }
+    // A copy of a copy has no repo among `rest`: keep it rather than lose it.
+    let missing: Vec<_> = copies.into_iter().filter(|c| !out.contains(c)).collect();
+    out.extend(missing);
+    out
 }
 
 /// The second line under the name: the full path, or what "No folder" means.
@@ -84,5 +113,18 @@ mod tests {
         assert_eq!(label(Path::new("C:\\dev\\ccx")), "ccx");
         assert_eq!(label(Path::new("C:\\dev\\ccx\\.claude\\worktrees")), "worktrees");
         assert_eq!(label(Path::new("C:\\dev\\ccx\\.claude")), ".claude");
+    }
+
+    #[test]
+    fn a_copy_is_listed_right_after_its_repo() {
+        let p = |s: &str| PathBuf::from(s);
+        let (a, b, c) = (p("C:\\dev\\a"), p("C:\\dev\\b"), p("C:\\dev\\a\\.claude\\worktrees\\x"));
+        assert_eq!(copy_of(&c), Some(a.clone()));
+        assert_eq!(copy_of(&c.join("src")), Some(a.clone()));
+        assert_eq!(copy_of(&a), None);
+        assert_eq!(nest_copies(vec![a.clone(), b.clone(), c.clone()]), vec![a.clone(), c.clone(), b.clone()]);
+        assert_eq!(nest_copies(vec![c.clone(), b.clone(), a.clone()]), vec![b.clone(), a.clone(), c.clone()]);
+        // No repo in the list: the copy stays put.
+        assert_eq!(nest_copies(vec![c.clone(), b.clone()]), vec![c, b]);
     }
 }
