@@ -25,7 +25,7 @@
 | ID | Missing |
 |---|---|
 | X1 | Fill-in form for custom variables; `{{selection}}`, `{{file}}` |
-| X2 | Checkpoints as git objects (optional); grouping worktree sessions under their repo |
+| X2 | Checkpoints as git objects (optional); worktree sessions are labelled `<repo>/<name>`, but not yet nested under their repo's folder in the sidebar |
 | X3 | Exact jump by uuid (history entries carry none) |
 | X4 | Credit-billed turn detection and dollars for those only; price table; by-account breakdown; window share per turn |
 | X5 | Fired-rule log; matcher fixtures from the real CLI |
