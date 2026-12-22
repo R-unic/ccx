@@ -8,6 +8,7 @@
 use super::*;
 use ccx_tray::{window as win, Tray, TrayEvent};
 use std::cell::RefCell;
+use std::sync::Mutex;
 
 /// One row of the Processes card.
 pub(super) struct ProcRow {
@@ -15,6 +16,22 @@ pub(super) struct ProcRow {
     pid: u32,
     count: usize,
     bytes: u64,
+}
+
+/// The Processes card's rows for the given (title, pid) session roots: ccx's own row first, then one per root.
+fn process_rows(roots: Vec<(String, u32)>) -> Vec<ProcRow> {
+    let mut rows: Vec<ProcRow> = roots
+        .into_iter()
+        .map(|(title, pid)| {
+            let (count, bytes) = ccx_proc::tree::tree_usage(pid);
+            ProcRow { title, pid, count, bytes }
+        })
+        .collect();
+    // ccx itself: its whole tree minus the session trees listed above (helpers, git, shells, ...).
+    let (all_count, all_bytes) = ccx_proc::tree::tree_usage(std::process::id());
+    let (s_count, s_bytes) = rows.iter().fold((0, 0u64), |(c, b), r| (c + r.count, b + r.bytes));
+    rows.insert(0, ProcRow { title: "ccx".into(), pid: std::process::id(), count: all_count.saturating_sub(s_count), bytes: all_bytes.saturating_sub(s_bytes) });
+    rows
 }
 
 #[derive(Default)]
@@ -31,8 +48,12 @@ pub(super) struct Shell {
     balloon_uid: Option<u64>,
     /// The "still running in the tray" hint was shown.
     hinted: bool,
-    /// Processes card: (taken at, rows), refreshed at most every few seconds while the panel is open.
+    /// Processes card: (taken at, rows), refreshed at most every few seconds while the card is unfolded.
     procs: RefCell<Option<(Instant, Vec<ProcRow>)>>,
+    /// The refresh thread's result, taken into `procs` by the next frame.
+    procs_ready: Arc<Mutex<Option<Vec<ProcRow>>>>,
+    /// A refresh thread is running.
+    procs_busy: Arc<AtomicBool>,
 }
 
 impl ChatView {
@@ -463,26 +484,44 @@ impl ChatView {
     }
 
     /// Processes card: each live session's `claude` tree with its process count and private bytes.
+    ///
+    /// Walking the process trees takes 20 to 100 ms with eight sessions, so it runs on its own thread; a frame only
+    /// takes the finished result. A folded card shows its header only and walks nothing.
     pub(super) fn processes_section(&self, head: &dyn Fn(&str) -> Div) -> Option<Div> {
+        if self.collapsed_cards.contains("Processes") {
+            return Some(head("Processes"));
+        }
         let mut cache = self.shell.procs.borrow_mut();
+        if let Some(rows) = self.shell.procs_ready.lock().ok().and_then(|mut r| r.take()) {
+            *cache = Some((Instant::now(), rows));
+        }
         let stale = cache.as_ref().is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(3));
-        if stale {
-            let mut rows = Vec::new();
+        if stale && !self.shell.procs_busy.swap(true, Ordering::SeqCst) {
+            let mut roots: Vec<(String, u32)> = Vec::new();
             let mut add = |t: &Transcript, s: &Option<Session>, id: Option<String>| {
                 if let Some(s) = s.as_ref().filter(|s| s.is_alive()) {
-                    let (count, bytes) = ccx_proc::tree::tree_usage(s.pid());
-                    rows.push(ProcRow { title: self.title_for(t, id), pid: s.pid(), count, bytes });
+                    roots.push((self.title_for(t, id), s.pid()));
                 }
             };
             add(&self.transcript, &self.session, self.current_session_id());
             for p in &self.parked {
                 add(&p.transcript, &p.session, p.session_id());
             }
-            // ccx itself: its whole tree minus the session trees listed above (helpers, git, shells, ...).
-            let (all_count, all_bytes) = ccx_proc::tree::tree_usage(std::process::id());
-            let (s_count, s_bytes) = rows.iter().fold((0, 0u64), |(c, b), r| (c + r.count, b + r.bytes));
-            rows.insert(0, ProcRow { title: "ccx".into(), pid: std::process::id(), count: all_count.saturating_sub(s_count), bytes: all_bytes.saturating_sub(s_bytes) });
-            *cache = Some((Instant::now(), rows));
+            let (ready, busy, waker) = (self.shell.procs_ready.clone(), self.shell.procs_busy.clone(), self.waker.clone());
+            let spawned = std::thread::Builder::new().name("ccx-procs".into()).spawn({
+                let (ready, busy) = (ready.clone(), busy.clone());
+                move || {
+                    let rows = process_rows(roots);
+                    if let Ok(mut r) = ready.lock() {
+                        *r = Some(rows);
+                    }
+                    busy.store(false, Ordering::SeqCst);
+                    waker.wake();
+                }
+            });
+            if spawned.is_err() {
+                busy.store(false, Ordering::SeqCst);
+            }
         }
         let rows = &cache.as_ref()?.1;
         if rows.is_empty() {
@@ -530,5 +569,15 @@ mod tests {
         assert_eq!(flash_change(&set(&[1, 2]), &set(&[1]), false, true), None);
         assert_eq!(flash_change(&set(&[1]), &set(&[]), false, true), Some(false));
         assert_eq!(flash_change(&set(&[]), &set(&[]), false, true), None);
+    }
+
+    #[test]
+    fn process_rows_list_ccx_first_then_each_session_root() {
+        let me = std::process::id();
+        let rows = process_rows(vec![("this test".into(), me)]);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].title, "ccx");
+        assert_eq!((rows[1].title.as_str(), rows[1].pid), ("this test", me));
+        assert!(rows[1].count >= 1 && rows[1].bytes > 0, "the test process counts itself");
     }
 }
