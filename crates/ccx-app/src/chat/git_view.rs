@@ -341,6 +341,11 @@ impl ChatView {
             return;
         }
         let dir = self.cwd.clone();
+        // Where the conversation goes on once its folder is gone.
+        let home = match &self.git.pending {
+            Some(GitAction::MergeRemove { main, .. }) => main.clone(),
+            _ => ccx_history::project_of(&dir),
+        };
         cx.spawn(async move |this, cx| {
             let d = dir.clone();
             let clear = cx.background_executor().spawn(async move { matches!(ccx_git::auto_merge_preview(&d), ccx_git::AutoMerge::Merged { .. } | ccx_git::AutoMerge::Nothing) }).await;
@@ -368,7 +373,10 @@ impl ChatView {
                 if let Ok(said) = &r {
                     t.git.pending = None;
                     t.git.selected.clear();
-                    t.transcript.push_notice(Notice::Info(format!("{said} This conversation's folder is gone: start a new session to go on.")));
+                    // The CLI finds the conversation from the main checkout and drops its worktree binding (checked with
+                    // the folder removed, docs/findings/cli-protocol.md), so the next message resumes it there.
+                    t.cwd = home;
+                    t.transcript.push_notice(Notice::Info(format!("{said} The conversation goes on in {} with your next message.", t.cwd.display())));
                 }
                 t.git.result = Some(r);
                 t.git.stamp = None;

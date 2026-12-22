@@ -248,6 +248,30 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_conversation_goes_on_in_the_main_checkout_after_merge_and_remove(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (d, wt) = repo();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts(wt.clone())));
+        view.update(cx, |v, cx| v.submit("hi".into(), cx));
+        wait_for(&view, cx, "the first turn", |v| !v.turn_active && v.turns == 1);
+        let id = view.read_with(cx, |v, _| v.current_session_id().expect("the first turn opened a session"));
+        let main = d.path().to_path_buf();
+        view.update(cx, |v, cx| ask_merge_remove(v, main.clone(), "w1", cx));
+        wait_for(&view, cx, "the removal", |v| said(v, "goes on in"));
+        assert!(!wt.exists());
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.cwd, main, "the view moved out of the removed folder");
+            assert!(v.session.is_none(), "the process that held the folder is gone");
+        });
+        view.update(cx, |v, cx| v.submit("again".into(), cx));
+        wait_for(&view, cx, "the second turn", |v| !v.turn_active && v.turns == 2);
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.current_session_id().as_deref(), Some(id.as_str()), "the same conversation, not a new one");
+            assert!(!v.transcript.items.iter().any(|i| matches!(i, Item::Notice(Notice::Error(_)))));
+        });
+    }
+
+    #[gpui::test]
     fn merge_and_remove_keeps_the_copy_on_a_conflict(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let (d, wt) = repo();
