@@ -17,7 +17,11 @@ frame is fixed; what is left:
 3. **Live frames:** a pulsing sidebar dot, a spinner or the glow redraws everything. Lower the live rate (a status dot
    does not need 21 frames/s), or draw the animated parts as their own cached layer. Measure CPU per live frame
    before and after on the real profile.
-4. `processes_section` took 63 µs to 1.75 ms per frame; find out what varies (not looked at yet).
+4. ~~`processes_section` took 63 µs to 1.75 ms per frame~~: it walked every session's process tree each 3 s on the UI
+   thread (20 to 100 ms with eight sessions), also folded. Fixed 2026-12-21: now on its own thread, and not at all
+   while folded ([figures](../findings/measurements.md#window-cost-with-1-2-4-and-8-streaming-sessions-m90-2026-12-21)).
+5. A streaming session uses about one core in ccx whatever the session count (render is 13 % of it); where the rest
+   goes (paint, markdown, highlighter, readers) is not broken down.
 
 ## Not measured
 

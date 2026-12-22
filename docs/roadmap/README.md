@@ -7,7 +7,7 @@
 | [speed.md](speed.md) | V-series: finish tasks sooner |
 | [features.md](features.md) | Gaps in existing features |
 | [terminal.md](terminal.md) | M8: what is left to verify (M8.0 to M8.3 built): M8.3 through the ccx window, the tool definitions' token cost, idle CPU with the panel open |
-| [parallel-sessions.md](parallel-sessions.md) | M9: sessions that do not slow each other down; M9.1 and M9.2 built, rest planned |
+| [parallel-sessions.md](parallel-sessions.md) | M9: sessions that do not slow each other down; M9.0 to M9.2 built, M9.3 dropped, M9.4 and M9.5 wait for a measurement with file edits |
 | [context-and-quality.md](context-and-quality.md) | M10: smaller contexts, checked results; M10.0 and M10.1 built, not measured; rest planned |
 | [crews.md](crews.md) | M11: a group chat of agents with their own roles and models, planned |
 | [backlog.md](backlog.md) | M12: tasks worked through while you are away, merged on a passing check and reviewed in a batch; M12.0 built, rest planned |

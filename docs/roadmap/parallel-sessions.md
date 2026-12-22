@@ -32,15 +32,18 @@ Read from the code on 2026-12-06. **None of it is timed.**
 
 ## Parts
 
-M9.1, the one part that speeds up Claude's work, is built. M9.2 is built too. M9.3 to
-M9.5 are about the window, and are built only if M9.0 shows a cost.
+M9.1, the one part that speeds up Claude's work, is built. M9.2 is built too. M9.0 is built and run for the window
+([figures](../findings/measurements.md#window-cost-with-1-2-4-and-8-streaming-sessions-m90-2026-12-21)): parked sessions
+cost 0.06 ms a frame at eight, so **M9.3 is dropped**. It found and fixed a stall instead (the Processes card, 20 to
+100 ms every 3 s). M9.4 and M9.5 are built only if a run with file edits, or a child slow to read, shows a cost; that
+run is not done. Also found, not fixed: starting a session blocks the UI thread for about 0.15 to 0.2 s with the mock.
 
 | Part | Change | Done when |
 |---|---|---|
-| M9.0 | **Measure.** A mock scenario that streams text, code blocks and file edits for long enough, run at 1, 2, 4 and 8 sessions: longest and median frame, pump time per parked session, wakes and redraws a second, switch latency, input delay | Figures are in [../findings/measurements.md](../findings/measurements.md) and say which parts below are worth building |
+| M9.0 | **Measure (built, `tools\measure_sessions.ps1`; run for streaming only, not file edits, switch latency or input delay).** A mock scenario that streams text, code blocks and file edits for long enough, run at 1, 2, 4 and 8 sessions: longest and median frame, pump time per parked session, wakes and redraws a second, switch latency, input delay | Figures are in [../findings/measurements.md](../findings/measurements.md) and say which parts below are worth building |
 | M9.1 | **No throttling (built).** Every session runs at normal priority without EcoQoS, whether visible or not. The ccx process itself runs at above-normal so the window stays responsive (children do not inherit that). Switching no longer changes priorities | A fixed CPU-bound command takes the same time in a parked session as in the visible one. A test checks the priority classes; the timing has not been repeated in the app |
 | M9.2 | **Highlighter wakes (built)** go through `wake_for` with their session's id | Test: a parked session's highlight results do not wake faster than the limit |
-| M9.3 | **Redraw only for visible changes.** Drain parked sessions in the wake task, not in `render`, and notify only when something on screen changes: status, unread dot, title, usage figures, a notice | With parked sessions streaming and the visible one idle, redraws stay at the one-session rate |
+| M9.3 | **Dropped (no parked-session redraws to remove).** Redraw only for visible changes.** Drain parked sessions in the wake task, not in `render`, and notify only when something on screen changes: status, unread dot, title, usage figures, a notice | With parked sessions streaming and the visible one idle, redraws stay at the one-session rate |
 | M9.4 | **Checkpoint work off the UI thread**, on one ordered worker per session. The "before" snapshot must still be taken before the tool writes, and Undo and Rewind must wait for pending work | A turn editing large files adds no long frame; the checkpoint tests pass unchanged |
 | M9.5 | **Stdin writes off the UI thread**, on one writer per session that keeps message order and reports failures | A mock child that stops reading does not block the window |
 

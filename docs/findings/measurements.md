@@ -126,6 +126,41 @@ does not show; the cap of 4 and idle-exit stay the guard. Not measured: session-
 no I/O, but unmeasured) and total memory with real `claude` children. The idle CPU of this run (5%) was taken while
 another build was running and must not be compared with the 1.46% above; repeat on a quiet machine.
 
+## Window cost with 1, 2, 4 and 8 streaming sessions (M9.0, 2026-12-21)
+
+Question: do parked sessions slow the window? How obtained: `tools\measure_sessions.ps1` (new), release build, `--mock
+--scenario stream:4000 --delay-ms 5`, `CCX_BENCH_SESSIONS=N` with the window open (focus not controlled) on a machine
+that other sessions were also building on. Each session streams about 200 text deltas a second for 20 s; the first is on screen, the rest are
+parked. Numbers come from `--stats` windows of 2 s (new: median and longest of `render`, `pump` and `pump_parked`, and
+UI wakes a second); the startup window and the idle tail are dropped. CPU is the whole process over 12 s of streaming.
+`pump` runs inside `render`. Two runs before the fix, one after (ms, p50 / longest):
+
+| Sessions | Redraws/s | Render, before (2 runs) | Render, after | Pump, after | Parked, after | CPU of one core |
+|---|---|---|---|---|---|---|
+| 1 | 121 to 147 | 0.9 / 19, 0.9 / 18 | 1.1 / 24 | 0.05 / 12 | 0 | 102 to 105 % |
+| 2 | 125 to 148 | 0.9 / 28, 0.9 / 27 | 0.9 / 22 | 0.06 / 9 | 0.01 / 7 | 102 to 107 % |
+| 4 | 120 to 147 | 1.0 / 56, 0.9 / 37 | 0.9 / 15 | 0.07 / 10 | 0.02 / 7 | 106 to 107 % |
+| 8 | 106 to 126 | 1.1 / 84, 1.0 / 62 | 1.4 / 24 | 0.15 / 12 | 0.06 / 11 | 109 to 111 % |
+
+- **Parked sessions cost almost nothing per frame.** Draining all seven parked sessions takes 0.06 ms at the median
+  (11 ms at worst, one session's heavy event). Redraws and wakes a second do not rise with the session count: they
+  follow the visible session's stream. The window uses about one core while a session streams 200 deltas a second,
+  at any count, so the cost is the visible stream (render is about 13 % of a core; the rest is not broken down).
+- **M9.3 would not help here** (it would cut redraws caused by parked sessions, and there are none to cut), and it is
+  dropped unless a profile with real, slower sessions shows otherwise. M9.4 and M9.5 were **not exercised**: this
+  scenario edits no files and the mock reads its input at once.
+- **Found: the Processes card froze the window for 20 to 100 ms every 3 s.** The longest frame grew with the session
+  count (19 to 84 ms) and sat outside `pump`. A probe in `render` (not committed) put it in `context_panel`, and in
+  `processes_section`: it walked every session's process tree on the UI thread each 3 s, **also while the card was
+  folded** (it is by default). Fix (`perf(panel)`): a folded card walks nothing, and an open one refreshes on its own
+  thread. Longest frame with 4 and 8 sessions fell to 15 and 24 ms. Not measured: the card unfolded (the card
+  stays folded in this run), so the thread path is covered by a unit test and by reading the code only.
+- **Found, not fixed: starting a session blocks the UI thread.** The startup window of the 8-session run had a
+  `pump` of 1.1 to 1.6 s: `CCX_BENCH_SESSIONS` spawns seven sessions inside one pump, about 0.15 to 0.2 s each with
+  the mock. Not measured with a real `claude`, nor for one session started by hand.
+- **Not measured:** session switch latency and input delay (both need input), and any of this with real `claude`
+  children.
+
 ## ccx against the desktop app: Claude's speed (2026-12-07)
 
 Both apps drive the same `claude` CLI (ccx: `~/.local/bin/claude.exe` 2.1.337; the app bundles 2.1.335), so
