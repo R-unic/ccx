@@ -63,8 +63,8 @@ against 11.0 %, 7 transcripts). Few sessions use the existing worktree option, s
   `tools/usage_audit/interference.py` after two weeks and compare with 12.2 %.
 - **Built (2026-12-22):** **Merge and remove** in the git panel; conflicts stop and are shown
   ([design](../design/features.md#x2-git-and-worktrees)). Not checked: removal while a real `claude` has just stopped
-  (the folder may stay locked for a moment; ccx retries for 5 s), and continuing the conversation afterwards (its folder
-  is gone, so it is a new session today).
+  (the folder may stay locked for a moment; ccx retries for 5 s), and that a real model answers the next message in the
+  main checkout with the conversation intact (the CLI's resume was checked without a model, and the view moves there).
 - Give each worktree its own build output where the project pins a shared one (here: set `CARGO_TARGET_DIR`). Record
   the disk and cold-build cost before keeping this.
 - Rules that say "commit on the current branch" mean the worktree branch there; check that Claude follows them.

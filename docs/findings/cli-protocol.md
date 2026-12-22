@@ -146,6 +146,14 @@ latest earlier turn; rewinding to before the first message starts a brand-new se
 - Base commit (CLI 2.1.346, 2026-12-13): by default the worktree starts at `origin/HEAD`, so commits not pushed are
   missing from it. `--settings '{"worktree":{"baseRef":"head"}}'` starts it at the local `HEAD`. Checked in a throwaway
   repo with one unpushed commit, an empty `CLAUDE_CONFIG_DIR` and no message sent (no account, no tokens). ccx passes it.
+- Resuming after the worktree was removed (CLI 2.1.346, 2026-12-22): from the main repo folder, `--resume <id>` still finds
+  the session in the removed worktree's project directory and keeps appending to that file. `init.cwd` is then the main
+  repo folder, and stderr says `Notice: the worktree <path> for this session no longer exists; continuing in the current
+  directory without worktree isolation. The worktree binding has been cleared.` With the worktree present, the same
+  resume reports the worktree as `init.cwd`, but only if the transcript holds a `worktree-state` record (a transcript
+  without one resumes in the process's folder). Checked in a throwaway repo under `D:\ccx-probe\resume-removed` with a
+  hand-written transcript, an empty `CLAUDE_CONFIG_DIR` (no login, so the one message sent was never answered by a model:
+  no tokens).
 - Merge and Remove are in the Git card, see [../design/features.md](../design/features.md) (X2).
 
 ## UserPromptSubmit hook (new session from Remote Control)
