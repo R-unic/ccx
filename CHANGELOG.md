@@ -2,6 +2,20 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.59.0] - 2026-12-22
+
+### Features
+
+- stats: Time render, pump and parked sessions in --stats (`22bb410`)
+
+### Fixes
+
+- workflow: Suggest a retro on rate, not count, for long sessions (`46bc816`)
+
+### Other changes
+
+- panel: Walk process trees off the UI thread, and not while folded (`42e1ba3`)
+
 ## [0.58.0] - 2026-12-21
 
 ### Features
