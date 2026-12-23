@@ -185,7 +185,7 @@ impl ChatView {
     /// A toolbar pill that flips a setting on click: a switch where `chip` has its chevron.
     fn toggle_chip(&self, id: &'static str, glyph: &'static str, label: String, on: bool, enabled: bool) -> Stateful<Div> {
         let color = if on { theme::accent() } else { theme::dim() };
-        self.pill(id, glyph, color, label, on, enabled).children((!self.chips_compact.get()).then(|| switch(on)))
+        self.pill(id, glyph, color, label, on, enabled).children((!self.chips_compact.get()).then(|| ui::switch(on)))
     }
 
     fn pill(&self, id: &'static str, glyph: &'static str, glyph_color: Hsla, label: String, on: bool, enabled: bool) -> Stateful<Div> {
@@ -202,8 +202,9 @@ impl ChatView {
             .when(on, |d| d.bg(theme::accent_bg()).text_color(theme::accent()))
             .when(!on, |d| d.text_color(theme::dim()))
             .child(ui::glyph(glyph, 13., glyph_color))
-            .child(div().min_w_0().truncate().child(ui::ellipsis(label)));
-        if enabled { d.cursor_pointer().hover(|s| s.bg(theme::surface()).text_color(theme::text())).active(|s| s.opacity(0.7)) } else { d.opacity(0.5) }
+            // A label as short as "#1" fits even then.
+            .children((!self.chips_bare.get() || label.chars().count() <= 3).then(|| div().min_w_0().truncate().child(ui::ellipsis(label))));
+        if enabled { d.cursor_pointer().hover(|s| s.bg(theme::hover_bg()).text_color(theme::text())).active(|s| s.opacity(0.7)) } else { d.opacity(0.5) }
     }
 
     /// Chips for the composer toolbar: model, effort and permission mode (never skip-permissions, hard rule 5).
@@ -301,6 +302,7 @@ impl ChatView {
         };
         // Would the full labels fit? Fast, separate copy, account and retro chips count only when they will be drawn.
         self.chips_compact.set(false);
+        self.chips_bare.set(false);
         let fast = self.fast_label();
         let retro = self.friction_chip(cx);
         let mut labels = vec![model_label.as_str(), effort_label.as_str(), mode_label];
@@ -318,8 +320,11 @@ impl ChatView {
         let model_tip = ui::tip_owned(format!("Model and version: {model_label}"));
         let effort_tip = ui::tip_owned(format!("Effort and Ultracode: {effort_label}"));
         let (model_label, effort_label) = if compact { (model_short, effort_short) } else { (model_label, effort_label) };
+        // Below about six letters a chip, a cut label says nothing ("..").
+        let chips = 3 + usize::from(fast.is_some()) + usize::from(worktree);
+        self.chips_bare.set(compact && room < chips as f32 * (CHIP_FRAME_W + 6.0 * CHIP_CHAR_W) + if self.account_chip(cx).is_some() { 60.0 } else { 0.0 });
         // One line: chips that still do not fit shrink and are cut with "…".
-        let shrink = |c: Stateful<Div>| c.flex_shrink().min_w(px(40.));
+        let shrink = |c: Stateful<Div>| c.flex_shrink().min_w(px(if self.chips_bare.get() { 30. } else { 40. }));
         div()
             .flex_1()
             .min_w_0()
@@ -327,9 +332,9 @@ impl ChatView {
             .flex()
             .items_center()
             .gap_1()
-            .child(shrink(self.chip("chip-model", "◈", theme::dim(), model_label, self.pop == Some(Pop::Model), !busy)).tooltip(model_tip).on_click(cx.listener(toggle(Pop::Model))))
-            .child(shrink(self.chip("chip-effort", "◔", if self.ultracode && !codex { theme::accent() } else { theme::dim() }, effort_label, self.pop == Some(Pop::Effort), !busy)).tooltip(effort_tip).on_click(cx.listener(toggle(Pop::Effort))))
-            .child(shrink(self.chip("chip-mode", mg, mc, mode_label.to_owned(), self.pop == Some(Pop::Mode), true)).tooltip(ui::tip("Permission mode  ·  Shift+Tab")).on_click(cx.listener(toggle(Pop::Mode))))
+            .child(shrink(self.chip("chip-model", "◈", theme::dim(), model_label, self.pop == Some(Pop::Model), !busy)).when(self.pop != Some(Pop::Model), |c| c.tooltip(model_tip)).on_click(cx.listener(toggle(Pop::Model))))
+            .child(shrink(self.chip("chip-effort", "◔", if self.ultracode && !codex { theme::accent() } else { theme::dim() }, effort_label, self.pop == Some(Pop::Effort), !busy)).when(self.pop != Some(Pop::Effort), |c| c.tooltip(effort_tip)).on_click(cx.listener(toggle(Pop::Effort))))
+            .child(shrink(self.chip("chip-mode", mg, mc, mode_label.to_owned(), self.pop == Some(Pop::Mode), true)).when(self.pop != Some(Pop::Mode), |c| c.tooltip(ui::tip("Permission mode  ·  Shift+Tab"))).on_click(cx.listener(toggle(Pop::Mode))))
             .children(self.fast_chip(cx).map(shrink))
             .children(self.worktree_chip(cx).map(shrink))
             .children(self.account_chip(cx))
@@ -619,7 +624,7 @@ impl ChatView {
                     .when(head, |d| d.pt_2().pb(px(2.)).border_t_1().border_color(theme::border()).cursor_pointer().hover(|s| s.text_color(theme::text())))
                     .when(!head, |d| d.py(px(6.)).opacity(0.6))
                     .text_color(theme::dim())
-                    .child(div().when(head, |d| d.text_xs().font_weight(FontWeight::SEMIBOLD)).child(if head { format!("{} {label}", if folded { "▸" } else { "▾" }) } else { label }))
+                    .child(div().flex().items_center().gap_1().when(head, |d| d.text_xs().font_weight(FontWeight::SEMIBOLD)).children(head.then(|| ui::glyph(if folded { "▸" } else { "▾" }, 10., theme::dim()))).child(label))
                     .children(sub.filter(|_| !folded).map(|t| div().text_xs().child(t)))
                     .when(head, |d| {
                         d.on_click(cx.listener(move |this, _, _, cx| {
