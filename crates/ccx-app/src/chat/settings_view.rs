@@ -440,7 +440,12 @@ impl ChatView {
                     this.settings_page = p;
                     this.settings_search.update(cx, |c, cx| c.clear(cx));
                     cx.notify();
+                    if this.settings_page != p || searching {
+                        // Each page starts at its top, not where the last one was left.
+                        this.scrolls.settings.set_offset(point(gpui::px(0.), gpui::px(0.)));
+                    }
                 }))
+                    this.dropdown_open = None;
                 .child(label)
         };
         let mut pages = SETTINGS_PAGES.into_iter();
