@@ -449,7 +449,7 @@ impl ChatView {
                                     .rounded(ui::radius(6.))
                                     .cursor_pointer()
                                     .text_xs()
-                                    .hover(|s| s.bg(theme::surface()))
+                                    .hover(|s| s.bg(theme::hover_bg()))
                                     .tooltip(ui::tip("Open this session"))
                                     .on_click(cx.listener(move |t, _, _, cx| t.usage_open_turn(&tr2, cx)))
                                     .child(div().w(px(70.)).flex_none().text_color(theme::dim()).child(ccx_index::day_string(tr.ts)))
@@ -480,7 +480,7 @@ impl ChatView {
                 .items_center()
                 .justify_center()
                 .p_4()
-                .bg(gpui::black().opacity(0.35))
+                .bg(theme::scrim())
                 .on_click(cx.listener(|t, _, _, cx| t.toggle_usage(cx)))
                 .child(ui::enter(
                     div()

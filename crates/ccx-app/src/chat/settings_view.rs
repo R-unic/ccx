@@ -468,7 +468,7 @@ impl ChatView {
             .iter()
             .map(|&(title, n)| div().flex().flex_col().gap_0p5().pt_5().child(heading(title).pb_1()).children(pages.by_ref().take(n).map(|p| nav(p, cx))))
             .collect();
-        let scrim = if theme::mode() == theme::Mode::Dark { hsla(0., 0., 0., 0.5) } else { hsla(0., 0., 0., 0.22) };
+        let scrim = theme::scrim();
         Some(
             div()
                 .id("settings-scrim")

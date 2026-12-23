@@ -14,7 +14,7 @@ pub(super) fn page_frame(cx: &mut Context<ChatView>, id: &'static str, title: &s
         .items_center()
         .justify_center()
         .p_4()
-        .bg(gpui::black().opacity(0.35))
+        .bg(theme::scrim())
         .on_click(cx.listener(move |t, _, _, cx| close(t, cx)))
         .child(ui::enter(
             div()

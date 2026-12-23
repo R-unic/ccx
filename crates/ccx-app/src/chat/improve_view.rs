@@ -560,7 +560,7 @@ impl ChatView {
                 .items_center()
                 .justify_center()
                 .p_4()
-                .bg(gpui::black().opacity(0.35))
+                .bg(theme::scrim())
                 .on_click(cx.listener(|t, _, _, cx| t.toggle_improve(cx)))
                 .child(ui::enter(
                     div()

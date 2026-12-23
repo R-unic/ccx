@@ -279,7 +279,7 @@ impl ChatView {
                 .border_1()
                 .cursor_pointer()
                 .when(sel, |d| d.bg(theme::accent_bg()).border_color(theme::accent().opacity(0.7)))
-                .when(!sel, |d| d.bg(theme::bg()).border_color(theme::border()).hover(|s| s.bg(theme::surface()).border_color(theme::accent().opacity(0.35))))
+                .when(!sel, |d| d.bg(theme::bg()).border_color(theme::border()).hover(|s| s.bg(theme::hover_bg()).border_color(theme::accent().opacity(0.35))))
                 .active(|s| s.opacity(0.8))
                 .child(indicator(sel, multi))
         };

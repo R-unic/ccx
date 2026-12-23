@@ -166,7 +166,7 @@ impl ChatView {
                 .justify_center()
                 .pt(px(90.))
                 .px_4()
-                .bg(gpui::black().opacity(0.35))
+                .bg(theme::scrim())
                 .on_click(cx.listener(|t, _, w, cx| t.close_switcher(w, cx)))
                 .child(ui::enter(
                     div()

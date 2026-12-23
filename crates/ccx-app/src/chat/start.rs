@@ -148,7 +148,7 @@ impl ChatView {
                 .border_1()
                 .border_color(theme::border())
                 .cursor_pointer()
-                .hover(|s| s.bg(theme::surface()))
+                .hover(|s| s.bg(theme::hover_bg()))
                 .tooltip(ui::tip("Uses a git worktree (.claude/worktrees). Applies when the first message is sent."))
                 .child(div().flex_1().min_w_0().flex().flex_col().child(SEPARATE_COPY).child(div().text_xs().text_color(theme::dim()).child(if self.copy_for_busy && self.worktree { SEPARATE_COPY_BUSY.to_owned() } else { separate_copy_why(self.settings.agent) })))
                 .child(switch(self.worktree))
@@ -173,7 +173,7 @@ impl ChatView {
                     .bg(theme::panel())
                     .border_1()
                     .border_color(theme::border())
-                    .hover(|s| s.bg(theme::surface()).border_color(theme::accent().opacity(0.5)))
+                    .hover(|s| s.bg(theme::hover_bg()).border_color(theme::accent().opacity(0.5)))
                     .active(|s| s.opacity(0.8))
                     .min_w_0()
                     // The title takes the row's remaining width so it wraps inside the card instead of being clipped

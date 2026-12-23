@@ -445,7 +445,7 @@ impl ChatView {
             Confirm::Switch(_) => "Switch account?",
             Confirm::Remove(_) => "Remove account?",
         };
-        let scrim = if theme::mode() == theme::Mode::Dark { hsla(0., 0., 0., 0.5) } else { hsla(0., 0., 0., 0.22) };
+        let scrim = theme::scrim();
         Some(
             div()
                 .id("confirm-scrim")

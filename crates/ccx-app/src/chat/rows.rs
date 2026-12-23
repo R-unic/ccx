@@ -733,7 +733,7 @@ impl ChatView {
                 .text_sm()
                 .bg(theme::panel())
                 .border_color(if t.status == ToolStatus::AwaitingPermission { theme::warn().opacity(0.5) } else { theme::border() })
-                .hover(|s| s.bg(theme::surface()).border_color(theme::dim().opacity(0.35)))
+                .hover(|s| s.bg(theme::hover_bg()).border_color(theme::dim().opacity(0.35)))
         } else {
             card.px_2().py(px(2.)).rounded(ui::radius(8.)).text_xs().text_color(theme::dim()).hover(|s| s.bg(theme::hover_bg()))
         };

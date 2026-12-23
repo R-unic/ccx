@@ -380,7 +380,7 @@ impl ChatView {
         if armed {
             let run_id = id.clone();
             let action = |label: &'static str, key: &'static str| {
-                div().id(key).px_1p5().rounded(ui::radius(6.)).cursor_pointer().hover(|s| s.bg(theme::surface())).active(|s| s.opacity(0.7)).child(label)
+                div().id(key).px_1p5().rounded(ui::radius(6.)).cursor_pointer().hover(|s| s.bg(theme::hover_bg())).active(|s| s.opacity(0.7)).child(label)
             };
             let ask = if self.chips_compact.get() { "Retro?" } else { "Run a retro?" };
             return Some(
@@ -405,7 +405,7 @@ impl ChatView {
         Some(if running || busy {
             chip.opacity(0.5)
         } else {
-            chip.cursor_pointer().hover(|s| s.bg(theme::surface())).active(|s| s.opacity(0.7)).on_click(cx.listener(move |this, _, _, cx| {
+            chip.cursor_pointer().hover(|s| s.bg(theme::hover_bg())).active(|s| s.opacity(0.7)).on_click(cx.listener(move |this, _, _, cx| {
                 this.improve.retro_confirm = Some(id.clone());
                 cx.notify();
             }))

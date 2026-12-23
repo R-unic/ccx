@@ -156,7 +156,7 @@ impl ChatView {
         if !self.hot.awaiting {
             return None;
         }
-        let scrim = if theme::mode() == theme::Mode::Dark { hsla(0., 0., 0., 0.5) } else { hsla(0., 0., 0., 0.22) };
+        let scrim = theme::scrim();
         let busy = if self.restart_blocked() { " A permission request or queued message is pending; it builds now and the restart waits for it." } else { "" };
         Some(
             div()

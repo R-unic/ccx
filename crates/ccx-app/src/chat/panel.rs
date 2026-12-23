@@ -139,7 +139,7 @@ impl ChatView {
                 .flex()
                 .flex_col()
                 .cursor_pointer()
-                .hover(|s| s.bg(theme::surface()))
+                .hover(|s| s.bg(theme::hover_bg()))
                 .tooltip(ui::tip("Search every session that used this file"))
                 .on_click(cx.listener(move |t, _, w, cx| t.toggle_search(Some(&q), w, cx)))
                 .child(div().truncate().child(ui::ellipsis(name)))

@@ -240,7 +240,7 @@ impl ChatView {
     pub(super) fn bg_output_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let v = self.bg_view.as_ref().filter(|v| v.uid == self.uid)?;
         let running = self.transcript.background.iter().any(|t| t.task_id == v.task_id);
-        let scrim = if theme::mode() == theme::Mode::Dark { hsla(0., 0., 0., 0.6) } else { hsla(0., 0., 0., 0.35) };
+        let scrim = theme::scrim();
         // The title is one truncated line; the full command goes in a wrapped block under the header.
         let full = v.description.trim().to_string();
         let title = full.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string).unwrap_or_else(|| v.task_id.clone());
