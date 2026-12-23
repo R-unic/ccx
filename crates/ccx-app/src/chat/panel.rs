@@ -52,12 +52,16 @@ impl ChatView {
         // A local model has no plan limits, cost or context meter worth showing: only the model row stays.
         let local = self.is_local_model();
         let chatgpt = self.agent == ccx_session::Agent::Codex;
+        let split = if local { None } else { self.context_breakdown() };
+        let breakdown = split.is_some();
         let ctx = card("Context")
             .children(self.context_fraction().filter(|_| !local).map(|f| {
                 let used = self.transcript.context_tokens;
-                div().flex().flex_col().gap_1().child(bar("Context window", f)).child(div().text_color(theme::dim()).child(format!("{} of {} tokens", human(used), human(self.context_window()))))
+                // The breakdown below draws the same share by category; a second bar above it would only repeat it.
+                let head = if breakdown { row("Context window", format!("{:.0}%", f * 100.0)) } else { bar("Context window", f) };
+                div().flex().flex_col().gap_1().child(head).child(div().text_color(theme::dim()).child(format!("{} of {} tokens", human(used), human(self.context_window()))))
             }))
-            .children(if local { None } else { self.context_breakdown() })
+            .children(split)
             // The active account's 5-hour and weekly limits, side by side, updated live from any running session.
             .children((!local).then(|| self.plan_usage()))
             .child(row("Model", format!("{} · {}", if chatgpt { self.codex_model_name() } else { self.transcript.init.as_ref().map(|i| crate::cli_defaults::model_name(&i.model)) }.unwrap_or_else(|| "not started".into()), self.effective_effort().0.map_or("default".into(), |e| effort_name(&e)))))

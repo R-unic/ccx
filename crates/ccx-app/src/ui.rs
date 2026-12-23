@@ -517,12 +517,25 @@ pub fn enter_staggered<E: IntoElement + Styled + 'static>(el: E, id: impl Into<E
     })
 }
 
-/// Thin progress bar filled with the brand gradient (or a warning/danger colour when nearly full).
+/// The colour of a usage figure (0..=100): red from 90 %, yellow from 75 %, `calm` below. Every meter, chip and card uses
+/// it, so one figure never shows in two colours.
+pub fn level_color(pct: f64, calm: Hsla) -> Hsla {
+    if pct >= 90.0 {
+        theme::danger()
+    } else if pct >= 75.0 {
+        theme::warn()
+    } else {
+        calm
+    }
+}
+
+/// Thin progress bar filled with the brand gradient (or a warning/danger colour when nearly full, at the steps of
+/// [`level_color`]).
 pub fn bar(frac: f32, height: f32) -> Div {
     let f = frac.clamp(0.0, 1.0);
-    let fill = if f > 0.9 {
+    let fill = if f >= 0.9 {
         theme::gradient_of(90., theme::warn(), theme::danger())
-    } else if f > 0.7 {
+    } else if f >= 0.75 {
         theme::gradient_of(90., theme::accent(), theme::warn())
     } else {
         theme::gradient(90.)

@@ -687,7 +687,8 @@ fn chatgpt_session_meter_reads_its_own_windows(cx: &mut TestAppContext) {
         for (k, u) in [("43200m", 0.5), ("five_hour", 0.25)] {
             v.transcript.rate_limits.insert(k.into(), ccx_proto::RateLimit { kind: k.into(), utilization: Some(u), resets_at: Some(u64::MAX / 2), ..Default::default() });
         }
-        let (text, worst) = v.plan_usage_short().unwrap();
+        let parts = v.plan_usage_short().unwrap();
+        let (text, worst) = (parts.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(" · "), parts.iter().map(|p| p.1).fold(0.0, f64::max));
         assert_eq!(text, "5h 25% · 30d 50%", "windows are named by their length, shortest first");
         assert!((worst - 50.0).abs() < 1e-9);
     });

@@ -109,12 +109,11 @@ impl Render for ChatView {
         });
         // About how wide the meter is, with the gap before it: padding, the context bar, the plan limits, the tips badge.
         let meter_w = if ctx_frac.is_some() || plan.is_some() || tip_count > 0 {
-            24.0 + if ctx_frac.is_some() { 80.0 } else { 0.0 } + plan.as_ref().map_or(0.0, |(s, _)| s.chars().count() as f32 * 6.0) + if tip_count > 0 { 62.0 } else { 0.0 }
+            24.0 + if ctx_frac.is_some() { 80.0 } else { 0.0 } + plan.as_ref().map_or(0.0, |p| p.iter().map(|(s, _)| s.chars().count() as f32 * 6.0 + 12.0).sum()) + if tip_count > 0 { 62.0 } else { 0.0 }
         } else {
             0.0
         };
         let ctx_meter = (ctx_frac.is_some() || plan.is_some() || tip_count > 0).then(|| {
-            let tint = |high: bool, warn: bool| if high { theme::danger() } else if warn { theme::warn() } else { theme::dim() };
             div()
                 .id("ctx-chip")
                 .flex()
@@ -129,10 +128,10 @@ impl Render for ChatView {
                 .hover(|s| s.bg(theme::hover_bg()))
                 .tooltip(ui::tip(if tip_count > 0 { "Usage tips are waiting in the context panel  ·  opens them" } else { "Context window used, and the account's plan usage limits (each named by its window length)  ·  opens the panel" }))
                 .children(ctx_frac.map(|f| {
-                    div().flex().items_center().gap_1p5().text_color(tint(f > 0.9, f > 0.7)).child(div().w(px(36.)).child(ui::bar(f, 4.))).child(format!("{:.0}%", f * 100.0))
+                    div().flex().items_center().gap_1p5().text_color(ui::level_color(f64::from(f) * 100.0, theme::dim())).child(div().w(px(36.)).child(ui::bar(f, 4.))).child(format!("{:.0}%", f * 100.0))
                 }))
                 .children(ctx_frac.and(plan.as_ref()).map(|_| div().text_color(theme::border()).child("|")))
-                .children(plan.map(|(s, worst)| div().text_color(tint(worst >= 90.0, worst >= 75.0)).child(s)))
+                .children(plan.into_iter().flatten().map(|(s, pct)| div().text_color(ui::level_color(pct, theme::dim())).child(s)))
                 .children(tip_badge)
                 .on_click(cx.listener(move |this, _, _, cx| if tip_count > 0 {
                     this.show_tips(cx)

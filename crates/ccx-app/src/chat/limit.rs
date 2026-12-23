@@ -221,14 +221,14 @@ impl ChatView {
         let meter = |name: &'static str, l: Option<accounts::Limit>| {
             l.map(|l| {
                 let pct = if l.has_reset(SystemTime::now()) { 0.0 } else { l.pct };
-                let color = if pct >= 100.0 { theme::danger() } else if pct >= 75.0 { theme::warn() } else { theme::ok() };
+                let color = ui::level_color(pct, theme::text());
                 div()
                     .flex_1()
                     .flex()
                     .flex_col()
                     .gap_1()
                     .child(div().flex().justify_between().text_xs().child(div().text_color(theme::dim()).child(name)).child(div().text_color(color).child(format!("{pct:.0}%"))))
-                    .child(div().w_full().h(px(5.)).rounded_full().bg(theme::surface()).child(div().h_full().rounded_full().bg(color).w(relative((pct / 100.0).clamp(0.0, 1.0) as f32))))
+                    .child(ui::bar((pct / 100.0) as f32, 6.))
             })
         };
         let meters = (five.is_some() || week.is_some()).then(|| div().flex().gap_4().children(meter("5-hour", five)).children(meter("Weekly", week)));

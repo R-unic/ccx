@@ -117,7 +117,7 @@ impl ChatView {
         let col = |label: String, l: Option<Limit>, used: Option<(f64, Option<u64>)>| {
             let (pct, mut sub) = match l {
                 None => (None, "no data yet".to_string()),
-                Some(l) if l.has_reset(now) => (Some(0.0), "reset".to_string()),
+                Some(l) if l.has_reset(now) => (Some(0.0), "has reset".to_string()),
                 Some(l) => (Some(l.pct), l.resets_at.map_or(String::new(), |r| {
                     let n = epoch(now);
                     format!("resets in {}\n{}", countdown(r.saturating_sub(n)), when(r, n))
@@ -128,11 +128,7 @@ impl ChatView {
                 let amount = if pts < 0.05 { "0%".to_string() } else if pts < 1.0 { format!("{pts:.1}%") } else { format!("{pts:.0}%") };
                 sub = format!("this session {amount}\n{sub}");
             }
-            let c = match pct {
-                Some(p) if p >= 90.0 => theme::danger(),
-                Some(p) if p >= 75.0 => theme::warn(),
-                _ => theme::text(),
-            };
+            let c = ui::level_color(pct.unwrap_or(0.0), theme::text());
             div()
                 .flex_1()
                 .min_w_0()
@@ -210,11 +206,10 @@ impl ChatView {
     }
 
     /// Compact "5h 12% · 7d 95%" for the status-row chip; `None` without data.
-    pub(in crate::chat) fn plan_usage_short(&self) -> Option<(String, f64)> {
+    pub(in crate::chat) fn plan_usage_short(&self) -> Option<Vec<(String, f64)>> {
         let now = SystemTime::now();
         let parts: Vec<(String, f64)> = self.usage_windows().into_iter().filter_map(|(_, short, l, _)| l.map(|l| (short, if l.has_reset(now) { 0.0 } else { l.pct }))).collect();
-        let worst = parts.iter().map(|p| p.1).reduce(f64::max)?;
-        Some((parts.iter().map(|(k, p)| format!("{k} {p:.0}%")).collect::<Vec<_>>().join(" · "), worst))
+        (!parts.is_empty()).then(|| parts.into_iter().map(|(k, p)| (format!("{k} {p:.0}%"), p)).collect())
     }
 
     /// Body of the Accounts page: one card per account, then adding one and auto-switch.
@@ -327,15 +322,11 @@ impl ChatView {
                 let reset = l.has_reset(now);
                 let pct = if reset { 0.0 } else { l.pct };
                 let left = if reset {
-                    "reset".to_string()
+                    "has reset".to_string()
                 } else {
                     l.resets_at.map(|r| format!("resets {} · in {}", when(r, epoch(now)), countdown(r.saturating_sub(epoch(now))))).unwrap_or_default()
                 };
-                let color = match pct {
-                    p if p >= 90.0 => theme::danger(),
-                    p if p >= 75.0 => theme::warn(),
-                    _ => theme::text(),
-                };
+                let color = ui::level_color(pct, theme::text());
                 div()
                     .flex_1()
                     .min_w_0()
@@ -374,7 +365,8 @@ impl ChatView {
             if acc.usage_status == "token_expired" {
                 notes.push("access token expired, renewed on next use".to_owned());
             }
-            notes.extend(acc.usage_error.clone());
+            // cswap's code for "asked too often"; other codes are shown as they come.
+            notes.extend(acc.usage_error.as_deref().map(|e| if e == "http-429" { "usage check was rate limited".to_owned() } else { e.to_owned() }));
         }
         let initial: String = acc.email.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_default();
         let avatar = div()
