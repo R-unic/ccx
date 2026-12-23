@@ -29,7 +29,9 @@ pub(super) struct IndexUi {
 impl IndexUi {
     pub fn new() -> Self {
         let db = crate::settings::Settings::path().and_then(|p| p.parent().map(|d| d.join("index.db"))).unwrap_or_else(|| std::env::temp_dir().join("ccx-index.db"));
-        IndexUi { db, projects: ccx_history::LocalBackend::default_dir(), running: false, version: 0, last: None, messages: None, db_bytes: None, include_tool_results: true, cancel: Arc::new(AtomicBool::new(false)), paused: false, started_once: false }
+        // Tests set their own folder: indexing the real history here would run it all on the test's thread.
+        let projects = if cfg!(test) { None } else { ccx_history::LocalBackend::default_dir() };
+        IndexUi { db, projects, running: false, version: 0, last: None, messages: None, db_bytes: None, include_tool_results: true, cancel: Arc::new(AtomicBool::new(false)), paused: false, started_once: false }
     }
 }
 
@@ -132,7 +134,7 @@ impl ChatView {
 
     /// Index whatever is new. Cheap when nothing changed (a stat per history file), so it runs after every turn.
     pub(super) fn index_update(&mut self, cx: &mut Context<Self>) {
-        if self.idx.running || self.idx.paused || cfg!(test) && self.idx.projects.is_none() {
+        if self.idx.running || self.idx.paused {
             return;
         }
         let Some(dir) = self.idx.projects.clone() else { return };
