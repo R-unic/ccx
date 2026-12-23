@@ -2,6 +2,27 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.61.0] - 2026-12-23
+
+### Features
+
+- ui: Tidier workflow cards, page titles, prompts page and sidebar folder card (`2bfc6a1`)
+- composer: Chips shrink to icons in a narrow window instead of cutting their labels to dots (`25ff146`)
+- chat: Questions, plans and waiting sessions read in plain words (`aa9c35d`)
+- search: Results say who wrote them and snippets end on a whole line (`b717203`)
+- usage: One colour scale for every usage figure, and one context bar in the panel (`5157540`)
+- settings: Lists, steppers, switches, text fields and shortcuts look the same on every page (`f3768e0`)
+- theme: Hover fills show on every card and menu, and light theme cards are lighter than the page (`508fad2`)
+- models: Offer Opus 5.6 and Sonnet 5.6 in the model picker (`173a543`)
+
+### Fixes
+
+- limit: The limit card says "automatically tomorrow 00:14", not "at tomorrow" (`647d740`)
+- start: The start screen and welcome card are no longer cut off in a low window (`066546f`)
+- ui: Escape closes the open dialog instead of stopping the turn, and dialogs no longer stack (`42eb8f0`)
+- settings: A page opens at its top instead of where the last one was scrolled to (`66a6822`)
+- theme: User_bg colours your message card again (`df72418`)
+
 ## [0.60.0] - 2026-12-22
 
 ### Features
