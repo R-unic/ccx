@@ -573,8 +573,9 @@ impl ChatView {
         self.model.and_then(crate::local_models::local_name).is_some()
     }
 
-    /// Context window size: what the CLI reported at the end of a turn (`modelUsage.contextWindow`, often 1M), else
-    /// the last size any Claude session reported, else a guess from the model id. A hard-coded 200K made 293K look "over".
+    /// Context window size: what the CLI's `/context` report measures against (known before the first turn ends), else
+    /// what it reported at the end of a turn (`modelUsage.contextWindow`, often 1M), else the last size any Claude
+    /// session reported, else a guess from the model id. A hard-coded 200K made 293K look "over".
     pub(super) fn context_window(&self) -> u64 {
         let cap = self.settings.context_limit.map_or(u64::MAX, u64::from);
         self.model_window().min(cap)
@@ -583,11 +584,15 @@ impl ChatView {
     fn model_window(&self) -> u64 {
         // ChatGPT and local models have windows of their own, which say nothing about Claude's, or the other way round.
         let claude = self.agent == ccx_session::Agent::Claude && !self.is_local_model();
-        if self.transcript.context_window > 0 {
+        // The report first: `modelUsage` takes the largest window of all models used, sub-agents' included.
+        // Only Claude answers it: one left over from before a switch says nothing about another agent.
+        let report = self.transcript.context_usage.as_ref().filter(|_| claude).map(|u| u.max).filter(|m| *m > 0);
+        let reported = report.unwrap_or(self.transcript.context_window);
+        if reported > 0 {
             if claude {
-                LAST_WINDOW.with(|w| w.set(self.transcript.context_window));
+                LAST_WINDOW.with(|w| w.set(reported));
             }
-            return self.transcript.context_window;
+            return reported;
         }
         let known = LAST_WINDOW.with(|w| w.get());
         if claude && known > 0 {

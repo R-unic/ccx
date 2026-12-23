@@ -52,7 +52,9 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
 - **Context panel** (Ctrl+Shift+B): usage tips (when there are any, see [token-saving.md](token-saving.md#5-tips)), environment, plan usage, context, outputs, changes, git, branches, processes,
   workflows and improvements. The context section also lists every category of the CLI's `/context` report (system
   prompt, system and MCP tools, agents, memory files, skills, messages, compaction buffer, free space, and deferred
-  tools outside the window), asked for with `get_context_usage` at process start and after each turn. Until the CLI
+  tools outside the window), asked for with `get_context_usage` at process start and after each turn; during a turn, each
+  model call's prompt size moves the difference between messages and free space. The meter's window size is the report's
+  (the model's own, or the context window limit). Until the CLI
   answers it shows an estimate: system, tools and memory (the smallest prompt seen), messages and free space. Rows and
   bar segments are sorted largest share first; deferred tools come last. That bar replaces the plain context bar, which
   shows only when there is no breakdown.

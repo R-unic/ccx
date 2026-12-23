@@ -36,6 +36,22 @@ pub struct ContextUsage {
 }
 
 impl ContextUsage {
+    /// A later model call's prompt was `context` tokens: the change since the report is conversation, so it moves
+    /// between the messages and the free space. Without this the breakdown stays at the last turn's until this one ends.
+    pub(crate) fn measured(&mut self, context: u64) {
+        let i = self.rows.iter().position(|r| r.id == "messages" || r.name == "Messages").unwrap_or_else(|| {
+            self.rows.push(UsageRow { id: "messages".into(), name: "Messages".into(), tokens: 0, kind: RowKind::Used });
+            self.rows.len() - 1
+        });
+        let old = self.rows[i].tokens;
+        let new = old.saturating_add(context).saturating_sub(self.total);
+        self.rows[i].tokens = new;
+        if let Some(free) = self.rows.iter_mut().find(|r| r.kind == RowKind::Free) {
+            free.tokens = free.tokens.saturating_add(old).saturating_sub(new);
+        }
+        self.total = context;
+    }
+
     /// Parse the `response` of a `get_context_usage` request; `None` when it carries no categories.
     pub fn from_response(v: &Value) -> Option<Self> {
         let rows: Vec<UsageRow> = v
@@ -88,6 +104,18 @@ mod tests {
         assert_eq!(u.rows[1].kind, RowKind::Deferred);
         assert_eq!(u.rows[2].kind, RowKind::Buffer);
         assert_eq!(u.rows[3].kind, RowKind::Free);
+    }
+
+    #[test]
+    fn a_later_prompt_moves_tokens_into_messages() {
+        let v = json!({"categories":[{"name":"System prompt","tokens":30},{"name":"Messages","tokens":10},{"name":"Free space","tokens":60}],
+            "totalTokens":40,"maxTokens":100});
+        let mut u = ContextUsage::from_response(&v).unwrap();
+        let tokens = |u: &ContextUsage| u.rows.iter().map(|r| r.tokens).collect::<Vec<_>>();
+        u.measured(75);
+        assert_eq!((tokens(&u), u.total), (vec![30, 45, 25], 75));
+        u.measured(35);
+        assert_eq!((tokens(&u), u.total), (vec![30, 5, 65], 35));
     }
 
     #[test]

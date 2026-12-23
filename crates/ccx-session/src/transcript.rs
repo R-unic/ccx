@@ -748,6 +748,9 @@ impl Transcript {
         }
         self.last_output = 0;
         self.context_tokens = context;
+        if let Some(u) = &mut self.context_usage {
+            u.measured(context);
+        }
         self.baseline_context = if self.baseline_context == 0 { context } else { self.baseline_context.min(context) };
     }
 

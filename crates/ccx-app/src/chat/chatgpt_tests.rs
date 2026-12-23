@@ -312,6 +312,9 @@ fn a_chatgpt_context_window_stays_out_of_claude_sessions(cx: &mut TestAppContext
         v.transcript.context_window = 0;
         v.set_agent(ccx_session::Agent::Claude, cx);
         assert_eq!(v.context_window(), 200_000, "a guess, not ChatGPT's size");
+        v.transcript.context_usage = Some(ccx_session::ContextUsage { max: 400_000, ..Default::default() });
+        assert_eq!(v.context_window(), 400_000, "the /context report comes before the turn's result");
+        v.transcript.context_usage = None;
         v.transcript.context_window = 1_000_000;
         assert_eq!(v.context_window(), 1_000_000);
         v.transcript.context_window = 0;
