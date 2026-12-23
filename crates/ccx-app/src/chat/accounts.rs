@@ -73,6 +73,12 @@ pub(super) fn when(at: u64, now: u64) -> String {
     ccx_log::local_when(t(at), t(now))
 }
 
+/// [`when`] as the end of a sentence: `at 15:00`, but `tomorrow 09:00` and `Thu 15:00` stand on their own.
+pub(super) fn at_when(at: u64, now: u64) -> String {
+    let w = when(at, now);
+    if w.starts_with(|c: char| c.is_ascii_digit()) { format!("at {w}") } else { w }
+}
+
 /// Two reset times are the same window when they differ by under five minutes (the CLI rounds them).
 fn same_window(a: Option<u64>, b: Option<u64>) -> bool {
     a.zip(b).is_some_and(|(x, y)| x.abs_diff(y) < 300)

@@ -7,7 +7,7 @@
 //! unless the user unticks it. If that attempt hits a limit again (say the weekly one), it stays ticked for the new
 //! reset, up to [`MAX_ATTEMPTS`] tries. Unticking is per session and per hit; it is never remembered across runs.
 
-use super::accounts::{countdown, epoch, when};
+use super::accounts::{at_when, countdown, epoch, when};
 use super::*;
 use ccx_session::transcript::{Grace, LimitHit};
 
@@ -210,7 +210,7 @@ impl ChatView {
         };
         // The reset time, not the fire time: the short grace after it is an internal detail.
         let auto_label = match resets {
-            Some(r) if r > now => format!("Continue automatically at {}", when(r, now)),
+            Some(r) if r > now => format!("Continue automatically {}", at_when(r, now)),
             Some(_) => "Continue automatically".to_owned(),
             None => "Keep retrying automatically".to_owned(),
         };
@@ -367,12 +367,12 @@ impl ChatView {
         let fallback = self.limit_fallback();
         let fire = st.fire_at(fallback);
         // Shown as the reset time when known (the grace after it is internal), else the next retry.
-        let at = when(st.resets_at(fallback).filter(|r| *r > now).unwrap_or(fire), now);
+        let at = at_when(st.resets_at(fallback).filter(|r| *r > now).unwrap_or(fire), now);
         let label = st.hit.label();
         let (text, color) = if st.auto {
             let left = fire.saturating_sub(now);
             let tries = if st.attempts > 0 { format!("  ·  try {} of {MAX_ATTEMPTS}", st.attempts + 1) } else { String::new() };
-            (format!("Continues automatically at {at}  ·  in {}{tries}", countdown(left)), theme::accent())
+            (format!("Continues automatically {at}  ·  in {}{tries}", countdown(left)), theme::accent())
         } else {
             let head = if st.hit.wrapped_up { "Claude wrapped up past your" } else { "You've hit your" };
             let r = st.resets_at(fallback).filter(|r| *r > now);
@@ -450,6 +450,13 @@ mod tests {
         let g = |credits| Grace { kind: "five_hour".into(), resets_at: None, credits };
         assert_eq!(grace_text(&g(false), true, Some("3pm".into())), "Past your 5-hour limit  ·  Claude is wrapping up  ·  resets 3pm");
         assert!(grace_text(&g(true), false, None).ends_with("more work uses usage credits"));
+    }
+
+    #[test]
+    fn a_reset_on_another_day_is_not_said_with_at() {
+        let now = epoch(SystemTime::now());
+        assert!(!at_when(now + 3 * 86_400, now).starts_with("at "), "Thu 15:00");
+        assert!(at_when(now, now).starts_with("at "), "at 15:00");
     }
 
     #[test]
