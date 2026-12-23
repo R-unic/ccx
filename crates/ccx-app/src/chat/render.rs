@@ -175,9 +175,7 @@ impl Render for ChatView {
             .text_sm()
             .font_family(ui::SANS)
             .on_action(cx.listener(|this, _: &Interrupt, w, cx| {
-                if this.switcher.open {
-                    this.close_switcher(w, cx);
-                } else if this.confirm_quit {
+                if this.confirm_quit {
                     this.confirm_quit = false;
                     cx.notify();
                 } else if this.hot.awaiting {
@@ -186,6 +184,8 @@ impl Render for ChatView {
                 } else if this.lightbox.take().is_some() {
                     cx.notify();
                 } else if this.bg_view.as_ref().is_some_and(|v| v.uid == this.uid) {
+                } else if this.close_dialog(w, cx) {
+                    // It covers the cards below, so it goes before them.
                     this.close_bg_output(cx);
                 } else if this.ask_showing() {
                     this.ask_decline(w, cx);
@@ -193,12 +193,6 @@ impl Render for ChatView {
                     this.plan_escape(w, cx);
                 } else if this.limit_card_open() {
                     this.limit_dismiss(cx);
-                } else if this.git.open || this.workflows.open || this.accounts.open || this.prompts_open {
-                    this.prompts_open = false;
-                    this.accounts.open = false;
-                    this.git.open = false;
-                    this.workflows.open = false;
-                    cx.notify();
                 } else if this.session_menu.take().is_some() {
                     cx.notify();
                 } else if this.env_editing.is_some() {
@@ -206,9 +200,6 @@ impl Render for ChatView {
                 } else if this.renaming.take().is_some() {
                     this.rename_live = false;
                     cx.notify();
-                } else if this.settings_open {
-                    this.toggle_settings(cx);
-                    w.focus(&this.composer.focus_handle(cx));
                 } else if this.pop.take().is_some() {
                     cx.notify();
                 } else if this.menu.take().is_some() {
@@ -226,7 +217,11 @@ impl Render for ChatView {
             }))
             .on_action(cx.listener(|this, _: &ToggleSearch, w, cx| this.toggle_search(None, w, cx)))
             .on_action(cx.listener(|this, _: &ToggleSwitcher, w, cx| this.toggle_switcher(w, cx)))
-            .on_action(cx.listener(|this, _: &ToggleUsage, _, cx| this.toggle_usage(cx)))
+            .on_action(cx.listener(|this, _: &ToggleUsage, w, cx| {
+                this.toggle_usage(cx);
+                // It may have replaced a dialog whose input had the focus.
+                w.focus(&this.composer.focus_handle(cx));
+            }))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_step(1, cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom_step(-1, cx)))
             .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.set_zoom(100, cx)))

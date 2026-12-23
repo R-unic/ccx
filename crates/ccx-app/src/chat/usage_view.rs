@@ -145,6 +145,7 @@ impl ChatView {
     pub(super) fn toggle_usage(&mut self, cx: &mut Context<Self>) {
         self.usage.open = !self.usage.open;
         if self.usage.open {
+            self.only_dialog(pages::Dialog::Usage, cx);
             if self.idx.version == 0 {
                 self.index_update(cx);
             }

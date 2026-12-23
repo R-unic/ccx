@@ -61,6 +61,7 @@ impl ChatView {
             self.switcher.input = Some(input);
         }
         self.switcher.open = true;
+        self.only_dialog(pages::Dialog::Switcher, cx);
         self.switcher.sel = 0;
         if let Some(input) = self.switcher.input.clone() {
             input.update(cx, |c, cx| {

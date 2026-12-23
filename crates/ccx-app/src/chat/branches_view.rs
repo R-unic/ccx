@@ -25,7 +25,7 @@ pub(super) struct BranchesState {
     /// The node (index into `tree`) the user clicked: asks before opening.
     pending: Option<usize>,
     /// The full-size Branches page is showing.
-    open: bool,
+    pub(super) open: bool,
     /// Page: the branch the user picked, and the second one while comparing.
     selected: Option<usize>,
     compare_with: Option<usize>,
@@ -282,6 +282,7 @@ impl ChatView {
             self.branches.restore_ask = false;
             self.branches.renaming = false;
         } else {
+            self.only_dialog(pages::Dialog::Branches, cx);
             // Rebuild now rather than on the next turn.
             self.branches.key = None;
         }

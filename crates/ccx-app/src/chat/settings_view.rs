@@ -154,6 +154,9 @@ fn page_title(p: SettingsPage) -> &'static str {
 impl ChatView {
     pub(super) fn toggle_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_open = !self.settings_open;
+        if self.settings_open {
+            self.only_dialog(pages::Dialog::Settings, cx);
+        }
         self.pop = None;
         self.settings_search.update(cx, |c, cx| c.clear(cx));
         cx.notify();

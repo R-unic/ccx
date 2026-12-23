@@ -1008,6 +1008,53 @@ fn diagram_click_opens_the_lightbox(cx: &mut TestAppContext) {
 }
 
 /// AskUserQuestion opens the question modal (not the Allow card) and the picks go back as `updatedInput.answers`.
+/// Escape closes the dialog on top and nothing else: not the turn running below it, and not the question it covers.
+#[gpui::test]
+fn escape_closes_the_open_dialog_before_anything_below(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    type Open = fn(&mut ChatView, &mut Window, &mut Context<ChatView>);
+    let dialogs: [(&str, Open, fn(&ChatView) -> bool); 9] = [
+        ("search", |v, w, cx| v.toggle_search(None, w, cx), |v| v.gsearch.open),
+        ("switcher", |v, w, cx| v.toggle_switcher(w, cx), |v| v.switcher.open),
+        ("usage", |v, _, cx| v.toggle_usage(cx), |v| v.usage.open),
+        ("branches", |v, _, cx| v.toggle_branches_page(cx), |v| v.branches.open),
+        ("improvements", |v, _, cx| v.toggle_improve(cx), |v| v.improve_ui.open),
+        ("git", |v, _, cx| v.toggle_git_page(cx), |v| v.git.open),
+        ("workflows", |v, _, cx| v.toggle_workflows_page(cx), |v| v.workflows.open),
+        ("accounts", |v, _, cx| v.toggle_accounts_page(cx), |v| v.accounts.open),
+        ("settings", |v, _, cx| v.toggle_settings(cx), |v| v.settings_open),
+    ];
+    for (name, open, is_open) in dialogs {
+        view.update_in(cx, |v, w, cx| {
+            v.confirm_quit = false;
+            open(v, w, cx);
+            assert!(is_open(v), "{name} opened");
+        });
+        cx.run_until_parked();
+        cx.dispatch_action(Interrupt);
+        view.read_with(cx, |v, _| {
+            assert!(!is_open(v), "Esc closes {name}");
+            assert_eq!(v.transcript.items.len(), 0, "and does not reach the session");
+        });
+    }
+    // An open list inside the dialog goes first.
+    view.update_in(cx, |v, _, cx| {
+        v.toggle_settings(cx);
+        v.dropdown_open = Some("model");
+    });
+    cx.dispatch_action(Interrupt);
+    view.read_with(cx, |v, _| assert!(v.settings_open && v.dropdown_open.is_none()));
+    cx.dispatch_action(Interrupt);
+    view.read_with(cx, |v, _| assert!(!v.settings_open));
+    // Opening one while another is up replaces it.
+    view.update_in(cx, |v, w, cx| {
+        v.toggle_settings(cx);
+        v.toggle_search(None, w, cx);
+        assert!(v.gsearch.open && !v.settings_open);
+    });
+}
+
 #[gpui::test]
 fn ask_user_question_answers_reach_the_cli(cx: &mut TestAppContext) {
     cx.executor().allow_parking();

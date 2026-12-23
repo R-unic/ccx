@@ -236,6 +236,7 @@ impl ChatView {
         if !self.idx.started_once || self.idx.version == 0 {
             self.index_update(cx);
         }
+        self.only_dialog(pages::Dialog::Search, cx);
         self.search_run(cx);
         cx.notify();
     }

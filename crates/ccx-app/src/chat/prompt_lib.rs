@@ -95,6 +95,9 @@ impl ChatView {
 impl ChatView {
     pub(super) fn toggle_prompts_page(&mut self, cx: &mut Context<Self>) {
         self.prompts_open = !self.prompts_open;
+        if self.prompts_open {
+            self.only_dialog(pages::Dialog::Prompts, cx);
+        }
         cx.notify();
     }
 

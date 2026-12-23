@@ -96,10 +96,73 @@ pub(super) fn empty(glyph: &'static str, color: Hsla, title: &'static str, sub: 
         .child(div().text_xs().text_color(theme::dim()).child(sub))
 }
 
+/// The dialogs that cover the window. Each is opened by its own flag; [`ChatView::only_dialog`] keeps them to one at a time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Dialog {
+    Settings,
+    Accounts,
+    Git,
+    Workflows,
+    Prompts,
+    Branches,
+    Improve,
+    Usage,
+    Search,
+    Switcher,
+}
+
 impl ChatView {
+    /// Escape for whatever dialog is open: first its dropdown, then the dialog. False when none is open, so Escape can go
+    /// on to what lies below (and only then stop the turn).
+    pub(super) fn close_dialog(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        let open = self.settings_open || self.accounts.open || self.git.open || self.workflows.open || self.prompts_open || self.branches.open || self.improve_ui.open || self.usage.open || self.gsearch.open || self.switcher.open;
+        if !open {
+            return false;
+        }
+        if self.dropdown_open.take().is_none() {
+            self.only_dialog(None, cx);
+            w.focus(&self.composer.focus_handle(cx));
+        }
+        cx.notify();
+        true
+    }
+
+    /// Close every dialog but `keep`, which is about to open: a shortcut pressed inside one must not stack a second on
+    /// top of it or open one out of sight below.
+    pub(super) fn only_dialog(&mut self, keep: impl Into<Option<Dialog>>, cx: &mut Context<Self>) {
+        use Dialog::*;
+        let keep = keep.into();
+        self.pop = None;
+        self.dropdown_open = None;
+        self.settings_open &= keep == Some(Settings);
+        self.accounts.open &= keep == Some(Accounts);
+        self.git.open &= keep == Some(Git);
+        self.workflows.open &= keep == Some(Workflows);
+        self.prompts_open &= keep == Some(Prompts);
+        self.usage.open &= keep == Some(Usage);
+        self.improve_ui.open &= keep == Some(Improve);
+        if self.branches.open && keep != Some(Branches) {
+            self.toggle_branches_page(cx);
+        }
+        // Their inputs take the arrow keys for the result list only while the dialog is up.
+        if self.gsearch.open && keep != Some(Search) {
+            self.gsearch.open = false;
+            if let Some(i) = &self.gsearch.input {
+                i.update(cx, |c, _| c.menu_open = false);
+            }
+        }
+        if self.switcher.open && keep != Some(Switcher) {
+            self.switcher.open = false;
+            if let Some(i) = &self.switcher.input {
+                i.update(cx, |c, _| c.menu_open = false);
+            }
+        }
+    }
+
     pub(super) fn toggle_git_page(&mut self, cx: &mut Context<Self>) {
         self.git.open = !self.git.open;
         if self.git.open {
+            self.only_dialog(Dialog::Git, cx);
             self.git.stamp = None;
             self.git_refresh(cx);
         }
@@ -108,6 +171,9 @@ impl ChatView {
 
     pub(super) fn toggle_workflows_page(&mut self, cx: &mut Context<Self>) {
         self.workflows.open = !self.workflows.open;
+        if self.workflows.open {
+            self.only_dialog(Dialog::Workflows, cx);
+        }
         cx.notify();
     }
 
@@ -132,6 +198,7 @@ impl ChatView {
     pub(super) fn toggle_accounts_page(&mut self, cx: &mut Context<Self>) {
         self.accounts.open = !self.accounts.open;
         if self.accounts.open {
+            self.only_dialog(Dialog::Accounts, cx);
             self.accounts_page_opened();
         }
         cx.notify();

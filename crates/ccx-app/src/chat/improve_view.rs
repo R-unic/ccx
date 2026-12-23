@@ -186,6 +186,7 @@ impl ChatView {
     pub(super) fn toggle_improve(&mut self, cx: &mut Context<Self>) {
         self.improve_ui.open = !self.improve_ui.open;
         if self.improve_ui.open {
+            self.only_dialog(pages::Dialog::Improve, cx);
             if let Some(path) = ccx_workflow::inbox::Inbox::default_path().filter(|_| !cfg!(test)) {
                 // Another window or a retro may have changed it.
                 if !self.improve.running.is_empty() {
