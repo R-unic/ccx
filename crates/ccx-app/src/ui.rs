@@ -108,6 +108,9 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Ki
         .px_3()
         .py(px(5.))
         .rounded(radius(8.))
+        // Every kind has the border, drawn or not, so buttons of different kinds in one row are equally tall.
+        .border_1()
+        .border_color(gpui::transparent_black())
         .cursor_pointer()
         .text_sm();
     let label: SharedString = label.into();
@@ -127,14 +130,12 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Ki
             .active(|s| s.opacity(0.8).shadow(theme::glow(0.2))),
         Kind::Secondary => d
             .bg(theme::panel())
-            .border_1()
             .border_color(theme::border())
             .text_color(theme::text())
-            .hover(|s| s.bg(theme::surface()).border_color(theme::accent()).shadow(theme::elevation(1)))
+            .hover(|s| s.bg(theme::hover_bg()).border_color(theme::accent().opacity(0.6)).shadow(theme::elevation(1)))
             .active(|s| s.opacity(0.75)),
         Kind::Ghost => d.text_color(theme::dim()).hover(|s| s.bg(theme::hover_bg()).text_color(theme::text())).active(|s| s.opacity(0.75)),
         Kind::Danger => d
-            .border_1()
             .border_color(theme::danger().opacity(0.6))
             .text_color(theme::danger())
             .hover(|s| s.bg(theme::danger().opacity(0.14)).border_color(theme::danger()))
@@ -230,6 +231,13 @@ pub fn icon_path(g: &str) -> Option<&'static str> {
         "↵" => "icons/enter.svg",
         "▲" => "icons/triangle-fill.svg",
         "¶" => "icons/prompts.svg",
+        "+" => "icons/plus.svg",
+        "−" => "icons/minus.svg",
+        "×" => "icons/x.svg",
+        ">_" => "icons/terminal.svg",
+        "⇄" => "icons/swap.svg",
+        "✉" => "icons/mail.svg",
+        "?" => "icons/help.svg",
         _ => return None,
     })
 }
@@ -266,16 +274,33 @@ pub fn kbd(label: &'static str) -> Div {
     div()
         .flex_none()
         .px(px(5.))
-        .py(px(1.))
-        .rounded(px(5.))
+        .rounded(radius(5.))
         .border_1()
-        .border_b_2()
         .border_color(theme::border())
         .bg(theme::panel())
         .text_color(theme::dim())
         .text_xs()
         .font_family(MONO)
         .child(label)
+}
+
+/// [`kbd`] for the inside of a primary button: a tint of the button's own text colour, so it does not cut a dark hole
+/// in the gradient.
+pub fn kbd_on_accent(label: &'static str) -> Div {
+    let c = theme::on_accent();
+    kbd(label).border_color(c.opacity(0.25)).bg(c.opacity(0.1)).text_color(c.opacity(0.85))
+}
+
+/// Shortcuts and what they do, one per row: keycaps in a column of their own, so the descriptions line up.
+pub fn shortcut_list(rows: &[(&[&'static str], &'static str)]) -> Div {
+    div().w(px(340.)).max_w_full().flex().flex_col().gap_1p5().text_xs().children(rows.iter().map(|(keys, what)| {
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(div().flex_1().min_w_0().text_color(theme::text()).child(*what))
+            .child(div().flex_none().flex().gap_1().children(keys.iter().map(|k| kbd(k))))
+    }))
 }
 
 /// One line of text that ends in "…" when it does not fit. Use it as the child of any box that must stay on one line,
@@ -363,6 +388,12 @@ impl Element for Ellipsis {
             let _ = line.paint(bounds.origin, bounds.size.height, window, cx);
         }
     }
+}
+
+/// Keeps `el` at the top of a row whose other items are centred (gpui has no `self_start`).
+pub fn at_top<E: Styled>(mut el: E) -> E {
+    el.style().align_self = Some(AlignItems::Start);
+    el
 }
 
 /// Upper-case section label.
@@ -565,6 +596,46 @@ fn toggle_knob(on: bool) -> AnyElement {
     })
     .into_any_element()
 }
+/// The small switch drawn inside a chip or a row that is itself the click target. Same colours as [`toggle`].
+pub fn switch(on: bool) -> Div {
+    div()
+        .w(px(28.))
+        .h(px(16.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .p(px(2.))
+        .rounded_full()
+        .border_1()
+        .when(on, |d| d.justify_end().bg(theme::accent()).border_color(theme::accent()))
+        .when(!on, |d| d.border_color(theme::dim().opacity(0.6)))
+        .child(div().size(px(10.)).rounded_full().bg(if on { theme::on_accent() } else { theme::dim() }))
+}
+
+/// A number with a minus and a plus beside it. `can` says whether each direction still has room; clicks go to
+/// `on_step(up)`.
+pub fn stepper<F>(id: &'static str, value: impl Into<SharedString>, can: (bool, bool), on_step: F) -> Div
+where
+    F: Fn(bool) -> Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+{
+    let side = |up: bool, enabled: bool| {
+        let h = on_step(up);
+        icon_button((id, up as usize), if up { "+" } else { "−" }, false).size(px(24.)).rounded(radius(6.)).when(!enabled, |d| d.opacity(0.4)).on_click(move |e, w, cx| h(e, w, cx))
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .p(px(2.))
+        .rounded(radius(8.))
+        .bg(theme::bg())
+        .border_1()
+        .border_color(theme::border())
+        .child(side(false, can.0))
+        .child(div().min_w(px(56.)).px_1().flex().justify_center().text_xs().child(value.into()))
+        .child(side(true, can.1))
+}
+
 
 /// The square of a checkbox, ticked or not. The caller owns the state and the click.
 pub fn check_box(on: bool) -> Div {
@@ -604,7 +675,7 @@ pub fn segmented<F>(options: Vec<(&'static str, &'static str, bool)>, stretch: b
 where
     F: Fn(usize) -> Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
 {
-    div().flex().gap(px(2.)).p(px(3.)).rounded(radius(8.)).bg(theme::panel()).border_1().border_color(theme::border()).children(options.into_iter().enumerate().map(|(i, (id, l, on))| {
+    div().flex().gap(px(2.)).p(px(2.)).rounded(radius(8.)).bg(theme::bg()).border_1().border_color(theme::border()).children(options.into_iter().enumerate().map(|(i, (id, l, on))| {
         let h = on_select(i);
         div()
             .id(id)
@@ -612,6 +683,11 @@ where
             .px_3()
             .py(px(3.))
             .rounded(radius(6.))
+/// The box around a one-line text input on a settings or dialog card.
+pub fn field() -> Div {
+    div().w_full().px_2().py_1().rounded(radius(8.)).bg(theme::bg()).border_1().border_color(theme::border())
+}
+
             .cursor_pointer()
             .text_xs()
             .when(on, |d| d.bg(theme::surface()).text_color(theme::text()).font_weight(FontWeight::SEMIBOLD).shadow(theme::elevation(1)))

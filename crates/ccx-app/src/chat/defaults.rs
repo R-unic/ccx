@@ -1,6 +1,7 @@
 //! What a new session starts with: the saved defaults (Settings > Code, or the last composer pick of each), unless
 //! `--model` / `--mode` pinned a value for this launch.
 
+use super::dropdown::DropOpt;
 use super::*;
 
 /// `--model` / `--mode` of this launch. Each one holds until that default is picked again.
@@ -100,12 +101,15 @@ impl ChatView {
     /// The Settings > Code rows that edit the defaults.
     pub(super) fn session_default_rows(&self, cx: &mut Context<Self>) -> Vec<(&'static str, &'static str, AnyElement)> {
         let s = &self.settings;
-        let models = MODELS.iter().map(|(label, m)| (*label, s.model.as_deref() == *m)).collect();
-        let models = choices("set-def-model", models, cx, |t, i, cx| t.set_default_model(MODELS[i].1, cx));
-        let efforts = EFFORTS.iter().map(|(label, e, _)| (*label, s.effort.as_deref() == *e)).collect();
-        let efforts = choices("set-def-effort", efforts, cx, |t, i, cx| t.set_default_effort(EFFORTS[i].1, cx));
-        let modes = PermissionMode::ALL.iter().map(|m| (m.label(), s.mode == *m)).collect();
-        let modes = choices("set-def-mode", modes, cx, |t, i, cx| t.set_default_mode(PermissionMode::ALL[i], cx));
+        // A saved name the list does not offer (a local model) still shows in the closed dropdown.
+        let model = MODELS.iter().find(|(_, m)| *m == s.model.as_deref()).map_or_else(|| s.model.clone().unwrap_or_default(), |(l, _)| (*l).to_owned());
+        let models = MODELS.iter().map(|(l, m)| DropOpt::new(*l, None, s.model.as_deref() == *m)).collect();
+        let models = self.dropdown("set-def-model", model, models, cx, |t, i, cx| t.set_default_model(MODELS[i].1, cx));
+        let effort = EFFORTS.iter().find(|(_, e, _)| *e == s.effort.as_deref()).map_or("Auto", |(l, ..)| *l);
+        let efforts = EFFORTS.iter().map(|(l, e, note)| DropOpt::new(*l, Some(*note), s.effort.as_deref() == *e)).collect();
+        let efforts = self.dropdown("set-def-effort", effort.to_owned(), efforts, cx, |t, i, cx| t.set_default_effort(EFFORTS[i].1, cx));
+        let modes = PermissionMode::ALL.iter().map(|m| DropOpt::new(m.label(), Some(m.hint_for(ccx_session::Agent::Claude)), s.mode == *m)).collect();
+        let modes = self.dropdown("set-def-mode", s.mode.label().to_owned(), modes, cx, |t, i, cx| t.set_default_mode(PermissionMode::ALL[i], cx));
         let ultracode = ui::toggle("set-def-ultra", s.ultracode)
             .on_click(cx.listener(|t, _, _, cx| t.set_default_ultracode(!t.settings.ultracode, cx)))
             .into_any_element();
@@ -127,21 +131,4 @@ impl ChatView {
             ("Reset defaults", "Go back to the agent's own model, effort and mode.", reset),
         ]
     }
-}
-
-/// Wrapping one-of-many buttons: `options` are (label, selected); a click passes the index to `pick`.
-fn choices(id: &'static str, options: Vec<(&'static str, bool)>, cx: &mut Context<ChatView>, pick: fn(&mut ChatView, usize, &mut Context<ChatView>)) -> AnyElement {
-    div()
-        .w(px(320.))
-        .flex()
-        .flex_wrap()
-        .justify_end()
-        .gap_1()
-        .children(options.into_iter().enumerate().map(|(i, (label, on))| {
-            ui::button((id, i), label, if on { ui::Kind::Secondary } else { ui::Kind::Ghost })
-                .text_xs()
-                .when(on, |b| b.font_weight(FontWeight::SEMIBOLD).border_color(theme::accent()))
-                .on_click(cx.listener(move |t, _, _, cx| pick(t, i, cx)))
-        }))
-        .into_any_element()
 }

@@ -1489,21 +1489,6 @@ fn bottom_card(width: f32, id: impl Into<ElementId>, color: Hsla, content: impl 
     ))
 }
 
-/// A small on/off switch drawing.
-fn switch(on: bool) -> Div {
-    div()
-        .w(px(26.))
-        .h(px(15.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .p(px(2.))
-        .rounded_full()
-        .when(on, |d| d.justify_end().bg(theme::gradient(90.)))
-        .when(!on, |d| d.bg(theme::border()))
-        .child(div().size(px(11.)).rounded_full().bg(hsla(0., 0., 1., 1.)))
-}
-
 /// Icon and tint for a tool name.
 fn tool_glyph(name: &str) -> (&'static str, Hsla) {
     let g = match name {

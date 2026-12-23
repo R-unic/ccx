@@ -542,8 +542,8 @@ impl ChatView {
             .text_xs()
             .cursor_pointer()
             .text_color(if on { theme::text() } else { theme::dim() })
-            .hover(|s| s.bg(theme::surface()))
-            .child(switch(on))
+            .hover(|s| s.bg(theme::hover_bg()))
+            .child(ui::switch(on))
             .child(format!("Restore files {} changed", self.agent.name()))
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(e) = this.editing.as_mut() {

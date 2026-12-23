@@ -698,9 +698,9 @@ impl ChatView {
         if nums.len() < 2 {
             return div().text_color(theme::dim()).child("needs two or more accounts").into_any_element();
         }
-        let mut options = vec![DropOpt::new("none", None, cur.is_none())];
+        let mut options = vec![DropOpt::new("None", None, cur.is_none())];
         options.extend(nums.iter().map(|n| DropOpt::new(format!("#{n}"), None, cur == Some(*n))));
-        let shown = cur.map_or("none".to_owned(), |n| format!("#{n}"));
+        let shown = cur.map_or("None".to_owned(), |n| format!("#{n}"));
         self.dropdown("set-acc-pref", shown, options, cx, |this, i, cx| {
             // Index 0 is "none"; the rest follow the account list.
             let next = i.checked_sub(1).and_then(|i| this.account_numbers().get(i).copied());
@@ -715,21 +715,16 @@ impl ChatView {
     pub(in crate::chat) fn accounts_settings_rows(&self, cx: &mut Context<Self>) -> Vec<(&'static str, &'static str, AnyElement)> {
         let o = self.settings.auto.clone();
         let stepper = |id: &'static str, value: String, step: fn(&mut AutoOptions, bool), cx: &mut Context<Self>| {
-            let mut row = div().flex().items_center().gap_2();
-            for (i, glyph) in ["-", "+"].into_iter().enumerate() {
-                let up = i == 1;
-                if up {
-                    row = row.child(div().min_w(px(64.)).flex().justify_center().child(value.clone()));
-                }
-                row = row.child(ui::button((id, i), glyph, Kind::Ghost).py(px(1.)).on_click(cx.listener(move |this, _, _, cx| {
+            ui::stepper(id, value, (true, true), |up| {
+                Box::new(cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
                     step(&mut this.settings.auto, up);
                     this.settings.save();
                     cx.notify();
-                })));
-            }
-            row.into_any_element()
+                }))
+            })
+            .into_any_element()
         };
-        let dflt = || "default".to_string();
+        let dflt = || "Default".to_string();
         vec![
             ("Check every", "How often auto-switch polls (15-600 s). cswap's default is 60.", stepper("set-acc-int", o.interval.map_or_else(dflt, |v| format!("{v} s")), step_interval, cx)),
             ("5h switch threshold", "Switch when the active account's 5-hour window reaches this (40-99%). Default 90.", stepper("set-acc-thr", o.threshold.map_or_else(dflt, |v| format!("{v:.0}%")), step_threshold, cx)),

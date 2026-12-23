@@ -394,7 +394,7 @@ impl ChatView {
         } else {
             ("Not an application id: it is 17 to 20 digits", false)
         };
-        let id_box = div().w(px(300.)).flex().flex_col().items_end().gap_1().child(div().w_full().px_2().py_1().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::border()).child(self.discord_id_input.clone())).child(div().text_xs().text_color(if id_ok { theme::dim() } else { theme::warn() }).child(id_note));
+        let id_box = div().w(px(300.)).flex().flex_col().items_start().gap_1().child(ui::field().child(self.discord_id_input.clone())).child(div().text_xs().text_color(if id_ok { theme::dim() } else { theme::warn() }).child(id_note));
         // What each line would say right now, so a typo in a variable shows before anyone else sees it.
         let rows = self.live_rows();
         let working = rows.iter().filter(|r| r.1 == LiveStatus::Working).count();
@@ -404,7 +404,7 @@ impl ChatView {
         let [line1, line2] = [(0, preview.0), (1, preview.1)].map(|(i, text)| {
             let needs_details = !s.discord_details && crate::discord::uses_variables(&custom[i]);
             let note = if needs_details { "Variables need \"Show session details\" on; showing the default".to_owned() } else { format!("Shows: {text}") };
-            div().w(px(360.)).flex().flex_col().items_end().gap_1().child(div().w_full().px_2().py_1().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::border()).child(self.discord_line_inputs[i].clone())).child(div().max_w_full().text_xs().text_color(if needs_details { theme::warn() } else { theme::dim() }).child(note)).into_any_element()
+            div().w(px(360.)).flex().flex_col().items_start().gap_1().child(ui::field().child(self.discord_line_inputs[i].clone())).child(div().max_w_full().text_xs().text_color(if needs_details { theme::warn() } else { theme::dim() }).child(note)).into_any_element()
         });
         let rc = ui::toggle("set-rc-new", s.rc_new_session).on_click(cx.listener(|t, _, _, cx| t.set_window_setting(|s| s.rc_new_session = !s.rc_new_session, cx)));
         vec![

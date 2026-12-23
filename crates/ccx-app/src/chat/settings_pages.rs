@@ -98,6 +98,29 @@ fn name_list(names: &[String], show: usize) -> String {
     s
 }
 
+/// Settings > Help, in the order people meet them. The full list with notes is in `docs/settings.md`.
+const SHORTCUTS: &[(&[&str], &str)] = &[
+    (&["Ctrl+N"], "New session"),
+    (&["Ctrl+K"], "Jump to a session"),
+    (&["Ctrl+Tab", "Ctrl+Shift+Tab"], "Next / previous session"),
+    (&["Ctrl+J"], "Next session that needs you"),
+    (&["Ctrl+Shift+F"], "Search every session"),
+    (&["Ctrl+L"], "Focus the message box"),
+    (&["Shift+Tab"], "Next permission mode"),
+    (&["Esc"], "Stop the turn, or close what is open"),
+    (&["Ctrl+Shift+P"], "Saved prompts and commands"),
+    (&["Ctrl+Shift+D"], "Dictate"),
+    (&["Ctrl+B"], "Sidebar"),
+    (&["Ctrl+Shift+B"], "Context panel"),
+    (&["Ctrl+`"], "Terminal"),
+    (&["Ctrl+Shift+U"], "Token usage"),
+    (&["Ctrl+,"], "Settings"),
+    (&["Ctrl+Shift+L"], "Dark / light"),
+    (&["Ctrl+=", "Ctrl+-", "Ctrl+0"], "Zoom in, out, reset"),
+    (&["Ctrl+Shift+R"], "Rebuild and relaunch"),
+    (&["Ctrl+Q"], "Quit"),
+];
+
 impl ChatView {
     pub(super) fn set_max_live(&mut self, n: u32, cx: &mut Context<Self>) {
         let n = n.clamp(crate::settings::MAX_LIVE.0, crate::settings::MAX_LIVE.2);
@@ -396,14 +419,10 @@ impl ChatView {
         let (lo, hi) = (crate::settings::MAX_LIVE.0, crate::settings::MAX_LIVE.2);
         let stepper = match fixed {
             Some(n) => Self::info(vec![format!("{n}, set by CCX_MAX_LIVE")]),
-            None => div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(ui::button("set-live-dn", "-", ui::Kind::Ghost).py(px(1.)).when(cap <= lo, |b| b.opacity(0.4)).on_click(cx.listener(move |t, _, _, cx| t.set_max_live(cap.saturating_sub(1), cx))))
-                .child(div().min_w(px(32.)).flex().justify_center().child(cap.to_string()))
-                .child(ui::button("set-live-up", "+", ui::Kind::Ghost).py(px(1.)).when(cap >= hi, |b| b.opacity(0.4)).on_click(cx.listener(move |t, _, _, cx| t.set_max_live(cap + 1, cx))))
-                .into_any_element(),
+            None => ui::stepper("set-live", cap.to_string(), (cap > lo, cap < hi), |up| {
+                Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.set_max_live(if up { cap + 1 } else { cap.saturating_sub(1) }, cx)))
+            })
+            .into_any_element(),
         };
         // Marks the value in effect, which `--idle-exit` may have set to something outside the choices.
         const IDLE_IDS: [&str; 6] = ["set-idle-0", "set-idle-5", "set-idle-10", "set-idle-15", "set-idle-30", "set-idle-60"];
@@ -437,7 +456,7 @@ impl ChatView {
                     Self::reveal(&p);
                 }
             })));
-        let sys_box = div().w(px(360.)).flex().flex_col().items_end().gap_1().child(div().w_full().px_2().py_1().rounded(ui::radius(8.)).bg(theme::panel()).border_1().border_color(theme::border()).child(self.system_prompt_input.clone())).child(div().text_xs().text_color(theme::dim()).child(format!("{} / {} characters", self.system_prompt_input.read(cx).text().trim().chars().count(), crate::settings::SYSTEM_PROMPT_MAX)));
+        let sys_box = div().w(px(360.)).flex().flex_col().items_end().gap_1().child(ui::field().child(self.system_prompt_input.clone())).child(div().text_xs().text_color(theme::dim()).child(format!("{} / {} characters", self.system_prompt_input.read(cx).text().trim().chars().count(), crate::settings::SYSTEM_PROMPT_MAX)));
         let agent_opts = ccx_session::Agent::ALL.iter().map(|a| (if *a == ccx_session::Agent::Claude { "set-agent-claude" } else { "set-agent-codex" }, if *a == ccx_session::Agent::Claude { "Claude" } else { "ChatGPT" }, s.agent == *a)).collect();
         let agent_ctl = ui::segmented(agent_opts, false, |i| {
             let a = ccx_session::Agent::ALL[i];
@@ -530,7 +549,7 @@ impl ChatView {
     pub(super) fn help_settings_rows(&self) -> Vec<(&'static str, &'static str, AnyElement)> {
         let l = |v: &[&str]| Self::info(v.iter().map(|s| (*s).to_owned()).collect());
         vec![
-            ("Keyboard shortcuts", "Ctrl+Shift+R needs ccx started with --hot.", l(&["Ctrl+,  Settings", "Ctrl+N  New session", "Ctrl+Tab / Ctrl+Shift+Tab  Next / previous session", "Ctrl+J  Jump to a session that needs you", "Ctrl+B  Sidebar", "Ctrl+Shift+B  Context panel", "Ctrl+Shift+L  Dark / light", "Ctrl+L  Focus the composer", "Shift+Tab  Cycle permission mode", "Esc  Interrupt the turn", "Ctrl+= / Ctrl+- / Ctrl+0  Zoom", "Ctrl+Shift+R  Rebuild and relaunch", "Ctrl+Q  Quit"])),
+            ("Keyboard shortcuts", "Ctrl+Shift+R needs ccx started with --hot.", ui::shortcut_list(SHORTCUTS).into_any_element()),
             ("Composer", "Type / at the start of a message for slash commands, @ to mention a file (gitignore-aware).", l(&["/  commands", "@  files"])),
             ("Editing settings.json", "Hand edits and {agent}'s edits apply live. A file that does not parse is ignored; a bad value falls back to its default. Every key, range and default: docs/settings.md.", l(&["Open it from About > Settings file", "Asking an agent to edit it works too"])),
             ("Settings only in the file", "No switch in this window.", l(&["commit_trailer  line added to commits made from Git, e.g. Co-Authored-By", "rc_prefix  Remote Control new-session prefix", "filter_over_rtk  filter even with the rtk hook", "env  variables for every session's process"])),

@@ -151,7 +151,7 @@ impl ChatView {
                 .hover(|s| s.bg(theme::hover_bg()))
                 .tooltip(ui::tip("Uses a git worktree (.claude/worktrees). Applies when the first message is sent."))
                 .child(div().flex_1().min_w_0().flex().flex_col().child(SEPARATE_COPY).child(div().text_xs().text_color(theme::dim()).child(if self.copy_for_busy && self.worktree { SEPARATE_COPY_BUSY.to_owned() } else { separate_copy_why(self.settings.agent) })))
-                .child(switch(self.worktree))
+                .child(ui::switch(self.worktree))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_worktree(cx))),
         )
     }

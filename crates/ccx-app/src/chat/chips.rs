@@ -681,7 +681,7 @@ impl ChatView {
                 .active(|s| s.opacity(0.7))
                 .child(div().w(px(16.)).flex_none().child(ui::glyph("✦", 14., theme::accent())))
                 .child(div().flex_1().min_w_0().flex().flex_col().child("Ultracode").child(div().text_xs().text_color(theme::dim()).child("Applies at the next message")))
-                .child(switch(self.ultracode))
+                .child(ui::switch(self.ultracode))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_ultracode(cx)))
         });
         let card = div()

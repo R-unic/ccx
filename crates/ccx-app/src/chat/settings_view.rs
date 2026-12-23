@@ -84,7 +84,8 @@ fn setting_row(label: &str, desc: &str, ctl: AnyElement) -> Div {
         .px_4()
         .py_3()
         // The text keeps a readable minimum width; a wide control wraps below it instead of squeezing it.
-        .child(div().flex_1().min_w(px(260.)).flex().flex_col().gap_0p5().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(label)).child(div().text_xs().text_color(theme::dim()).child(desc)))
+        // Beside a tall control (a list, an open dropdown) the text stays at the top instead of floating halfway down.
+        .child(ui::at_top(div()).flex_1().min_w(px(260.)).flex().flex_col().gap_0p5().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(label)).child(div().text_xs().text_color(theme::dim()).child(desc)))
         .child(div().flex_none().max_w_full().child(ctl))
 }
 
@@ -252,26 +253,14 @@ impl ChatView {
                         }))
                 })),
             )
-            .child(div().w(px(64.)).font_family(ui::MONO).child(format!("{} px", cur.0)));
+            .child(div().w(px(56.)).flex().justify_end().text_xs().child(format!("{} px", cur.0)));
         let zoom = self.settings.zoom;
         let zoom_ctl = div()
             .flex()
             .items_center()
             .gap_1()
-            .child(ui::icon_button("set-zoom-out", "−", false).tooltip(ui::tip("Zoom out  ·  Ctrl+-")).on_click(cx.listener(|t, _, _, cx| t.zoom_step(-1, cx))))
-            .child(
-                div()
-                    .id("set-zoom-reset")
-                    .w(px(52.))
-                    .flex()
-                    .justify_center()
-                    .font_family(ui::MONO)
-                    .cursor_pointer()
-                    .tooltip(ui::tip("Reset to 100 %  ·  Ctrl+0"))
-                    .on_click(cx.listener(|t, _, _, cx| t.set_zoom(100, cx)))
-                    .child(format!("{zoom} %")),
-            )
-            .child(ui::icon_button("set-zoom-in", "+", false).tooltip(ui::tip("Zoom in  ·  Ctrl+=")).on_click(cx.listener(|t, _, _, cx| t.zoom_step(1, cx))));
+            .children((zoom != 100).then(|| ui::button("set-zoom-reset", "Reset", ui::Kind::Ghost).text_xs().tooltip(ui::tip("Back to 100%  ·  Ctrl+0")).on_click(cx.listener(|t, _, _, cx| t.set_zoom(100, cx)))))
+            .child(ui::stepper("set-zoom", format!("{zoom}%"), (zoom > crate::settings::ZOOM.0, zoom < crate::settings::ZOOM.1), |up| Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| t.zoom_step(if up { 1 } else { -1 }, cx)))));
         const FPS_IDS: [&str; 4] = ["set-fps-30", "set-fps-60", "set-fps-120", "set-fps-144"];
         const FPS_LABELS: [&str; 4] = ["30", "60", "120", "144"];
         let fps_ctl = ui::segmented(
@@ -283,21 +272,12 @@ impl ChatView {
             },
         );
         let stepper = |id: &'static str, val: u32, lo: u32, hi: u32, cx: &mut Context<Self>, set: fn(&mut crate::settings::Settings, u32)| {
-            let dn = cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| {
-                set(&mut t.settings, val.saturating_sub(1).clamp(lo, hi));
-                t.apply_look(cx);
-            });
-            let up = cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| {
-                set(&mut t.settings, (val + 1).clamp(lo, hi));
-                t.apply_look(cx);
-            });
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(ui::icon_button((id, 0usize), "−", false).on_click(dn))
-                .child(div().w(px(44.)).flex().justify_center().text_sm().child(format!("{val} px")))
-                .child(ui::icon_button((id, 1usize), "+", false).on_click(up))
+            ui::stepper(id, format!("{val} px"), (val > lo, val < hi), |up| {
+                Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| {
+                    set(&mut t.settings, if up { val + 1 } else { val.saturating_sub(1) }.clamp(lo, hi));
+                    t.apply_look(cx);
+                }))
+            })
         };
         let ui_font_ctl = stepper("set-ui-font", self.settings.ui_font, crate::settings::UI_FONT.0, crate::settings::UI_FONT.1, cx, |s, v| s.ui_font = v);
         let code_font_ctl = stepper("set-code-font", self.settings.code_font, crate::settings::CODE_FONT.0, crate::settings::CODE_FONT.1, cx, |s, v| s.code_font = v);
@@ -407,11 +387,11 @@ impl ChatView {
             ("Allow low contrast", "Use theme.json colours exactly as written. Off, ccx nudges text that would be hard to read (4.5:1).", low_ctl.into_any_element()),
             ("Theme file", "theme.json in the data folder sets any colour and applies live. {agent} can write it: ask \"make my theme pink\".", file_ctl.into_any_element()),
             ("Undo theme change", "Every change to theme.json, by {agent} or by you, keeps the previous file (last 50).", undo_ctl.into_any_element()),
-            ("Theme bank", "Saved copies of theme.json (themes folder). Click one to apply it (● = in use), ⧉ copies it to share, Import file or Paste adds one without applying it.", saved_ctl.into_any_element()),
+            ("Theme bank", "Saved copies of theme.json (themes folder). Click one to apply it; the one in use has a dot. Import file and Paste add one without applying it.", saved_ctl.into_any_element()),
             ("{agent} can restyle ccx", "Tells {agent} where theme.json is and how to ask ccx to rebuild itself (\"hot reload ccx\") and start a follow-up session. Costs about 350 cached tokens per request. New sessions.", customize_ctl.into_any_element()),
             ("Zoom", "Scales the whole interface. Ctrl+= / Ctrl+- / Ctrl+0.", zoom_ctl.into_any_element()),
-            ("Interface text size", "In px (14 is the default). Scales spacing set in rems too.", ui_font_ctl.into_any_element()),
-            ("Code text size", "Text inside code blocks, in px.", code_font_ctl.into_any_element()),
+            ("Interface text size", "14 px is the default. Spacing grows with it.", ui_font_ctl.into_any_element()),
+            ("Code text size", "Text inside code blocks. 14 px is the default.", code_font_ctl.into_any_element()),
             ("Density", "Spacing between transcript rows.", density_ctl.into_any_element()),
             ("Transcript width", "How wide the conversation column is. Drag the slider.", width_ctl.into_any_element()),
             ("Corner radius", "How round buttons, cards and boxes are.", radius_ctl.into_any_element()),
@@ -523,7 +503,7 @@ impl ChatView {
                                 .h_full()
                                 .flex()
                                 .flex_col()
-                                .pt_5()
+                                .pt_3()
                                 .child(
                                     div()
                                         .flex()
@@ -534,7 +514,7 @@ impl ChatView {
                                         .pb_3()
                                         .border_b_1()
                                         .border_color(theme::divider())
-                                        .child(div().text_xl().font_weight(FontWeight::BOLD).child(if searching { "Search results" } else { page_title(page) }))
+                                        .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(if searching { "Search results" } else { page_title(page) }))
                                         .child(
                                             div()
                                                 .flex()
