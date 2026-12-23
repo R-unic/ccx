@@ -245,11 +245,11 @@ impl ChatView {
         });
     }
 
-    /// Dot for a session in the sidebar, like Claude Code's: needs permission, working, or finished but unread.
+    /// Dot for a session in the sidebar, like Claude Code's: needs you, working, or finished but unread.
     /// None for a quiet session the user has seen.
     pub(super) fn session_dot(status: LiveStatus, unread: bool) -> Option<(Hsla, bool, &'static str)> {
         match status {
-            LiveStatus::NeedsPermission => Some((theme::warn(), true, "Needs permission")),
+            LiveStatus::NeedsPermission => Some((theme::warn(), true, "Needs you")),
             LiveStatus::Working => Some((theme::accent(), true, "Working")),
             _ if unread => Some((theme::link(), false, "Finished, not viewed yet")),
             LiveStatus::Background => Some((theme::accent(), false, "Background tasks running")),

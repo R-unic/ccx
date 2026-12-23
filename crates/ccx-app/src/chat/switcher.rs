@@ -27,7 +27,7 @@ pub(super) struct Entry {
     pub target: Target,
     pub title: String,
     pub folder: String,
-    /// "Working", "Needs permission", ... for a live session that is not idle.
+    /// "Working", "Needs you", ... for a live session that is not idle.
     pub note: Option<&'static str>,
     pub current: bool,
 }

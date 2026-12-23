@@ -82,6 +82,8 @@ pub fn summarize(name: &str, input: Option<&Value>) -> String {
             }
         }),
         "ListAgents" => Some("other sessions and agents".to_owned()),
+        // The plan's title, without its markdown heading mark.
+        "ExitPlanMode" => pick(&["plan"]).map(|p| p.trim_start().trim_start_matches('#').trim_start().to_owned()),
         _ => None,
     }
     .or_else(|| v.as_object().and_then(|o| o.values().find_map(|x| x.as_str().map(str::to_owned))))

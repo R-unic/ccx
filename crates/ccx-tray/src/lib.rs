@@ -33,7 +33,7 @@ pub enum TrayEvent {
     /// Left click on the icon, or "Show ccx" in the menu.
     Show,
     NewSession,
-    /// "N need permission" in the menu: show the window on the first waiting session.
+    /// "N need you" in the menu: show the window on the first waiting session.
     OpenPermission,
     /// "Pause all queues" in the menu.
     PauseQueues,
@@ -293,7 +293,7 @@ unsafe fn show_menu(hwnd: HWND) {
     AppendMenuW(menu, MF_STRING, ID_SHOW, wide("Show ccx").as_ptr());
     AppendMenuW(menu, MF_STRING, ID_NEW, wide("New session").as_ptr());
     if waiting > 0 {
-        let label = if waiting == 1 { "1 session needs permission".to_owned() } else { format!("{waiting} sessions need permission") };
+        let label = if waiting == 1 { "1 session needs you".to_owned() } else { format!("{waiting} sessions need you") };
         AppendMenuW(menu, MF_STRING, ID_PERMISSION, wide(&label).as_ptr());
     }
     if active > 0 {

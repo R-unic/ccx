@@ -319,7 +319,7 @@ impl ChatView {
             .child(div().w_full().h(px(2.)).relative().child(div().absolute().bottom_0().w_full().h(px(1.)).bg(theme::border())).children(busy.then(|| ui::activity_bar("hdr-activity"))))
     }
 
-    /// "N awaiting approval", shown whenever a permission is pending, wherever the transcript is scrolled to.
+    /// "N waiting for you", shown whenever a permission is pending, wherever the transcript is scrolled to.
     pub(super) fn pending_badge(&self) -> Option<Div> {
         let n = self.transcript.permissions.len();
         (n > 0).then(|| {
@@ -337,7 +337,7 @@ impl ChatView {
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::warn())
                 .child(ui::dot("badge-dot", theme::warn(), true))
-                .child(format!("{n} awaiting approval"))
+                .child(format!("{n} waiting for you"))
         })
     }
 
@@ -380,7 +380,7 @@ impl ChatView {
         let Some(s) = self.always_suggestion() else { return };
         match self.always_allow(&s.rule, cx) {
             Ok(()) => {
-                self.transcript.push_notice(Notice::Info(format!("Always allowed in this project: {} ({}). Undo it in Settings > Permissions.", s.rule, s.covers)));
+                self.transcript.push_notice(Notice::Info(format!("Always allowed in this folder: {} ({}). Undo it in Settings > Permissions.", s.rule, s.covers)));
                 self.answer_permission(Decision::Allow, cx);
             }
             Err(e) => self.toast(Notice::Error(format!("Could not save the rule: {e}"))),

@@ -753,7 +753,7 @@ enum LiveStatus {
 impl LiveStatus {
     fn label(self) -> &'static str {
         match self {
-            LiveStatus::NeedsPermission => "Needs permission",
+            LiveStatus::NeedsPermission => "Needs you",
             LiveStatus::Working => "Working",
             LiveStatus::Background => "Background tasks",
             LiveStatus::Idle => "Idle",

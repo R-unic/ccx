@@ -59,7 +59,7 @@ impl PermissionMode {
             PermissionMode::Default => "Asks before every edit and command",
             PermissionMode::AcceptEdits => "File edits run without asking",
             PermissionMode::Plan => "Read-only: plans, never edits",
-            PermissionMode::Auto => "A safety check approves routine actions; risky ones still ask",
+            PermissionMode::Auto => "Routine actions run after a safety check, risky ones still ask",
         }
     }
     pub fn from_str(s: &str) -> Option<Self> {

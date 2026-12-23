@@ -233,7 +233,7 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Left rail: brand, the current session (status dot: working / needs permission / idle) grouped under its
+    /// Left rail: brand, the current session (status dot: working / needs you / idle) grouped under its
     /// environment, and the appearance switch. Saved-session history is added by M4 through the same list shape.
     pub(super) fn sidebar(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.live_rows();
@@ -454,7 +454,7 @@ impl ChatView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .when(waiting > 0, |d| d.child(div().px_2().text_xs().text_color(theme::warn()).child(format!("{waiting} need{} permission", if waiting == 1 { "s" } else { "" }))))
+                    .when(waiting > 0, |d| d.child(div().px_2().text_xs().text_color(theme::warn()).child(format!("{waiting} need{} you", if waiting == 1 { "s" } else { "" }))))
                     .children(rows.iter().enumerate().map(|(i, (uid, st, title, folder))| {
                         let uid = *uid;
                         let cur = uid == cur_uid;

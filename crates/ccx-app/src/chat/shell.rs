@@ -281,8 +281,8 @@ impl ChatView {
             let tip = match (waiting.len(), working.len()) {
                 (0, 0) => "ccx".to_owned(),
                 (0, w) => format!("ccx · {w} working"),
-                (p, 0) => format!("ccx · {p} need{} permission", if p == 1 { "s" } else { "" }),
-                (p, w) => format!("ccx · {p} need{} permission, {w} working", if p == 1 { "s" } else { "" }),
+                (p, 0) => format!("ccx · {p} need{} you", if p == 1 { "s" } else { "" }),
+                (p, w) => format!("ccx · {p} need{} you, {w} working", if p == 1 { "s" } else { "" }),
             };
             tray.set_status(&tip, waiting.len());
             if !looking {

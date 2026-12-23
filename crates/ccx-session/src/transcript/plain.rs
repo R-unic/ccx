@@ -14,7 +14,7 @@ pub enum Phase {
 }
 
 /// A plain sentence for a tool row. `names_target` is true when the sentence already names the file, so the row need not
-/// repeat the path. `None` for tools without plain wording (other MCP tools, questions, plans): show their raw name.
+/// repeat the path. `None` for tools without plain wording (other MCP tools): show their raw name.
 pub fn plain_action(name: &str, input: Option<&Value>, phase: Phase) -> Option<(String, bool)> {
     let file = input.and_then(path_of).map(|p| base_name(&p));
     let (verb, rest, names_target): (&str, String, bool) = match name {
@@ -29,6 +29,10 @@ pub fn plain_action(name: &str, input: Option<&Value>, phase: Phase) -> Option<(
         // Claude's own messaging tools, and the ones ccx gives sessions of either agent.
         "SendMessage" | "mcp__ccx-peers__send_message" => ("send", "a message".into(), false),
         "ListAgents" | "mcp__ccx-peers__list_sessions" => ("list", "the open sessions".into(), false),
+        "AskUserQuestion" => ("ask", "a question".into(), false),
+        "ExitPlanMode" => ("propose", "a plan".into(), false),
+        "ToolSearch" => ("look up", "tools".into(), false),
+        "Skill" => ("use", "a skill".into(), false),
         _ => return None,
     };
     let text = match (phase, verb) {
@@ -41,6 +45,10 @@ pub fn plain_action(name: &str, input: Option<&Value>, phase: Phase) -> Option<(
         (Phase::Running, "run") => format!("Running {rest}"),
         (Phase::Running, "send") => format!("Sending {rest}"),
         (Phase::Running, "list") => format!("Listing {rest}"),
+        (Phase::Running, "ask") => format!("Asking {rest}"),
+        (Phase::Running, "propose") => format!("Proposing {rest}"),
+        (Phase::Running, "look up") => format!("Looking up {rest}"),
+        (Phase::Running, "use") => format!("Using {rest}"),
         (Phase::Running, _) => format!("Starting {rest}"),
         (Phase::Done, "read") => format!("Read {rest}"),
         (Phase::Done, "save") => format!("Saved {rest}"),
@@ -50,6 +58,10 @@ pub fn plain_action(name: &str, input: Option<&Value>, phase: Phase) -> Option<(
         (Phase::Done, "run") => format!("Ran {rest}"),
         (Phase::Done, "send") => format!("Sent {rest}"),
         (Phase::Done, "list") => format!("Listed {rest}"),
+        (Phase::Done, "ask") => format!("Asked {rest}"),
+        (Phase::Done, "propose") => format!("Proposed {rest}"),
+        (Phase::Done, "look up") => format!("Looked up {rest}"),
+        (Phase::Done, "use") => format!("Used {rest}"),
         (Phase::Done, _) => format!("Started {rest}"),
     };
     Some((text, names_target))
@@ -118,7 +130,8 @@ mod tests {
     #[test]
     fn unknown_tools_keep_their_name() {
         assert!(plain_action("mcp__x__y", None, Phase::Done).is_none());
-        assert!(plain_action("AskUserQuestion", None, Phase::Done).is_none());
+        assert_eq!(plain_action("AskUserQuestion", None, Phase::Running).unwrap().0, "Asking a question");
+        assert_eq!(plain_action("ExitPlanMode", None, Phase::Done).unwrap().0, "Proposed a plan");
         assert_eq!(permission_title("Claude", "mcp__x__y", None), "Claude wants to use mcp__x__y");
         assert_eq!(plain_action("Read", None, Phase::Done).unwrap().0, "Read a file");
     }

@@ -501,7 +501,7 @@ fn wait_for(view: &Entity<ChatView>, cx: &mut VisualTestContext, what: &str, don
     }
 }
 
-/// A permission request arrives in a session the user already left: it shows as "needs permission" on its row,
+/// A permission request arrives in a session the user already left: it shows as "needs you" on its row,
 /// nothing is allowed or denied for them, and switching back shows the same card untouched.
 #[gpui::test]
 fn background_session_keeps_its_permission_card(cx: &mut TestAppContext) {
