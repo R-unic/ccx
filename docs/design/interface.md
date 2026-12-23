@@ -40,17 +40,22 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
   highlighted and hovering it explains it: a saved prompt or skill shows its description, an `@file` shows the full
   path with size, "Folder", or "Not found in this folder". The status row stays on one line: when it is tight the
   chips drop their arrows and the detail ("Default ·", "Auto ·", Fast speeds; the model and effort tooltips keep it),
-  and past that their text is cut with "…".
+  then their labels shorten with "…", and in a very narrow window they are icons with tooltips (a label of three
+  characters or fewer, such as "#1", stays).
 - **Background tasks:** a card above the composer lists the shells and agents still running, each with how long it has
   run; a row opens its output. **stop** on a row, or in the output view, ends that task (the CLI's `stop_task`
   request, and Claude is told); it is there only while the session's process is alive, and a refusal shows in the chat.
+- **Dialogs:** Settings, Accounts, Git, Workflows, Prompts, Branches, Improvements, Token history, search and the quick
+  switcher cover the window, one at a time: opening one closes the one before (`only_dialog` in `chat/pages.rs`). Esc
+  closes an open list inside the dialog, then the dialog, and only with none open does it reach a card or the turn.
 - **Click away:** popovers, the `/` and `@` menu, the folder picker and settings dropdowns close on a click outside them.
 - **Context panel** (Ctrl+Shift+B): usage tips (when there are any, see [token-saving.md](token-saving.md#5-tips)), environment, plan usage, context, outputs, changes, git, branches, processes,
   workflows and improvements. The context section also lists every category of the CLI's `/context` report (system
   prompt, system and MCP tools, agents, memory files, skills, messages, compaction buffer, free space, and deferred
   tools outside the window), asked for with `get_context_usage` at process start and after each turn. Until the CLI
   answers it shows an estimate: system, tools and memory (the smallest prompt seen), messages and free space. Rows and
-  bar segments are sorted largest share first; deferred tools come last.
+  bar segments are sorted largest share first; deferred tools come last. That bar replaces the plain context bar, which
+  shows only when there is no breakdown.
   Compaction, manual or automatic, leaves a notice in the chat.
 
 ## Visual rules
@@ -59,6 +64,13 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
 - Orange accent by default, used sparingly: primary button, selection, focus, active status.
 - Calm contrast: surfaces step gently and borders are hairlines, but body text never drops below 4.5:1 and
   affordances below 3:1. `theme.rs` tests enforce the floors.
+- In the light theme cards are lighter than the page and the sidebar is darker. One hover fill (`hover_bg`) shows on
+  every surface, and a test checks that it does.
+- Usage has one colour scale everywhere (`ui::level_color`, `ui::bar`): plain below 75 %, yellow from 75 %, red from
+  90 %. Each window is coloured by its own figure.
+- Settings and dialog pages use the shared widgets in `ui.rs`: `stepper` for numbers, `switch` / `toggle` for on and off,
+  `segmented` for two or three choices, a dropdown for more, `field` around a text box, `kbd` for keys. Marks such as
+  + − × are drawn icons (`ui::icon_path`), not font glyphs, so they sit level with the text.
 - `ok`, `warn` and `danger` are locked, so a restyle cannot make a permission card look harmless.
 - Animation runs only while something is happening and the window is active. No performance target may regress for
   looks.

@@ -165,7 +165,7 @@ reports the error. A UTF-8 byte-order mark (Windows PowerShell writes one) is ac
 - Top-level colours apply to both modes; `dark` and `light` sections to one.
 - Colours are `#rrggbb`, `#rgb` or one of: pink, red, orange, yellow, green, teal, cyan, blue, purple, magenta, white, black.
 - Settable: `bg panel sidebar surface border text dim accent accent_2 on_accent accent_bg user_bg code_bg inline_code_fg inline_code_bg link selection shadow`.
-- Giving only `accent` (and/or `bg`) is enough; the rest is derived.
+- Giving only `accent` (and/or `bg`) is enough; the rest is derived. `user_bg` (your message card) is `accent_bg` unless set.
 - Contrast floors are always enforced (text 4.5:1, accent 3:1), by moving lightness, so no file makes text unreadable.
 - `ok`, `warn` and `danger` are locked: a restyle must not make a permission card look harmless.
 - Every change, by you or Claude, keeps the previous file (last 50) for Undo. A broken file keeps the last good theme.
@@ -241,7 +241,7 @@ id is `APP_ID` in `discord.rs`, or set `CCX_DISCORD_APP_ID` when building.
 | Ctrl+Shift+D | Voice dictation |
 | Ctrl+Shift+V (in the message box) | Paste the clipboard text exactly as copied, skipping the paste filter. After a filtered paste, Ctrl+Z then Ctrl+Shift+V |
 | Shift+Tab | Cycle permission mode |
-| Esc | Interrupt the running turn |
+| Esc | Close the open dialog, menu or card; with none open, interrupt the running turn |
 | Alt+Up / Alt+Down (in the message box) | Move the selected queued message earlier / later (the newest one if none is selected; click a row to select it) |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Zoom in / out / reset |
 | Ctrl+Shift+R | Rebuild and relaunch (needs `--hot`) |

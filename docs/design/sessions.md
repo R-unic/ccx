@@ -7,7 +7,7 @@ Leaving a session parks it instead of killing it. The per-session fields are a `
 
 - Parked sessions keep streaming. A permission request waits for an explicit click; switching never allows or denies
   it, and Stop applies only to the visible session.
-- Sidebar rows show status (needs permission, working, idle, stopped), with a "N need permission" line and folder
+- Sidebar rows show status (needs you, working, idle, stopped), with a "N need you" line and folder
   badges. Closing a busy or waiting session takes a second press.
 - Moving to another folder closes a new session with nothing sent (stopping its prewarmed process) instead of parking
   it. Its text and attached files stay as that folder's draft; pasted images are not kept. A session with Remote Control

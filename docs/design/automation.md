@@ -25,7 +25,7 @@ Up on an empty message box walks back through sent prompts.
 `ccx-tray` (Win32, no extra crates), `chat/shell.rs`.
 
 - Close hides to the tray by default; minimise-to-tray is optional. Ctrl+Q and tray Quit quit.
-- The tooltip carries status ("1 needs permission, 2 working") and the menu lists waiting sessions.
+- The tooltip carries status ("1 needs you, 2 working") and the menu lists waiting sessions.
 - The icon carries a dot for the state: orange while a session waits for you (with `loud_alerts`), grey while a queue is
   paused, blue while a turn runs, none when idle. The menu offers "Pause all queues" (holds every queue that has
   messages; a turn in flight is not touched) and "Resume all queues".
