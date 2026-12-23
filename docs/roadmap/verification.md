@@ -11,6 +11,7 @@
 | Disconnecting a claude.ai connector (Gmail, Docs...) from Settings > Plugins, and how many tokens it saves | Disconnect one in a logged-in session, compare the context panel before and after, start a new session and check it stays off |
 | Remote Control turned on mid-turn: the owner reports it works (2026-12-09, no details). Still unchecked: whether the link the phone opened during the turn survives the restart or changes | Phone; one short turn |
 | A session on a second account through `cswap run`, including `--resume` | Step 0 of [accounts.md](accounts.md); spends a few tokens |
+| "Use free reset" button, shown only while a reset is held | Needs an account that holds one: send `get_usage` (see [the finding](../findings/free-reset-signal-2026-12-23.md)), record `rate_limits.cedar_ember` (null without a reset), then build the button on that shape. Using it spends the reset, so ask the owner first |
 
 ## Needs a recording or a real run
 
