@@ -129,6 +129,18 @@ pub(super) fn fmt_n(n: u64) -> String {
     human_n(n)
 }
 
+/// Who or what a hit comes from, in words: the index's own kinds (`tool_use`, `assistant`) are not meant for people.
+fn hit_label(kind: &str, tool: &str) -> String {
+    match kind {
+        "user" => "You".to_owned(),
+        "assistant" => "Reply".to_owned(),
+        "peer" => "Another session".to_owned(),
+        "tool_use" => format!("{tool} call"),
+        "tool_result" => format!("{tool} result"),
+        k => format!("{tool} {}", k.replace('_', " ")).trim().to_owned(),
+    }
+}
+
 impl ChatView {
     // ---- indexer ------------------------------------------------------------------------------------------------
 
@@ -212,7 +224,7 @@ impl ChatView {
             return self.close_search(w, cx);
         }
         if self.gsearch.input.is_none() {
-            let input = cx.new(|cx| Composer::new(cx, "Search every session   (tool:Bash file:chat.rs env:ccx after:2026-11-01 \"exact phrase\")"));
+            let input = cx.new(|cx| Composer::new(cx, "Search every session"));
             cx.subscribe(&input, |this, _, ev: &ComposerEvent, cx| match ev {
                 ComposerEvent::Changed => this.search_schedule(cx),
                 ComposerEvent::Menu(MenuKey::Up) => this.search_move(-1, cx),
@@ -436,7 +448,7 @@ impl ChatView {
             let on = i == self.gsearch.sel;
             let hit = h.clone();
             let when = if h.ts > 0 { ccx_index::day_string(h.ts) } else { String::new() };
-            let what = if h.tool.is_empty() { h.kind.replace('_', " ") } else { format!("{} {}", h.tool, h.kind.replace('_', " ")) };
+            let what = hit_label(&h.kind, &h.tool);
             let first_of_session = i == 0 || self.gsearch.hits[i - 1].session != h.session;
             let in_session = self.gsearch.hits.iter().filter(|x| x.session == h.session).count();
             let when_s = if h.ts > 0 { ccx_index::day_string(h.ts) } else { String::new() };
@@ -453,12 +465,13 @@ impl ChatView {
                 .py_1p5()
                 .rounded(ui::radius(8.))
                 .cursor_pointer()
-                .when(on, |d| d.bg(theme::surface()))
-                .hover(|s| s.bg(theme::surface()))
+                .when(on, |d| d.bg(theme::selected_bg()))
+                .hover(|s| s.bg(theme::selected_bg()))
                 .on_click(cx.listener(move |t, _, _, cx| t.open_hit(&hit, cx)))
                 .child(div().flex().gap_2().text_xs().text_color(theme::dim()).child(what).child(when))
                 .child(
-                    div().w_full().flex().flex_wrap().gap_x_1().overflow_hidden().max_h(px(40.)).children(highlight_runs(&h.snippet).into_iter().flat_map(|(t, hl)| {
+                    // Exactly two lines, so the cut falls between lines and not through the second one.
+                    div().w_full().flex().flex_wrap().gap_x_1().line_height(rems(1.25)).overflow_hidden().max_h(rems(2.5)).children(highlight_runs(&h.snippet).into_iter().flat_map(|(t, hl)| {
                         t.split_whitespace().map(|w| w.to_owned()).collect::<Vec<_>>().into_iter().map(move |w| if hl { div().font_weight(FontWeight::BOLD).text_color(theme::accent()).child(w) } else { div().child(w) })
                     })),
                 ))
@@ -503,7 +516,7 @@ impl ChatView {
                                 .gap_0p5()
                                 .children(rows)
                                 .children(self.gsearch.error.clone().map(|e| div().p_3().text_color(theme::danger()).child(e)))
-                                .children((self.gsearch.hits.is_empty() && self.gsearch.error.is_none()).then(|| div().p_3().text_color(theme::dim()).child(if empty_q { "Type to search, or use filters: tool:Bash  file:chat.rs  env:ccx  role:user  kind:tool_use  after:2026-11-01  before:2026-12-01" } else { "No matches." }))),
+                                .children((self.gsearch.hits.is_empty() && self.gsearch.error.is_none()).then(|| div().p_3().text_color(theme::dim()).child(if empty_q { "Type to search, or use filters: tool:Bash  file:chat.rs  env:ccx  role:user  kind:tool_use  after:2026-11-01  before:2026-12-01" } else if self.idx.running { "No matches so far. History is still being indexed." } else { "No matches." }))),
                         )
                         .child(div().flex().justify_between().px_4().py_2().border_t_1().border_color(theme::border()).text_xs().text_color(theme::dim()).child(if self.idx.running { ui::loading(status) } else { div().child(status) }).child("↑↓ choose  ·  Enter open  ·  Esc close")),
                     "search-in",

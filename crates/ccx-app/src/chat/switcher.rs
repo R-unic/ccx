@@ -46,7 +46,7 @@ impl ChatView {
             return self.close_switcher(w, cx);
         }
         if self.switcher.input.is_none() {
-            let input = cx.new(|cx| Composer::new(cx, "Jump to a session   (part of its name or folder)"));
+            let input = cx.new(|cx| Composer::new(cx, "Jump to a session by name or folder"));
             cx.subscribe_in(&input, w, |this, _, ev: &ComposerEvent, w, cx| match ev {
                 ComposerEvent::Changed => {
                     this.switcher.sel = 0;
@@ -149,8 +149,8 @@ impl ChatView {
                 .py_1p5()
                 .rounded(ui::radius(8.))
                 .cursor_pointer()
-                .when(i == self.switcher.sel, |d| d.bg(theme::surface()))
-                .hover(|s| s.bg(theme::surface()))
+                .when(i == self.switcher.sel, |d| d.bg(theme::selected_bg()))
+                .hover(|s| s.bg(theme::selected_bg()))
                 .on_click(cx.listener(move |t, _, w, cx| t.switcher_go(target.clone(), w, cx)))
                 .child(div().flex_1().min_w_0().truncate().child(ui::ellipsis(e.title)))
                 .children(e.note.map(|n| div().flex_none().text_xs().text_color(theme::accent()).child(n)))
