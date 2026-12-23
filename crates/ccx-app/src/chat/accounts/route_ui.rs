@@ -124,7 +124,7 @@ impl ChatView {
     pub(super) fn smaller_model(&self) -> Option<(&'static str, &'static str)> {
         let m = self.effective_model()?.to_lowercase();
         if m.contains("opus") || m.contains("fable") {
-            Some(("Sonnet 5.5", "claude-sonnet-5-5"))
+            Some(("Sonnet 5.6", "claude-sonnet-5-6"))
         } else if m.contains("sonnet") {
             Some(("Haiku 5.5", "claude-haiku-5-5"))
         } else {

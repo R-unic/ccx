@@ -117,9 +117,11 @@ impl Waker {
 }
 
 /// (label, value for `--model`). Full names pin a version; the bare aliases follow the newest one.
-const MODELS: [(&str, Option<&str>); 12] = [
+const MODELS: [(&str, Option<&str>); 14] = [
     ("Default", None),
     ("Fable 5.2", Some("claude-fable-5-2")),
+    ("Opus 5.6", Some("claude-opus-5-6")),
+    ("Sonnet 5.6", Some("claude-sonnet-5-6")),
     ("Opus 5.5", Some("claude-opus-5-5")),
     ("Sonnet 5.5", Some("claude-sonnet-5-5")),
     ("Haiku 5.5", Some("claude-haiku-5-5")),

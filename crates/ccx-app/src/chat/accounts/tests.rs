@@ -524,7 +524,7 @@ fn heavy_thresholds_and_the_cheaper_model_step(cx: &mut gpui::TestAppContext) {
         v.heavy_prompt = true;
         assert!(v.is_heavy(1) && !v.is_heavy(0), "a heavy library prompt in the box is a heavy send, an emptied box is not");
         v.heavy_prompt = false;
-        for (model, want) in [("claude-opus-5-5", Some("claude-sonnet-5-5")), ("claude-fable-5-2", Some("claude-sonnet-5-5")), ("claude-sonnet-5-5", Some("claude-haiku-5-5")), ("claude-haiku-5-5", None)] {
+        for (model, want) in [("claude-opus-5-6", Some("claude-sonnet-5-6")), ("claude-opus-5-5", Some("claude-sonnet-5-6")), ("claude-fable-5-2", Some("claude-sonnet-5-6")), ("claude-sonnet-5-6", Some("claude-haiku-5-5")), ("claude-sonnet-5-5", Some("claude-haiku-5-5")), ("claude-haiku-5-5", None)] {
             v.model = Some(model);
             assert_eq!(v.smaller_model().map(|m| m.1), want, "{model}");
         }

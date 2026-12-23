@@ -76,7 +76,10 @@ impl CliDefaults {
 
 /// Current-generation models, whose top-level `effortLevel` in user settings the CLI ignores.
 fn is_5x(model: &str) -> bool {
-    ["fable-5-2", "opus-5-5", "sonnet-5-5", "haiku-5-5", "fable", "opus", "sonnet", "haiku"].iter().any(|m| model == *m || model.ends_with(m))
+    let m = model.strip_prefix("claude-").unwrap_or(model);
+    ["fable", "opus", "sonnet", "haiku"].iter().any(|f| {
+        m == *f || m.strip_prefix(f).and_then(|r| r.strip_prefix("-5")).is_some_and(|r| r.is_empty() || r.starts_with('-'))
+    })
 }
 
 /// The model's own default effort (Claude Code docs, "Adjust effort level"). Aliases follow the newest version.
@@ -126,7 +129,10 @@ mod tests {
         assert_eq!(model_name("claude-fable-5-2[1m]"), "Fable 5.2 (1M)");
         assert_eq!(model_name("claude-sonnet-4-5-20250929"), "Sonnet 4.5");
         assert_eq!(model_name("sonnet"), "Sonnet · latest");
+        assert_eq!(model_name("claude-opus-5-6"), "Opus 5.6");
         assert_eq!(default_effort("claude-opus-5-5"), Some("medium"));
+        assert_eq!(default_effort("claude-opus-5-6"), Some("medium"));
+        assert_eq!(default_effort("claude-sonnet-5-6[1m]"), Some("medium"));
         assert_eq!(default_effort("claude-opus-4-7"), Some("xhigh"));
         assert_eq!(default_effort("claude-opus-4-5"), Some("high"));
         assert_eq!(default_effort("default"), None);
