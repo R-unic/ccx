@@ -208,12 +208,16 @@ impl ChatView {
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
             .gap_5()
             .px_6()
             .py_6()
+            // Springs instead of `justify_center`: centring a column taller than the window pushes its top out of reach.
+            .child(div().flex_1())
+            // First run: which agents, then which folder.
+            .children(self.onboarding_card(cx))
             .child(ui::enter(
                 div()
+                    .flex_none()
                     .flex()
                     .flex_col()
                     .items_center()
@@ -224,10 +228,10 @@ impl ChatView {
                 560,
                 14.,
             ))
-            .children(self.onboarding_card(cx))
             .child(self.folder_row(cx))
             .children(self.start_options(cx))
-            .child(div().w_full().max_w(px(600.)).flex().flex_col().gap_2().child(ui::label(if chat { "Try asking" } else { "Try a task" })).child(div().w_full().grid().grid_cols(2).gap_2().children(cards)));
+            .child(div().flex_none().w_full().max_w(px(600.)).flex().flex_col().gap_2().child(ui::label(if chat { "Try asking" } else { "Try a task" })).child(div().w_full().grid().grid_cols(2).gap_2().children(cards)))
+            .child(div().flex_1());
         div().relative().size_full().child(home).child(ui::scrollbar("home", self.scrolls.home.clone()))
     }
 }

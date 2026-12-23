@@ -398,8 +398,10 @@ impl ChatView {
             div()
                 .id("onboarding")
                 .flex_none()
-                .w_full()
-                .max_w(px(520.))
+                // A definite width: with `w_full().max_w()` the height was measured for wider text than is drawn, and the
+                // buttons spilled over the card's bottom edge.
+                .w(px(520.))
+                .max_w_full()
                 .flex()
                 .flex_col()
                 .gap_3()
