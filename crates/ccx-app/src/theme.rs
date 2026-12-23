@@ -214,12 +214,11 @@ pub fn base(t: &Theme, name: &str) -> u32 {
         "panel" => t.panel,
         "code_bg" => t.code_bg,
         "accent_bg" => t.accent_bg,
-        _ => t.border,
         "hover" => hover_of(t),
+        _ => t.border,
     }
 }
 
-/// The colour of role `i`: the file's value, else its parent token.
 /// One hover fill that shows on the page, on cards and in menus alike: the surface nudged towards the text, or in a
 /// light theme towards the border, which keeps the palette's warmth where the text would grey it.
 fn hover_of(t: &Theme) -> u32 {
@@ -232,6 +231,7 @@ fn hover_of(t: &Theme) -> u32 {
     ch(16) | ch(8) | ch(0)
 }
 
+/// The colour of role `i`: the file's value, else its parent token.
 pub fn role_value(t: &Theme, i: usize) -> u32 {
     t.roles[i].unwrap_or_else(|| base(t, ROLES[i].1))
 }
@@ -276,12 +276,12 @@ pub fn gradient_of(angle: f32, a: Hsla, b: Hsla) -> Background {
     linear_gradient(angle, linear_color_stop(a, 0.0), linear_color_stop(b, 1.0))
 }
 
-/// Soft drop shadow for raised surfaces; `level` 1 (cards) to 3 (modals).
 /// What a dialog lays over the window behind it.
 pub fn scrim() -> Hsla {
     gpui::black().opacity(if mode() == Mode::Dark { 0.5 } else { 0.22 })
 }
 
+/// Soft drop shadow for raised surfaces; `level` 1 (cards) to 3 (modals).
 pub fn elevation(level: u8) -> Vec<BoxShadow> {
     let base = shadow_color();
     let (y, blur, a) = match level {
@@ -371,7 +371,6 @@ mod tests {
         }
     }
 
-    /// Surfaces must step gently: bg -> panel stays a small lightness change, not a jump.
     /// A hover fill equal to the thing under it is no hover at all.
     #[test]
     fn hover_shows_on_every_surface() {
@@ -385,6 +384,7 @@ mod tests {
         }
     }
 
+    /// Surfaces must step gently: bg -> panel stays a small lightness change, not a jump.
     #[test]
     fn surfaces_step_gently() {
         for t in [&DARK, &LIGHT] {

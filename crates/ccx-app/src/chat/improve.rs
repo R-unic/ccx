@@ -801,7 +801,7 @@ impl ChatView {
                     .items_start()
                     .gap_1()
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_proposal_expanded(id, cx)))
-                    .child(div().text_color(theme::dim()).child(if open { "▾" } else { "▸" }))
+                    .child(div().flex_none().h(rems(1.25)).flex().items_center().child(ui::glyph(if open { "▾" } else { "▸" }, 10., theme::dim())))
                     .child(div().min_w_0().flex_1().flex().flex_col().child(proposal_title(p, open)).child(proposal_meta(format!("{}, accepted{baseline}", kind_label(p.kind)), open)).children(show_more(is_cut(&p.text) || is_cut(&baseline), open))),
             )
             .when(p.kind != ProposalKind::Note, |d| {

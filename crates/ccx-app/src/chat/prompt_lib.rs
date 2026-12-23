@@ -111,7 +111,12 @@ impl ChatView {
             div()
                 .text_xs()
                 .text_color(theme::dim())
-                .child("Markdown files in the prompts folder, listed first in the / menu (Ctrl+Shift+P). {{branch}}, {{env}}, {{clipboard}}, {{git_status}} and {{git_diff}} are filled in; a line with only --- splits steps that are queued."),
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child("Markdown files in the prompts folder, listed first in the / menu (Ctrl+Shift+P).")
+                .child("Filled in when used: {{branch}}  {{env}}  {{clipboard}}  {{git_status}}  {{git_diff}}")
+                .child("A line with only --- splits steps that are queued one after another."),
         );
         body = body.child(
             div()

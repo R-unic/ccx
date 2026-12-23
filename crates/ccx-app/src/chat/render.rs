@@ -183,9 +183,9 @@ impl Render for ChatView {
                 } else if this.lightbox.take().is_some() {
                     cx.notify();
                 } else if this.bg_view.as_ref().is_some_and(|v| v.uid == this.uid) {
+                    this.close_bg_output(cx);
                 } else if this.close_dialog(w, cx) {
                     // It covers the cards below, so it goes before them.
-                    this.close_bg_output(cx);
                 } else if this.ask_showing() {
                     this.ask_decline(w, cx);
                 } else if this.plan_showing() {

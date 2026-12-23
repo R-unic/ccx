@@ -768,7 +768,7 @@ impl ChatView {
         let allowed = |input: &serde_json::Value| matches!(self.rule_set().decide(&ccx_config::rules::Call::from_input(&t.name, input), &self.rule_ctx()), ccx_config::rules::Decision::Rule { behavior: ccx_config::rules::Behavior::Allow, .. });
         let denied_input = t.input.as_ref().filter(|i| t.denied_by_classifier() && !crate::term_mcp::is_write_tool(&t.name) && !allowed(i));
         let allow_offer = denied_input.and_then(|i| ccx_config::rules::suggest(&t.name, i).map(|s| (s, ccx_config::rules::suggest_broad(&t.name, i)))).map(|(exact, broad)| {
-            let mut rule_button = |id: &'static str, label: &'static str, s: &ccx_config::rules::Suggestion| {
+            let rule_button = |id: &'static str, label: &'static str, s: &ccx_config::rules::Suggestion| {
                 let rule = s.rule.clone();
                 ui::button((id, item_ix), label, ui::Kind::Secondary)
                     .px_2()
@@ -947,7 +947,7 @@ fn mention_runs(text: &str) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
     let style = || HighlightStyle { color: Some(theme::accent()), background_color: Some(theme::accent_bg()), ..Default::default() };
     let mut runs = Vec::new();
     let mut start = None;
-    let mut push = |s: usize, e: usize, runs: &mut Vec<_>| {
+    let push = |s: usize, e: usize, runs: &mut Vec<_>| {
         let tok = &text[s..e];
         let mut it = tok.chars();
         let (lead, next) = (it.next(), it.next());

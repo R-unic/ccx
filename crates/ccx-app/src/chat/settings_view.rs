@@ -440,15 +440,15 @@ impl ChatView {
                 .when(!on, |d| d.text_color(theme::dim()).hover(|s| s.bg(theme::hover_bg()).text_color(theme::text())))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings_page = p;
-                    this.settings_search.update(cx, |c, cx| c.clear(cx));
-                    cx.notify();
                     if this.settings_page != p || searching {
                         // Each page starts at its top, not where the last one was left.
                         this.scrolls.settings.set_offset(point(gpui::px(0.), gpui::px(0.)));
                     }
-                }))
+                    this.settings_page = p;
                     this.dropdown_open = None;
+                    this.settings_search.update(cx, |c, cx| c.clear(cx));
+                    cx.notify();
+                }))
                 .child(label)
         };
         let mut pages = SETTINGS_PAGES.into_iter();

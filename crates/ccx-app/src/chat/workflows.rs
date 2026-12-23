@@ -91,7 +91,7 @@ fn trigger_label(wf: &Workflow) -> String {
         Some(WfEvent::SessionEnd) => "when a session ends".into(),
         Some(WfEvent::TurnEnd) => "after every turn".into(),
         Some(WfEvent::GitCommit) => "after a commit".into(),
-        None => "manual".into(),
+        None => "when you press Run".into(),
     }
 }
 
@@ -653,24 +653,25 @@ impl ChatView {
                 let name = name.clone();
                 ui::button(("wf-run", i), "Run", if active { Kind::Ghost } else { Kind::Secondary }).on_click(cx.listener(move |this, _, _, cx| this.start_workflow(&name, cx)))
             };
-            let mut row = div()
+            // A built-in one can be copied into an editable file.
+            let copy = d.file.is_none().then(|| {
+                let n = name.clone();
+                ui::button(("wf-copy", i), "Copy to my workflows", Kind::Ghost).text_xs().tooltip(ui::tip("Write an editable copy to %APPDATA%\\ccx\\workflows")).on_click(cx.listener(move |this, _, _, cx| this.copy_template(&n, cx)))
+            });
+            let row = div()
                 .flex()
                 .flex_col()
                 .gap_1()
-                .p_2()
-                .rounded(ui::radius(8.))
+                .px_4()
+                .py_3()
+                .rounded(ui::radius(12.))
                 .border_1()
                 .border_color(theme::border())
                 .bg(theme::panel())
-                .child(div().flex().items_center().gap_2().child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(ui::ellipsis(name.clone()))).child(run));
-            row = row.child(div().text_color(theme::dim()).child(match &d.wf.description {
-                Some(t) => format!("{t}  ·  {}", trigger_label(&d.wf)),
-                None => trigger_label(&d.wf),
-            }));
-            if d.file.is_none() {
-                let n = name.clone();
-                row = row.child(div().flex().child(ui::button(("wf-copy", i), "Copy to my workflows", Kind::Ghost).tooltip(ui::tip("Write an editable copy to %APPDATA%\\ccx\\workflows")).on_click(cx.listener(move |this, _, _, cx| this.copy_template(&n, cx)))));
-            }
+                .child(div().flex().items_center().gap_2().child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(ui::ellipsis(name.clone()))).children(copy).child(run))
+                .children(d.wf.description.clone().map(|t| div().text_xs().text_color(theme::dim()).child(t)))
+                // One without a trigger only ever runs from the button beside it, which needs no saying.
+                .children((d.wf.trigger.schedule.is_some() || d.wf.trigger.on.is_some()).then(|| div().text_xs().text_color(theme::dim()).child(format!("Runs: {}", trigger_label(&d.wf)))));
             card = card.child(row);
         }
         for e in &self.workflows.errors {

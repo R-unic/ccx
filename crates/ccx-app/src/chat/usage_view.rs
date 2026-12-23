@@ -509,7 +509,7 @@ impl ChatView {
                                 .py_3()
                                 .border_b_1()
                                 .border_color(theme::border())
-                                .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child("Token history"))
+                                .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("Token history"))
                                 .child(div().flex().items_center().gap_2().child(seg2).child(seg).child(ui::icon_button("us-close", "✕", false).on_click(cx.listener(|t, _, _, cx| t.toggle_usage(cx))))),
                         )
                         .child(div().id("usage-body").flex_1().min_h_0().overflow_y_scroll().p_5().child(body))

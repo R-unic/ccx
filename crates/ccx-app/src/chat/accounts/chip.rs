@@ -131,7 +131,7 @@ impl ChatView {
                                 .gap_2()
                                 .text_xs()
                                 .child(div().flex_1().min_w_0().text_color(tint).child(sub))
-                                .child(div().flex_none().text_color(if acc.active { theme::ok() } else { theme::warn() }).child(tag))
+                                .child(div().flex_none().text_color(if acc.active { theme::ok() } else if tag == "Best next" { theme::accent() } else { theme::warn() }).child(tag))
                         })),
                 )
                 // X8: "This session" pins only this session here; "Everything" switches the active account.

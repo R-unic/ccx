@@ -596,19 +596,6 @@ pub fn toggle(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
         .child(toggle_knob(on))
 }
 
-/// The knob of a [`toggle`]: slides to its side with a soft ease, one short run per flip. Position
-/// is an offset, so layout never changes. Off or with animations disabled it just sits at its side.
-fn toggle_knob(on: bool) -> AnyElement {
-    const TRAVEL: f32 = 14.;
-    let knob = div().relative().size(px(14.)).rounded_full().bg(if on { theme::on_accent() } else { theme::dim() });
-    if !ANIMATIONS.load(std::sync::atomic::Ordering::Relaxed) {
-        return knob.left(px(if on { TRAVEL } else { 0. })).into_any_element();
-    }
-    knob.with_animation(if on { "knob-on" } else { "knob-off" }, Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()), move |el, d| {
-        el.left(px(TRAVEL * if on { d } else { 1. - d }))
-    })
-    .into_any_element()
-}
 /// The small switch drawn inside a chip or a row that is itself the click target. Same colours as [`toggle`].
 pub fn switch(on: bool) -> Div {
     div()
@@ -649,6 +636,19 @@ where
         .child(side(true, can.1))
 }
 
+/// The knob of a [`toggle`]: slides to its side with a soft ease, one short run per flip. Position
+/// is an offset, so layout never changes. Off or with animations disabled it just sits at its side.
+fn toggle_knob(on: bool) -> AnyElement {
+    const TRAVEL: f32 = 14.;
+    let knob = div().relative().size(px(14.)).rounded_full().bg(if on { theme::on_accent() } else { theme::dim() });
+    if !ANIMATIONS.load(std::sync::atomic::Ordering::Relaxed) {
+        return knob.left(px(if on { TRAVEL } else { 0. })).into_any_element();
+    }
+    knob.with_animation(if on { "knob-on" } else { "knob-off" }, Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()), move |el, d| {
+        el.left(px(TRAVEL * if on { d } else { 1. - d }))
+    })
+    .into_any_element()
+}
 
 /// The square of a checkbox, ticked or not. The caller owns the state and the click.
 pub fn check_box(on: bool) -> Div {
@@ -683,6 +683,11 @@ pub fn checkbox(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bo
         .child(label.into())
 }
 
+/// The box around a one-line text input on a settings or dialog card.
+pub fn field() -> Div {
+    div().w_full().px_2().py_1().rounded(radius(8.)).bg(theme::bg()).border_1().border_color(theme::border())
+}
+
 /// Segmented control: `options` are (id, label, selected); `stretch` fills the width. Clicks go to `on_select(index)`.
 pub fn segmented<F>(options: Vec<(&'static str, &'static str, bool)>, stretch: bool, on_select: F) -> Div
 where
@@ -696,11 +701,6 @@ where
             .px_3()
             .py(px(3.))
             .rounded(radius(6.))
-/// The box around a one-line text input on a settings or dialog card.
-pub fn field() -> Div {
-    div().w_full().px_2().py_1().rounded(radius(8.)).bg(theme::bg()).border_1().border_color(theme::border())
-}
-
             .cursor_pointer()
             .text_xs()
             .when(on, |d| d.bg(theme::surface()).text_color(theme::text()).font_weight(FontWeight::SEMIBOLD).shadow(theme::elevation(1)))

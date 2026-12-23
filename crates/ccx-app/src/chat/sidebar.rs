@@ -322,7 +322,8 @@ impl ChatView {
                     .py_1p5()
                     .rounded(ui::radius(8.))
                     .border_1()
-                    .border_color(theme::accent())
+                    .border_color(if self.env_menu { theme::accent().opacity(0.6) } else { theme::sidebar_border() })
+                    .bg(theme::panel())
                     .cursor_pointer()
                     .hover(|s| s.bg(theme::hover_bg()).border_color(theme::accent().opacity(0.6)))
                     .active(|s| s.opacity(0.7))
@@ -587,7 +588,8 @@ impl ChatView {
                     .flex_col()
                     .gap_1()
                     .child(div().flex().items_center().gap_2().px_2().py_1p5().rounded(ui::radius(8.)).bg(theme::panel()).child(ui::glyph("⌕", 16., theme::sidebar_dim())).child(div().flex_1().min_w_0().child(self.search.clone())))
-                    .child(div().flex().items_center().justify_between().px_2().pt_2().text_xs().text_color(theme::sidebar_dim()).child(if searching && self.searching {
+                    // The date headings below say enough when there is no message or filter to show here.
+                    .children((searching || self.show_archived || self.drafts_only || shown.is_empty() || drafts_here > 0 || archived_here > 0).then(|| div().flex().items_center().justify_between().px_2().pt_2().text_xs().text_color(theme::sidebar_dim()).child(if searching && self.searching {
                         ui::loading("Searching").text_color(theme::sidebar_dim())
                     } else if !searching && !self.saved_loaded && shown.is_empty() {
                         ui::loading("Loading sessions").text_color(theme::sidebar_dim())
@@ -628,7 +630,7 @@ impl ChatView {
                                     this.drafts_only = false;
                                     cx.notify();
                                 }))
-                        }))))
+                        })))))
                     .children(shown.into_iter().zip(heads).enumerate().map(|(i, ((s, extra), head))| {
                         let info = s.clone();
                         let age = age(s.modified, now);

@@ -1008,7 +1008,6 @@ fn diagram_click_opens_the_lightbox(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert!(v.lightbox.is_none(), "Esc closes it"));
 }
 
-/// AskUserQuestion opens the question modal (not the Allow card) and the picks go back as `updatedInput.answers`.
 /// Escape closes the dialog on top and nothing else: not the turn running below it, and not the question it covers.
 #[gpui::test]
 fn escape_closes_the_open_dialog_before_anything_below(cx: &mut TestAppContext) {
@@ -1056,6 +1055,7 @@ fn escape_closes_the_open_dialog_before_anything_below(cx: &mut TestAppContext) 
     });
 }
 
+/// AskUserQuestion opens the question modal (not the Allow card) and the picks go back as `updatedInput.answers`.
 #[gpui::test]
 fn ask_user_question_answers_reach_the_cli(cx: &mut TestAppContext) {
     cx.executor().allow_parking();

@@ -422,7 +422,7 @@ impl ChatView {
         let session = for_session(&p.suggestions);
         let session_label = (!session.is_empty()).then(|| suggestions_label(session));
         let (glyph, gcolor) = tool_glyph(&p.tool_name);
-        let mut buttons = div().flex().flex_wrap().items_center().gap_2().child(ui::button("perm-allow", "Allow", Kind::Primary).child(ui::kbd("Alt+Y")).on_click(cx.listener(|this, _, w, cx| this.perm_allow(w, cx))));
+        let mut buttons = div().flex().flex_wrap().items_center().gap_2().child(ui::button("perm-allow", "Allow", Kind::Primary).child(ui::kbd_on_accent("Alt+Y")).on_click(cx.listener(|this, _, w, cx| this.perm_allow(w, cx))));
         if let Some(l) = session_label {
             buttons = buttons.child(ui::button("perm-session", l, Kind::Secondary).child(ui::kbd("Alt+S")).on_click(cx.listener(|this, _, w, cx| this.perm_allow_session(w, cx))));
         }
@@ -450,7 +450,7 @@ impl ChatView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().text_color(gcolor).child(glyph))
+                        .child(ui::glyph(glyph, 16., gcolor))
                         .child(div().id(ElementId::Name(format!("perm-title-{}", p.request_id).into())).min_w_0().font_weight(FontWeight::SEMIBOLD).tooltip(ui::tip_owned(format!("Tool: {}", p.tool_name))).child(ccx_session::transcript::permission_title(self.agent.name(), &p.tool_name, Some(&p.input))))
                         .children((more > 0).then(|| div().px_2().rounded_full().bg(theme::surface()).text_xs().text_color(theme::dim()).child(format!("+{more} more waiting"))))
                         .child(div().flex_1()),

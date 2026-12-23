@@ -529,7 +529,7 @@ impl ChatView {
                 .items_start()
                 .gap_1()
                 .on_click(cx.listener(move |t, _, _, cx| t.toggle_proposal_expanded(id, cx)))
-                .child(div().text_color(theme::dim()).child(if open { "▾" } else { "▸" }))
+                .child(div().flex_none().h(rems(1.25)).flex().items_center().child(ui::glyph(if open { "▾" } else { "▸" }, 10., theme::dim())))
                 .child(div().min_w_0().flex_1().flex().flex_col().child(proposal_title(p, open)).child(proposal_meta(format!("{}, {how}", kind_label(p.kind)), open)).children(show_more(is_cut(&p.text) || is_cut(&how), open)));
             rejected = rejected.child(div().flex().flex_col().gap_1().child(head).when(open, |d| d.child(proposal_detail(p))));
         }
@@ -589,7 +589,7 @@ impl ChatView {
                                 .py_3()
                                 .border_b_1()
                                 .border_color(theme::border())
-                                .child(div().min_w_0().flex().items_baseline().gap_2().child(div().flex_none().text_base().font_weight(FontWeight::SEMIBOLD).child("Self-improvement")).child(div().min_w_0().truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(folder))))
+                                .child(div().min_w_0().flex().items_center().gap_2().child(div().flex_none().text_lg().font_weight(FontWeight::SEMIBOLD).child("Self-improvement")).child(div().min_w_0().truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(folder))))
                                 .child(ui::icon_button("imp-close", "✕", false).on_click(cx.listener(|t, _, _, cx| t.toggle_improve(cx)))),
                         )
                         .child(div().id("improve-body").flex_1().min_h_0().overflow_y_scroll().p_5().child(body))

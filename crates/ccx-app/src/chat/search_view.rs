@@ -236,6 +236,7 @@ impl ChatView {
             self.gsearch.input = Some(input);
         }
         self.gsearch.open = true;
+        self.only_dialog(pages::Dialog::Search, cx);
         if let Some(input) = self.gsearch.input.clone() {
             input.update(cx, |c, cx| {
                 c.menu_open = true;
@@ -248,7 +249,6 @@ impl ChatView {
         if !self.idx.started_once || self.idx.version == 0 {
             self.index_update(cx);
         }
-        self.only_dialog(pages::Dialog::Search, cx);
         self.search_run(cx);
         cx.notify();
     }

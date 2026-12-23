@@ -12,7 +12,6 @@ fn heading(name: &'static str, what: &'static str, chip: Div) -> Div {
         .flex()
         .items_center()
         .gap_2()
-        .px_1()
         .child(div().font_weight(FontWeight::SEMIBOLD).text_base().child(name))
         .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(what.to_owned())))
         .child(chip)
@@ -230,7 +229,6 @@ impl ChatView {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .px_1()
                     .child(div().flex_1().min_w_0().text_xs().text_color(theme::dim()).child("Another ChatGPT login gets a folder of its own under ccx's settings, where Codex keeps that login and its conversations; ccx never reads it. A session runs on the login picked before its first message."))
                     .child(ui::button("chatgpt-add", "Add a login", ui::Kind::Secondary).when(busy, |b| b.opacity(0.5)).on_click(cx.listener(|this, _, _, cx| {
                         if !(this.provider_signing("claude") || this.provider_signing("codex") || this.provider_signing_out()) {
