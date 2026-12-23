@@ -52,6 +52,7 @@ pub struct Theme {
     /// Text drawn on the accent gradient.
     pub on_accent: u32,
     pub accent_bg: u32,
+    /// The card behind your own messages; the accent tint unless a theme file sets it.
     pub user_bg: u32,
     pub code_bg: u32,
     pub inline_code_fg: u32,
@@ -110,7 +111,7 @@ pub const DARK: Theme = Theme {
     accent_2: 0xd98074,
     on_accent: 0x1d130e,
     accent_bg: 0x332722,
-    user_bg: 0x27262c,
+    user_bg: 0x332722,
     code_bg: 0x18171b,
     inline_code_fg: 0xe2ad8d,
     inline_code_bg: 0x29282e,
@@ -137,8 +138,8 @@ pub const LIGHT: Theme = Theme {
     accent_2: 0xa44a49,
     on_accent: 0xffffff,
     accent_bg: 0xf5e7de,
-    user_bg: 0xeeebe6,
-    code_bg: 0xf1efeb,
+    user_bg: 0xf5e7de,
+    code_bg: 0xf3f1ec,
     inline_code_fg: 0x9a4a22,
     inline_code_bg: 0xeae6df,
     link: 0x2f62a3,

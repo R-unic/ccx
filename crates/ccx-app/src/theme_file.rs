@@ -232,7 +232,7 @@ pub fn resolve(base: Theme, light: bool, set: &[(String, u32)]) -> (Theme, Vec<S
         let l0 = to_hsl(base.bg).2;
         let shift = |old: u32| from_hsl(h, s, l + (to_hsl(old).2 - l0));
         t.bg = bg;
-        (t.panel, t.sidebar, t.surface, t.border, t.user_bg, t.code_bg, t.inline_code_bg) = (shift(base.panel), shift(base.sidebar), shift(base.surface), shift(base.border), shift(base.user_bg), shift(base.code_bg), shift(base.inline_code_bg));
+        (t.panel, t.sidebar, t.surface, t.border, t.code_bg, t.inline_code_bg) = (shift(base.panel), shift(base.sidebar), shift(base.surface), shift(base.border), shift(base.code_bg), shift(base.inline_code_bg));
     }
     // A new accent re-derives everything that is a blend of it.
     if let Some(a) = get("accent") {
@@ -253,6 +253,9 @@ pub fn resolve(base: Theme, light: bool, set: &[(String, u32)]) -> (Theme, Vec<S
         } else if k == "shadow" {
             t.shadow = *v << 8 | if light { 0x12 } else { 0x52 };
         }
+    }
+    if !given("user_bg") {
+        t.user_bg = t.accent_bg;
     }
     for (i, (name, _)) in theme::ROLES.iter().enumerate() {
         if let Some(v) = get(name) {
@@ -568,6 +571,18 @@ mod tests {
             check(&d, name);
             check(&l, name);
             assert_eq!(parse_color(name), Some(rgb), "{name}");
+        }
+    }
+
+    #[test]
+    fn your_message_card_follows_the_accent_unless_set() {
+        for (base, light) in [(theme::DARK, false), (theme::LIGHT, true)] {
+            assert_eq!(base.user_bg, base.accent_bg);
+            let (t, _) = resolve(base, light, &[("accent".into(), 0xd9488b)]);
+            assert_eq!(t.user_bg, t.accent_bg);
+            let own = if light { 0xe8eef8 } else { 0x20242e };
+            let (t, _) = resolve(base, light, &[("user_bg".into(), own)]);
+            assert_eq!((t.user_bg, t.accent_bg), (own, base.accent_bg));
         }
     }
 

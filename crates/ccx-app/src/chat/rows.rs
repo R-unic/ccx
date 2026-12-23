@@ -184,7 +184,7 @@ impl ChatView {
                                 .rounded(ui::radius(14.))
                                 .border_1()
                                 .border_color(theme::accent().opacity(0.28))
-                                .bg(theme::accent_bg())
+                                .bg(theme::user_bg())
                                 .text_color(theme::user_text())
                                 .child(self.user_text_el(ix, item_ix, text)),
                         )
