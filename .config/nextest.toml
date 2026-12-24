@@ -9,3 +9,8 @@ failure-output = "immediate-final"
 [[profile.default.overrides]]
 filter = 'test(/_is_fast/)'
 threads-required = "num-test-threads"
+
+# Typed keys are answered once the terminal has been quiet for a moment; under load PowerShell is still echoing them.
+[[profile.default.overrides]]
+filter = 'test(keys_answer_a_prompt_and_the_reply_is_the_screen)'
+threads-required = "num-test-threads"
