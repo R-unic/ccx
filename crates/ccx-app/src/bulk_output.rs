@@ -5,12 +5,16 @@
 //!
 //! It knows the size before the call runs: the files named are measured on disk. It fires only if **all** hold:
 //! * a `cat` (also `rtk proxy cat`) of files that add up to more than [`LIMIT`] bytes with nothing after it that cuts the
-//!   output (`head`, `tail`, `cut`, `wc`, a redirect), or a command that reads a `.jsonl` file bigger than that (or a
-//!   glob of them) with a reader (`cat`, `python`, `jq`, `node`) and no cut (`head`, `tail`, `cut`, `wc`, `[:`);
+//!   output (a pipe into `head`, `grep`, `sed -n`, a script and the like, or a redirect), or a command that prints a
+//!   `.jsonl` file bigger than that (or a glob of them) whole: `cat`, `jq .`, or a `python` / `node` script that prints
+//!   what it reads as it is;
 //! * the same set of files was not already refused in this session (asking again always works).
 //!
+//! A heredoc body is text, not commands: it counts only as the script of the interpreter it feeds.
+//!
 //! Failure bias: any doubt (a size that cannot be read, a `$` or backtick in a path, no folder) means no output and the
-//! call runs. Not measured yet: how often it fires and how many characters it keeps out of the context.
+//! call runs. Wrong refusals cost a turn: 6 of the first 10 distinct ones were wrong
+//! (docs/findings/retro-audit-2026-12-24.md), which is why a file written or a result summarised does not count.
 
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -21,11 +25,15 @@ use std::time::{Duration, SystemTime};
 /// Bytes above which a call's files count as a dump. About 5k tokens; the calls the retros found were 20-27k.
 pub const LIMIT: u64 = 20_000;
 
-/// Programs after a pipe that cut what the first one prints.
-const CUTTERS: [&str; 6] = ["head", "tail", "cut", "wc", "fold", "less"];
+/// Programs after a pipe that print less than, or something other than, what they are fed. `sed` counts with `-n` only,
+/// `jq` with a filter other than `.`.
+const CUTTERS: [&str; 13] = ["head", "tail", "cut", "wc", "fold", "less", "grep", "rg", "awk", "python", "python3", "py", "node"];
 
-/// Programs that print a file whole.
-const READERS: [&str; 6] = ["cat", "python", "python3", "py", "jq", "node"];
+/// Programs that run a script, which may print anything.
+const SCRIPTS: [&str; 4] = ["python", "python3", "py", "node"];
+
+/// What in a script's text shows it prints the file as it is.
+const RAW_PRINTS: [&str; 6] = ["print(l)", "print(line)", "print(x)", ".read())", "write(line)", "console.log(line)"];
 
 /// Refusal markers older than this are swept.
 const KEEP: Duration = Duration::from_secs(3600);
@@ -39,10 +47,51 @@ pub struct Hit {
     pub files: Vec<String>,
 }
 
-/// The command as segments (split at `&&`, `||`, `;`, newline) of stages (split at `|`) of unquoted words.
+/// The delimiter of a heredoc opened at `chars[i..]` (`<<E`, `<<-'E'`, `<< "E"`) and the index of its last character;
+/// `None` for anything else (`$((1<<2))`).
+fn heredoc_at(chars: &[char], mut i: usize) -> Option<(String, usize)> {
+    i += 2;
+    if chars.get(i) == Some(&'-') {
+        i += 1;
+    }
+    while chars.get(i) == Some(&' ') {
+        i += 1;
+    }
+    let quote = chars.get(i).copied().filter(|c| matches!(c, '\'' | '"'));
+    i += usize::from(quote.is_some() || chars.get(i) == Some(&'\\'));
+    if !chars.get(i).is_some_and(|c| c.is_alphabetic() || *c == '_') {
+        return None;
+    }
+    let start = i;
+    while chars.get(i).is_some_and(|c| c.is_alphanumeric() || *c == '_') {
+        i += 1;
+    }
+    let word: String = chars[start..i].iter().collect();
+    Some((word, if quote.is_some() { i } else { i - 1 }))
+}
+
+/// The heredoc body that starts at `chars[i..]` and ends at a line that is `delim`, and the index after that line.
+fn heredoc_body(chars: &[char], mut i: usize, delim: &str) -> (String, usize) {
+    let mut body = String::new();
+    while i < chars.len() {
+        let end = chars[i..].iter().position(|c| *c == '\n').map_or(chars.len(), |n| i + n);
+        let line: String = chars[i..end].iter().collect();
+        i = end + 1;
+        if line.trim() == delim {
+            break;
+        }
+        body.push_str(&line);
+        body.push('\n');
+    }
+    (body, i.min(chars.len()))
+}
+
+/// The command as segments (split at `&&`, `||`, `;`, newline) of stages (split at `|`) of unquoted words. A heredoc's
+/// body is one more word of the stage that ends its opening line.
 fn scan(cmd: &str) -> Vec<Vec<Vec<String>>> {
     let (mut segs, mut stages, mut words, mut cur): (Vec<Vec<Vec<String>>>, Vec<Vec<String>>, Vec<String>, String) = (vec![], vec![], vec![], String::new());
     let (mut quote, mut has_word) = (None::<char>, false);
+    let mut pending: Vec<String> = Vec::new();
     let chars: Vec<char> = cmd.chars().collect();
     let mut i = 0;
     let end_word = |words: &mut Vec<String>, cur: &mut String, has: &mut bool| {
@@ -68,8 +117,31 @@ fn scan(cmd: &str) -> Vec<Vec<Vec<String>>> {
                     has_word = true;
                 }
                 c if c.is_whitespace() && c != '\n' => end_word(&mut words, &mut cur, &mut has_word),
+                '<' if next == Some('<') && chars.get(i + 2) == Some(&'<') => {
+                    cur.push_str("<<<");
+                    has_word = true;
+                    i += 2;
+                }
+                '<' if next == Some('<') => {
+                    end_word(&mut words, &mut cur, &mut has_word);
+                    words.push("<<".to_owned());
+                    match heredoc_at(&chars, i) {
+                        Some((delim, last)) => {
+                            pending.push(delim);
+                            i = last;
+                        }
+                        None => i += 1,
+                    }
+                }
                 '\n' | ';' => {
                     end_word(&mut words, &mut cur, &mut has_word);
+                    if c == '\n' {
+                        for delim in pending.drain(..) {
+                            let (body, after) = heredoc_body(&chars, i + 1, &delim);
+                            words.push(body);
+                            i = after.saturating_sub(1).max(i);
+                        }
+                    }
                     stages.push(std::mem::take(&mut words));
                     segs.push(std::mem::take(&mut stages));
                 }
@@ -136,20 +208,54 @@ fn resolve(dir: &Path, tok: &str) -> Option<PathBuf> {
     Some(if p.is_absolute() { p } else { dir.join(p) })
 }
 
+/// `/c/Python312/python.exe` as `python`.
+fn program(word: &str) -> &str {
+    let base = word.rsplit(['/', '\\']).next().unwrap_or(word);
+    base.strip_suffix(".exe").unwrap_or(base)
+}
+
+/// Whether a stage fed by a pipe prints less than, or something other than, what it gets.
+fn cuts(stage: &[String]) -> bool {
+    let w = strip_rtk(stage);
+    let Some(p) = w.first().map(|p| program(p)) else { return false };
+    match p {
+        "sed" => w[1..].iter().any(|a| a.starts_with('-') && a.contains('n')),
+        "jq" => !prints_as_is(w),
+        p => CUTTERS.contains(&p),
+    }
+}
+
+/// `jq` with the filter `.`: everything comes out.
+fn prints_as_is(jq: &[String]) -> bool {
+    jq[1..].iter().find(|a| !a.starts_with('-')).is_some_and(|f| f == ".")
+}
+
+/// Whether the segment's output reaches the context: no redirect by `first`, nothing after a pipe that cuts it.
+fn prints(first: &[String], stages: &[Vec<String>]) -> bool {
+    !first.iter().any(|t| t.starts_with('>') || t.starts_with("1>")) && !stages[1..].iter().any(|st| cuts(st))
+}
+
 /// Files a `cat` in `segment` names, if it prints (no redirect, no heredoc, nothing after a pipe that cuts it).
 fn cat_files(stages: &[Vec<String>]) -> Option<Vec<String>> {
     let first = strip_rtk(stages.first()?);
-    if first.first().map(String::as_str) != Some("cat") {
-        return None;
-    }
-    if stages[1..].iter().any(|st| strip_rtk(st).first().is_some_and(|p| CUTTERS.contains(&p.as_str()))) {
-        return None;
-    }
-    if first.iter().any(|t| t.starts_with('>') || t.starts_with("1>") || t.starts_with('<')) {
+    if first.first().map(String::as_str) != Some("cat") || !prints(first, stages) || first.iter().any(|t| t.starts_with('<')) {
         return None;
     }
     let files: Vec<String> = first[1..].iter().filter(|t| !t.starts_with('-') && !t.contains(['>', '&'])).cloned().collect();
     (!files.is_empty()).then_some(files)
+}
+
+/// The `.jsonl` paths that `segment` would print whole: `cat` or `jq .` of them, or a script that prints what it reads.
+fn transcripts(stages: &[Vec<String>]) -> Vec<String> {
+    let Some(first) = stages.first().map(|s| strip_rtk(s)) else { return Vec::new() };
+    let Some(p) = first.first().map(|p| program(p)) else { return Vec::new() };
+    let text = first[1..].join(" ");
+    let dumps = match p {
+        "cat" => cat_files(stages).is_some(),
+        "jq" => prints_as_is(first) && prints(first, stages),
+        p => SCRIPTS.contains(&p) && RAW_PRINTS.iter().any(|r| text.contains(r)) && !text.contains("[:") && prints(first, stages),
+    };
+    if dumps { jsonl_paths(&text) } else { Vec::new() }
 }
 
 /// The `.jsonl` paths written in `cmd`, whether as arguments or inside a script's string.
@@ -170,6 +276,8 @@ fn jsonl_paths(cmd: &str) -> Vec<String> {
 pub fn decide(cmd: &str, cwd: &Path, size: &dyn Fn(&Path) -> Option<u64>) -> Option<Hit> {
     let mut dir = cwd.to_path_buf();
     let (mut files, mut bytes): (BTreeSet<String>, u64) = (BTreeSet::new(), 0);
+    // Big transcripts printed by any segment; used when the `cat`s alone stay under the limit.
+    let (mut dumps, mut dumped): (BTreeSet<String>, u64) = (BTreeSet::new(), 0);
     for seg in scan(cmd) {
         let first = strip_rtk(seg.first()?);
         if first.first().map(String::as_str) == Some("cd") {
@@ -178,11 +286,18 @@ pub fn decide(cmd: &str, cwd: &Path, size: &dyn Fn(&Path) -> Option<u64>) -> Opt
             }
             continue;
         }
-        let Some(named) = cat_files(&seg) else { continue };
-        for f in named {
+        for f in cat_files(&seg).unwrap_or_default() {
             if let Some(n) = resolve(&dir, &f).and_then(|p| size(&p)) {
                 if files.insert(f) {
                     bytes += n;
+                }
+            }
+        }
+        for f in transcripts(&seg) {
+            let n = if f.contains(['*', '?']) { Some(LIMIT + 1) } else { resolve(&dir, &f).and_then(|p| size(&p)) };
+            if let Some(n) = n.filter(|n| *n > LIMIT) {
+                if dumps.insert(f) {
+                    dumped += n;
                 }
             }
         }
@@ -190,22 +305,7 @@ pub fn decide(cmd: &str, cwd: &Path, size: &dyn Fn(&Path) -> Option<u64>) -> Opt
     if bytes > LIMIT {
         return Some(Hit { bytes, files: files.into_iter().collect() });
     }
-    // A script or command printing a transcript whole.
-    let words: Vec<String> = scan(cmd).into_iter().flatten().flatten().collect();
-    let reads = words.iter().any(|w| READERS.contains(&w.as_str()));
-    let cut = words.iter().any(|w| CUTTERS.contains(&w.as_str())) || cmd.contains("[:") || cmd.contains("limit(");
-    if !reads || cut {
-        return None;
-    }
-    let (mut files, mut bytes): (BTreeSet<String>, u64) = (BTreeSet::new(), 0);
-    for f in jsonl_paths(cmd) {
-        let n = if f.contains(['*', '?']) { Some(LIMIT + 1) } else { resolve(&dir, &f).and_then(|p| size(&p)) };
-        if let Some(n) = n.filter(|n| *n > LIMIT) {
-            bytes += n;
-            files.insert(f);
-        }
-    }
-    (bytes > LIMIT).then(|| Hit { bytes, files: files.into_iter().collect() })
+    (dumped > LIMIT).then(|| Hit { bytes: dumped, files: dumps.into_iter().collect() })
 }
 
 /// What the refusal says.
@@ -340,6 +440,27 @@ mod tests {
         assert!(hit("python -c \"print(open('t.jsonl').read()[:2000])\"").is_none());
         assert!(hit("wc -l t.jsonl").is_none(), "wc is not a reader");
         assert!(hit("ls ~/.claude/projects/p/*.jsonl").is_none());
+    }
+
+    // The wrong refusals seen live (docs/findings/retro-audit-2026-12-24.md): each cost a turn.
+    #[test]
+    fn a_heredoc_written_to_a_file_is_not_output() {
+        assert!(hit("cat > s.py <<'EOF'\nimport glob\nfor f in glob.glob('p/*.jsonl'): print(open(f).read())\nEOF\npython -I s.py").is_none());
+        assert!(hit("cd sub && cat > run.sh <<-EOF\n\tcat big.py big2.py\n\tEOF\necho done").is_none());
+        assert!(hit("python - <<'E'\nsub('d.md', [('cat big.py big2.py', '')])\nE").is_none(), "a string in a script is not a command");
+        assert!(hit("cat <<'E' > s.sh\ncat t.jsonl\nE").is_none());
+        assert!(hit("cat <<'E'\nhello\nE\ncat big.py big2.py").is_some(), "what follows the heredoc still counts");
+        assert!(hit("echo $((1<<2))\ncat big.py big2.py").is_some(), "a shift is not a heredoc");
+    }
+
+    #[test]
+    fn a_range_search_or_summary_of_a_file_runs() {
+        assert!(hit("cat big.py big2.py | sed -n 1,80p; grep -n def big.py").is_none());
+        assert!(hit("cat big.py big2.py | grep -n def").is_none());
+        assert!(hit("cat t.jsonl | python -c \"print(len(input()))\"").is_none());
+        assert!(hit("jq -r .type t.jsonl").is_none());
+        assert!(hit("python -I -c \"\nimport json,glob\nkeys=set()\nfor f in glob.glob('fixtures/**/*.jsonl'):\n    for l in open(f): keys|=set(json.loads(l))\nprint(sorted(keys))\n\"").is_none());
+        assert!(hit("cat big.py big2.py | sed s/a/b/").is_some(), "sed without -n prints everything");
     }
 
     #[test]
