@@ -13,7 +13,7 @@
 pub const PROMPT: &str = "\
 # Working efficiently (from the ccx app)
 - Exit codes can mislead. A pipeline reports its last command's status (`cmd | head` succeeds when cmd failed), grep \
-exits 1 on no match, and filters or wrappers can change the status. Judge success from the output itself; re-run \
+exits 1 on no match, `ls` exits 2 if any one path is missing, and filters or wrappers can change the status. Judge success from the output itself; re-run \
 without the pipe only if it is ambiguous.
 - Output can be cut. If a result is truncated, elided (\"... N lines\") or saved to a file, fetch the missing part (that \
 file, or a narrower command) instead of guessing.
