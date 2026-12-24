@@ -2,6 +2,17 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.62.0] - 2026-12-24
+
+### Features
+
+- prompt: Tell Claude that ls fails on any missing path and that a rewritten command can be refused in auto mode (`8b9520c`)
+
+### Fixes
+
+- guard: The bulk-output guard no longer refuses heredocs written to files, sed ranges or scripts that only summarise (`f76af2e`)
+- context: The context meter uses the window from /context, and its breakdown follows the running turn (`4c2965d`)
+
 ## [0.61.0] - 2026-12-23
 
 ### Features
