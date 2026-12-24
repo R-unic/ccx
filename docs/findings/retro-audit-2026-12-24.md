@@ -40,6 +40,13 @@ calls sent with it. Since 12-22: of 1,373 Bash calls rtk would rewrite 347 (bare
 were refused this way and 3 calls sent with them. The `# rtk` prompt now says so. Whether that lowers the rewritten
 share is not measured.
 
+## rtk hid a failed test
+
+In this audit's own test run `rtk cargo nextest run --workspace` (rtk 0.42.4) printed `cargo nextest: 1188 passed` and
+nothing else, while the run had 1 failure (`Summary ... 1188 passed (1 slow, 78 leaky), 1 failed`, in rtk's tee log).
+The failing line read `FAIL + LEAK`. ccx's own filter does not handle nextest. A `CLAUDE.md` line now says to use
+`rtk proxy`. The failed test (typed keys answered while PowerShell was still echoing them under load) now runs alone.
+
 ## Seen, not changed
 
 - UI thread stalls: 10 since 12-19 of 1.2 to 12.3 s with last step `pump`, and one of 54 s closing a session on 12-19.
