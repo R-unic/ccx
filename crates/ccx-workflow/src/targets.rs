@@ -72,12 +72,52 @@ pub fn of_evidence(evidence: &[Evidence]) -> BTreeSet<String> {
     evidence.iter().filter_map(|e| signature(e.kind, &e.excerpt, &e.context)).collect()
 }
 
+/// What makes two events the same across sessions when looking for friction that recurs: their [`signature`], made
+/// narrower where that is too broad to be one pattern. A huge or repeated `Read` is about its file (whatever worktree it
+/// is in), and a failure that says nothing is about the program and what it was told to do. `None` when nothing stable is
+/// left, such as an inline script that failed without a message.
+pub(crate) fn recurring_key(kind: Kind, excerpt: &str, context: &str) -> Option<String> {
+    let sig = signature(kind, excerpt, context)?;
+    let (tool, cmd) = context.split_once(char::is_whitespace).unwrap_or((context, ""));
+    match kind {
+        Kind::BigOutput | Kind::RepeatedRead if tool == "Read" => Some(format!("{sig}|{}", cmd.rsplit(['/', '\\']).next().unwrap_or(cmd).to_lowercase())),
+        Kind::ToolError | Kind::RepeatedFailure if sig.ends_with('|') && matches!(tool, "Bash" | "PowerShell") => {
+            let (name, words) = first_command(cmd)?;
+            match words.first() {
+                // The signature names the subcommand.
+                _ if SUBCOMMANDS.contains(&name.as_str()) => Some(sig),
+                // Whatever failed came after it.
+                _ if matches!(name.as_str(), "echo" | "printf" | "cat") => None,
+                None => Some(sig),
+                // `python - <<EOF`, `bash -c "..."`: what ran is the script's text.
+                Some(w) if w.starts_with(['-', '<', '>', '$', '"', '\'']) => None,
+                Some(w) => Some(format!("{sig}{w}")),
+            }
+        }
+        _ => Some(sig),
+    }
+}
+
+/// Programs whose first word is a subcommand.
+const SUBCOMMANDS: [&str; 7] = ["cargo", "git", "dotnet", "npm", "pnpm", "gh", "go"];
+
 /// For a shell call, the first program it really runs (past `cd`, `rtk` and the like), with the subcommand of tools
 /// that have one; else the tool's name.
 fn program(tool: &str, cmd: &str) -> String {
     if !matches!(tool, "Bash" | "PowerShell") {
         return tool.to_owned();
     }
+    let Some((name, words)) = first_command(cmd) else { return tool.to_owned() };
+    if SUBCOMMANDS.contains(&name.as_str()) {
+        if let Some(sub) = words.iter().find(|w| !w.starts_with('-') && !w.contains(['/', '\\', '"', '\''])) {
+            return format!("{name} {sub}");
+        }
+    }
+    name
+}
+
+/// The first program a shell command really runs, past `cd`, `rtk` and the like, and the words it was given.
+fn first_command(cmd: &str) -> Option<(String, Vec<&str>)> {
     for part in cmd.split(['&', ';', '|', '\n']) {
         let mut rest = part.trim_start();
         // `cd <dir>`, also when a newline that separated it from the command was collapsed into a space.
@@ -92,15 +132,43 @@ fn program(tool: &str, cmd: &str) -> String {
         let mut words = rest.split_whitespace().skip_while(|w| matches!(*w, "rtk" | "proxy" | "timeout") || w.contains('=') || w.chars().all(|c| c.is_ascii_digit()));
         let Some(first) = words.next() else { continue };
         let name = first.trim_matches(['"', '\'']).rsplit(['/', '\\']).next().unwrap_or(first).to_lowercase();
-        let name = name.strip_suffix(".exe").unwrap_or(&name).to_owned();
-        if matches!(name.as_str(), "cargo" | "git" | "dotnet" | "npm" | "pnpm" | "gh" | "go") {
-            if let Some(sub) = words.find(|w| !w.starts_with('-') && !w.contains(['/', '\\', '"', '\''])) {
-                return format!("{name} {sub}");
-            }
-        }
-        return name;
+        return Some((name.strip_suffix(".exe").unwrap_or(&name).to_owned(), words.collect()));
     }
-    tool.to_owned()
+    None
+}
+
+/// Marks what [`error_excerpt`] left out.
+const CUT: &str = " \u{2026} ";
+
+/// The part of a failed call's output worth keeping as evidence, at most about `max` characters: around the message that
+/// says what went wrong (the first one [`error_words`] would use), else the start and the end, where a script that printed
+/// a lot before failing says so. A message from the harness keeps its start.
+pub(crate) fn error_excerpt(message: &str, max: usize) -> String {
+    let text = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max || HARNESS.iter().any(|h| text.starts_with(h)) {
+        return text;
+    }
+    let low = text.to_ascii_lowercase();
+    let label = low.split_inclusive(' ').scan(0, |at, w| {
+        let from = *at;
+        *at += w.len();
+        Some((from, w.trim_end()))
+    });
+    let label = label.filter(|(_, w)| w.ends_with("error:") || w.starts_with("error[") || *w == "fatal:").map(|(at, _)| at).next();
+    let at = label.or_else(|| SHELL_ERRORS.iter().filter_map(|p| low.find(p)).min());
+    let head = max / 3;
+    let from = match at {
+        // Lower-casing ASCII only keeps byte positions, so `at` is a boundary of `text` too.
+        Some(at) => text[..at].chars().count().saturating_sub(max / 5),
+        None => chars.len() + CUT.chars().count() - (max - head),
+    };
+    if from <= head {
+        return text;
+    }
+    // The exit code first, so it still reads as a failed call.
+    let head: String = chars[..if at.is_some() { max / 10 } else { head }].iter().collect();
+    format!("{head}{CUT}{}", chars[from..].iter().collect::<String>())
 }
 
 /// The words that identify an error message: from its `error:` when it has one, without paths, numbers or the
@@ -278,6 +346,41 @@ mod tests {
             assert_eq!(program("Bash", cmd), want, "{cmd}");
         }
         assert_eq!(program("Read", "C:/x.rs"), "Read");
+    }
+
+    #[test]
+    fn a_long_failure_keeps_its_message_and_its_signature() {
+        let noise = "scanned one more file and it was fine ".repeat(40);
+        let labelled = error_excerpt(&format!("Exit code 1\n{noise}\nTraceback:\nModuleNotFoundError: No module named 'PIL'\n{noise}"), 300);
+        assert!(labelled.starts_with("Exit code 1") && labelled.contains("ModuleNotFoundError: No module named 'PIL'"), "{labelled}");
+        assert!(labelled.find("ModuleNotFoundError").unwrap() < 200, "it survives being cut to 300 characters");
+        let shell = error_excerpt(&format!("Exit code 2 {noise} /usr/bin/ls: cannot access 'x': No such file or directory"), 300);
+        assert!(shell.contains("No such file or directory"), "{shell}");
+        let plain = error_excerpt(&format!("Exit code 1 {noise} 3 tests did not pass"), 300);
+        assert!(plain.starts_with("Exit code 1") && plain.ends_with("3 tests did not pass"), "{plain}");
+        assert_eq!(plain.chars().count(), 300);
+        assert_eq!(error_excerpt("Exit code 1 short", 300), "Exit code 1 short");
+        // What the harness says is all in its first words.
+        let harness = format!("<tool_use_error>File has not been read yet. {noise}");
+        assert!(error_excerpt(&harness, 300).starts_with("<tool_use_error>File has not been read yet."));
+        // Multi-byte text around the message is no problem.
+        assert!(error_excerpt(&format!("Exit code 1 {} fatal: bad object", "é→ü ".repeat(200)), 300).ends_with("fatal: bad object"));
+    }
+
+    #[test]
+    fn what_recurs_is_told_apart_by_script_and_file_not_by_the_folder_it_ran_in() {
+        let key = |kind, excerpt: &str, context: &str| recurring_key(kind, excerpt, context);
+        let fail = |cmd: &str| key(Kind::ToolError, "Exit code 1 changed two files", &format!("Bash {cmd}"));
+        assert_eq!(fail("cd \"/c/a b/repo\" && python tools/patch.py x"), fail("python tools/patch.py y"));
+        assert_ne!(fail("cd /c/repo && python tools/patch.py x"), fail("cd /c/repo && python tools/run.py unit"), "only `cd` in common");
+        assert_eq!(fail("python - <<'E' print(1)"), None);
+        assert_eq!(fail("cat > x.py <<'E' import os"), None);
+        assert_eq!(fail("cargo test -p one"), fail("cargo test --workspace"));
+        let missing = |cmd: &str| key(Kind::ToolError, "Exit code 2 /usr/bin/ls: cannot access 'x': No such file or directory", &format!("Bash {cmd}"));
+        assert_eq!(missing("ls x"), missing("cd /y; rtk grep a x"), "a message says what went wrong wherever it was");
+        let read = |p: &str| key(Kind::BigOutput, "30000 characters of output", &format!("Read {p}"));
+        assert_eq!(read("C:\\repo\\docs\\plan.md"), read("C:/repo/.claude/worktrees/w/docs/plan.md"));
+        assert_ne!(read("C:/repo/docs/plan.md"), read("C:/repo/docs/other.md"));
     }
 
     #[test]
