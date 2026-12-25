@@ -127,6 +127,7 @@ Savings are only worth having if the model still sees what it needs.
 | **Tray** | Close to tray, plus a notification when a turn finishes while you are elsewhere |
 | **Discord Rich Presence** | On by default, switchable off; sends only "Coding with agents" and elapsed time unless you opt in to session details |
 | **Theming** | Live `theme.json` with contrast floors (text 4.5:1, accent 3:1), saved themes, "make my theme pink" handled by Claude |
+| **Emoji** | Twemoji in place of the Windows emoji, built in |
 
 ## Performance
 
@@ -246,6 +247,7 @@ Full figures are in [`docs/findings/measurements.md`](docs/findings/measurements
 - **Your accounts and usage.** ccx drives the `claude` CLI and can switch between accounts. You are responsible for following the terms of service and usage policies of Anthropic and any other service you use it with.
 - **Your data.** ccx runs locally and stores sessions, settings and logs on your machine. It can run commands and edit files through Claude Code with the permissions you grant. Review what you approve and keep backups.
 - **Third-party software.** ccx depends on open-source crates that carry their own licenses.
+- **Emoji graphics.** [Twemoji](https://github.com/jdecked/twemoji), copyright Twitter and contributors, [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/), slightly modified ([details](crates/ccx-app/assets/fonts/README.md)).
 
 ## Documentation
 

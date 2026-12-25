@@ -88,6 +88,7 @@ crates/ccx-log        logging
 tools/                mock-claude, mock-cswap, install/release/measure scripts, spike scripts
 fixtures/             recorded real output, scrubbed
 proto/                M1 prototype, not in the workspace
+vendor/gpui           GPUI 0.2.2 with a small change for the emoji font (vendor/README.md)
 ```
 
 ## Targets (release build; measure and report)

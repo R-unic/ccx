@@ -73,6 +73,10 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
 - Settings and dialog pages use the shared widgets in `ui.rs`: `stepper` for numbers, `switch` / `toggle` for on and off,
   `segmented` for two or three choices, a dropdown for more, `field` around a text box, `kbd` for keys. Marks such as
   + − × are drawn icons (`ui::icon_path`), not font glyphs, so they sit level with the text.
+- Emoji are Twemoji, built into the exe, not Segoe UI Emoji. GPUI on Windows draws only COLR version 0 colour fonts
+  and falls back only to installed ones, so the font is that format and `vendor/gpui` carries a small change
+  ([why](../../vendor/README.md)). Characters the text font has (digits, ©, ™) stay text. The window title bar is drawn
+  by Windows and keeps its own.
 - `ok`, `warn` and `danger` are locked, so a restyle cannot make a permission card look harmless.
 - Animation runs only while something is happening and the window is active. No performance target may regress for
   looks.

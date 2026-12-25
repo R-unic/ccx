@@ -52,7 +52,7 @@ _No crate doc comment._
 
 | Module | Purpose |
 |---|---|
-| `assets` | Embedded SVG icons, served to gpui's `svg().path("icons/<name>.svg")`. |
+| `assets` | Embedded SVG icons, served to gpui's `svg().path("icons/<name>.svg")`, and the emoji font. |
 | `attach` | Attachments for the next message. Images go to the CLI as base64 image blocks (verified against the real CLI by `real_image_block_is_understood`); any other file is referenced by absolute path in the text so Claude reads it with its own Read tool (no bytes through our pipe, and the normal permission rules still apply). |
 | `build_lock` | Build lock (docs/design/sessions.md#build-lock): one build or test at a time per checkout, across sessions. |
 | `bulk_output` | Bulk-output guard: `ccx hook bulk-output` runs before a `Bash` call that would pour a big file into the context, `cat a b c` of several files or a script that prints a session transcript (`.jsonl`) whole, and refuses it once with a pointer to searching first and reading ranges. Retros found these calls returning 20-27k characters each time, recurring across sessions (docs/findings/retro-review-2026-12-18.md). |

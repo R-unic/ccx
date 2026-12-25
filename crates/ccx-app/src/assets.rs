@@ -1,6 +1,16 @@
-//! Embedded SVG icons, served to gpui's `svg().path("icons/<name>.svg")`.
-use gpui::{AssetSource, Result, SharedString};
+//! Embedded SVG icons, served to gpui's `svg().path("icons/<name>.svg")`, and the emoji font.
+use gpui::{App, AssetSource, Result, SharedString};
 use std::borrow::Cow;
+
+/// Twemoji as a COLRv0 font (`assets/fonts/README.md`). The vendored gpui draws all emoji with it, by family name.
+const EMOJI_FONT: &[u8] = include_bytes!("../assets/fonts/twemoji-colrv0.ttf");
+
+/// Adds the emoji font. Call before the first window: fonts picked earlier keep the Windows emoji.
+pub fn load_fonts(cx: &App) {
+    if let Err(e) = cx.text_system().add_fonts(vec![Cow::Borrowed(EMOJI_FONT)]) {
+        ccx_log::warn!("emoji font not loaded: {e}");
+    }
+}
 
 const ICONS: &[(&str, &str)] = &[
     ("icons/info.svg", include_str!("../assets/icons/info.svg")),
@@ -72,5 +82,21 @@ impl AssetSource for Assets {
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         Ok(ICONS.iter().filter(|(p, _)| p.starts_with(path)).map(|(p, _)| SharedString::from(*p)).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EMOJI_FONT;
+
+    /// The vendored gpui finds the font by this family name (stored as UTF-16BE), and draws only COLR version 0.
+    #[test]
+    fn emoji_font_is_the_colrv0_family_gpui_looks_for() {
+        let name: Vec<u8> = "Twemoji COLRv0".encode_utf16().flat_map(u16::to_be_bytes).collect();
+        assert!(EMOJI_FONT.windows(name.len()).any(|w| w == name));
+        let tables = u16::from_be_bytes([EMOJI_FONT[4], EMOJI_FONT[5]]) as usize;
+        let colr = EMOJI_FONT[12..12 + 16 * tables].chunks(16).find(|r| &r[..4] == b"COLR").expect("a COLR table");
+        let at = u32::from_be_bytes([colr[8], colr[9], colr[10], colr[11]]) as usize;
+        assert_eq!(&EMOJI_FONT[at..at + 2], [0, 0]);
     }
 }
