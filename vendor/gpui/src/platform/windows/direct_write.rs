@@ -22,6 +22,25 @@ use windows_numerics::Vector2;
 
 use crate::*;
 
+/// ccx: a font of this family added with `add_fonts` draws every font's emoji (see vendor/README.md).
+const EMOJI_FAMILY: &str = "Twemoji COLRv0";
+
+/// ccx: the keycap sequences of `text` (digit, `#` or `*`, an optional U+FE0F, U+20E3) as UTF-16 (start, length).
+fn keycaps(text: &str) -> Vec<(u32, u32)> {
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let mut found = Vec::new();
+    for (end, _) in wide.iter().enumerate().filter(|(_, unit)| **unit == 0x20E3) {
+        let selector = usize::from(end > 0 && wide[end - 1] == 0xFE0F);
+        let Some(start) = end.checked_sub(selector + 1) else {
+            continue;
+        };
+        if matches!(wide[start], 0x23 | 0x2A | 0x30..=0x39) {
+            found.push((start as u32, (end + 1 - start) as u32));
+        }
+    }
+    found
+}
+
 #[derive(Debug)]
 struct FontInfo {
     font_family: String,
@@ -321,17 +340,40 @@ impl DirectWriteState {
         Ok(())
     }
 
+    // ccx: the code points the added emoji font should draw, if one was added.
+    fn emoji_ranges(&self) -> Result<Option<Vec<DWRITE_UNICODE_RANGE>>> {
+        unsafe {
+            let fonts = self.custom_font_collection.GetFontSet()?.GetMatchingFonts(
+                &HSTRING::from(EMOJI_FAMILY),
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+            )?;
+            if fonts.GetFontCount() == 0 {
+                return Ok(None);
+            }
+            let font = fonts.GetFontFaceReference(0)?.CreateFontFace()?;
+            let mut count = 0;
+            font.GetUnicodeRanges(None, &mut count).ok();
+            let mut ranges = vec![DWRITE_UNICODE_RANGE::default(); count as usize];
+            font.GetUnicodeRanges(Some(&mut ranges), &mut count)?;
+            Ok((!ranges.is_empty()).then_some(ranges))
+        }
+    }
+
     fn generate_font_fallbacks(
         &self,
-        fallbacks: &FontFallbacks,
+        fallbacks: Option<&FontFallbacks>,
     ) -> Result<Option<IDWriteFontFallback>> {
-        if fallbacks.fallback_list().is_empty() {
+        let fallback_list = fallbacks.map_or(&[][..], |fallbacks| fallbacks.fallback_list());
+        let emoji_ranges = self.emoji_ranges().log_err().flatten(); // ccx
+        if fallback_list.is_empty() && emoji_ranges.is_none() {
             return Ok(None);
         }
         unsafe {
             let builder = self.components.factory.CreateFontFallbackBuilder()?;
             let font_set = &self.system_font_collection.GetFontSet()?;
-            for family_name in fallbacks.fallback_list() {
+            for family_name in fallback_list {
                 let Some(fonts) = font_set
                     .GetMatchingFonts(
                         &HSTRING::from(family_name),
@@ -365,6 +407,18 @@ impl DirectWriteState {
                     &unicode_ranges,
                     &[target_family_name.as_ptr()],
                     None,
+                    None,
+                    None,
+                    1.0,
+                )?;
+            }
+            // ccx: before the system's fallbacks, which would pick Segoe UI Emoji.
+            if let Some(ranges) = emoji_ranges {
+                let family = HSTRING::from(EMOJI_FAMILY);
+                builder.AddMapping(
+                    &ranges,
+                    &[family.as_ptr()],
+                    &self.custom_font_collection,
                     None,
                     None,
                     1.0,
@@ -427,8 +481,7 @@ impl DirectWriteState {
             else {
                 continue;
             };
-            let fallbacks = font_fallbacks
-                .and_then(|fallbacks| self.generate_font_fallbacks(fallbacks).log_err().flatten());
+            let fallbacks = self.generate_font_fallbacks(font_fallbacks).log_err().flatten();
             let font_info = FontInfo {
                 font_family: family_name.to_owned(),
                 font_face,
@@ -640,6 +693,18 @@ impl DirectWriteState {
                 text_layout.SetFontStyle(font_info.font_face.GetStyle(), text_range)?;
                 text_layout.SetFontWeight(font_info.font_face.GetWeight(), text_range)?;
                 text_layout.SetTypography(&font_info.features, text_range)?;
+            }
+
+            // ccx: a keycap (1️⃣) starts with a digit the text font has, so no fallback would be asked for it.
+            if text.contains('\u{20E3}') && self.emoji_ranges().log_err().flatten().is_some() {
+                for (start, length) in keycaps(text) {
+                    let text_range = DWRITE_TEXT_RANGE {
+                        startPosition: start,
+                        length,
+                    };
+                    text_layout.SetFontCollection(&self.custom_font_collection, text_range)?;
+                    text_layout.SetFontFamilyName(&HSTRING::from(EMOJI_FAMILY), text_range)?;
+                }
             }
 
             let mut runs = Vec::new();
