@@ -141,9 +141,19 @@ impl SessionSignals {
 
     fn add(&mut self, kind: Kind, excerpt: &str, context: &str) {
         *self.counts.entry(kind).or_default() += 1;
-        self.signatures.extend(crate::targets::signature(kind, excerpt, context));
+        let cut = short(excerpt);
+        let context = short(context);
+        let excerpt = match kind {
+            Kind::ToolError | Kind::RepeatedFailure => short(&crate::targets::error_excerpt(excerpt, EXCERPT_CHARS)),
+            _ => cut.clone(),
+        };
+        // From the text as it is kept, because that is all a proposal is measured by later: a signature taken from the
+        // whole output may name an error the excerpt lost, and the change would look like it targets something never
+        // seen. `cut` is how proposals filed before 2026-12-25 kept a failure.
+        self.signatures.extend(crate::targets::signature(kind, &excerpt, &context));
+        self.signatures.extend(crate::targets::signature(kind, &cut, &context));
         if self.evidence.iter().filter(|e| e.kind == kind).count() < MAX_EVIDENCE {
-            self.evidence.push(Evidence { kind, excerpt: short(excerpt), context: short(context) });
+            self.evidence.push(Evidence { kind, excerpt, context });
         }
     }
 }
@@ -178,7 +188,10 @@ pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignal
     let mut failed: HashSet<(String, String)> = HashSet::new();
     // Read-only calls that succeeded since the last thing that could have changed a file.
     let mut read_seen: HashSet<(String, String)> = HashSet::new();
+    // The last thing that happened was a denied call.
+    let mut just_denied = false;
     for e in entries {
+        let after_denial = std::mem::take(&mut just_denied);
         match e {
             HistoryEntry::Message(Role::Assistant, t) => {
                 // Once per message, however often it comes up in it.
@@ -191,10 +204,21 @@ pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignal
             HistoryEntry::Peer(_) | HistoryEntry::Thinking(_) => {}
             HistoryEntry::Message(Role::User, t) => {
                 if is_interrupt(t) {
-                    s.add(Kind::Interrupt, t, &last_assistant);
+                    // The CLI ends the turn after a denial and says so: one thing the person did, not two.
+                    if !after_denial {
+                        s.add(Kind::Interrupt, t, &last_assistant);
+                    }
+                    continue;
+                }
+                if is_compaction(t) {
+                    // What was read before is no longer in the context, so reading it again is not waste.
+                    read_seen.clear();
                     continue;
                 }
                 s.user_turns += 1;
+                if is_ccx_prompt(t) {
+                    continue;
+                }
                 if !last_assistant.is_empty() && is_correction(t) {
                     s.add(Kind::Correction, t, &last_assistant);
                 }
@@ -231,7 +255,15 @@ pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignal
                     }
                     continue;
                 }
+                // The call was cut off by an interrupt, which has its own line.
+                if r.trim_start().starts_with("Interrupted by the user") {
+                    continue;
+                }
+                if name == "Bash" && is_empty_search(input.get("command").and_then(|c| c.as_str()).unwrap_or_default(), r) {
+                    continue;
+                }
                 if is_denial(r) {
+                    just_denied = true;
                     *s.denied_tools.entry(name.clone()).or_default() += 1;
                     s.add(Kind::Denial, r, &call);
                     continue;
@@ -273,8 +305,8 @@ fn acts(rest: &str) -> bool {
     while let Some(r) = FILLERS.iter().find_map(|f| rest.strip_prefix(f)) {
         rest = r;
     }
-    const ACTIONS: [&str; 25] = [
-        "editing", "edited", "edits", "changing", "changed", "modified", "building", "running", "testing", "committing",
+    const ACTIONS: [&str; 24] = [
+        "editing", "edited", "changing", "changed", "modified", "building", "running", "testing", "committing",
         "committed", "working", "partway", "mid-", "renaming", "redesigning", "holds", "holding", "swept", "uncommitted", "unfinished", "wrote", "ran ", "adding", "added",
     ];
     ACTIONS.iter().any(|w| rest.starts_with(w))
@@ -296,22 +328,83 @@ fn is_denial(r: &str) -> bool {
         || r.starts_with("User denied")
         || r.starts_with("The user doesn't want to proceed")
         || r.starts_with("Permission to use")
-        || r.starts_with("Interrupted by the user")
+}
+
+/// The CLI's summary of an earlier part of the conversation, which it saves as a user message.
+fn is_compaction(t: &str) -> bool {
+    t.trim_start().starts_with("This session is being continued from a previous conversation")
+}
+
+/// A message ccx sent for the person: they did not type it, so it is neither a correction nor an instruction they repeat.
+/// The texts are in `ccx-app` (`handoff.rs`, `chat/auto_merge_view.rs`).
+fn is_ccx_prompt(t: &str) -> bool {
+    const OURS: [&str; 3] = ["I am continuing earlier work from a previous session.", "I am moving this work to a fresh session.", "ccx could not merge `"];
+    OURS.iter().any(|p| t.trim_start().starts_with(p))
+}
+
+/// Whether a Bash call "failed" only because its last command, a search, found nothing: grep's exit code 1. The answer
+/// is right there, and it was the commonest failure in the evidence (a fifth of it, measured 2026-12-25).
+fn is_empty_search(command: &str, result: &str) -> bool {
+    let Some(output) = result.trim_start().strip_prefix("Exit code 1").filter(|r| !r.starts_with(|c: char| c.is_ascii_digit())) else { return false };
+    let (chain, stage) = last_command(command);
+    let mut words = stage.split_whitespace().skip_while(|w| matches!(*w, "rtk" | "proxy" | "CCX_RAW=1"));
+    if !words.next().is_some_and(|w| matches!(w, "grep" | "egrep" | "fgrep" | "rg")) {
+        return false;
+    }
+    // In `a && grep b` it may be `a` that failed; `cd` says so when it does.
+    let output = output.trim();
+    let silent = output.is_empty() || output.starts_with("(Bash returned no output)");
+    silent || (chain.iter().all(|c| c.trim_start().starts_with("cd ")) && !output.contains("cd: "))
+}
+
+/// The last command of a shell script: what `&&` or `||` runs before it, and the last stage of its own pipeline. Knows
+/// quotes, but not here-documents: a script that ends in one ends in its marker.
+fn last_command(script: &str) -> (Vec<&str>, &str) {
+    let s = script.trim_end();
+    let (mut chain, mut from, mut quote) = (Vec::new(), 0, None);
+    let mut it = s.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
+        match (quote, c) {
+            (Some('"') | None, '\\') => {
+                it.next();
+            }
+            (Some(q), _) if q == c => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, ';' | '\n') => {
+                chain.clear();
+                from = i + 1;
+            }
+            (None, '&' | '|') => {
+                let double = it.next_if(|n| n.1 == c).is_some();
+                match (c, double) {
+                    (_, true) => chain.push(&s[from..i]),
+                    // `2>&1` and `&>` are redirections.
+                    ('&', false) if s[..i].ends_with('>') || s[i + 1..].starts_with('>') => continue,
+                    ('&', false) => chain.clear(),
+                    _ => {}
+                }
+                from = i + if double { 2 } else { 1 };
+            }
+            _ => {}
+        }
+    }
+    (chain, s[from..].trim())
 }
 
 /// A user turn that pushes back. Only the start of the message counts, so "no worries" inside a longer request does not.
 pub fn is_correction(t: &str) -> bool {
-    let first: String = t.trim_start().chars().take(60).collect::<String>().to_lowercase();
+    // Apostrophes are often left out when typing, or curled by the keyboard.
+    let first: String = t.trim_start().chars().take(60).filter(|c| !matches!(c, '\'' | '\u{2019}')).collect::<String>().to_lowercase();
     let first = first.trim_start_matches(|c: char| !c.is_alphanumeric());
-    const STARTS: [&str; 14] = [
-        "no,", "no.", "no ", "nope", "don't", "dont ", "do not", "actually", "instead", "stop", "wrong", "that's not",
-        "thats not", "not what",
-    ];
+    const STARTS: [&str; 12] = ["no,", "no.", "no ", "nope", "dont ", "do not", "actually", "instead", "stop", "wrong", "thats not", "not what"];
     if first == "no" || STARTS.iter().any(|p| first.starts_with(p)) {
         // "no worries", "no problem", "no rush" are politeness, not corrections.
         return !["no worries", "no problem", "no rush", "no need to rush"].iter().any(|p| first.starts_with(p));
     }
-    ["you didn't", "you forgot", "i said", "i told you", "why did you", "that broke", "revert"].iter().any(|p| first.starts_with(p))
+    ["you didnt", "you forgot", "i said", "i told you", "i meant", "i didnt mean", "i didnt ask", "why did you", "why didnt you", "that broke", "revert"]
+        .iter()
+        .any(|p| first.starts_with(p))
 }
 
 fn one_line_input(v: &serde_json::Value) -> String {
@@ -382,26 +475,13 @@ impl Recurring {
     }
 }
 
-/// What makes two calls "the same" across sessions: the program and its first words for a shell command, else the
-/// whole call (shortened). Paths and arguments differ from session to session; the command's shape does not.
-fn call_shape(call: &str) -> String {
-    let norm = normalise(call);
-    if norm.starts_with("bash ") || norm.starts_with("powershell ") {
-        norm.split(' ').take(3).collect::<Vec<_>>().join(" ")
-    } else {
-        norm.chars().take(80).collect()
-    }
-}
-
-/// The key under which evidence of one kind groups across sessions; `None` for kinds with no stable shape (what the
+/// The key under which evidence of one kind groups across sessions; `None` for what has no stable shape (what the
 /// user said is covered by [`repeated_instructions`]).
 fn friction_shape(e: &Evidence) -> Option<String> {
     match e.kind {
-        Kind::Correction | Kind::Interrupt => None,
         // The clash itself recurs, whatever Claude was running when it noticed.
         Kind::OtherSession => Some(String::new()),
-        Kind::FilterRecovery => Some(call_shape(&e.excerpt)),
-        _ => Some(call_shape(&e.context)),
+        _ => crate::targets::recurring_key(e.kind, &e.excerpt, &e.context),
     }
 }
 
@@ -439,7 +519,7 @@ fn normalise(s: &str) -> String {
 pub fn user_turns(path: &Path) -> Vec<String> {
     ccx_history::load_messages(path, usize::MAX)
         .into_iter()
-        .filter(|(r, t)| *r == Role::User && !is_interrupt(t))
+        .filter(|(r, t)| *r == Role::User && !is_interrupt(t) && !is_compaction(t) && !is_ccx_prompt(t))
         .map(|(_, t)| t)
         .collect()
 }
@@ -487,6 +567,79 @@ mod tests {
         assert_eq!(c.context, "I ran cargo build.");
         assert!(s.worth_a_retro());
         assert_eq!(s.friction(), 5);
+    }
+
+    #[test]
+    fn a_search_that_found_nothing_is_not_a_failed_call() {
+        for ok in [
+            "grep -n foo a.rs",
+            "cd \"/c/a b\" && rtk grep -rn \"a;b|c && d\" src",
+            "ls src; git diff --stat; rtk proxy git status --short | grep -E 'x|y'",
+            "rtk read a.rs 2>&1\nCCX_RAW=1 grep it\\'s b.rs",
+        ] {
+            assert!(is_empty_search(ok, "Exit code 1\nsome earlier output"), "{ok}");
+        }
+        for bad in [
+            "grep foo a.rs | head -5; cargo build",
+            "python build.py && grep x out.txt",
+            "grep x a.rs && python run.py",
+            "cat > x.py <<'E'\ngrep\nE",
+            "mygrep x",
+            "",
+        ] {
+            assert!(!is_empty_search(bad, "Exit code 1\nsome earlier output"), "{bad}");
+        }
+        assert!(is_empty_search("git fetch -q && grep x a", "Exit code 1 (Bash returned no output)"), "nothing complained");
+        assert!(!is_empty_search("cd nowhere && grep x a", "Exit code 1\nbash: line 1: cd: nowhere: No such file or directory"));
+        assert!(!is_empty_search("grep x a", "Exit code 2\ngrep: a: No such file or directory"));
+        assert!(!is_empty_search("grep x a", "Exit code 127\nnot found"));
+        let s = from_history("g", &[user("look"), tool("Bash", "grep x a", "Exit code 1", true), tool("Bash", "grep x a", "Exit code 1", true)]);
+        assert!(s.evidence.is_empty() && s.tool_calls == 2, "{s:#?}");
+    }
+
+    #[test]
+    fn what_the_cli_or_ccx_wrote_is_not_what_the_person_said() {
+        let summary = "This session is being continued from a previous conversation that ran out of context. Resume directly.";
+        let read = || HistoryEntry::Tool { id: "r".into(), name: "Read".into(), input: json!({ "file_path": "a.rs" }), result: Some("x".into()), is_error: false };
+        let s = from_history("c", &[user("go"), read(), user(summary), read(), asst("Done."), user("ccx could not merge `w` into `master` because of conflicts in: a.rs.")]);
+        assert_eq!(s.user_turns, 2, "the merge notice starts a turn, the summary does not");
+        assert_eq!(s.count(Kind::RepeatedRead), 0, "the first read went with the compaction: {s:#?}");
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("s.jsonl");
+        let line = |t: &str| json!({"type":"user","message":{"role":"user","content":t}}).to_string();
+        std::fs::write(&f, [line("typed by hand"), line(summary), line("I am continuing earlier work from a previous session. Read the files.")].join("\n")).unwrap();
+        assert_eq!(user_turns(&f), ["typed by hand"]);
+    }
+
+    #[test]
+    fn stopping_at_a_permission_card_counts_once() {
+        let denied = tool("Bash", "rm x", "The user doesn't want to proceed with this tool use.", true);
+        let s = from_history("d", &[user("go"), denied, user("[Request interrupted by user for tool use]")]);
+        assert_eq!((s.count(Kind::Denial), s.count(Kind::Interrupt), s.friction()), (1, 0, 1));
+        let cut = tool("Bash", "sleep 9", "Interrupted by the user.", true);
+        let s = from_history("i", &[user("go"), cut, user("[Request interrupted by user]")]);
+        assert_eq!((s.count(Kind::Denial), s.count(Kind::Interrupt), s.friction()), (0, 1, 1));
+    }
+
+    #[test]
+    fn corrections_are_heard_without_apostrophes_too() {
+        for yes in ["i meant the list above the message box", "why didnt you pull and push? do that", "Why didn\u{2019}t you push?", "Don't do that", "dont do the casing thing", "I didn't mean inline"] {
+            assert!(is_correction(yes), "{yes}");
+        }
+        for no in ["i meaning-checked it", "no worries", "note that it is slow", "donate button please", "can you push it"] {
+            assert!(!is_correction(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn the_excerpt_and_the_signature_of_a_long_failure_agree() {
+        let noise = "one more line of ordinary output ".repeat(60);
+        let s = from_history("l", &[user("go"), tool("Bash", "python x.py", &format!("Exit code 1 {noise} ModuleNotFoundError: No module named PIL"), true)]);
+        let e = &s.evidence[0];
+        assert!(e.excerpt.contains("ModuleNotFoundError") && e.excerpt.chars().count() <= EXCERPT_CHARS + 1, "{}", e.excerpt);
+        assert!(s.signatures.contains(&crate::targets::signature(e.kind, &e.excerpt, &e.context).unwrap()));
+        // What a proposal filed before kept: the start of the output only.
+        assert!(s.signatures.contains("fail|python|"), "{:?}", s.signatures);
     }
 
     #[test]
@@ -546,6 +699,7 @@ mod tests {
             "The overlay hides when another session is shown.",
             "Block commits that include only the other session's files.",
             "Wakes from other sessions are rate limited.",
+            "A live test of the whole path: another session edits line 1 and ChatGPT edits line 8.",
         ] {
             assert_eq!(other_session_report(talk), None, "{talk}");
         }

@@ -85,14 +85,12 @@ pub(super) fn dollars(usd: f64, places: usize) -> Option<String> {
     (usd > 0.0).then(|| format!("${usd:.places$}"))
 }
 
-/// Add a finished run's cost to the weekly ledger (not in tests).
-pub(super) fn record_spend(usd: f64, what: &str) {
+/// The weekly spend log retro and skill eval runs add their cost to (not in tests).
+fn spend_log() -> Option<PathBuf> {
     if cfg!(test) {
-        return;
+        return None;
     }
-    if let Some(p) = ccx_workflow::spend::SpendLog::default_path() {
-        ccx_workflow::spend::record_to(&p, usd, what);
-    }
+    ccx_workflow::spend::SpendLog::default_path()
 }
 
 /// The token ledger retro and skill eval runs add their usage to (not in tests).
@@ -252,6 +250,7 @@ impl ChatView {
             cwd: std::env::temp_dir().join("ccx-retro"),
             account: self.accounts.one_shot_pin(self.settings.retro_account),
             ledger: usage_ledger(),
+            spend: spend_log(),
         };
         (Box::new(run), agent)
     }
@@ -309,7 +308,6 @@ impl ChatView {
                 match r {
                     Ok((rep, inbox)) => {
                         this.improve.inbox = inbox;
-                        record_spend(rep.cost_usd, "retro");
                         let cost = dollars(rep.cost_usd, 3).map(|c| format!(" ({c})")).unwrap_or_default();
                         let msg = if rep.signals.evidence.is_empty() {
                             "Retro: no friction found in this session; nothing to propose.".to_owned()
@@ -467,7 +465,6 @@ impl ChatView {
                 match r {
                     Ok(Some((rep, inbox))) => {
                         this.improve.inbox = inbox;
-                        record_spend(rep.cost_usd, "retro");
                         ccx_log::info!("auto retro for {id}: {} proposals (${:.3})", rep.added, rep.cost_usd);
                         if rep.added > 0 {
                             let n = rep.added;
@@ -500,7 +497,7 @@ impl ChatView {
             return cx.notify();
         }
         self.improve.eval_confirm = None;
-        let run = ccx_workflow::skill_eval::EvalRun { program: self.opts.claude.clone(), model: EVAL_MODEL.into(), budget_usd: EVAL_RUN_BUDGET_USD, timeout: EVAL_TIMEOUT, scratch: std::env::temp_dir().join("ccx-skill-eval"), account: self.accounts.one_shot_pin(self.settings.retro_account), ledger: usage_ledger() };
+        let run = ccx_workflow::skill_eval::EvalRun { program: self.opts.claude.clone(), model: EVAL_MODEL.into(), budget_usd: EVAL_RUN_BUDGET_USD, timeout: EVAL_TIMEOUT, scratch: std::env::temp_dir().join("ccx-skill-eval"), account: self.accounts.one_shot_pin(self.settings.retro_account), ledger: usage_ledger(), spend: spend_log() };
         if let Err(e) = self.spend_gate(run.worst_case_usd()) {
             self.toast(Notice::Error(format!("Evaluation not started: {e}")));
             return cx.notify();
@@ -530,7 +527,6 @@ impl ChatView {
                 match r {
                     Ok((res, inbox)) => {
                         this.improve.inbox = inbox;
-                        record_spend(res.cost_usd, "skill_eval");
                         this.toast(Notice::Info(res.summary()));
                     }
                     Err(e) => {
@@ -555,7 +551,16 @@ impl ChatView {
         }
     }
 
+    /// Read the inbox again before changing it: a retro or another ccx window may have added to it or decided something,
+    /// and saving the copy in memory would drop that.
+    fn reload_inbox(&mut self) {
+        if let Some(path) = Inbox::default_path().filter(|_| !cfg!(test)) {
+            self.improve.inbox = Inbox::load(&path);
+        }
+    }
+
     fn accept_proposal(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.reload_inbox();
         let Some(p) = self.improve.inbox.get(id).cloned() else { return };
         if p.kind == ProposalKind::PermissionRule && self.improve.confirm != Some(id) {
             self.improve.confirm = Some(id);
@@ -571,10 +576,6 @@ impl ChatView {
             }
             self.improve.editing = None;
             self.save_inbox();
-        }
-        // Re-read first: another ccx window or a retro may have changed the inbox.
-        if let Some(path) = Inbox::default_path().filter(|_| !cfg!(test)) {
-            self.improve.inbox = Inbox::load(&path);
         }
         let baseline = ccx_history::LocalBackend::default_dir()
             .and_then(|d| ccx_history::session_path(&d, &p.session_id))
@@ -610,6 +611,7 @@ impl ChatView {
     }
 
     fn save_edit_proposal(&mut self, id: u64, text: String, cx: &mut Context<Self>) {
+        self.reload_inbox();
         match self.improve.inbox.edit(id, &text) {
             Ok(()) => {
                 self.improve.editing = None;
@@ -647,6 +649,7 @@ impl ChatView {
             self.improve.editing = None;
         }
         self.improve.rejecting = None;
+        self.reload_inbox();
         if let Err(e) = self.improve.inbox.reject(id, &reason) {
             ccx_log::warn!("reject {id}: {e}");
         }
@@ -656,6 +659,7 @@ impl ChatView {
     }
 
     fn revert_proposal(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.reload_inbox();
         match self.improve.inbox.revert(id) {
             Ok(()) => self.toast(Notice::Info("Improvement reverted.".into())),
             Err(e) => self.toast(Notice::Error(format!("Could not revert: {e}"))),

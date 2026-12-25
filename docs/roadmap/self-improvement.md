@@ -12,3 +12,12 @@ changes have a verdict, and see how many removals get accepted.
 | S5 | **Give accepted notes something to do:** "Start a session for this" or "Add to backlog" | 5 accepted notes changed no file and started no work | A button on the note; the prompt is the note and its evidence | No accepted note is left without an action or a "done" |
 | S6 | **Promote what several projects learn.** The same proposal in 2 or more projects is offered as a line in ccx's own prompt addition for this user | Lessons stay in one CLAUDE.md, and the global one is never a target | Matched on the [signature](../design/automation.md#w6-self-improvement-loop) of the failure; stored by ccx, shown and removable in Settings | A second project does not have to fail first |
 | S7 | **Mine long successful routines, not only failures.** A run of the same calls repeated across sessions is proposed as one script or workflow | Signals only record friction, huge outputs and repeated instructions, so a routine that always works and takes 6 turns is never seen | Count repeated command-shape sequences in history (no tokens), add the top ones to the retro's evidence | A proposal removes whole turns, shown by turn counts before and after |
+
+Unmeasured, from the [2026-12-25 audit](../findings/retro-audit-2026-12-25.md):
+
+- What a retro costs without MCP schemas: compare `cache_write` on the `retro` lines of `ledger.jsonl` before and after
+  2026-12-25 (10 of the last 14 were 49k to 58k tokens). Done when 5 retros have run since.
+- Whether the cleaned evidence gets more proposals accepted, and whether the suggestion thresholds still fit now that
+  searches that found nothing are not failures (they were checked with those counted).
+- A `codex exec` retro still starts the MCP servers of the user's Codex config: find a way to leave them out that keeps
+  the model set there.

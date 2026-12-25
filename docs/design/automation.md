@@ -98,18 +98,25 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    call had to fetch (`recovery`: an unfiltered re-run, a saved full output opened, a refused read done anyway) counts
    as waste. Calls auto mode gave no verdict on because a hook rewrote them after review are skipped: ccx handles
    those, not the user. Other failures from the user's own setup (hooks, permission rules) still count.
-2. **Retro** (`retro`): one capped `claude -p` run on sonnet with no tools and no saved session, answering a JSON
-   schema (`fixtures/claude/retro_json_schema.json`). Its prompt carries rules learned from the owner's 7 rejections
+   Also skipped: a script whose last command is a search that found nothing (exit code 1), the CLI's compaction summary
+   (saved as a user message; it also resets what counts as a repeated read) and messages ccx sends for the person. A
+   failure's excerpt keeps the text around its error message, or the start and the end.
+2. **Retro** (`retro`): one capped `claude -p` run on sonnet with no tools, no MCP servers (`--strict-mcp-config`:
+   `--tools ""` leaves their schemas in the request, [findings](../findings/retro-audit-2026-12-25.md)) and no saved
+   session, answering a JSON schema (`fixtures/claude/retro_json_schema.json`). A proposal that cites no evidence is
+   dropped. Its prompt carries rules learned from the owner's 7 rejections
    (2026-12-11; 4 were guard clashes with other sessions, 1 a one-off port workflow, 1 a duplicate): no CLAUDE.md line for
-   a refusal by ccx's own guard (a `note` naming the message instead), nothing standing for a bounded effort, and no
+   a refusal by ccx's own guard or a quirk of a general tool such as rtk (a `note` naming it instead), nothing standing for a bounded effort, and no
    rewording of a rule CLAUDE.md already has (also checked in code: such a CLAUDE.md line is dropped before filing). A
-   CLAUDE.md over 8,000 characters is shown as its start plus its last 3,000 (retro lines are appended at the end), and
-   earlier decisions are listed as one line each, the newest 40. It may propose fixes to the user's own setup, but never a
+   CLAUDE.md over 16,000 characters is shown as its start plus its last 6,000 (retro lines are appended at the end), and
+   earlier decisions are listed as one line each, the newest 40, without accepted lines that stand in the CLAUDE.md
+   shown. `cargo run -p ccx-workflow --example retro_prompt -- <session.jsonl> [--full]` prints what a retro would be
+   given, at no cost. It may propose fixes to the user's own setup, but never a
    hook change or one-call-per-response batching to dodge auto mode's no-verdict failures. A session with enough friction suggests one, until a retro has run on it (recorded in `improvements.json`): after that it is never suggested again and gets no automatic one, though the session menu can still run one. Clicking the "Retro suggested" chip asks "Run a retro?" first (Run or Cancel). A session that ends a turn in the background with that much friction is also marked in the sidebar (a "Done, retro suggested" line, or a ↻ glyph on its saved row) until it is opened or its retro runs. Run it from the session menu, or automatically per folder
    (`auto_retro`, off by default, only when the signals justify it, at most hourly).
    A retro reviews one session but also sees the folder's newest 20 (worktrees included): sentences typed in 3 or more
-   of them and friction that recurs in 3 or more (the same failed or denied command shape, huge outputs, clashes with
-   other sessions) are added to its evidence as "recurring in N recent sessions" and proposals are told to prefer
+   of them and friction that recurs in 3 or more (the same error message, or without one the same program and script;
+   a denied program; huge outputs of one program or file; clashes with other sessions) are added to its evidence as "recurring in N recent sessions" and proposals are told to prefer
    them. These cost no extra tokens beyond the few evidence lines. Not yet measured: whether proposals made from
    recurring evidence get accepted more often than one-off ones.
    A git worktree counts as its project throughout: proposals are filed under (and applied to) the main checkout, and
@@ -139,12 +146,12 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    and the text must keep the front matter (same `name`, a `description`) and stay under 12,000 characters. Accept
    writes it with a backup; Revert restores the backup, unless the file was edited by hand since. **Evaluate** (two
    clicks, up to $0.90) makes two throwaway git worktrees of the project at `HEAD`, one with the current skill and one
-   with the proposal, runs the task in each (`--tools Read,Grep,Glob,Skill`, no saved session, $0.30 cap each), then a
+   with the proposal, runs the task in each (`--tools Read,Grep,Glob,Skill`, no MCP servers, no saved session, $0.30 cap each), then a
    tool-less judge run picks the better answer without being told which is new (the order alternates). The result
    (better, same, worse, and each side's turns and cost) shows on the proposal; it informs the reviewer and never
    accepts anything. The worktrees are removed afterwards.
 7. **Weekly spend cap** (`retro_weekly_cap_usd`, default $2, 0 = off): retros (manual and automatic) and skill
-   evaluations add what the CLI reported to `%APPDATA%\ccx\retro_spend.json`. A run whose worst case (its
+   evaluations add what the CLI reported to `%APPDATA%\ccx\retro_spend.json`, failed runs included. A run whose worst case (its
    `--max-budget-usd`, three times that for an evaluation) would pass the cap in the last 7 days does not start. The
    cap and the week's spend show in the Self-improvement view.
 8. **Account** (`retro_account`, default the active one): retros and evaluations can run on another stored account

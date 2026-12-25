@@ -51,6 +51,8 @@ into `target-shot\` the first time. `shots\` is gitignored.
 | [findings/test-wait-2026-12-12.md](findings/test-wait-2026-12-12.md) | Where the wait for `cargo test --workspace` goes |
 | [findings/commit-mine-real-claude-2026-12-11.md](findings/commit-mine-real-claude-2026-12-11.md) | `ccx commit-mine` partial commits and shell-edit splits with a real `claude` |
 | [findings/retro-review-2026-12-18.md](findings/retro-review-2026-12-18.md) | What retros produced, which rejections point at ccx, what is built |
+| [findings/retro-audit-2026-12-24.md](findings/retro-audit-2026-12-24.md) | Retro outcomes 12-18 to 12-24, wrong bulk-output refusals, auto mode and rewriting hooks |
+| [findings/retro-audit-2026-12-25.md](findings/retro-audit-2026-12-25.md) | What a retro is given and pays for: MCP schemas, compaction text as evidence, searches counted as failures |
 
 ## Roadmap (unfinished)
 
