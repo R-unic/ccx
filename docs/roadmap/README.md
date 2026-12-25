@@ -17,16 +17,15 @@
 | [plain-language.md](plain-language.md) | M14: permissions, tool cards, start screen and errors rewritten in plain words for non-developers, no toggle, planned |
 | [self-improvement.md](self-improvement.md) | S-series: what the self-improvement loop still cannot do, planned |
 | [accounts.md](accounts.md) | X8: sessions on different accounts at once, built; real two-account check open |
-| [multi-session.md](multi-session.md) | Shared checkouts: messaging, conflict guard, build lock, committing only your changes, waiting for another session and a build lock for PowerShell built (the middle two not yet run with a real `claude`); isolation and a server registry planned |
+| [multi-session.md](multi-session.md) | Shared checkouts: messaging, conflict guard, build lock, separate copies, committing only your changes, waiting for another session and a build lock for PowerShell built and measured (some not yet run with a real `claude`); across accounts and a server registry planned |
 | [../design/telemetry.md](../design/telemetry.md) | T-series: optional, off-by-default telemetry with a first-start prompt, planned |
 
 ## Suggested order
 
 1. **Verify what is already built** and cheap to check: Remote Control from a phone, a self-update from a real release.
-2. **Isolation that is easy to take** ([multi-session step 4](multi-session.md#step-4-isolation-that-is-easy-to-take)):
-   other sessions' work is 12 % of weighted tokens, unchanged by the guard
-   ([audit](../findings/usage-audit-2026-12-13.md)). Then speed: live turns are 73 % tools and 23 % model, and approval
-   waits 0.1 %.
+2. **Speed:** live turns are 73 % tools and 23 % model, and approval waits 0.1 %
+   ([audit](../findings/usage-audit-2026-12-13.md)). Other sessions' work is down from 12 % of weighted tokens to
+   3-5 % ([figures](../findings/measurements.md#the-guard-after-17-days-2026-12-25)).
 3. **Context size and outcome quality** (M10): 70 % of token cost is in responses with over 200K of context. Run the outcome
    benchmark's (M10.0) baseline, then measure handoff at task boundaries (M10.1).
 4. **Performance:** idle CPU, then the unmeasured switch and fps targets.

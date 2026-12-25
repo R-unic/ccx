@@ -1,4 +1,4 @@
-# Session messaging and shared checkouts (steps 0 to 3, 6, 7a and 9 built, 4 in part; 5, 7b and 8 planned)
+# Session messaging and shared checkouts (steps 0 to 4, 6, 7a and 9 built; 5, 7b and 8 planned)
 
 **Gain:** fewer turns lost to "another session has …": waiting on a locked build, debugging someone else's half-finished
 edit, untangling a commit, or leaving finished work uncommitted. Parallel sessions can also be seen talking to each
@@ -47,10 +47,9 @@ calls other than `git add`, `git commit` and builds. Still open:
 - **Verify against the real CLI**: the edit warning's `additionalContext`, and a refused commit
   ([verification](verification.md)). The `if` filters and the context after a failed build are checked
   ([finding](../findings/cli-protocol.md#hooks-after-a-failed-bash-call-cli-21339-2026-12-08)).
-- **Measure:** after two weeks with both on, run `tools/usage_audit/interference.py` over those weeks and
-  `tools/usage_audit/guard_report.py`. Record both next to the
-  [baseline](../findings/measurements.md#what-other-sessions-work-costs-conflict-guard-baseline-2026-12-08). Remove
-  what does not move the numbers.
+- **Measured (2026-12-25, [figures](../findings/measurements.md#the-guard-after-17-days-2026-12-25)):** flagged
+  responses fell from 9.7-12.4 % of weighted tokens (12-08 to 12-13) to 2.8-5.5 % (12-14 to 12-25). Worktrees, separate
+  copies and the guard all changed, so no part is credited and nothing is removed. Run it again after a month.
 
 ## Step 4: isolation that is easy to take
 
@@ -59,15 +58,19 @@ found interference unchanged with the guard on (12.2 % of weighted tokens) and w
 against 11.0 %, 7 transcripts). Few sessions use the existing worktree option, so ease of use is the thing to build.
 
 - **Built (2026-12-13):** a new session turns the separate copy on while another works in the folder
-  ([design](../design/sessions.md#separate-copy-for-a-busy-folder)). Not measured: rerun
-  `tools/usage_audit/interference.py` after two weeks and compare with 12.2 %.
+  ([design](../design/sessions.md#separate-copy-for-a-busy-folder)). Flagged share since: 2.8-5.5 % against 12.2 % (same
+  caveat as above).
 - **Built (2026-12-22):** **Merge and remove** in the git panel; conflicts stop and are shown
   ([design](../design/features.md#x2-git-and-worktrees)). Not checked: removal while a real `claude` has just stopped
   (the folder may stay locked for a moment; ccx retries for 5 s), and that a real model answers the next message in the
   main checkout with the conversation intact (the CLI's resume was checked without a model, and the view moves there).
-- Give each worktree its own build output where the project pins a shared one (here: set `CARGO_TARGET_DIR`). Record
-  the disk and cold-build cost before keeping this.
-- Rules that say "commit on the current branch" mean the worktree branch there; check that Claude follows them.
+- **Not built (2026-12-25): a build output per copy** where the project pins a shared one (here
+  `.cargo/config.toml`). It costs 3.3 GB and 5 min 48 s of cold build per copy
+  ([figures](../findings/measurements.md#a-build-output-per-separate-copy-2026-12-25)), against a clash seen a few
+  times. A session that hits it sets `CARGO_TARGET_DIR` itself (`CLAUDE.md`). Look again if clashes recur, with a few
+  reused output folders rather than one per copy.
+- **Checked (2026-12-25):** "commit on the current branch" is followed in worktrees: no worktree session among 56 since
+  12-18 switched to or committed on `master` in the main checkout.
 
 ## Step 5: across accounts
 
@@ -88,15 +91,15 @@ it this removes is not known. Still open:
   hook's `tool_response.originalFile` is present for large files (saved transcripts often drop it; the hooks' own copy
   covers that).
 - **A plain `git commit` of a shared file is only warned about, as it runs**, so the advice arrives after the commit.
-  Refusing it once, like a commit of another session's files, would reach Claude in time. Decide after seeing
-  `commit` and `commit_mine` rows in `guard\log.jsonl`.
+  Not worth refusing once instead: 3 warnings in the 56 sessions since 12-22 (decided 2026-12-25).
 - **PowerShell:** the command works there only if its output is piped (`ccx.exe` is a windowed program, which
   PowerShell does not wait for otherwise). Not checked; the guard names the Bash form.
 - **Speed:** 1.6 s for one shared file, 3.6 s once 30 of another session's edits are pending
   ([figures](../findings/measurements.md#cost-of-the-guard-and-build-lock-2026-12-08)). Not broken down; fewer git
   process starts per merge is the likely cut, if the wait is felt.
-- **Measure:** commit and staging episodes in `interference.py`, before and after. It went in before the two-week
-  measurement of steps 2 and 3 was done, so their effects cannot be told apart.
+- **Measured (2026-12-25):** commit and staging mentions fell from 3.9-6.0 % of responses to 1.0-2.3 %; 34 of 49
+  runs committed everything, 5 partly, 10 nothing (none after 12-11). It went in before steps 2 and 3 were measured, so
+  their effects cannot be told apart.
 - **Partial commits (2026-12-11):** a file that cannot be split is now left out instead of stopping the commit, and
   shell edits in a shared file are split when the other session's edits are all on record. Before: 16 of about 52
   runs committed nothing (5 named another session's file, 5 shell edits, 4 shared lines, 2 a clean path). Measure:
@@ -120,8 +123,7 @@ shows the waiting session surviving idle exit and resuming on the notice. Still 
 - **A closed session sends no notice**, because ccx kills the process. If waiters are often left this way, ccx could
   tell them itself.
 - **Whether Claude takes the advice** to subscribe and end its turn is not checked.
-- **Measure:** broken-build episodes in `interference.py`, before and after. 7a went in before the two-week measurement
-  of steps 2 and 3, so that one now includes it and their effects cannot be told apart.
+- **Measured (2026-12-25):** too few broken-build mentions to judge: 2 to 13 responses per period, no trend.
 
 **7b, only if 7a falls short:** idle does not mean fixed. A session can end its turn with the files still broken, for
 example to ask its user something. ccx would then wait for the ledger instead: send the follow-up once the blocking
@@ -173,8 +175,8 @@ session's remaining locks at the end of its turn. Still open:
 - **The PowerShell tool's default timeout** was not seen; it is taken to be the Bash tool's. It only sets when a
   holder whose release never came expires.
 - **Whether an interrupted Bash call** also gets no Post event (the app's releases cover it either way).
-- **Measure:** `lock` rows in `guard\log.jsonl`, which now record the tool (`"tool"`), and `call_end` and `turn_end`
-  rows, which count locks left by interrupted or refused builds.
+- **Measured (2026-12-25):** `held` rows since 12-08: 152 from PowerShell, 2,676 from Bash (one per hook run, so a
+  call can count more than once). The app released 11 locks when a call's result arrived, none at the end of a turn.
 - **Follow-up, not worth building yet:** the commit guard (`git add`, `git commit`) is still Bash only. In transcripts
   from 2026-12-07 to 2026-12-11, 1 of 398 `git add`/`git commit` calls went through PowerShell (and none of 52
   `commit-mine` calls), so a PowerShell guard would cover almost nothing. Recount if that share grows;
@@ -182,5 +184,6 @@ session's remaining locks at the end of its turn. Still open:
 
 ## Order and measurement
 
-The rest of step 4 (merging, build output) as they are felt. Step 8 only if its count comes to justify it, and 5 with X8. Each step has an off switch and logs its runs to
-`guard\log.jsonl`. Steps 2 and 3 are measured as described above (6, 7a and 9 are already in).
+What is left needs a real `claude` (the checks under steps 3, 4, 6 and 7a), X8 (step 5), or a count that does not yet
+justify it (step 8, 7b). Each step has an off switch and logs its runs to `guard\log.jsonl`; run
+`tools/usage_audit/interference.py` and `guard_report.py` again after a month.

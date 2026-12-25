@@ -299,6 +299,12 @@ claimed.
   parse all of them start: since 12-22, 26,441 lock hook runs against 3,185 shell calls, and 1,472 seconds in which one
   session started exactly 12.
 
+### A build output per separate copy (2026-12-25)
+
+`cargo nextest run -p ccx-git -p ccx-workflow -p ccx-app` into an empty `CARGO_TARGET_DIR`, debug, while other sessions
+built: **5 min 48 s** to the end of compilation (folder creation to cargo's last write) and **3.3 GB**. D: had 41 GB
+free before and 37 GB after. A whole-workspace build would cost more.
+
 ### Cost of the guard and build lock (2026-12-08)
 
 `python -I tools/guard_bench.py <release ccx.exe> 30`: 30 runs per path on this PC, a throwaway repo, `APPDATA`
