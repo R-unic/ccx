@@ -144,6 +144,12 @@ impl ChatView {
         Some(div().w_full().flex().justify_center().px_6().pt_1().child(div().w_full().max_w(px(self.settings.width.px())).child(card)))
     }
 
+    /// Whether something is still working through the current list: a turn, or a background task, whose end (and the
+    /// moment after it) brings a turn of its own.
+    pub(super) fn tasks_working(&self) -> bool {
+        self.busy() || self.transcript.background_busy()
+    }
+
     /// One collapsible checklist.
     fn checklist(&self, n: usize, pinned: bool, cx: &mut Context<Self>) -> AnyElement {
         let list = &self.task_lists[n];
@@ -152,7 +158,7 @@ impl ChatView {
         // Only the newest list can still be worked on.
         let latest = n + 1 == self.task_lists.len();
         let waiting = latest && !self.transcript.permissions.is_empty();
-        let running = latest && list.open() && self.busy() && !waiting;
+        let running = latest && list.open() && self.tasks_working() && !waiting;
         let collapsed = self.tasks_collapsed.contains(&item_ix);
         let (label, mark, color) = if done == total {
             ("Tasks".to_owned(), "✓", theme::ok())

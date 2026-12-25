@@ -45,6 +45,8 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
 - **Background tasks:** a card above the composer lists the shells and agents still running, each with how long it has
   run; a row opens its output. **stop** on a row, or in the output view, ends that task (the CLI's `stop_task`
   request, and Claude is told); it is there only while the session's process is alive, and a refusal shows in the chat.
+- **Task list:** Claude's checklist sits above the composer while it is current. With open tasks it reads "Paused" only
+  when nothing is working on it: between turns, a running background task keeps it shown as in progress.
 - **Dialogs:** Settings, Accounts, Git, Workflows, Prompts, Branches, Improvements, Token history, search and the quick
   switcher cover the window, one at a time: opening one closes the one before (`only_dialog` in `chat/pages.rs`). Esc
   closes an open list inside the dialog, then the dialog, and only with none open does it reach a card or the turn.

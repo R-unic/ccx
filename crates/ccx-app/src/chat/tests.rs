@@ -1508,6 +1508,24 @@ fn mcp_servers_turned_off_in_a_session_are_turned_off_again_when_it_restarts(cx:
     assert_eq!(view.read_with(cx, |v, _| status(v)).as_deref(), Some("connected"));
 }
 
+/// The task list is not paused between turns while a background task runs, nor in the moment before its end starts the
+/// next turn.
+#[gpui::test]
+fn a_task_list_keeps_working_while_a_background_task_runs(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    view.update(cx, |v, cx| v.submit("go".into(), cx));
+    wait_for(&view, cx, "the turn to end", |v| v.turns == 1 && !v.busy() && !v.turn_active);
+    view.update(cx, |v, _| {
+        assert!(!v.tasks_working(), "nothing runs: an open list is paused");
+        v.transcript.background.push(ccx_proto::BackgroundTask { task_id: "b1".into(), task_type: "local_bash".into(), description: "tests".into() });
+        assert!(v.tasks_working());
+        v.transcript.background.clear();
+        v.transcript.background_ended = Some(Instant::now());
+        assert!(v.tasks_working(), "the task's notification turn may still start");
+    });
+}
+
 /// A settings change that needs a restart leaves a process with a background task running, and restarts it once the
 /// task (and the settle time after it) is over.
 #[gpui::test]
