@@ -25,7 +25,7 @@ members = [
     "tools/mock-cswap",
     "tools/wiki",
 ]
-exclude = ["proto"]
+exclude = ["proto", "vendor/gpui"]
 
 [workspace.package]
 version = "0.61.0"
@@ -57,6 +57,10 @@ ccx-session = { path = "crates/ccx-session" }
 ccx-tray = { path = "crates/ccx-tray" }
 ccx-term = { path = "crates/ccx-term" }
 ccx-workflow = { path = "crates/ccx-workflow" }
+
+# GPUI 0.2.2 with one change for the bundled emoji font: see vendor/README.md.
+[patch.crates-io]
+gpui = { path = "vendor/gpui" }
 
 # Same settings as proto/ so the GPUI dependency artifacts in D:/ccx-target are reused.
 [profile.release]
