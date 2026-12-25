@@ -266,6 +266,39 @@ flagged responses, 2 matched a port or server word, and both were about porting 
 already in use. So the group is build locks and other contention, and dev server sharing (multi-session step 8) has no
 episode to remove.
 
+### The guard after 17 days (2026-12-25)
+
+`interference.py` by period (all projects, same method) and `guard_report.py 2026-12-08`. The task mix differs between
+periods and worktree sessions, separate copies for a busy folder and the guard all changed, so no single cause is
+claimed.
+
+| Period | Transcripts | Flagged share (whole runs) | Commit/staging share of responses | Broken-build responses |
+|---|---|---|---|---|
+| 12-08 to 12-10 | 156 | 9.7 % (40.2 %) | 3.9 % | 11 |
+| 12-11 to 12-13 | 148 | 12.4 % (33.5 %) | 6.0 % | 11 |
+| 12-14 to 12-17 | 79 | 5.5 % (10.2 %) | 2.3 % | 2 |
+| 12-18 to 12-21 | 160 | 2.8 % (20.3 %) | 1.0 % | 13 |
+| 12-22 to 12-25 | 62 | 4.3 % (21.3 %) | 2.1 % | 4 |
+
+- **Guard log, 12-08 to 12-25:** 556 sessions; 73 commits refused and 89 warned; 43 edit warnings; 78 builds waited, 77
+  were advised and 91 redirected (142.7 min of lock waits in all). Since 12-22: 3 commit warnings, 1 edit warning and
+  no lock wait in 56 sessions.
+- **`ccx commit-mine`:** 49 runs: 34 committed, 5 partial, 10 refused (20 %, against 31 % before partial commits). After
+  12-11: 4 committed, 1 partial, none refused.
+- **Redirected builds** all ran: 58 results after a redirect note, 45 clean and 13 with ordinary compile errors, none
+  refused by auto mode.
+- **Worktree branches:** no session among 56 worktree transcripts since 12-18 switched to or committed on `master` in
+  the main checkout; merging `master` into the worktree branch is what they do.
+- **A plain `git commit` of a shared file** (warned only as it runs): 3 warnings since 12-22, so refusing it once is not
+  worth building.
+- **What recent mentions are about** (12-22 to 12-25, sample sentences): mostly leaving another session's files alone.
+  A recurring one is an uncommitted `CLAUDE.md` change, which is what accepting a retro line left behind: 29 responses
+  in 15 of 222 transcripts since 12-18 name it with another session or an edit (0.4 % of weighted tokens), and 32
+  transcripts saw it modified in `git status`.
+- **Hook processes:** the build lock had one entry per build rule (12, on four events). For a command the CLI cannot
+  parse all of them start: since 12-22, 26,441 lock hook runs against 3,185 shell calls, and 1,472 seconds in which one
+  session started exactly 12.
+
 ### Cost of the guard and build lock (2026-12-08)
 
 `python -I tools/guard_bench.py <release ccx.exe> 30`: 30 runs per path on this PC, a throwaway repo, `APPDATA`
