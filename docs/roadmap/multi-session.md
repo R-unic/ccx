@@ -36,8 +36,9 @@ about it. Steps 2 and 3 deal with the conflicts. A tighter scan with weighted to
 ## Steps 2 and 3: built (2026-12-08)
 
 The ledger, the edit warning, the commit guard and the build lock are built; see
-[design](../design/sessions.md#conflict-guard). They are hooks with `if` filters, so no process starts for Bash
-calls other than `git add`, `git commit` and builds. Still open:
+[design](../design/sessions.md#conflict-guard). The commit guard has `if` filters; the build lock runs once per shell
+call, since its per-tool filters started twelve processes for a command the CLI could not parse
+([design](../design/sessions.md#build-lock)). Still open:
 
 - **Shell edits** are built ([design](../design/sessions.md#conflict-guard)), and the async hooks they rely on are
   checked with a real `claude`

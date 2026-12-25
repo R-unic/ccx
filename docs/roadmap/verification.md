@@ -33,6 +33,9 @@
   commit shows its reason and the repeat goes through, and that a long-blocked build is refused with its advice
   and the model then follows it (a waiting build's report has been seen reaching the model). Needs two sessions in one
   checkout; spends a few turns.
+- **The build lock's `async` releases** (2026-12-25): that the CLI runs them on all three events, and the lock is gone
+  after a finished, failed and refused build (`released` rows in `guard\log.jsonl`; no model needed to read them after
+  a day's use).
 - **Commit guard `if` rules:** the wider `Bash(*git*add*)`, `Bash(*git*commit*)` and `Bash(*git*stage*)` are not
   checked against the real CLI. Check the hook runs for `rtk git commit` and `cd x && git add .`.
 - **Handing back a blocked build, gain:** compare `advised` runs in `guard\log.jsonl` with the lock waits they replace.

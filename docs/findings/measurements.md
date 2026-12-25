@@ -299,6 +299,22 @@ claimed.
   parse all of them start: since 12-22, 26,441 lock hook runs against 3,185 shell calls, and 1,472 seconds in which one
   session started exactly 12.
 
+### One build hook per call (2026-12-25)
+
+`ccx hook build-lock` (release, `APPDATA` redirected) on a command that is no build, 30 runs each, started through Git
+Bash as the CLI starts a hook, on this PC with other sessions open:
+
+| Hooks started at once | Median | p90 |
+|---|---|---|
+| 1 | 50 ms | 56 ms |
+| 12 | 143 ms | 208 ms |
+
+Started directly, without the shell: 20 ms and 70 ms. With one unfiltered entry per tool and `async` releases, a
+command the CLI cannot parse waits for one hook (50 ms) where it waited for twelve before the call and twelve after
+(about 290 ms), and a plain command gains one hook before the call, which runs beside the user's other `PreToolUse`
+hooks, and none that it waits for after. Since 12-22 there were about 8 lock hook runs per shell call; there are now 2.
+The CLI's own scheduling was not timed.
+
 ### A build output per separate copy (2026-12-25)
 
 `cargo nextest run -p ccx-git -p ccx-workflow -p ccx-app` into an empty `CARGO_TARGET_DIR`, debug, while other sessions

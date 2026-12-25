@@ -148,13 +148,13 @@ setting `conflict_guard`, on by default, new sessions). It is four hooks, all `c
     over 2 MB) cannot be compared and keeps its claim.
   - Files both sessions changed get a warning that a path commit takes all their hunks, naming
     [`ccx commit-mine`](#commit-only-my-changes) as the way to take only one session's.
-- **After a failed build or test.** On `PostToolUseFailure`, with the build lock's `if` rules (it runs whether or not
-  the lock is on), Claude gets one line naming the other sessions with uncommitted edits in the checkout, and their
+- **After a failed build or test.** On `PostToolUseFailure` (one hook per shell tool, which picks the builds out; it
+  runs whether or not the lock is on), Claude gets one line naming the other sessions with uncommitted edits in the checkout, and their
   files (six each, then a count). The line says that if the errors are in those files, they may be partway through a
   change and belong to that session. It is said again only when the set of sessions and files changes. An interrupt is
   not a failure. Checked with a real `claude`: the model then chose to leave the file and ask
   ([finding](../findings/cli-protocol.md#hooks-after-a-failed-bash-call-cli-21339-2026-12-08)).
-- **Said once per call.** One command can match several of the `if` rules (`git add` and `git commit` in one chain,
+- **Said once per call.** One command can match several of the commit guard's `if` rules (`git add` and `git commit` in one chain,
   or "commit" in a file name), and the CLI runs one hook process per rule, each with the same line. The first to
   create the call's marker in `guard\said\` prints it; the rest print nothing and log `dup`. A refusal still refuses
   the call. Before 2026-12-11, 46 of the 118 lines the commit guard added (about 21K characters) were such repeats.
@@ -222,14 +222,19 @@ only the guard names it ([roadmap](../roadmap/multi-session.md#step-6-commit-onl
 ## Build lock
 
 One build or test at a time per checkout, across sessions (`build_lock.rs`, setting `build_lock`, on by default, new
-sessions). The hook `ccx hook build-lock` has one `if` rule per build tool: `cargo`, `dotnet`, `go`, `npm`, `pnpm`,
-`yarn`, `gradlew`, `gradle`, `mvn`, `mvnw`, `make` and `msbuild`. Version and help queries, `cargo fmt` and other
-non-builds pass straight through. The rules start with `*` (`Bash(*cargo *)`), and the hook looks past `rtk`,
-`rtk proxy` and `ccx filter --`. Post hooks see the command after `rtk` or ccx's output filter rewrote it, so
+sessions). The hook `ccx hook build-lock` runs on every shell call, one entry per tool and event, and picks out the
+builds itself: `cargo`, `dotnet`, `go`, `npm`, `pnpm`, `yarn`, `gradlew`, `gradle`, `mvn`, `mvnw`, `make` and
+`msbuild`. Version and help queries, `cargo fmt` and other non-builds pass straight through. It looks past `rtk`,
+`rtk proxy` and `ccx filter --`: Post hooks see the command after `rtk` or ccx's output filter rewrote it, so
 without this a failed or finished build never released its lock and the next session waited until it expired.
 
-**Both shell tools.** Bash and PowerShell calls share one lock per checkout; each tool has its own hook groups with
-its own rules (`PowerShell(*cargo *)`). A PowerShell command is read with its own syntax (`shell.rs`): `\` is a plain
+**One process per call (2026-12-25).** It used to have one `if` rule per build tool, so that no process started for
+other commands. For a command the CLI cannot parse, every rule matches, and all twelve started
+([figures](../findings/measurements.md#one-build-hook-per-call-2026-12-25)). The three release events print nothing
+and run `async`, so no call waits for them; the app also releases a call's lock when its result arrives.
+
+**Both shell tools.** Bash and PowerShell calls share one lock per checkout; each tool has its own hook groups. A
+PowerShell command is read with its own syntax (`shell.rs`): `\` is a plain
 character and the backtick escapes; it splits at `;`, newlines, `|`, `&&` and `||`, but not inside script blocks or
 `$(...)`; a leading call operator (`& "C:\...\cargo.exe" test`) is dropped; `cd`, `Set-Location`, `sl`, `Push-Location`
 and `pushd` move the folder; `$env:CARGO_TARGET_DIR = '...'` names the output of the builds after it. What cannot be

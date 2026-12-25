@@ -100,7 +100,7 @@ impl ChatView {
         cfg.terse = self.settings.terse_output;
         cfg.bash_hook = crate::filter_cmd::hook_command(&self.settings);
         cfg.read_hook = crate::read_dedup::hook_command(&self.settings);
-        // Conflict guard and build lock: no process starts for Bash calls other than `git add`/`git commit` and builds.
+        // Conflict guard and build lock.
         cfg.hooks = crate::guard::hook_groups(crate::guard::hook_command(&self.settings).as_deref(), crate::build_lock::hook_command(&self.settings).as_deref());
         // Refuses once a Bash call that would print a big file bundle or a transcript whole.
         cfg.hooks.extend(crate::bulk_output::hook_command(&self.settings).map(|c| crate::bulk_output::hook_groups(&c)).unwrap_or_default());

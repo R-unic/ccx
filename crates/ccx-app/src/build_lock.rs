@@ -1,8 +1,8 @@
 //! Build lock (docs/design/sessions.md#build-lock): one build or test at a time per checkout, across sessions.
 //!
-//! `ccx hook build-lock` runs only for build tools (each hook entry carries an `if` rule such as `Bash(*cargo *)`, so
-//! no process starts for other commands; the leading `*` matches the command rewritten by `rtk` or ccx's own output
-//! filter, which is what the Post hooks see):
+//! `ccx hook build-lock` has one entry per shell tool and event and picks the builds out itself, past `rtk` and ccx's
+//! own output filter (the Post hooks see the rewritten command). It had an `if` rule per build tool, which started
+//! all twelve at once for a command the CLI cannot parse:
 //!
 //! * **PreToolUse:** while another session holds the checkout's lock, wait (polling twice a second, at most
 //!   [`MAX_WAIT`]). Then take it and let the command run. A wait of a second or more is reported to Claude in one line,
@@ -16,9 +16,6 @@
 //! came (a crash, a missed event) expires when its call's own timeout has passed, plus a minute. One session's own
 //! parallel builds never wait for each other. A command run in the background waits but does not hold the lock: the
 //! CLI reports it finished as soon as it starts. Any failure lets the command run as without ccx.
-//!
-//! One call can run several of these hooks at once (every `if` rule, for a command the CLI cannot parse), so only the
-//! hook that enters the call in the lock reports its wait, and all of them refuse it together.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -47,20 +44,8 @@ const EXPIRY_MARGIN: u64 = 60;
 /// A critical-section file older than this was left by a crashed hook.
 const STALE_SECTION: Duration = Duration::from_secs(10);
 
-/// The `if` rules of the hook entries (an `if` holds a single rule), without the tool: [`rules`] adds it. Post hooks
-/// see the command after a PreToolUse hook rewrote it (`rtk cargo test`, `'<ccx.exe>' filter -- cargo test`; verified
-/// on CLI 2.1.339), so each rule starts with `*`, which also matches nothing (`cargo test`) and, in PowerShell, a call
-/// operator or a full path (`& "C:\...\cargo.exe" test`). `*npm *` covers `pnpm`, `*gradlew *` covers `./gradlew`;
-/// `go` needs two rules, as `*go *` would match every `cargo` call.
-pub const RULES: [&str; 12] = ["*cargo *", "*dotnet *", "go *", "* go *", "*npm *", "*yarn *", "*gradlew *", "*gradle *", "*mvn *", "*mvnw *", "*make *", "*msbuild *"];
-
 /// The shell tools whose builds take the lock. Both share one lock per checkout.
 pub const TOOLS: [&str; 2] = ["Bash", "PowerShell"];
-
-/// [`RULES`] for one shell tool, such as `PowerShell(*cargo *)`.
-pub fn rules(tool: &str) -> impl Iterator<Item = String> + '_ {
-    RULES.iter().map(move |r| format!("{tool}({r})"))
-}
 
 /// Drop the wrappers a rewriting hook puts in front of a command: `rtk`, `rtk proxy`, `'<ccx.exe>' filter --`.
 pub(crate) fn unwrap(w: &mut Vec<String>) {
@@ -482,44 +467,32 @@ impl Lock {
         Some(out)
     }
 
-    /// Take the lock unless another session holds it. Returns the other holders (empty = taken, or not needed), and
-    /// whether this call was already entered by another of its hooks.
-    pub fn try_take(&self, me: &Holder, hold: bool, now: u64) -> Option<(Vec<Holder>, bool)> {
+    /// Take the lock unless another session holds it. Returns the other holders (empty = taken, or not needed).
+    pub fn try_take(&self, me: &Holder, hold: bool, now: u64) -> Option<Vec<Holder>> {
         self.with(|hs| {
             hs.retain(|h| h.until >= now);
             let others: Vec<Holder> = hs.iter().filter(|h| h.sid != me.sid).cloned().collect();
-            let entered = hs.iter().any(|h| h.id == me.id);
-            if others.is_empty() && hold && !entered {
+            if others.is_empty() && hold {
                 hs.push(me.clone());
             }
-            (others, entered)
+            others
         })
     }
 
     /// Hold it regardless (after giving up on waiting), so later sessions still see this build.
-    /// `false` if another of this call's hooks had already entered it.
-    pub fn force(&self, me: &Holder) -> bool {
-        self.with(|hs| {
-            let new = !hs.iter().any(|h| h.id == me.id);
-            if new {
-                hs.push(me.clone());
-            }
-            new
-        })
-        .unwrap_or(true)
+    pub fn force(&self, me: &Holder) {
+        self.with(|hs| hs.push(me.clone()));
     }
 
     /// Should `me` be refused for waiting on holder `id`? Yes unless an earlier call of its session was.
     pub fn tell(&self, me: &Holder, id: &str) -> bool {
         self.with(|hs| {
             let Some(h) = hs.iter_mut().find(|h| h.id == id) else { return false };
-            match h.told.iter().find_map(|t| t.strip_prefix(me.sid.as_str())?.strip_prefix(' ')) {
-                Some(call) => call == me.id,
-                None => {
-                    h.told.push(format!("{} {}", me.sid, me.id));
-                    true
-                }
+            let new = !h.told.contains(&me.sid);
+            if new {
+                h.told.push(me.sid.clone());
             }
+            new
         })
         .unwrap_or(false)
     }
@@ -656,11 +629,8 @@ pub fn acquire(store_dir: &Path, payload: &Value, max_wait: Duration, mut sleep:
     let mut ran_before = Duration::ZERO;
     let mut considered = false;
     loop {
-        let Some((others, entered)) = lock.try_take(&me, hold, clock()) else { return ("pass", None) };
+        let Some(others) = lock.try_take(&me, hold, clock()) else { return ("pass", None) };
         if others.is_empty() {
-            if entered {
-                return ("held", None);
-            }
             break;
         }
         if first.is_none() {
@@ -694,8 +664,8 @@ pub fn acquire(store_dir: &Path, payload: &Value, max_wait: Duration, mut sleep:
         first.get_or_insert(others);
         let skipped = std::fs::remove_file(skip_file(store_dir, &me.id)).is_ok();
         if skipped || waited >= max_wait {
-            if hold && !lock.force(&me) {
-                return ("held", None);
+            if hold {
+                lock.force(&me);
             }
             let w = who(first.as_deref().unwrap_or_default(), &Store::new(store_dir).peers());
             return ("gave_up", Some(context(format!("{MARKER} Waited {} s for {w} in this checkout, then ran anyway alongside it. If this failed on a locked file, run it again.", waited.as_secs()))));
@@ -986,10 +956,6 @@ mod tests {
         assert_eq!((outcome, polls.get()), ("waited", 2));
         let t = out.unwrap()["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_owned();
         assert!(t.starts_with(MARKER) && t.contains("`cargo test`") && t.contains("session A"), "{t}");
-        // Another hook of B's same call, finding it entered, says nothing.
-        let again = Cell::new(false);
-        let (outcome, out) = acquire(d, &call("B", "b1", "PreToolUse", r, "cargo test"), MAX_WAIT, |_| again.set(true), clock);
-        assert_eq!((outcome, out, again.get()), ("held", None, false));
         // Now A waits for B; a refused call releases too.
         assert_eq!(acquire(d, &call("A", "a3", "PreToolUse", r, "cargo test"), Duration::ZERO, |_| {}, clock).0, "gave_up");
         assert_eq!(release(d, &call("B", "b1", "PermissionDenied", r, "cargo test")), "released");
@@ -1067,8 +1033,6 @@ target-dir = \"out\"
         assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
         let t = out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
         assert!(t.contains("`cargo test --workspace`") && t.contains("`cargo test --target-dir '") && t.contains("ccx-side' -p <your crate>`"), "{t}");
-        // The same call's other hooks refuse it too, instead of waiting on.
-        assert_eq!(run("B", "b1", "cargo t --workspace $(echo)", 600).0, "advised");
         // Sent again, it waits for the lock.
         assert_eq!(run("B", "b2", "cargo t --workspace $(echo)", 60).0, "gave_up");
         release(d, &call("B", "b2", "PostToolUse", r, "cargo test"));
@@ -1152,8 +1116,6 @@ target-dir = \"out\"
         assert_eq!(h["updatedInput"]["command"], format!("cargo -q test --target-dir '{}' -p x -- --nocapture 2>&1 | tail -5", text(&side)));
         assert_eq!(h["updatedInput"]["timeout"], 300000, "the rest of the input is kept");
         assert!(h["additionalContext"].as_str().unwrap().contains("for 100 s"));
-        // The same call's other hooks rewrite it the same way.
-        assert_eq!(rewritten(call("B", "b1", "PreToolUse", r, "cargo -q test -p x -- --nocapture 2>&1 | tail -5")).1.unwrap(), out);
         // Another session's build into the same separate output waits for it; the rewritten command releases it.
         let new_cmd = h["updatedInput"]["command"].as_str().unwrap();
         assert_eq!(acquire(d, &call("C", "c1", "PreToolUse", r, new_cmd), Duration::ZERO, |_| {}, || 1_100).0, "gave_up");

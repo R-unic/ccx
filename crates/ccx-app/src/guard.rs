@@ -13,7 +13,7 @@
 //!   names; any retry that takes the same files goes through, however it is worded (the user may want them). A file the
 //!   command names itself, one both sessions changed, and one rewritten since the other session's last recorded edit
 //!   (a generator or build: the edit's stored result no longer matches the disk) get a warning, never a refusal.
-//! * **PostToolUseFailure on `Bash`, only for builds and tests** (the build lock's `if` rules): name the other
+//! * **PostToolUseFailure on `Bash` or `PowerShell`, only for builds and tests** (the hook picks them out): name the other
 //!   sessions with uncommitted edits in the checkout, and their files, so the failure is not debugged as this
 //!   session's own. Said again only when that set changes.
 //!
@@ -966,7 +966,7 @@ fn rewritten_since_edit(recs: &[Rec], path_key: &str, file: &Path) -> bool {
 /// Files named per session after a failed build; the rest are counted.
 const FAILED_BUILD_FILES: usize = 6;
 
-/// PostToolUseFailure on a build or test (the hook's `if` rules): name the other sessions with uncommitted edits in the
+/// PostToolUseFailure on a shell call: after a build or test, name the other sessions with uncommitted edits in the
 /// checkout, so a failure in their half-finished files is not debugged as this session's own. Said again only when
 /// the set of sessions and files changes. An interrupt (Esc) is not a failed build.
 pub fn check_failed_build(store: &Store, payload: &Value, now: u64) -> Option<Value> {
@@ -1242,9 +1242,10 @@ pub fn codex_hook_groups(command: &str) -> Vec<(String, Value)> {
     ]
 }
 
-/// The inline `--settings` hook groups for the guard and the build lock (`None` = that one is off). The shell entries
-/// carry `if` rules, so the CLI starts no process for other commands. Builds are watched in both shell tools, each in
-/// its own group with its own rules; the commit guard reads Bash only.
+/// The inline `--settings` hook groups for the guard and the build lock (`None` = that one is off). The commit guard's
+/// entries carry `if` rules, so the CLI starts no process for other commands; it reads Bash only. The build hooks have
+/// one entry per shell tool and no rule, as a rule per build tool started a process each (12) for a command the CLI
+/// cannot parse. The lock's releases print nothing and are `async`, so no call waits for them.
 pub fn hook_groups(guard: Option<&str>, lock: Option<&str>) -> Vec<(String, Value)> {
     let h = |cmd: &str, rule: Option<&str>, timeout: Option<u64>| {
         let mut v = json!({ "type": "command", "command": cmd });
@@ -1266,15 +1267,17 @@ pub fn hook_groups(guard: Option<&str>, lock: Option<&str>) -> Vec<(String, Valu
         let commits: Vec<Value> = COMMIT_RULES.iter().map(|r| h(g, Some(r), None)).collect();
         out.push(("PreToolUse".into(), json!({ "matcher": "Bash", "hooks": commits })));
         for tool in crate::build_lock::TOOLS {
-            let builds: Vec<Value> = crate::build_lock::rules(tool).map(|r| h(g, Some(&r), None)).collect();
-            out.push(("PostToolUseFailure".into(), json!({ "matcher": tool, "hooks": builds })));
+            out.push(("PostToolUseFailure".into(), json!({ "matcher": tool, "hooks": [h(g, None, None)] })));
         }
     }
     if let Some(l) = lock {
         for (event, timeout) in [("PreToolUse", Some(crate::build_lock::HOOK_TIMEOUT_SECS)), ("PostToolUse", None), ("PostToolUseFailure", None), ("PermissionDenied", None)] {
             for tool in crate::build_lock::TOOLS {
-                let hooks: Vec<Value> = crate::build_lock::rules(tool).map(|r| h(l, Some(&r), timeout)).collect();
-                out.push((event.into(), json!({ "matcher": tool, "hooks": hooks })));
+                let mut hook = h(l, None, timeout);
+                if event != "PreToolUse" {
+                    hook["async"] = true.into();
+                }
+                out.push((event.into(), json!({ "matcher": tool, "hooks": [hook] })));
             }
         }
     }
@@ -1828,22 +1831,20 @@ mod tests {
         for cmd in ["git add x", "git commit", "rtk git commit -am x", "rtk proxy git add .", "git -C sub commit", "git.exe -c a=b stage x"] {
             assert!(bash["hooks"].as_array().unwrap().iter().any(|h| ccx_config::rules::glob(h["if"].as_str().unwrap().trim_start_matches("Bash(").trim_end_matches(')'), cmd)), "{cmd}");
         }
-        // The commit guard reads Bash only; a failed build is looked at in both shells, each under its own rules.
+        // The commit guard reads Bash only; a failed build is looked at in both shells, by one hook each.
         assert!(!g.iter().any(|(e, v)| e == "PreToolUse" && v["matcher"] == "PowerShell"));
         let fails: Vec<&Value> = g.iter().filter(|(e, _)| e == "PostToolUseFailure").map(|(_, v)| v).collect();
         assert_eq!(fails.iter().map(|v| v["matcher"].as_str().unwrap()).collect::<Vec<_>>(), ["Bash", "PowerShell"]);
-        for f in &fails {
-            assert_eq!(f["hooks"].as_array().unwrap().len(), crate::build_lock::RULES.len());
-        }
-        assert_eq!(fails[0]["hooks"][0]["if"], "Bash(*cargo *)");
-        assert_eq!(fails[1]["hooks"][0]["if"], "PowerShell(*cargo *)");
         let l = hook_groups(None, Some("lock"));
         let events = ["PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied"];
         assert_eq!(l.iter().map(|(e, _)| e.as_str()).collect::<Vec<_>>(), events.iter().flat_map(|e| [*e, *e]).collect::<Vec<_>>());
-        for (_, v) in &l {
-            let tool = v["matcher"].as_str().unwrap();
-            assert!(crate::build_lock::TOOLS.contains(&tool));
-            assert!(v["hooks"].as_array().unwrap().iter().all(|h| h["if"].as_str().is_some_and(|r| r.starts_with(&format!("{tool}(")))), "{v}");
+        for (event, v) in &l {
+            assert!(crate::build_lock::TOOLS.contains(&v["matcher"].as_str().unwrap()));
+            assert_eq!(v["hooks"][0]["async"].as_bool().unwrap_or(false), event != "PreToolUse", "only taking the lock is waited for: {v}");
+        }
+        for v in fails.into_iter().chain(l.iter().map(|(_, v)| v)) {
+            let hooks = v["hooks"].as_array().unwrap();
+            assert!(hooks.len() == 1 && hooks[0].get("if").is_none(), "one process a call, whatever the command: {v}");
         }
         assert_eq!(l[0].1["hooks"][0]["timeout"], crate::build_lock::HOOK_TIMEOUT_SECS);
         assert_eq!(l[1].1["hooks"][0]["timeout"], crate::build_lock::HOOK_TIMEOUT_SECS);
