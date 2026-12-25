@@ -551,7 +551,16 @@ impl ChatView {
         }
     }
 
+    /// Read the inbox again before changing it: a retro or another ccx window may have added to it or decided something,
+    /// and saving the copy in memory would drop that.
+    fn reload_inbox(&mut self) {
+        if let Some(path) = Inbox::default_path().filter(|_| !cfg!(test)) {
+            self.improve.inbox = Inbox::load(&path);
+        }
+    }
+
     fn accept_proposal(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.reload_inbox();
         let Some(p) = self.improve.inbox.get(id).cloned() else { return };
         if p.kind == ProposalKind::PermissionRule && self.improve.confirm != Some(id) {
             self.improve.confirm = Some(id);
@@ -567,10 +576,6 @@ impl ChatView {
             }
             self.improve.editing = None;
             self.save_inbox();
-        }
-        // Re-read first: another ccx window or a retro may have changed the inbox.
-        if let Some(path) = Inbox::default_path().filter(|_| !cfg!(test)) {
-            self.improve.inbox = Inbox::load(&path);
         }
         let baseline = ccx_history::LocalBackend::default_dir()
             .and_then(|d| ccx_history::session_path(&d, &p.session_id))
@@ -606,6 +611,7 @@ impl ChatView {
     }
 
     fn save_edit_proposal(&mut self, id: u64, text: String, cx: &mut Context<Self>) {
+        self.reload_inbox();
         match self.improve.inbox.edit(id, &text) {
             Ok(()) => {
                 self.improve.editing = None;
@@ -643,6 +649,7 @@ impl ChatView {
             self.improve.editing = None;
         }
         self.improve.rejecting = None;
+        self.reload_inbox();
         if let Err(e) = self.improve.inbox.reject(id, &reason) {
             ccx_log::warn!("reject {id}: {e}");
         }
@@ -652,6 +659,7 @@ impl ChatView {
     }
 
     fn revert_proposal(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.reload_inbox();
         match self.improve.inbox.revert(id) {
             Ok(()) => self.toast(Notice::Info("Improvement reverted.".into())),
             Err(e) => self.toast(Notice::Error(format!("Could not revert: {e}"))),
