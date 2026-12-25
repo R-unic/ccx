@@ -27,7 +27,7 @@ impl Drafter {
 
     fn spec(&self) -> SpawnSpec {
         match self {
-            Drafter::Claude { program, model } => SpawnSpec::new(program).args(["-p", "--tools", "", "--no-session-persistence", "--model", model, "--max-budget-usd", "0.10"]),
+            Drafter::Claude { program, model } => SpawnSpec::new(program).args(["-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--model", model, "--max-budget-usd", "0.10"]),
             Drafter::Codex { program, home, model, effort } => {
                 let mut s = SpawnSpec::new(program).arg("exec");
                 if let Some(m) = model {
@@ -140,7 +140,7 @@ mod tests {
         let (args, env) = line(codex(None, None, None));
         assert_eq!(args, "exec --ephemeral --ignore-user-config --skip-git-repo-check -s read-only -");
         assert!(env.is_empty());
-        assert!(line(Drafter::Claude { program: "claude".into(), model: "haiku".into() }).0.starts_with("-p --tools  --no-session-persistence --model haiku"));
+        assert!(line(Drafter::Claude { program: "claude".into(), model: "haiku".into() }).0.starts_with("-p --tools  --strict-mcp-config --no-session-persistence --model haiku"));
     }
 
     #[test]

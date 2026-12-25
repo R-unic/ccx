@@ -5,7 +5,9 @@
 //! `--json-schema`, the single result object carries the parsed answer under `structured_output`, plus
 //! `total_cost_usd`, `is_error` and `subtype`.
 //!
-//! The run is cheap by construction: `--tools ""` (no tools, so no permission prompts and no file reads),
+//! The run is cheap by construction: `--tools ""` (no built-in tools, so no permission prompts and no file reads),
+//! `--strict-mcp-config` (no MCP servers either: `--tools ""` leaves them in, and with no tool search to defer them every
+//! schema is sent; one claude.ai connector set was about 40k tokens, see `docs/findings/retro-audit-2026-12-25.md`),
 //! `--no-session-persistence` (the retro does not clutter history), a `--max-budget-usd` cap, and a prompt that holds
 //! only the evidence excerpts, not the transcript.
 
@@ -403,6 +405,7 @@ impl RetroRun {
             SCHEMA.into(),
             "--tools".into(),
             "".into(),
+            "--strict-mcp-config".into(),
             "--no-session-persistence".into(),
             "--permission-mode".into(),
             "default".into(),
@@ -707,6 +710,7 @@ Read the diff.".into() }],
         let a = r.args();
         assert!(!a.iter().any(|x| x.contains("dangerously") || x.contains("bypass")));
         assert_eq!(a[a.iter().position(|x| x == "--tools").unwrap() + 1], "");
+        assert!(a.contains(&"--strict-mcp-config".to_owned()), "`--tools \"\"` alone still sends every MCP tool");
         assert!(a.contains(&"0.25".to_owned()));
     }
 }

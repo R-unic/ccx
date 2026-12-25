@@ -98,6 +98,8 @@ impl EvalRun {
             "json".into(),
             "--tools".into(),
             "Read,Grep,Glob,Skill".into(),
+            // `--tools` leaves MCP servers in; neither answer should depend on them.
+            "--strict-mcp-config".into(),
             "--no-session-persistence".into(),
             "--permission-mode".into(),
             "default".into(),
@@ -117,6 +119,7 @@ impl EvalRun {
             JUDGE_SCHEMA.into(),
             "--tools".into(),
             "".into(),
+            "--strict-mcp-config".into(),
             "--no-session-persistence".into(),
             "--permission-mode".into(),
             "default".into(),
