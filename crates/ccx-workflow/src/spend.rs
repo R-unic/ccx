@@ -46,7 +46,7 @@ impl SpendLog {
         ccx_config::writer::atomic_write(path, &serde_json::to_vec_pretty(self).map_err(io::Error::other)?)
     }
 
-    /// Add what a run cost (nothing for a free or failed run).
+    /// Add what a run cost (nothing for a free one).
     pub fn record(&mut self, at_unix_ms: u64, usd: f64, what: &str) {
         if usd > 0.0 && usd.is_finite() {
             self.entries.push(Entry { at_unix_ms, usd, what: what.to_owned() });
@@ -74,8 +74,10 @@ impl SpendLog {
     }
 }
 
-/// Add a cost to the ledger on disk (load, add, save).
+/// Add a cost to the ledger on disk (load, add, save). One at a time: a skill evaluation has two runs going at once.
 pub fn record_to(path: &Path, usd: f64, what: &str) {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut log = SpendLog::load(path);
     log.record(now_ms(), usd, what);
     let _ = log.save(path);
@@ -94,6 +96,18 @@ mod tests {
     use super::*;
 
     const DAY: u64 = 24 * 3600 * 1000;
+
+    #[test]
+    fn costs_recorded_at_the_same_time_are_all_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("retro_spend.json");
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| record_to(&p, 0.25, "skill_eval"));
+            }
+        });
+        assert_eq!(SpendLog::load(&p).entries.len(), 8);
+    }
 
     #[test]
     fn only_the_last_week_counts() {

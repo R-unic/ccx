@@ -231,11 +231,17 @@ pub struct RetroOutput {
     pub cost_usd: f64,
 }
 
+/// What a finished `claude -p --output-format json` run cost, also when it failed: a run stopped by its budget cap has
+/// spent all of it.
+pub(crate) fn cost_of(stdout: &str) -> f64 {
+    serde_json::from_str::<serde_json::Value>(stdout.trim()).ok().and_then(|v| v.get("total_cost_usd")?.as_f64()).unwrap_or(0.0)
+}
+
 /// Parse the single JSON object `claude -p --output-format json --json-schema …` prints. Proposals that break the
 /// rules (empty, broad permission rules, too many) are dropped here, whatever the model said.
 pub fn parse_output(stdout: &str, evidence_count: usize) -> Result<RetroOutput, String> {
     let v: serde_json::Value = serde_json::from_str(stdout.trim()).map_err(|e| format!("not JSON: {e}"))?;
-    let cost_usd = v.get("total_cost_usd").and_then(|c| c.as_f64()).unwrap_or(0.0);
+    let cost_usd = cost_of(stdout);
     if v.get("is_error").and_then(|b| b.as_bool()) == Some(true) {
         let why = v.get("result").and_then(|r| r.as_str()).or_else(|| v.get("subtype").and_then(|r| r.as_str())).unwrap_or("error");
         return Err(format!("the retro run failed: {why}"));
@@ -376,6 +382,9 @@ pub struct RetroRun {
     pub account: Option<AccountPin>,
     /// The token ledger the run's usage is added to (`ccx_usage::default_path`). `None` = not recorded.
     pub ledger: Option<PathBuf>,
+    /// The spend log the run's cost is added to, failed runs included ([`crate::spend::SpendLog::default_path`]), so the
+    /// weekly cap sees all of it. `None` = not recorded.
+    pub spend: Option<PathBuf>,
 }
 
 /// A stored account a one-shot `claude` run goes through `cswap run` for, leaving the active account alone.
@@ -421,6 +430,9 @@ impl RetroRun {
         let (stdout, stderr) = run_json(&self.program, self.account.as_ref(), &self.args(), prompt, &self.cwd, self.timeout, "the retro")?;
         if let Some(l) = &self.ledger {
             let _ = ccx_usage::record_run(l, ccx_usage::RUN_RETRO, &stdout, &self.model);
+        }
+        if let Some(p) = &self.spend {
+            crate::spend::record_to(p, cost_of(&stdout), "retro");
         }
         parse_output(&stdout, evidence_count).map_err(|e| with_stderr_tail(e, &stderr))
     }
@@ -706,7 +718,7 @@ Read the diff.".into() }],
 
     #[test]
     fn args_never_skip_permissions() {
-        let r = RetroRun { program: "claude".into(), model: "sonnet".into(), max_budget_usd: 0.25, timeout: Duration::from_secs(1), cwd: ".".into(), account: None, ledger: None };
+        let r = RetroRun { program: "claude".into(), model: "sonnet".into(), max_budget_usd: 0.25, timeout: Duration::from_secs(1), cwd: ".".into(), account: None, ledger: None, spend: None };
         let a = r.args();
         assert!(!a.iter().any(|x| x.contains("dangerously") || x.contains("bypass")));
         assert_eq!(a[a.iter().position(|x| x == "--tools").unwrap() + 1], "");
