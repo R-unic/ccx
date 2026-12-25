@@ -71,6 +71,26 @@ fn status_commit_only_selected_files() {
 }
 
 #[test]
+fn one_tracked_file_is_committed_alone() {
+    let d = repo();
+    std::fs::create_dir(d.path().join("sub")).unwrap();
+    commit_file(d.path(), "sub/b.txt", "b\n");
+    let (a, b) = (d.path().join("a.txt"), d.path().join("sub").join("b.txt"));
+    assert_eq!(tracked_clean(&b), Some(true));
+    assert_eq!(tracked_clean(&d.path().join("new.txt")), None, "not tracked");
+    std::fs::write(&a, "staged\n").unwrap();
+    git(d.path(), &["add", "a.txt"]);
+    std::fs::write(&b, "two\n").unwrap();
+    assert_eq!(tracked_clean(&b), Some(false));
+    commit_one(&b, "docs: b\n\nthe body").unwrap();
+    let s = status(d.path()).unwrap().unwrap();
+    assert_eq!(s.entries.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["a.txt"], "what was staged is left staged");
+    assert!(commit_one(&b, "docs: again").is_err(), "nothing to commit");
+    git(d.path(), &["checkout", "-q", "--detach"]);
+    assert_eq!(tracked_clean(&b), None, "a detached HEAD has nowhere to put it");
+}
+
+#[test]
 fn outside_a_repo_is_none() {
     let d = tempfile::tempdir().unwrap();
     assert!(status(d.path()).unwrap().is_none());

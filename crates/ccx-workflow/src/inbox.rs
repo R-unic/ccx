@@ -289,6 +289,22 @@ impl Inbox {
         Ok(())
     }
 
+    /// The file that accepting a pending proposal (or reverting an accepted one) changes, when that change belongs in the
+    /// project's history: `CLAUDE.md` or a skill. Not an allow rule, which goes to the user's own settings file.
+    pub fn versioned_target(&self, id: u64) -> Option<PathBuf> {
+        let p = self.get(id)?;
+        match (&p.status, p.kind) {
+            (Status::Pending, ProposalKind::ClaudeMd) => Some(p.folder.join("CLAUDE.md")),
+            (Status::Pending, ProposalKind::SkillEdit) => p.skill.as_ref().map(|s| skill_path(&p.folder, s)),
+            (Status::Pending, ProposalKind::Retire) => match &self.get(p.removes?)?.status {
+                Status::Accepted { target, .. } => target.clone(),
+                _ => None,
+            },
+            (Status::Accepted { target, .. }, ProposalKind::ClaudeMd | ProposalKind::SkillEdit | ProposalKind::Retire) => target.clone(),
+            _ => None,
+        }
+    }
+
     /// Apply a pending proposal. `text` replaces the proposal's text when the user edited it first.
     /// `baseline` is the folder's friction before the change (from [`mean_friction`]).
     pub fn accept(&mut self, id: u64, text: Option<&str>, backups: &Path, baseline: Option<f32>) -> Result<Option<PathBuf>, String> {

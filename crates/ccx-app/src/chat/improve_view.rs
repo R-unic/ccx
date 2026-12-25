@@ -673,6 +673,54 @@ check = \"cargo clippy\"
         });
     }
 
+    /// Accepting a note commits it, so no session finds an edit nobody owns and a separate copy gets the line. A file
+    /// that already had changes is left for its owner, and the setting turns it off.
+    #[gpui::test]
+    fn an_accepted_note_is_committed_alone(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let o = ccx_git::run(dir.path(), args).unwrap();
+            assert!(o.ok, "git {args:?}: {}", o.stderr);
+            o.stdout
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "user.name", "t"]);
+        git(&["config", "commit.gpgsign", "false"]);
+        std::fs::write(dir.path().join("CLAUDE.md"), "# Rules\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "init"]);
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts()));
+        let accept = |cx: &mut gpui::VisualTestContext, text: &str| {
+            view.update(cx, |v, cx| {
+                let d = Draft { kind: ProposalKind::ClaudeMd, text: text.into(), why: "w".into(), evidence: vec![], skill: None, eval_task: None };
+                v.improve.inbox.add_from_retro(dir.path(), &SessionSignals::default(), &[], vec![d]);
+                let id = v.improve.inbox.pending().next().unwrap().id;
+                v.accept_proposal(id, cx);
+                id
+            })
+        };
+        let first = accept(cx, "Use rtk.");
+        cx.run_until_parked();
+        assert_eq!(git(&["status", "--porcelain"]), "");
+        assert!(git(&["log", "-1", "--format=%B"]).starts_with("docs(retro): add a CLAUDE.md note from a session review\n\nUse rtk."));
+        view.update(cx, |v, cx| v.revert_proposal(first, cx));
+        cx.run_until_parked();
+        assert_eq!(git(&["status", "--porcelain"]), "");
+        assert!(git(&["log", "-1", "--format=%s"]).starts_with("docs(retro): take back an accepted change to CLAUDE.md"));
+        // Someone's own change is in the file: nothing is committed.
+        std::fs::write(dir.path().join("CLAUDE.md"), "# Rules\nmine\n").unwrap();
+        accept(cx, "Run one test.");
+        cx.run_until_parked();
+        assert_eq!(git(&["rev-list", "--count", "HEAD"]).trim(), "3");
+        git(&["checkout", "-q", "--", "CLAUDE.md"]);
+        view.update(cx, |v, _| v.settings.commit_retro_changes = false);
+        accept(cx, "Read less.");
+        cx.run_until_parked();
+        assert_eq!(git(&["status", "--porcelain"]), " M CLAUDE.md\n");
+    }
+
     fn p(ms: u64, friction: u32, waste: u32) -> Point {
         Point { modified_ms: ms, friction, waste, corrections: 0, denials: 0, tool_errors: 0, big_outputs: 0, rereads: 0, clashes: 0, recoveries: 0 }
     }

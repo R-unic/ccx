@@ -28,6 +28,8 @@ pub(super) struct Improve {
     pub(super) running: HashSet<String>,
     /// A permission rule waiting for its second click.
     pub(super) confirm: Option<u64>,
+    /// Files a decision's change is being committed for, each with the messages of the changes made meanwhile.
+    committing: HashMap<PathBuf, Vec<String>>,
     /// Session whose "Retro suggested" chip was clicked and is asking before it runs.
     pub(super) retro_confirm: Option<String>,
     /// Skill edits (by proposal id) being tried against the current skill, and the one asking before it runs.
@@ -559,7 +561,7 @@ impl ChatView {
         }
     }
 
-    fn accept_proposal(&mut self, id: u64, cx: &mut Context<Self>) {
+    pub(super) fn accept_proposal(&mut self, id: u64, cx: &mut Context<Self>) {
         self.reload_inbox();
         let Some(p) = self.improve.inbox.get(id).cloned() else { return };
         if p.kind == ProposalKind::PermissionRule && self.improve.confirm != Some(id) {
@@ -581,10 +583,21 @@ impl ChatView {
             .and_then(|d| ccx_history::session_path(&d, &p.session_id))
             .and_then(|f| ccx_workflow::improve::folder_friction(&f));
         let backups = Inbox::default_backups().unwrap_or_else(|| std::env::temp_dir().join("ccx-backups"));
+        let versioned = self.before_change(id);
+        // The text as it is now: it may have just been edited.
+        let message = self.improve.inbox.get(id).map(|p| match p.kind {
+            ProposalKind::SkillEdit => format!("docs(retro): update the {} skill from a session review", p.skill.as_deref().unwrap_or("")),
+            ProposalKind::Retire => format!("docs(retro): remove a CLAUDE.md note that did nothing\n\n{}", p.text),
+            _ => format!("docs(retro): add a CLAUDE.md note from a session review\n\n{}", p.text),
+        });
         match self.improve.inbox.accept(id, None, &backups, baseline) {
             Ok(target) => {
-                let what = target.map(|t| format!("Added to {}.", t.display())).unwrap_or_else(|| "Noted.".into());
-                self.toast(Notice::Info(format!("Improvement accepted. {what}")));
+                let what = match (&p.kind, &target) {
+                    (ProposalKind::Retire, Some(t)) => format!("Removed the line from {}.", t.display()),
+                    (_, Some(t)) => format!("Added to {}.", t.display()),
+                    _ => "Noted.".into(),
+                };
+                self.report_change(format!("Improvement accepted. {what}"), versioned.filter(|_| target.is_some()), message.unwrap_or_default(), cx);
             }
             Err(e) => self.toast(Notice::Error(format!("Could not apply the improvement: {e}"))),
         }
@@ -658,15 +671,72 @@ impl ChatView {
         cx.notify();
     }
 
-    fn revert_proposal(&mut self, id: u64, cx: &mut Context<Self>) {
+    pub(super) fn revert_proposal(&mut self, id: u64, cx: &mut Context<Self>) {
         self.reload_inbox();
+        let versioned = self.before_change(id);
+        let message = versioned.as_ref().zip(self.improve.inbox.get(id)).map(|((file, _), p)| {
+            let subject = format!("docs(retro): take back an accepted change to {}", file.file_name().unwrap_or_default().to_string_lossy());
+            // A skill's text is the whole file: the diff says it.
+            if p.kind == ProposalKind::SkillEdit { subject } else { format!("{subject}\n\n{}", p.text) }
+        });
         match self.improve.inbox.revert(id) {
-            Ok(()) => self.toast(Notice::Info("Improvement reverted.".into())),
+            Ok(()) => self.report_change("Improvement reverted.".into(), versioned, message.unwrap_or_default(), cx),
             Err(e) => self.toast(Notice::Error(format!("Could not revert: {e}"))),
         }
         self.save_inbox();
         self.refresh_audit(cx);
         cx.notify();
+    }
+
+    /// The project file a decision on proposal `id` is about to change, when the change should be committed: the file is
+    /// tracked. `true` when it has nothing uncommitted now, so a commit takes the change and nothing else.
+    fn before_change(&self, id: u64) -> Option<(PathBuf, bool)> {
+        let file = self.improve.inbox.versioned_target(id).filter(|_| self.settings.commit_retro_changes)?;
+        let clean = self.improve.committing.contains_key(&file) || ccx_git::tracked_clean(&file)?;
+        Some((file, clean))
+    }
+
+    /// Say what a decision did (`done`), committing the file it changed first where [`Self::before_change`] allows. Left
+    /// uncommitted, the line reads as another session's edit to every session in the folder, and a separate copy made
+    /// from the last commit does not have it.
+    fn report_change(&mut self, done: String, versioned: Option<(PathBuf, bool)>, message: String, cx: &mut Context<Self>) {
+        let (file, clean) = match versioned {
+            Some(v) => v,
+            None => return self.toast(Notice::Info(done)),
+        };
+        if !clean {
+            return self.toast(Notice::Info(format!("{done} Not committed: the file already had uncommitted changes.")));
+        }
+        self.toast(Notice::Info(done));
+        if let Some(queue) = self.improve.committing.get_mut(&file) {
+            return queue.push(message);
+        }
+        self.improve.committing.insert(file.clone(), Vec::new());
+        cx.spawn(async move |this, cx| {
+            let mut message = message;
+            loop {
+                let (f, m) = (file.clone(), message);
+                // Off the UI thread: a commit hook may take a while. An earlier commit may have taken this change already.
+                let r = cx.background_executor().spawn(async move { if ccx_git::tracked_clean(&f) == Some(false) { ccx_git::commit_one(&f, &m) } else { Ok(()) } }).await;
+                let next = this.update(cx, |this, cx| {
+                    if let Err(e) = r {
+                        ccx_log::warn!("retro commit of {}: {e}", file.display());
+                        this.toast(Notice::Error(format!("{} was changed but could not be committed: {e}", file.display())));
+                        cx.notify();
+                    }
+                    let queued = this.improve.committing.get_mut(&file).and_then(|q| (!q.is_empty()).then(|| q.remove(0)));
+                    if queued.is_none() {
+                        this.improve.committing.remove(&file);
+                    }
+                    queued
+                });
+                match next {
+                    Ok(Some(n)) => message = n,
+                    _ => return,
+                }
+            }
+        })
+        .detach();
     }
 
     /// The Self-improvement view's audit goes stale when a proposal is decided: recompute it while the view is open.

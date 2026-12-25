@@ -125,7 +125,13 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
 3. **Inbox** (`improvements.json`): kinds are CLAUDE.md line, permission allow rule, note, workflow file, skill edit, and
    removal of a CLAUDE.md line (step 5, filed by ccx, never by a retro). Each
    shows its evidence with Accept, Edit, Reject (with a reason fed to later retros) and Revert. Accepted and rejected proposals expand to show why they were made and their evidence (older rejected ones are counted, not listed). Targets are backed up
-   first.
+   first. **Committed** (`commit_retro_changes`, on): a CLAUDE.md or skill change that Accept or Revert makes to a
+   tracked file is committed at once, that file alone, as `docs(retro): …`, on the branch the checkout is on. Left
+   uncommitted it read as another session's edit to every session in the folder, and a separate copy, made from the
+   last commit, did not have the rule ([figures](../findings/measurements.md#the-guard-after-17-days-2026-12-25)). A
+   file that already had uncommitted changes is written and left uncommitted, and the message says so. Nothing is
+   committed for an untracked or ignored file, a detached `HEAD`, allow rules or workflow files. Hooks run; a refused
+   commit is reported and the change stays in the file.
 4. **Measure** (`targets`, no tokens): an accepted change is judged by the failure it targets. Each evidence item has a
    signature (a failed call's error message, else the program that failed; the program of a denied call or huge output;
    the file type of a huge Read), and the row says "hit in 10 of 20 sessions before, 1 of 20 after", over up to 30

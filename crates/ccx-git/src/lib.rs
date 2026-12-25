@@ -122,6 +122,27 @@ pub fn commit(dir: &Path, files: &[String], message: &str, trailer: Option<&str>
     Ok(first_line(&o.stdout, "committed"))
 }
 
+/// For a `file` that is tracked on a branch, whether it has nothing uncommitted. `None` when it is not tracked, is in
+/// no repository, or `HEAD` is detached (a rebase, say): there is nowhere to commit it.
+pub fn tracked_clean(file: &Path) -> Option<bool> {
+    let (dir, name) = (file.parent()?, file.file_name()?.to_str()?);
+    let ok = |args: &[&str]| run(dir, args).ok().filter(|o| o.ok);
+    ok(&["symbolic-ref", "-q", "HEAD"])?;
+    ok(&["--literal-pathspecs", "ls-files", "--error-unmatch", "--", name])?;
+    Some(ok(&["--literal-pathspecs", "status", "--porcelain", "--", name])?.stdout.is_empty())
+}
+
+/// Commit the changes in the tracked `file` and nothing else (what is staged stays staged). Hooks run.
+pub fn commit_one(file: &Path, message: &str) -> Result<(), String> {
+    let (Some(dir), Some(name)) = (file.parent(), file.file_name().and_then(|n| n.to_str())) else { return Err("not a file".into()) };
+    let o = run(dir, &["--literal-pathspecs", "commit", "-m", message, "--", name])?;
+    if o.ok {
+        return Ok(());
+    }
+    let text = if o.stderr.trim().is_empty() { &o.stdout } else { &o.stderr };
+    Err(first_line(text, "git commit failed"))
+}
+
 /// The exact command a push will run, shown in its own confirmation. A branch with no upstream is published with
 /// `-u origin <branch>`; otherwise it is a plain `git push`. Never forced.
 pub fn push_command(branch: &str, has_upstream: bool) -> String {
