@@ -358,12 +358,25 @@ pub fn allow_rule_ok(rule: &str) -> bool {
         return false;
     }
     if tool == "Bash" || tool == "PowerShell" {
-        let first = spec.split([' ', ':']).next().unwrap_or("").to_lowercase();
-        const NEVER: [&str; 14] =
-            ["rm", "del", "rmdir", "remove-item", "git", "curl", "wget", "invoke-webrequest", "sudo", "powershell", "cmd", "sh", "bash", "format"];
-        // `git` alone is too broad, but read-only subcommands are fine.
-        let git_ro = ["git status", "git diff", "git log", "git show", "git branch"].iter().any(|g| spec.starts_with(g));
-        if NEVER.contains(&first.as_str()) && !git_ro {
+        if spec.contains(['&', '|', ';', '<', '>', '`', '$', '\n']) {
+            return false;
+        }
+        // `rtk <cmd>` and `rtk proxy <cmd>` run any command: what they run is what is being allowed.
+        let mut words = spec.split([' ', ':']).filter(|w| !w.is_empty() && *w != "*").skip_while(|w| matches!(*w, "rtk" | "proxy")).map(str::to_lowercase);
+        let Some(first) = words.next() else { return false };
+        let next = words.next().filter(|n| n != "-m").or_else(|| words.next());
+        const NEVER: [&str; 17] = [
+            "rm", "del", "rmdir", "remove-item", "curl", "wget", "invoke-webrequest", "sudo", "powershell", "pwsh", "cmd", "sh", "bash", "format", "env",
+            "xargs", "eval",
+        ];
+        // They run whatever they are given, so the rule has to say which script, or which module (`python -m pytest`).
+        const RUNNERS: [&str; 10] = ["python", "python3", "py", "node", "npx", "bunx", "deno", "ruby", "perl", "uvx"];
+        const GIT_READS: [&str; 5] = ["status", "diff", "log", "show", "branch"];
+        let first = first.strip_suffix(".exe").unwrap_or(&first);
+        if NEVER.contains(&first)
+            || (first == "git" && !next.as_deref().is_some_and(|n| GIT_READS.contains(&n)))
+            || (RUNNERS.contains(&first) && next.as_deref().is_none_or(|n| n.starts_with('-')))
+        {
             return false;
         }
     }
@@ -643,10 +656,11 @@ Read the diff first.";
 
     #[test]
     fn allow_rules_stay_narrow() {
-        for ok in ["Bash(cargo test:*)", "Read", "Bash(git diff:*)", "WebFetch(domain:docs.rs)"] {
+        for ok in ["Bash(cargo test:*)", "Read", "Bash(git diff:*)", "WebFetch(domain:docs.rs)", "Bash(rtk git status:*)", "Bash(python tools/run.py:*)", "Bash(python -m pytest:*)", "Bash(rtk proxy cargo test:*)"] {
             assert!(allow_rule_ok(ok), "{ok}");
         }
-        for bad in ["Bash", "Bash(*)", "Edit", "Write", "Bash(rm -rf:*)", "Bash(git push:*)", "Bash(:*)", "PowerShell(Remove-Item:*)", "Bash(cargo"] {
+        for bad in ["Bash", "Bash(*)", "Edit", "Write", "Bash(rm -rf:*)", "Bash(git push:*)", "Bash(:*)", "PowerShell(Remove-Item:*)", "Bash(cargo", "Bash(rtk:*)", "Bash(rtk proxy:*)", "Bash(rtk proxy rm:*)",
+            "Bash(rtk git push:*)", "Bash(git difftool:*)", "Bash(python:*)", "Bash(python -c:*)", "Bash(python -m:*)", "Bash(npx:*)", "Bash(cargo test && rm:*)", "Bash(env:*)"] {
             assert!(!allow_rule_ok(bad), "{bad}");
         }
     }
