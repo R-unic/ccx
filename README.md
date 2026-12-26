@@ -109,7 +109,7 @@ Savings are only worth having if the model still sees what it needs.
 | **Accounts** | Active Claude account and plan usage via `cswap`. An expired login is marked, with **Sign in again**. Several ChatGPT logins, each session on its own, with plan and usage |
 | **Auto-switch** | Off at every start, with a watch-only dry run |
 | **Usage limit** | A banner while Claude wraps up past the limit; a modal with auto-continue at the reset, on unless you untick it |
-| **Git** | Branch chip, Git card, worktree merge and remove. Commits only after you confirm; never `--no-verify` or `--force` |
+| **Git** | Branch chip, Git card with each changed file's diff, worktree merge and remove. Commits only after you confirm; never `--no-verify` or `--force` |
 
 ### Automation
 

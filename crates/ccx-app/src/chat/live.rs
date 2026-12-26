@@ -136,6 +136,7 @@ impl ChatView {
             self.git.worktree = worktree;
             self.git.root = root;
             self.git.selected.clear();
+            self.git.diffs.clear();
             self.git.pending = None;
             self.git.stamp = None;
             // A refresh for the previous folder may be in flight: its result is dropped on landing, so don't queue behind it.

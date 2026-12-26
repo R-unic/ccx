@@ -1,5 +1,5 @@
-//! Git awareness (X2): branch chip in the header, a Git card in the context panel with the dirty files, a commit flow
-//! with an explicit confirmation, and the worktree lifecycle (merge, remove) for sessions that run in one.
+//! Git awareness (X2): branch chip in the header, a Git card in the context panel with the dirty files and their diffs, a
+//! commit flow with an explicit confirmation, and the worktree lifecycle (merge, remove) for sessions that run in one.
 //!
 //! Everything shells out to `git` through `ccx-git` on a background thread. Refresh happens when `.git/HEAD` or
 //! `.git/index` change (checked by the existing 0.7 s file tick, two `stat` calls) and after every turn.
@@ -44,6 +44,27 @@ pub(super) struct GitUi {
     pub ledger_edits: HashSet<String>,
     /// Last known status per folder, so switching to a session shows its branch at once while the refresh runs.
     pub cache: HashMap<PathBuf, CachedGit>,
+    /// Entries whose diff is open, by path as git reports it. `None` while the first read runs.
+    pub diffs: HashMap<String, Option<Result<OpenDiff, String>>>,
+}
+
+/// The diffs under one row of the changed files.
+pub(super) struct OpenDiff {
+    /// One file, or the files of an untracked folder; each with what to say when it has no lines to show.
+    pub files: Vec<(EditPreview, &'static str)>,
+    pub more: usize,
+}
+
+fn read_diff(dir: &std::path::Path, entry: &ccx_git::Entry) -> Result<OpenDiff, String> {
+    let p = ccx_git::patches(dir, entry)?;
+    let files = p.files.into_iter().map(|f| {
+        let (diff, note) = match &f.patch {
+            Some(t) => (ccx_diff::parse_unified(t), ccx_diff::empty_patch_note(t)),
+            None => (ccx_diff::FileDiff::default(), "Too large to preview."),
+        };
+        (EditPreview { path: f.path, diff, is_write: false }, note)
+    });
+    Ok(OpenDiff { files: files.collect(), more: p.more })
 }
 
 /// Status, linked-worktree info and repo root last read for one folder.
@@ -51,7 +72,7 @@ pub(super) type CachedGit = (Option<ccx_git::Status>, Option<(PathBuf, String)>,
 
 impl GitUi {
     pub fn new() -> Self {
-        GitUi { cache: HashMap::new(), ledger_edits: HashSet::new(), stale: false, open: false, drafting: false, status: None, cwd: PathBuf::new(), loading: false, selected: HashSet::new(), pending: None, message: None, result: None, stamp: None, worktree: None, root: None }
+        GitUi { diffs: HashMap::new(), cache: HashMap::new(), ledger_edits: HashSet::new(), stale: false, open: false, drafting: false, status: None, cwd: PathBuf::new(), loading: false, selected: HashSet::new(), pending: None, message: None, result: None, stamp: None, worktree: None, root: None }
     }
 }
 
@@ -95,6 +116,7 @@ impl ChatView {
         }
         if !in_git_repo(&self.cwd) {
             self.git.status = None;
+            self.git.diffs.clear();
             self.git.cwd = self.cwd.clone();
             return;
         }
@@ -128,12 +150,17 @@ impl ChatView {
                     if let Some(s) = &status {
                         let live: HashSet<&str> = s.entries.iter().map(|e| e.path.as_str()).collect();
                         t.git.selected.retain(|p| live.contains(p.as_str()));
+                        t.git.diffs.retain(|p, _| live.contains(p.as_str()));
                     }
                     t.git.cache.insert(t.cwd.clone(), (status.clone(), wt.clone(), root.clone()));
                     t.git.status = status;
                     t.git.worktree = wt;
                     t.git.root = root;
                     t.git.ledger_edits = ledger;
+                    // What an open diff shows may have changed; the old rows stay up until the new ones are read.
+                    for path in t.git.diffs.keys().cloned().collect::<Vec<_>>() {
+                        t.git_load_diff(path, cx);
+                    }
                     cx.notify();
                 }
                 if t.git.stale {
@@ -149,6 +176,32 @@ impl ChatView {
             self.git.selected.insert(path.to_owned());
         }
         cx.notify();
+    }
+
+    /// Open or close the diff under a changed file.
+    pub(super) fn git_toggle_diff(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.git.diffs.remove(path).is_none() {
+            self.git.diffs.insert(path.to_owned(), None);
+            self.git_load_diff(path.to_owned(), cx);
+        }
+        cx.notify();
+    }
+
+    fn git_load_diff(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(entry) = self.git.status.as_ref().and_then(|s| s.entries.iter().find(|e| e.path == path)).cloned() else { return };
+        let cwd = self.cwd.clone();
+        cx.spawn(async move |this, cx| {
+            let dir = cwd.clone();
+            let read = cx.background_executor().spawn(async move { read_diff(&dir, &entry) }).await;
+            let _ = this.update(cx, |t, cx| {
+                // Closed meanwhile, or another session's folder is on screen: drop it.
+                if let Some(slot) = t.git.diffs.get_mut(&path).filter(|_| t.cwd == cwd) {
+                    *slot = Some(read);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Every changed file is ticked, including any past the end of the shown list.
@@ -539,7 +592,25 @@ impl ChatView {
             // An untracked folder is reported with a trailing slash; it stays part of the name.
             let cut = e.path.trim_end_matches('/').rfind('/').map_or(0, |i| i + 1);
             let (dir, file) = e.path.split_at(cut);
-            div()
+            let shown = self.git.diffs.get(&e.path);
+            let open = e.path.clone();
+            let toggle = div()
+                .id(("git-diff-toggle", i))
+                .flex_none()
+                .w(px(20.))
+                .flex()
+                .justify_center()
+                .rounded(ui::radius(4.))
+                .text_color(theme::dim())
+                .hover(|d| d.bg(theme::panel()).text_color(theme::text()))
+                .tooltip(ui::tip(if shown.is_some() { "Hide changes" } else { "View changes" }))
+                .child(if shown.is_some() { "▾" } else { "▸" })
+                .on_click(cx.listener(move |t, _, _, cx| {
+                    // The row under it ticks the file.
+                    cx.stop_propagation();
+                    t.git_toggle_diff(&open, cx)
+                }));
+            let row = div()
                 .id(("git-row", i))
                 .w_full()
                 .min_w_0()
@@ -553,16 +624,52 @@ impl ChatView {
                 .when(on, |d| d.bg(theme::selected_bg()))
                 .hover(|d| d.bg(theme::hover_bg()))
                 .on_click(cx.listener(move |t, _, _, cx| t.git_toggle(&path, cx)))
+                .child(toggle)
                 .child(ui::check_box(on))
                 .child(div().flex_none().w(px(24.)).flex().justify_center().rounded(ui::radius(4.)).bg(tint.opacity(0.14)).font_family(ui::MONO).text_xs().text_color(tint).child(code))
                 .child(div().min_w_0().truncate().child(ui::ellipsis(file.to_owned())))
                 .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(dir.to_owned())))
-                .children(mine.then(|| pages::chip(self.agent.name(), theme::accent())))
+                .children(mine.then(|| pages::chip(self.agent.name(), theme::accent())));
+            div().w_full().min_w_0().flex().flex_col().gap_1().child(row).children(shown.map(|d| self.git_diff_panel(d.as_ref())))
         });
         pages::card()
             .child(head)
             .child(div().flex().flex_col().gap(px(2.)).children(rows))
             .children((s.entries.len() > SHOWN).then(|| div().text_xs().text_color(theme::dim()).child(format!("+{} more", s.entries.len() - SHOWN))))
+    }
+
+    /// What an open row shows: each file's line counts and rows, in the same view as the edit cards.
+    fn git_diff_panel(&self, read: Option<&Result<OpenDiff, String>>) -> Div {
+        let note = |text: String, tint: Hsla| div().text_xs().text_color(tint).child(text);
+        let panel = div().w_full().min_w_0().flex().flex_col().gap_2().pl(px(28.)).pb_2();
+        let d = match read {
+            None => return panel.child(note("Reading changes…".into(), theme::dim())),
+            Some(Err(e)) => return panel.child(note(e.clone(), theme::danger())),
+            Some(Ok(d)) => d,
+        };
+        let folder = d.more > 0 || d.files.len() > 1;
+        panel
+            .children(d.files.iter().map(|(p, why)| {
+                let lines = p.diff.too_large || !p.diff.hunks.is_empty();
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            // A folder's row does not say which files are in it.
+                            .children((folder || p.path.ends_with('/')).then(|| div().min_w_0().truncate().text_xs().font_family(ui::MONO).text_color(theme::dim()).child(ui::ellipsis(p.path.clone()))))
+                            .children(lines.then(|| crate::tool_card::counts(&p.diff))),
+                    )
+                    .child(if lines { crate::tool_card::diff_view(&format!("git\0{}", self.cwd.display()), p) } else { note((*why).to_owned(), theme::dim()).into_any_element() })
+            }))
+            .children((d.more > 0).then(|| note(format!("+{} more files", d.more), theme::dim())))
+            .children(d.files.is_empty().then(|| note("No files to show.".into(), theme::dim())))
     }
 
     /// The question for a pending write, with the exact command it will run.
