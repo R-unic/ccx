@@ -2,6 +2,15 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.63.1] - 2026-12-26
+
+### Fixes
+
+- prompt: Tell Claude that rtk grep has no --glob (`5565fcb`)
+- worktree: A merge blocked by uncommitted work names the files and is tried again when the way is clear (`0c7645a`)
+- retro: Propose removing a rule as ineffective only when its own failure recurs (`091c47a`)
+- session: A turn that completed is no longer treated as failed when Claude Code flags it as an error (`c6fc44c`)
+
 ## [0.63.0] - 2026-12-25
 
 ### Features
