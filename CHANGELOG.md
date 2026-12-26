@@ -2,6 +2,27 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.63.0] - 2026-12-25
+
+### Features
+
+- ui: Draw emoji with Twemoji instead of the Windows emoji (`f4c3bdc`)
+
+### Fixes
+
+- retro: Commit the CLAUDE.md or skill change an accepted or reverted proposal makes (`5b58f66`)
+- improve: Rejecting, editing or reverting a proposal keeps what another ccx window saved (`c8c6881`)
+- retro: Refuse proposed allow rules that let any command through rtk, python, npx or a chained command (`b0236d3`)
+- retro: Show the whole CLAUDE.md, drop proposals that cite no evidence and ask for notes on tool quirks (`007b453`)
+- retro: Count failed retro and skill evaluation runs toward the weekly spend cap (`10986b8`)
+- retro: Retros, skill evaluations and commit message drafts no longer pay for the schemas of MCP tools they cannot use (`cda3dfa`)
+- retro: Judge sessions on real friction, not compaction text, empty searches or commands that only share a cd (`ab13ad8`)
+- ui: Keep the task list in progress while a background task runs instead of calling it paused (`b8968f5`)
+
+### Other changes
+
+- guard: Run one build-lock hook per shell call instead of twelve, and release without being waited for (`4a7fc25`)
+
 ## [0.62.0] - 2026-12-24
 
 ### Features
