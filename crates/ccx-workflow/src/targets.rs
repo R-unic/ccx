@@ -67,6 +67,17 @@ pub fn signature(kind: Kind, excerpt: &str, context: &str) -> Option<String> {
     })
 }
 
+/// Whether a signature names one failure: a message of its own, or a call the user denied. Without a message it is any
+/// failure of that program, the shell's own messages ("no such file or directory") come from any command, and a huge
+/// output or a repeated read is any of that program or file type.
+fn exact(signature: &str) -> bool {
+    match signature.split('|').collect::<Vec<_>>()[..] {
+        ["fail", _, words] => !words.is_empty() && !SHELL_ERRORS.contains(&words),
+        ["denied", _] => true,
+        _ => false,
+    }
+}
+
 /// The signatures a proposal's evidence targets.
 pub fn of_evidence(evidence: &[Evidence]) -> BTreeSet<String> {
     evidence.iter().filter_map(|e| signature(e.kind, &e.excerpt, &e.context)).collect()
@@ -225,6 +236,10 @@ pub struct Hits {
     /// Part of what the change targets leaves no trace the signatures can follow (a clash, something the user typed, a
     /// command that only printed output), so "not seen" proves nothing and it is never called a one-off.
     pub blind: bool,
+    /// Of `before` and `after`, the sessions that hit the very same failure ([`exact`]). Any failure of `python` counts
+    /// in the figures above, which is no sign that a rule about one script does not work.
+    pub same_before: u32,
+    pub same_after: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,9 +284,10 @@ impl Hits {
         if !self.denied && !self.blind && self.before == 0&& self.before_n >= QUIET_BEFORE && self.after == 0 && self.after_n >= QUIET {
             return Some(format!("The failure it targets was not seen in {} sessions before it was added or {} since, so it looks like a one-off. The line is sent with every request.", self.before_n, self.after_n));
         }
-        let (b, a) = self.rates();
-        let ineffective = self.after_n >= MIN_INEFFECTIVE && self.before_n >= MIN_BEFORE && self.before >= RECURS && self.after >= RECURS && a >= b * 0.75;
-        ineffective.then(|| format!("The failure it targets still happens ({}), so the rule is not doing its job.", self.summary()))
+        let same = Hits { before: self.same_before, after: self.same_after, ..*self };
+        let (b, a) = same.rates();
+        let ineffective = same.after_n >= MIN_INEFFECTIVE && same.before_n >= MIN_BEFORE && same.before >= RECURS && same.after >= RECURS && a >= b * 0.75;
+        ineffective.then(|| format!("The failure it targets still happens ({}), so the rule is not doing its job.", same.summary()))
     }
 }
 
@@ -302,12 +318,13 @@ pub fn measure(p: &Proposal, sessions: &[Seen]) -> Option<Hits> {
     newest.sort_by_key(|s| std::cmp::Reverse(s.modified_ms));
     let count = |after: bool| {
         let side: Vec<&&Seen> = newest.iter().filter(|s| (s.modified_ms > at_unix_ms) == after).take(WINDOW).collect();
-        (side.iter().filter(|s| want.iter().any(|w| s.signatures.contains(w))).count() as u32, side.len() as u32)
+        let hit = |only_exact: bool| side.iter().filter(|s| want.iter().any(|w| (!only_exact || exact(w)) && s.signatures.contains(w))).count() as u32;
+        (hit(false), hit(true), side.len() as u32)
     };
-    let ((before, before_n), (after, after_n)) = (count(false), count(true));
+    let ((before, same_before, before_n), (after, same_after, after_n)) = (count(false), count(true));
     // A failure signature ending in `|` has no message: it is only the program, not what went wrong.
     let blind = p.evidence.iter().any(|e| signature(e.kind, &e.excerpt, &e.context).is_none_or(|s| s.ends_with('|')));
-    Some(Hits { before, before_n, after, after_n, denied: p.evidence.iter().any(|e| e.kind == Kind::Denial), blind })
+    Some(Hits { before, before_n, after, after_n, denied: p.evidence.iter().any(|e| e.kind == Kind::Denial), blind, same_before, same_after })
 }
 
 #[cfg(test)]
@@ -423,7 +440,7 @@ mod tests {
         s.extend((0..6).map(|i| seen(&format!("a{i}"), 200 + i, i == 0)));
         s.push(seen("source", 20, true));
         let h = measure(&proposal(100), &s).unwrap();
-        assert_eq!(h, Hits { before: 3, before_n: 6, after: 1, after_n: 6, denied: false, blind: false });
+        assert_eq!(h, Hits { before: 3, before_n: 6, after: 1, after_n: 6, ..Hits::default() }, "a huge output of `cat` is any of them, so none is the same one");
         assert_eq!(h.verdict(), Some(Verdict::Helped));
         assert_eq!(h.summary(), "hit in 3 of 6 sessions before, 1 of 6 after");
         let mut pending = proposal(100);
@@ -447,6 +464,25 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_is_only_ineffective_when_its_own_failure_recurs() {
+        // Two rules were removed on such figures: one about a parse error (any failed `python`), one about `cd` (any
+        // missing file).
+        let reason = |excerpt: &str, context: &str, seen_as: &str| {
+            let mut p = proposal(100);
+            p.evidence = vec![Evidence { kind: Kind::ToolError, excerpt: excerpt.into(), context: context.into() }];
+            let sig = signature(Kind::ToolError, excerpt, context).unwrap();
+            assert_eq!(sig, seen_as);
+            let s: Vec<Seen> = (0..40).map(|i| Seen { id: format!("s{i}"), modified_ms: if i < 20 { i } else { 200 + i }, signatures: HashSet::from([sig.clone()]) }).collect();
+            let h = measure(&p, &s).unwrap();
+            assert_eq!((h.before, h.after), (20, 20), "still counted in the figures shown");
+            h.retire_reason()
+        };
+        assert_eq!(reason("Exit code 1 Traceback (most recent call last): File \"<string>\", line 13", "Bash python -c \"import glob\"", "fail|python|"), None);
+        assert_eq!(reason("Exit code 1 bash: cd: src/x: No such file or directory", "Bash cd src/x", "fail|Bash|no such file or directory"), None);
+        assert!(reason("Exit code 1 Traceback ParseError: no element found: line 1", "Bash python x.py", "fail|Bash|parseerror no element line").is_some());
+    }
+
+    #[test]
     fn only_the_sessions_around_a_change_are_wanted() {
         let times: Vec<u64> = (0..200).collect();
         let w = wanted(&times, &[100]);
@@ -458,7 +494,7 @@ mod tests {
 
     #[test]
     fn verdicts_and_retirement_need_enough_sessions() {
-        let h = |before, before_n, after, after_n| Hits { before, before_n, after, after_n, denied: false, blind: false };
+        let h = |before, before_n, after, after_n| Hits { before, before_n, after, after_n, same_before: before, same_after: after, ..Hits::default() };
         assert_eq!(h(5, 10, 0, 4).verdict(), None, "too few since");
         assert_eq!(h(0, 10, 0, 20).verdict(), None, "never seen before");
         assert_eq!(h(5, 10, 5, 10).verdict(), Some(Verdict::Flat));
@@ -466,6 +502,7 @@ mod tests {
         assert!(h(5, 10, 5, 9).retire_reason().is_none());
         assert!(h(5, 10, 5, 10).retire_reason().unwrap().contains("still happens"));
         assert!(h(5, 10, 2, 10).retire_reason().is_none(), "clearly lower");
+        assert!(Hits { same_before: 0, same_after: 2, ..h(6, 30, 9, 30) }.retire_reason().is_none(), "other failures of the same program");
         assert!(h(5, 10, 1, 30).retire_reason().is_none());
         assert!(h(5, 10, 0, 30).retire_reason().is_none(), "it stopped: the rule works");
         assert!(h(2, 30, 2, 30).retire_reason().is_none(), "too few to call recurring");

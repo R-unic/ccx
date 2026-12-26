@@ -660,7 +660,7 @@ check = \"cargo clippy\"
             v.improve.inbox.add_from_retro(dir.path(), &SessionSignals::default(), &[], vec![d]);
             let id = v.improve.inbox.items[0].id;
             v.improve.inbox.accept(id, None, &dir.path().join("bk"), None).unwrap();
-            let hits = HashMap::from([(id, Hits { before: 0, before_n: 10, after: 0, after_n: 30, denied: false, blind: false })]);
+            let hits = HashMap::from([(id, Hits { before_n: 10, after_n: 30, ..Hits::default() })]);
             v.settings.retire_proposals = false;
             v.file_retirements(&hits);
             assert_eq!(v.improve.inbox.pending().count(), 0);

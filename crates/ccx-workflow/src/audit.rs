@@ -328,7 +328,7 @@ mod tests {
     fn what_a_change_targets_outranks_friction() {
         let inbox = Inbox { items: vec![prop(1, K::ClaudeMd, "A", acc(Some(1.0)))], ..Inbox::default() };
         let spend = SpendLog::default();
-        let a = audit(&AuditInput { inbox: &inbox, folder: None, spend: &spend, now_ms: 0, after: &|_| Some((3.0, 4)), hits: &|_| Some(Hits { before: 10, before_n: 20, after: 1, after_n: 20, denied: false, blind: false }), check_files: false });
+        let a = audit(&AuditInput { inbox: &inbox, folder: None, spend: &spend, now_ms: 0, after: &|_| Some((3.0, 4)), hits: &|_| Some(Hits { before: 10, before_n: 20, after: 1, after_n: 20, ..Hits::default() }), check_files: false });
         assert_eq!((a.stats.helped, a.stats.hurt), (1, 0));
         assert!(has(&a, Severity::Good, "hit in 10 of 20 sessions before, 1 of 20 after"));
     }
