@@ -142,7 +142,8 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    Figures on real sessions are in [findings](../findings/targeted-failures-2026-12-12.md).
 5. **Retiring rules** (`retire_proposals`, on): when the view loads, an accepted CLAUDE.md line that is still in its
    file gets a **Remove line** proposal if its failure still recurs (at least 3 hits each side, at three quarters of the
-   old rate or more, 10+ sessions since), or looks like a one-off (not seen in 10+ sessions before or 30 since; never for
+   old rate or more, 10+ sessions since; only the same message or the same denied call counts here, not any failure of
+   that program, [findings](../findings/retro-audit-2026-12-26.md)), or looks like a one-off (not seen in 10+ sessions before or 30 since; never for
    a rule that came from a denied call, or whose evidence includes something no signature can follow: a clash, something
    typed, a command that only printed output). A rule whose failure stopped is kept. Accept removes exactly that line, with a
    backup; Revert puts it back. Rejecting it is final. Both thresholds are untuned guesses.

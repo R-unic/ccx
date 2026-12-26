@@ -111,7 +111,8 @@ search first and read ranges or cap the output, and that running the same comman
 remembered per session and set of files, so a reworded retry runs. Sizes it cannot read, and paths with `$` or
 backticks, mean the call runs. `CCX_NO_BULK_GUARD=1` bypasses it. Until 2026-12-24 it also refused ranges, heredocs
 written to files and scripts that only summarise: 6 of 10 distinct refusals were wrong
-([findings](../findings/retro-audit-2026-12-24.md)). Not measured: what it keeps out of the context; it costs one turn
+([findings](../findings/retro-audit-2026-12-24.md)). Of 603k characters refused, up to 467k were read afterwards in
+other calls ([findings](../findings/retro-audit-2026-12-26.md#measured)); it costs one turn
 when the full output was wanted.
 
 **Settings.** `output_filter` (on) and `filter_over_rtk` (off). When the global `rtk` hook is installed, ccx leaves
@@ -124,7 +125,7 @@ checks the command that actually runs instead of one the hook rewrites afterward
 is added in every permission mode, so switching to auto mode mid-session needs no restart. Claude may still forget it,
 and then the call can be refused, with the calls sent along with it; the paragraph says so since 2026-12-24
 ([findings](../findings/retro-audit-2026-12-24.md#auto-mode-and-rewriting-hooks)). It also says `rtk grep` needs `-r` for a folder (a plain grep exits 2 with "Is a
-directory"; seen in 10 recent sessions of one project). Terminal `claude` sessions do not get it. Not measured yet.
+directory"; seen in 10 recent sessions of one project) and takes `--include`, not `--glob`. Terminal `claude` sessions do not get it. Not measured yet.
 
 ## 4. Token ledger
 

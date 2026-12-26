@@ -65,6 +65,9 @@ against 11.0 %, 7 transcripts). Few sessions use the existing worktree option, s
   ([design](../design/features.md#x2-git-and-worktrees)). Not checked: removal while a real `claude` has just stopped
   (the folder may stay locked for a moment; ccx retries for 5 s), and that a real model answers the next message in the
   main checkout with the conversation intact (the CLI's resume was checked without a model, and the view moves there).
+- **Built (2026-12-26):** a merge blocked by uncommitted work in the main checkout is tried again when a session's turn ends
+  ([design](../design/features.md#x2-git-and-worktrees)). Not measured: whether messages that only ask for a merge (7 on
+  12-25 and 12-26) stop.
 - **Not built (2026-12-25): a build output per copy** where the project pins a shared one (here
   `.cargo/config.toml`). It costs 3.3 GB and 5 min 48 s of cold build per copy
   ([figures](../findings/measurements.md#a-build-output-per-separate-copy-2026-12-25)), against a clash seen a few

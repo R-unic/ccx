@@ -29,7 +29,9 @@ claude -p --input-format stream-json --output-format stream-json --verbose --inc
   - `user`: `tool_result` blocks, with `is_error` and `tool_result_meta.permission_decision`.
   - `rate_limit_event`: `rate_limit_info.unifiedWindows.{five_hour,seven_day}.{utilization,resetsAt,status}`. This is
     a free source of usage and limit state, with no extra API call from us.
-  - `result` (`success` or `error_during_execution`): `session_id`, `total_cost_usd`, `usage`, `is_error`.
+  - `result` (`success` or `error_during_execution`): `session_id`, `total_cost_usd`, `usage`, `is_error`. Since about CLI
+    2.1.357 `is_error` can be true on a turn that worked: `terminal_reason` is then `completed` and no `api_error_*` is set
+    ([audit](retro-audit-2026-12-26.md)).
 - Streaming gives about 10 text deltas for a short reply. They must be batched per frame in the UI.
 
 ### Permissions (verified, both allow and deny)

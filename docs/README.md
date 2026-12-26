@@ -53,6 +53,7 @@ into `target-shot\` the first time. `shots\` is gitignored.
 | [findings/retro-review-2026-12-18.md](findings/retro-review-2026-12-18.md) | What retros produced, which rejections point at ccx, what is built |
 | [findings/retro-audit-2026-12-24.md](findings/retro-audit-2026-12-24.md) | Retro outcomes 12-18 to 12-24, wrong bulk-output refusals, auto mode and rewriting hooks |
 | [findings/retro-audit-2026-12-25.md](findings/retro-audit-2026-12-25.md) | What a retro is given and pays for: MCP schemas, compaction text as evidence, searches counted as failures |
+| [findings/retro-audit-2026-12-26.md](findings/retro-audit-2026-12-26.md) | Successful turns taken as failed, merges given up, rules removed on loose matches |
 
 ## Roadmap (unfinished)
 

@@ -53,8 +53,8 @@ against a real long command, so its time saved is unmeasured), and a pre-warmed 
 ## Measurement gaps
 
 - **UI stalls:** the log shows 10 stalls of 1.2 to 12.3 s with last step `pump` between 12-19 and 12-24
-  ([audit](../findings/retro-audit-2026-12-24.md#seen-not-changed)). Time the parts of `pump` in the stall line, then
-  fix the slow one.
+  ([audit](../findings/retro-audit-2026-12-24.md#seen-not-changed)). The stall line names the part of
+  `pump` since 2026-12-26; read it in the next stalls, then fix the slow one.
 - **Parity with the desktop app after the hook changes** (2026-12-07): re-run `tools/usage_audit/speed.py` once a few
   days of ccx transcripts exist; expect ccx's median `Read` back near the app's 84 ms.
 - The breakdown is only in `ccx speed-report`, not in the window.

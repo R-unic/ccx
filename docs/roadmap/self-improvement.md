@@ -16,7 +16,8 @@ changes have a verdict, and see how many removals get accepted.
 Unmeasured, from the [2026-12-25 audit](../findings/retro-audit-2026-12-25.md):
 
 - What a retro costs without MCP schemas: compare `cache_write` on the `retro` lines of `ledger.jsonl` before and after
-  2026-12-25 (10 of the last 14 were 49k to 58k tokens). Done when 5 retros have run since.
+  2026-12-25 (10 of the last 14 were 49k to 58k tokens). Done when 5 retros have run since
+  (the first wrote 20.0k tokens, $0.088).
 - Whether the cleaned evidence gets more proposals accepted, and whether the suggestion thresholds still fit now that
   searches that found nothing are not failures (they were checked with those counted).
 - A `codex exec` retro still starts the MCP servers of the user's Codex config: find a way to leave them out that keeps
