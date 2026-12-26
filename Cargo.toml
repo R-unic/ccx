@@ -28,7 +28,7 @@ members = [
 exclude = ["proto", "vendor/gpui"]
 
 [workspace.package]
-version = "0.63.0"
+version = "0.63.1"
 edition = "2021"
 license = "MIT"
 authors = ["R-unic"]
