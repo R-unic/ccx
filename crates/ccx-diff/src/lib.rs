@@ -1,4 +1,4 @@
-//! Line diffs with word-level highlights for the Edit/Write/MultiEdit tool cards. Pure: strings in, rows out.
+//! Line diffs with word-level highlights for the Edit/Write/MultiEdit tool cards and the Git card. Pure: strings in, rows out.
 //!
 //! Inputs are capped (see [`MAX_DIFF_BYTES`]) so a huge Write cannot stall a frame; past the cap the diff is replaced by
 //! a one-line "too large" marker and the caller shows only the counts. Within the cap, two texts with little in common
@@ -110,18 +110,9 @@ pub fn diff_text(old: &str, new: &str, context: usize) -> FileDiff {
                         let ins = &changes[del_end..i];
                         out.removed += dels.len();
                         out.added += ins.len();
-                        let pairs = dels.len().min(ins.len());
                         let mut del_lines: Vec<Line> = dels.iter().map(|c| plain(Kind::Removed, c)).collect();
                         let mut ins_lines: Vec<Line> = ins.iter().map(|c| plain(Kind::Added, c)).collect();
-                        for k in 0..pairs.min(MAX_WORD_PAIRS - words) {
-                            words += 1;
-                            let (a, b) = (trim_eol(dels[k].value()), trim_eol(ins[k].value()));
-                            if a.len() <= MAX_WORD_LINE && b.len() <= MAX_WORD_LINE {
-                                let (sa, sb) = word_spans(&a, &b);
-                                del_lines[k].spans = sa;
-                                ins_lines[k].spans = sb;
-                            }
-                        }
+                        mark_words(&mut del_lines, &mut ins_lines, &mut words);
                         hunk.lines.extend(del_lines);
                         hunk.lines.extend(ins_lines);
                     }
@@ -153,6 +144,117 @@ fn plain(kind: Kind, c: &similar::Change<&str>) -> Line {
         old_no: c.old_index().map(|n| n + 1),
         new_no: c.new_index().map(|n| n + 1),
         spans: vec![Span { text: trim_eol(c.value()), changed: false }],
+    }
+}
+
+/// Highlight the changed words of each removed line and the added line in the same position, up to [`MAX_WORD_PAIRS`]
+/// pairs for one diff (`done` counts them).
+fn mark_words(dels: &mut [Line], ins: &mut [Line], done: &mut usize) {
+    for (d, i) in dels.iter_mut().zip(ins) {
+        if *done >= MAX_WORD_PAIRS {
+            return;
+        }
+        *done += 1;
+        let (a, b) = (d.text(), i.text());
+        if a.len() <= MAX_WORD_LINE && b.len() <= MAX_WORD_LINE {
+            (d.spans, i.spans) = word_spans(&a, &b);
+        }
+    }
+}
+
+/// Rows from the unified diff `git diff` prints for one file. Only the `@@` hunks are read; past [`MAX_DIFF_BYTES`] the
+/// lines are counted and not kept.
+pub fn parse_unified(patch: &str) -> FileDiff {
+    let mut out = FileDiff { too_large: patch.len() > MAX_DIFF_BYTES, ..FileDiff::default() };
+    let (mut dels, mut ins) = (Vec::new(), Vec::new());
+    // Line numbers of the next line, and how many lines of each side the open hunk still has to come.
+    let (mut old_no, mut new_no, mut old_left, mut new_left) = (0, 0, 0usize, 0usize);
+    let mut words = 0;
+    for line in patch.split('\n') {
+        if old_left == 0 && new_left == 0 {
+            // Between hunks: file headers, and "\ No newline at end of file" after a hunk's last line.
+            if let Some(((a, b), (c, d))) = hunk_header(line) {
+                flush(&mut out, &mut dels, &mut ins, &mut words);
+                (old_no, old_left, new_no, new_left) = (a, b, c, d);
+                if !out.too_large {
+                    out.hunks.push(Hunk::default());
+                }
+            }
+            continue;
+        }
+        // `diff.suppressBlankEmpty` prints an empty context line with no marker.
+        let mut chars = line.chars();
+        let marker = chars.next().unwrap_or(' ');
+        let text = chars.as_str();
+        let text = text.strip_suffix('\r').unwrap_or(text);
+        let row = |kind, old_no, new_no| Line { kind, old_no, new_no, spans: vec![Span { text: text.to_owned(), changed: false }] };
+        match marker {
+            '-' => {
+                // git prints a change as its removals, then its additions.
+                if !ins.is_empty() {
+                    flush(&mut out, &mut dels, &mut ins, &mut words);
+                }
+                out.removed += 1;
+                if !out.too_large {
+                    dels.push(row(Kind::Removed, Some(old_no), None));
+                }
+                old_no += 1;
+                old_left = old_left.saturating_sub(1);
+            }
+            '+' => {
+                out.added += 1;
+                if !out.too_large {
+                    ins.push(row(Kind::Added, None, Some(new_no)));
+                }
+                new_no += 1;
+                new_left = new_left.saturating_sub(1);
+            }
+            '\\' => {}
+            _ => {
+                flush(&mut out, &mut dels, &mut ins, &mut words);
+                if let Some(h) = out.hunks.last_mut() {
+                    h.lines.push(row(Kind::Context, Some(old_no), Some(new_no)));
+                }
+                old_no += 1;
+                new_no += 1;
+                old_left = old_left.saturating_sub(1);
+                new_left = new_left.saturating_sub(1);
+            }
+        }
+    }
+    flush(&mut out, &mut dels, &mut ins, &mut words);
+    out
+}
+
+/// Move the pending removals and additions into the open hunk.
+fn flush(out: &mut FileDiff, dels: &mut Vec<Line>, ins: &mut Vec<Line>, words: &mut usize) {
+    let Some(h) = out.hunks.last_mut() else { return };
+    mark_words(dels, ins, words);
+    h.lines.append(dels);
+    h.lines.append(ins);
+}
+
+/// `@@ -3,7 +3,9 @@ …` as ((3, 7), (3, 9)); a side without a count has one line.
+fn hunk_header(line: &str) -> Option<((usize, usize), (usize, usize))> {
+    let (old, rest) = line.strip_prefix("@@ -")?.split_once(" +")?;
+    let (new, _) = rest.split_once(" @@")?;
+    let range = |s: &str| {
+        let (start, len) = s.split_once(',').unwrap_or((s, "1"));
+        Some((start.parse().ok()?, len.parse().ok()?))
+    };
+    Some((range(old)?, range(new)?))
+}
+
+/// What to say about a file whose patch has no lines to show.
+pub fn empty_patch_note(patch: &str) -> &'static str {
+    let has = |start: &str| patch.lines().any(|l| l.starts_with(start));
+    match () {
+        _ if has("Binary files ") || has("GIT binary patch") => "Binary file.",
+        _ if has("rename from ") => "Renamed; the contents are unchanged.",
+        _ if has("old mode ") => "Only the file mode changed.",
+        _ if has("new file mode ") => "Empty new file.",
+        _ if has("deleted file mode ") => "Empty file, deleted.",
+        _ => "No changes to the contents (line endings only).",
     }
 }
 
@@ -320,6 +422,39 @@ mod tests {
         let d = diff_text("", &big, 3);
         assert!(d.too_large && d.hunks.is_empty());
         assert_eq!(d.added, MAX_DIFF_BYTES);
+    }
+
+    #[test]
+    fn unified_patch_gives_numbered_rows_with_word_highlights() {
+        let patch = "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@ fn f() {\n a\r\n-let x = 1;\r\n+let x = 2;\r\n --- not a header\r\n@@ -9 +9,2 @@\n z\n+++ added\n\\ No newline at end of file\n";
+        let d = parse_unified(patch);
+        assert_eq!((d.added, d.removed, d.hunks.len()), (2, 1, 2));
+        let h = &d.hunks[0];
+        assert_eq!(h.lines.iter().map(|l| (l.kind, l.old_no, l.new_no)).collect::<Vec<_>>(), vec![
+            (Kind::Context, Some(1), Some(1)),
+            (Kind::Removed, Some(2), None),
+            (Kind::Added, None, Some(2)),
+            (Kind::Context, Some(3), Some(3)),
+        ]);
+        assert_eq!(h.lines[2].spans.iter().filter(|s| s.changed).map(|s| s.text.as_str()).collect::<Vec<_>>(), vec!["2"]);
+        assert_eq!(h.lines[3].text(), "--- not a header");
+        assert_eq!((d.hunks[1].lines[1].text().as_str(), d.hunks[1].lines[1].new_no), ("++ added", Some(10)));
+    }
+
+    #[test]
+    fn oversized_patch_is_only_counted() {
+        let n = MAX_DIFF_BYTES / 2;
+        let d = parse_unified(&format!("@@ -0,0 +1,{n} @@\n{}", "+x\n".repeat(n)));
+        assert!(d.too_large && d.hunks.is_empty());
+        assert_eq!((d.added, d.removed), (n, 0));
+    }
+
+    #[test]
+    fn patch_without_lines_says_why() {
+        assert_eq!(empty_patch_note("diff --git a/i b/i\nBinary files a/i and b/i differ\n"), "Binary file.");
+        assert_eq!(empty_patch_note("similarity index 100%\nrename from a\nrename to b\n"), "Renamed; the contents are unchanged.");
+        assert_eq!(empty_patch_note("new file mode 100644\n"), "Empty new file.");
+        assert!(parse_unified("").hunks.is_empty());
     }
 
     #[test]

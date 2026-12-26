@@ -140,7 +140,7 @@ Voice dictation. On Windows this drives the built-in `Windows.Media.SpeechRecogn
 
 `crates/ccx-diff`
 
-Line diffs with word-level highlights for the Edit/Write/MultiEdit tool cards. Pure: strings in, rows out.
+Line diffs with word-level highlights for the Edit/Write/MultiEdit tool cards and the Git card. Pure: strings in, rows out.
 
 ## ccx-filter
 
