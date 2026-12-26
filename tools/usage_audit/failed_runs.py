@@ -19,9 +19,10 @@ MIN_SECONDS = 20
 
 TEST = re.compile(
     r"\b(cargo\s+(\+\S+\s+)?(test|t|nextest\s+run)\b|dotnet\s+test\b|go\s+test\b|(npm|pnpm|yarn)\s+(run\s+)?test\b"
-    r"|npx\s+(jest|vitest)\b|pytest\b|-m\s+(pytest|unittest)\b|gradlew?(\.bat)?\s[^|;&]*[tT]est|mvnw?\s[^|;&]*\btest\b)"
+    r"|npx\s+(jest|vitest)\b|pytest\b|-m\s+(pytest|unittest)\b|gradlew?(\.bat)?\s[^|;&]*[tT]est|mvnw?\s[^|;&]*\btest\b"
+    r"|ccx(\.exe)?['\"]?\s+check\b)"
 )
-FAILED = re.compile(r"test result: FAILED|\bFAIL(\s\+\sLEAK)?\s+\[|\b[1-9]\d* (tests? )?failed\b|FAILED \(")
+FAILED = re.compile(r"test result: FAILED|\bFAIL(\s\+\sLEAK)?\s+\[|\b[1-9]\d* (tests? )?failed\b|FAILED \(|ccx check: FAILED")
 COMMIT = re.compile(r"\bgit\b[^\n;|&]*\scommit\b|\bcommit-mine\b")
 WRITES = re.compile(
     r"\bsed\s+(-\w+\s+)*-i|(^|[\s;&|])(cat|tee)\s*>|\btee\s+(-a\s+)?[\w./~\"'-]|write_text|writeFile|\.write\(|open\([^)\n]*['\"][wa]b?['\"]"
