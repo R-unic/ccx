@@ -21,11 +21,13 @@ impl Failure {
     pub fn package(&self) -> Option<&str> {
         self.binary.as_deref().map(|b| b.split("::").next().unwrap_or(b)).or(self.hint.as_deref())
     }
-    /// `pkg::target test::name`, as much of it as is known.
+    /// `pkg::target test::name`. When the output names no package, the file it panicked in tells two tests of one name
+    /// apart: `test::name (crate/src/lib.rs)`.
     pub fn label(&self) -> String {
-        match self.binary.as_deref().or(self.hint.as_deref()) {
-            Some(b) => format!("{b} {}", self.name),
-            None => self.name.clone(),
+        match (self.binary.as_deref().or(self.hint.as_deref()), &self.at) {
+            (Some(b), _) => format!("{b} {}", self.name),
+            (None, Some((file, _))) => format!("{} ({file})", self.name),
+            (None, None) => self.name.clone(),
         }
     }
     /// A documentation test (`src/lib.rs - item (line 3)`), which cannot be picked by name like the others.
@@ -177,7 +179,7 @@ mod tests {
         assert_eq!(labels("cargo-test.txt"), nextest);
         assert_eq!(labels("ccx-filter-cargo-test.txt"), nextest);
         // rtk drops the lines that name the package.
-        assert_eq!(labels("rtk-cargo-test.txt"), ["tests::broken_sum", "tests::needs_the_flag_free"]);
+        assert_eq!(labels("rtk-cargo-test.txt"), ["tests::broken_sum (core/src/lib.rs)", "tests::needs_the_flag_free (slow/src/lib.rs)"]);
     }
 
     #[test]
@@ -208,7 +210,7 @@ mod tests {
         let all = fixture("cargo-test.txt");
         let (hints, rest): (Vec<&str>, Vec<&str>) = all.lines().partition(|l| l.starts_with("error: test failed"));
         let apart = format!("{}\n{}", rest.join("\n"), hints.join("\n"));
-        assert_eq!(failures(&apart).iter().map(Failure::label).collect::<Vec<_>>(), ["tests::broken_sum", "tests::needs_the_flag_free"]);
+        assert_eq!(failures(&apart).iter().map(Failure::package).collect::<Vec<_>>(), [None, None]);
     }
 
     #[test]
