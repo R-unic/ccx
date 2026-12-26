@@ -54,6 +54,7 @@ into `target-shot\` the first time. `shots\` is gitignored.
 | [findings/retro-audit-2026-12-24.md](findings/retro-audit-2026-12-24.md) | Retro outcomes 12-18 to 12-24, wrong bulk-output refusals, auto mode and rewriting hooks |
 | [findings/retro-audit-2026-12-25.md](findings/retro-audit-2026-12-25.md) | What a retro is given and pays for: MCP schemas, compaction text as evidence, searches counted as failures |
 | [findings/retro-audit-2026-12-26.md](findings/retro-audit-2026-12-26.md) | Successful turns taken as failed, merges given up, rules removed on loose matches |
+| [findings/agent-tools-2026-12-26.md](findings/agent-tools-2026-12-26.md) | Commands an agent could call, tried live: flaky-test note, scoped tests, a check of what a commit claims, a helper that reads code |
 
 ## Roadmap (unfinished)
 
