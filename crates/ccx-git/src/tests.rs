@@ -91,6 +91,38 @@ fn one_tracked_file_is_committed_alone() {
 }
 
 #[test]
+fn patches_cover_changed_new_renamed_and_folder_files() {
+    let d = repo();
+    let all = || status(d.path()).unwrap().unwrap().entries;
+    let of = |path: &str| patches(d.path(), all().iter().find(|e| e.path == path).unwrap()).unwrap();
+    let text = |p: &Patches| p.files[0].patch.clone().unwrap();
+    commit_file(d.path(), "old.txt", "same\n");
+    std::fs::write(d.path().join("a.txt"), "two\n").unwrap();
+    git(d.path(), &["mv", "old.txt", "moved.txt"]);
+    std::fs::create_dir(d.path().join("sub")).unwrap();
+    std::fs::write(d.path().join("sub").join("[n].txt"), "fresh\n").unwrap();
+    std::fs::write(d.path().join("big.txt"), "x".repeat(600 * 1024)).unwrap();
+    assert!(text(&of("a.txt")).contains("-one\n+two\n"));
+    assert!(text(&of("moved.txt")).contains("rename from old.txt"));
+    let sub = of("sub/");
+    assert_eq!((sub.files.len(), sub.files[0].path.as_str(), sub.more), (1, "sub/[n].txt", 0));
+    assert!(text(&sub).contains("+fresh"));
+    assert_eq!(of("big.txt").files[0].patch, None);
+    std::fs::remove_file(d.path().join("a.txt")).unwrap();
+    assert!(text(&of("a.txt")).contains("-one"));
+}
+
+#[test]
+fn patches_before_the_first_commit_show_the_file_as_new() {
+    let d = tempfile::tempdir().unwrap();
+    git(d.path(), &["init", "-q", "-b", "main"]);
+    std::fs::write(d.path().join("a.txt"), "one\n").unwrap();
+    git(d.path(), &["add", "a.txt"]);
+    let e = status(d.path()).unwrap().unwrap().entries.remove(0);
+    assert!(patches(d.path(), &e).unwrap().files[0].patch.as_deref().unwrap().contains("+one"));
+}
+
+#[test]
 fn outside_a_repo_is_none() {
     let d = tempfile::tempdir().unwrap();
     assert!(status(d.path()).unwrap().is_none());

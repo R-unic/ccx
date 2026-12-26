@@ -11,11 +11,13 @@ mod auto_merge;
 pub mod draft;
 mod head;
 mod parse;
+mod patch;
 mod worktree;
 
 pub use auto_merge::{auto_merge, auto_merge_preview, merge_and_remove, AutoMerge};
 pub use head::head_sha;
 pub use parse::{parse_status, Change, Entry, Status};
+pub use patch::{patches, FilePatch, Patches};
 pub use worktree::{add_session_worktree, add_worktree, list_worktrees, remove_worktree, Worktree};
 
 /// Output of one git invocation.
@@ -67,12 +69,6 @@ fn run_on(root: &Path, args: &[&str], files: &[String]) -> Result<Out, String> {
     all.push("--");
     all.extend(files.iter().map(String::as_str));
     run(root, &all)
-}
-
-/// `git diff --stat` style summary for one file (staged and unstaged together), for the dirty list.
-pub fn diff_for(dir: &Path, path: &str) -> Result<String, String> {
-    let o = run_on(&root_of(dir), &["diff", "HEAD"], &[path.to_owned()])?;
-    Ok(o.stdout)
 }
 
 /// The exact command a commit will run, shown in the confirmation dialog.
