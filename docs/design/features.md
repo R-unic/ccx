@@ -29,7 +29,8 @@ Claude command. The queue itself is W1.
 - Branch chip and Git card: dirty files, which ones Claude edited (this session's edits plus any session's in the guard ledger), refresh on `.git` changes and after each turn.
   Files are ticked one by one, all at once (**Select all** / **Deselect all**) or with **Select Claude's edits**.
 - **Commit** and **push** each need a confirmation showing the exact commands. Never `--no-verify` or `--force`.
-  Optional one-line `commit_trailer`.
+  Optional one-line `commit_trailer`. From **Confirm** until git returns, the card says what is running
+  (**Pushing…**) and takes no second click.
 - **Draft with Claude / ChatGPT:** the session's own agent writes a commit message from the diff (capped at 12 KB). Claude does
   it in one `claude -p` run on haiku with no tools, ChatGPT in one `codex exec` run on the session's model at low effort. The
   text is shown for editing.

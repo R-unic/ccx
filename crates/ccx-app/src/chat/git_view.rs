@@ -18,6 +18,18 @@ pub(super) enum GitAction {
     Remove { main: PathBuf, base: String, force: bool },
 }
 
+impl GitAction {
+    /// What the Confirm button says while the action runs.
+    fn busy(&self) -> &'static str {
+        match self {
+            GitAction::Commit => "Committing…",
+            GitAction::Push { .. } => "Pushing…",
+            GitAction::Merge { .. } | GitAction::MergeRemove { .. } => "Merging…",
+            GitAction::Remove { .. } => "Removing…",
+        }
+    }
+}
+
 pub(super) struct GitUi {
     pub status: Option<ccx_git::Status>,
     pub cwd: PathBuf,
@@ -25,6 +37,8 @@ pub(super) struct GitUi {
     /// Paths (as git reports them) ticked for a commit. Empty = none.
     pub selected: HashSet<String>,
     pub pending: Option<GitAction>,
+    /// The confirmed action running in each folder. Its card stays busy until git returns.
+    pub running: HashMap<PathBuf, GitAction>,
     pub message: Option<Entity<Composer>>,
     /// Outcome of the last write, or its error.
     pub result: Option<Result<String, String>>,
@@ -51,7 +65,7 @@ pub(super) type CachedGit = (Option<ccx_git::Status>, Option<(PathBuf, String)>,
 
 impl GitUi {
     pub fn new() -> Self {
-        GitUi { cache: HashMap::new(), ledger_edits: HashSet::new(), stale: false, open: false, drafting: false, status: None, cwd: PathBuf::new(), loading: false, selected: HashSet::new(), pending: None, message: None, result: None, stamp: None, worktree: None, root: None }
+        GitUi { cache: HashMap::new(), ledger_edits: HashSet::new(), stale: false, open: false, drafting: false, status: None, cwd: PathBuf::new(), loading: false, selected: HashSet::new(), pending: None, running: HashMap::new(), message: None, result: None, stamp: None, worktree: None, root: None }
     }
 }
 
@@ -279,6 +293,9 @@ impl ChatView {
     /// Run the confirmed action on a background thread, then refresh.
     pub(super) fn git_confirm(&mut self, cx: &mut Context<Self>) {
         let Some(action) = self.git.pending.clone() else { return };
+        if self.git.running.contains_key(&self.cwd) {
+            return;
+        }
         if matches!(action, GitAction::MergeRemove { .. }) {
             return self.git_merge_remove(cx);
         }
@@ -290,6 +307,11 @@ impl ChatView {
         let trailer = Some(self.settings.commit_trailer.clone()).filter(|t| !t.is_empty());
         let run_action = action.clone();
         let is_commit = matches!(action, GitAction::Commit);
+        // Said on the card at once: a push can take seconds.
+        let folder = self.cwd.clone();
+        self.git.running.insert(folder.clone(), action);
+        self.git.result = None;
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let r: Result<String, String> = cx
                 .background_executor()
@@ -307,6 +329,7 @@ impl ChatView {
                 })
                 .await;
             let _ = this.update(cx, |t, cx| {
+                t.git.running.remove(&folder);
                 match &r {
                     Ok(_) => {
                         t.git.pending = None;
@@ -347,6 +370,12 @@ impl ChatView {
             Some(GitAction::MergeRemove { main, .. }) => main.clone(),
             _ => ccx_history::project_of(&dir),
         };
+        if let Some(action) = self.git.pending.clone() {
+            self.git.running.insert(dir.clone(), action);
+        }
+        self.git.result = None;
+        cx.notify();
+        let folder = dir.clone();
         cx.spawn(async move |this, cx| {
             let d = dir.clone();
             let clear = cx.background_executor().spawn(async move { matches!(ccx_git::auto_merge_preview(&d), ccx_git::AutoMerge::Merged { .. } | ccx_git::AutoMerge::Nothing) }).await;
@@ -371,6 +400,7 @@ impl ChatView {
                 })
                 .await;
             let _ = this.update(cx, |t, cx| {
+                t.git.running.remove(&folder);
                 if let Ok(said) = &r {
                     t.git.pending = None;
                     t.git.selected.clear();
@@ -426,7 +456,7 @@ impl ChatView {
             None => {}
         }
         // Above the file list, so the question is in view however long the list is.
-        page = page.children(self.git.pending.as_ref().map(|a| self.git_confirm_card(a, cx)));
+        page = page.children(self.git.running.get(&self.cwd).or(self.git.pending.as_ref()).map(|a| self.git_confirm_card(a, cx)));
         Some(page.child(if s.entries.is_empty() { pages::card().child(pages::empty("✓", theme::ok(), "Working tree clean", "Nothing to commit.")) } else { self.git_changes_card(s, cx) }))
     }
 
@@ -584,6 +614,16 @@ impl ChatView {
             GitAction::Remove { main, force, .. } => ("Remove worktree", format!("git -C \"{}\" worktree remove{} \"{}\"", main.display(), if *force { " --force" } else { "" }, self.cwd.display())),
         };
         let force_remove = matches!(a, GitAction::Remove { .. });
+        let busy = self.git.running.contains_key(&self.cwd);
+        // Git cannot be called back, so while it runs there is nothing to press.
+        let buttons = if busy {
+            vec![ui::button("git-confirm", a.busy(), ui::Kind::Primary).opacity(0.6).cursor_default()]
+        } else {
+            vec![
+                ui::button("git-confirm", "Confirm", ui::Kind::Primary).on_click(cx.listener(|t, _, _, cx| t.git_confirm(cx))),
+                ui::button("git-cancel", "Cancel", ui::Kind::Ghost).on_click(cx.listener(|t, _, _, cx| t.git_cancel(cx))),
+            ]
+        };
         pages::card()
             .border_color(theme::accent().opacity(0.6))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Confirm: {title}")))
@@ -594,10 +634,9 @@ impl ChatView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(ui::button("git-confirm", "Confirm", ui::Kind::Primary).on_click(cx.listener(|t, _, _, cx| t.git_confirm(cx))))
-                    .child(ui::button("git-cancel", "Cancel", ui::Kind::Ghost).on_click(cx.listener(|t, _, _, cx| t.git_cancel(cx))))
+                    .children(buttons)
                     .child(div().flex_1())
-                    .children((*a == GitAction::Commit).then(|| {
+                    .children((*a == GitAction::Commit && !busy).then(|| {
                         let label = if self.git.drafting { "Drafting…".to_owned() } else { format!("✦ Draft with {}", self.agent.name()) };
                         ui::button("git-draft", label, ui::Kind::Secondary).tooltip(ui::tip("One short run over the selected files' diff (a few thousand tokens at most). Shows the result here for you to edit; nothing is committed.")).on_click(cx.listener(|t, _, _, cx| t.git_draft(cx)))
                     }))

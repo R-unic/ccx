@@ -1362,8 +1362,14 @@ fn git_card_status_and_commit(cx: &mut TestAppContext) {
         v.git_ask_commit(cx);
     });
     assert!(view.read_with(cx, |v, _| v.git.pending == Some(super::git_view::GitAction::Commit)));
-    view.update(cx, |v, cx| v.git_confirm(cx));
+    view.update(cx, |v, cx| {
+        v.git_confirm(cx);
+        // Busy before git has run, and a second click does not run it again.
+        assert!(v.git.running.contains_key(&v.cwd));
+        v.git_confirm(cx);
+    });
     wait(cx, &view, &|v| v.git.pending.is_none() && v.git.status.as_ref().is_some_and(|s| s.entries.len() == 1));
+    assert!(view.read_with(cx, |v, _| v.git.running.is_empty() && matches!(v.git.result, Some(Ok(_)))));
     assert_eq!(view.read_with(cx, |v, _| v.git.status.as_ref().unwrap().entries[0].path.clone()), "b.txt");
 }
 
