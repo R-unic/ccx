@@ -530,7 +530,8 @@ impl ChatView {
 
     /// Once per frame: take everything the reader threads queued, apply it, and sync the list with one `splice`.
     pub(super) fn pump(&mut self, cx: &mut Context<Self>) {
-        crate::stall::step("pump");
+        use crate::stall::step;
+        step("pump: accounts");
         let _span = crate::frame_stats::time(crate::frame_stats::Span::Pump);
         self.pump_accounts();
         if let Some(p) = self.pending_auto.take() {
@@ -544,8 +545,10 @@ impl ChatView {
                 self.submit(p.clone(), cx);
             }
         }
+        step("pump: prewarm");
         self.prewarm();
         let was_active = self.turn_active;
+        step("pump: shown session");
         self.pump_session();
         let ended = was_active && !self.turn_active;
         if ended {
@@ -553,15 +556,21 @@ impl ChatView {
             self.sync_task_lists();
         }
         self.add_prompt_hook_when_idle();
+        step("pump: other sessions");
         self.pump_parked();
         self.sync_peer_names();
+        step("pump: queues");
         self.drain_outboxes(cx);
+        step("pump: workflows");
         self.workflows_tick(cx);
+        step("pump: calls from sessions");
         self.pump_new_sessions(cx);
         self.pump_term_calls(cx);
         self.pump_peer_calls(cx);
+        step("pump: tray and limits");
         self.shell_tick();
         self.limit_tick(cx);
+        step("pump: saved sessions");
         if std::mem::take(&mut self.saved_new) {
             self.saved_stale = true;
             cx.spawn(async move |this, cx| {
@@ -573,6 +582,7 @@ impl ChatView {
         if std::mem::take(&mut self.saved_stale) {
             self.refresh_saved(cx);
         }
+        step("pump: after a turn");
         if ended {
             // A turn spent usage: re-read cswap too (live figures already arrived via `rate_limit_event`).
             self.accounts.refresh_if_older(Duration::from_secs(30));
@@ -580,6 +590,8 @@ impl ChatView {
             self.git_refresh(cx);
             self.index_update(cx);
         }
+        // Not in the pump any more: a stall from here on is somebody else's.
+        step("after pump");
     }
 
     /// Drain the parked sessions too: events must not pile up, and a background turn keeps going. Each one is swapped
