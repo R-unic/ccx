@@ -587,6 +587,11 @@ pub struct ChatView {
     improve_ui: improve_view::ImproveUi,
     /// Workflow definitions and runs (`workflows.rs`).
     workflows: workflows::Workflows,
+    /// Session worktrees whose merge was skipped, to try again when something may have cleared the way; kept when the
+    /// session is closed (`auto_merge_view.rs`).
+    merge_waiting: Vec<PathBuf>,
+    /// A turn ended since the last look at `merge_waiting`.
+    merge_retry: bool,
     /// Index into this session's sent prompts while walking back with Up (`recall_prompt`).
     recall: Option<usize>,
     /// Tool-result images as gpui images, per tool call.
@@ -1421,6 +1426,8 @@ impl ChatView {
             improve: improve::Improve::load(),
             improve_ui: improve_view::ImproveUi::default(),
             workflows: Default::default(),
+            merge_waiting: Vec::new(),
+            merge_retry: false,
             recall: None,
             max_live: settings_pages::max_live_env().unwrap_or(crate::settings::Settings::load().max_live as usize),
             idle_exit: opts.idle_exit,

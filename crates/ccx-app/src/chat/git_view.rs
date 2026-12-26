@@ -314,6 +314,7 @@ impl ChatView {
                         if is_commit {
                             let cwd = t.cwd.clone();
                             t.workflows.check_commit(&cwd);
+                            t.retry_waiting_merges(cx);
                         }
                     }
                     // A refused removal offers the explicit override instead of closing.

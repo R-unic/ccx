@@ -1,5 +1,6 @@
 //! Auto-merge (X2, `auto_merge_worktree`): after a turn ends in a session worktree, merge its commits into the main
-//! checkout. Claude cannot do this itself (the CLI keeps a worktree session's git inside its worktree), so ccx does.
+//! checkout. Claude cannot do this itself (the CLI keeps a worktree session's git inside its worktree), so ccx does. A
+//! merge that something stands in the way of is tried again when another session's turn ends or the user commits.
 
 use super::*;
 use ccx_git::AutoMerge;
@@ -10,6 +11,19 @@ fn conflict_prompt(branch: &str, base: &str, files: &[String]) -> String {
     format!("ccx could not merge `{branch}` into `{base}` because of conflicts in: {}. In this worktree, run `git merge {base}`, resolve the conflicts, run the tests and commit. ccx will merge the branch when your turn ends.", files.join(", "))
 }
 
+fn merged_text(branch: &str, base: &str, commits: usize) -> String {
+    format!("Merged {commits} commit{} from {branch} into {base}.", if commits == 1 { "" } else { "s" })
+}
+
+/// Stands for a session that was closed while its merge waited; real uids count up from 0.
+const CLOSED: u64 = u64::MAX;
+
+/// Where Claude really is. With `claude --worktree` the session's folder is the main checkout; `init` says so.
+fn merge_dir_of(transcript: &Transcript, cwd: &std::path::Path) -> Option<PathBuf> {
+    let dir = transcript.init.as_ref().map(|i| PathBuf::from(&i.cwd)).filter(|d| d.is_dir()).unwrap_or_else(|| cwd.to_path_buf());
+    in_git_repo(&dir).then_some(dir)
+}
+
 impl ChatView {
     /// Called when a turn of the swapped-in session ends successfully.
     pub(super) fn auto_merge_after_turn(&mut self, cx: &mut Context<Self>) {
@@ -17,23 +31,69 @@ impl ChatView {
             return;
         }
         let Some(dir) = self.merge_dir() else { return };
-        let uid = self.uid;
+        self.merge_all(vec![(self.uid, dir)], false, cx);
+    }
+
+    /// Merge these worktrees one after another, each for the session with that uid.
+    fn merge_all(&mut self, jobs: Vec<(u64, PathBuf)>, again: bool, cx: &mut Context<Self>) {
         // With confirmation on, the checks run first and the merge waits for the user's answer.
         let ask = self.settings.confirm_auto_merge;
         cx.spawn(async move |this, cx| {
-            let r = cx.background_executor().spawn(async move { if ask { ccx_git::auto_merge_preview(&dir) } else { ccx_git::auto_merge(&dir) } }).await;
-            let _ = this.update(cx, |t, cx| match r {
-                AutoMerge::Merged { branch, base, commits } if ask => t.auto_merge_ask(uid, (branch, base, commits), cx),
-                r => t.auto_merge_done(uid, r, cx),
-            });
+            for (uid, dir) in jobs {
+                let d = dir.clone();
+                let r = cx.background_executor().spawn(async move { if ask { ccx_git::auto_merge_preview(&d) } else { ccx_git::auto_merge(&d) } }).await;
+                let _ = this.update(cx, |t, cx| match r {
+                    AutoMerge::Merged { branch, base, commits } if ask => t.auto_merge_ask(uid, (branch, base, commits), cx),
+                    r => t.auto_merge_done(uid, dir, r, again, cx),
+                });
+            }
         })
         .detach();
     }
 
-    /// Where Claude really is. With `claude --worktree` the session's folder is the main checkout; `init` says so.
+    /// Try the skipped merges again. One whose session is working waits for the end of that turn, which merges by
+    /// itself; one whose session was closed goes ahead, unless merges are asked about first (there is nowhere to ask).
+    pub(super) fn retry_waiting_merges(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.auto_merge_worktree {
+            self.merge_waiting.clear();
+        }
+        // A copy that was removed has nothing left to merge.
+        self.merge_waiting.retain(|d| d.is_dir());
+        if self.merge_waiting.is_empty() {
+            return;
+        }
+        let live: Vec<(u64, PathBuf, bool)> = std::iter::once((self.uid, self.merge_dir(), self.turn_active || self.busy()))
+            .chain(self.parked.iter().map(|p| (p.uid, merge_dir_of(&p.transcript, &p.cwd), p.turn_active || p.session.as_ref().is_some_and(|s| s.is_busy()))))
+            .filter_map(|(uid, dir, working)| Some((uid, dir?, working)))
+            .collect();
+        let ask = self.settings.confirm_auto_merge;
+        let mut jobs = Vec::new();
+        self.merge_waiting.retain(|dir| {
+            let job = match live.iter().find(|(_, d, _)| d == dir) {
+                Some((_, _, true)) => None,
+                Some((uid, ..)) => Some(*uid),
+                None => (!ask).then_some(CLOSED),
+            };
+            jobs.extend(job.map(|uid| (uid, dir.clone())));
+            job.is_none()
+        });
+        if !jobs.is_empty() {
+            self.merge_all(jobs, true, cx);
+        }
+    }
+
+    /// The swapped-in session's turn ended: whether its commits may be merged is decided anew.
+    pub(super) fn forget_waiting_merge(&mut self) {
+        if self.merge_waiting.is_empty() {
+            return;
+        }
+        if let Some(dir) = self.merge_dir() {
+            self.merge_waiting.retain(|d| *d != dir);
+        }
+    }
+
     fn merge_dir(&self) -> Option<PathBuf> {
-        let dir = self.transcript.init.as_ref().map(|i| PathBuf::from(&i.cwd)).filter(|d| d.is_dir()).unwrap_or_else(|| self.cwd.clone());
-        in_git_repo(&dir).then_some(dir)
+        merge_dir_of(&self.transcript, &self.cwd)
     }
 
     /// Hold the merge until the user answers on the card above the composer.
@@ -52,8 +112,9 @@ impl ChatView {
         let Some(dir) = self.merge_dir() else { return };
         let uid = self.uid;
         cx.spawn(async move |this, cx| {
-            let r = cx.background_executor().spawn(async move { ccx_git::auto_merge(&dir) }).await;
-            let _ = this.update(cx, |t, cx| t.auto_merge_done(uid, r, cx));
+            let d = dir.clone();
+            let r = cx.background_executor().spawn(async move { ccx_git::auto_merge(&d) }).await;
+            let _ = this.update(cx, |t, cx| t.auto_merge_done(uid, dir, r, false, cx));
         })
         .detach();
         cx.notify();
@@ -90,12 +151,20 @@ impl ChatView {
         )
     }
 
-    /// Report to the session that asked, which may have been left or closed since.
-    fn auto_merge_done(&mut self, uid: u64, r: AutoMerge, cx: &mut Context<Self>) {
+    /// Report to the session that asked, which may have been left or closed since. `again`: this was a retry, so a merge
+    /// that still has to wait says nothing new.
+    fn auto_merge_done(&mut self, uid: u64, dir: PathBuf, r: AutoMerge, again: bool, cx: &mut Context<Self>) {
+        self.merge_waiting.retain(|d| *d != dir);
         if r == AutoMerge::Nothing {
             return;
         }
-        ccx_log::info!("auto-merge uid={uid}: {r:?}");
+        ccx_log::info!("auto-merge uid={uid} again={again}: {r:?}");
+        if matches!(r, AutoMerge::Skipped(_)) {
+            self.merge_waiting.push(dir);
+            if again {
+                return;
+            }
+        }
         if uid == self.uid {
             self.auto_merge_report(r, cx);
             self.splice_list();
@@ -105,6 +174,13 @@ impl ChatView {
             self.auto_merge_report(r, cx);
             swap_live!(self, p);
             self.parked.insert(i.min(self.parked.len()), p);
+        } else {
+            // The session is gone, so the window says it.
+            match r {
+                AutoMerge::Merged { branch, base, commits } => self.toast(Notice::Info(merged_text(&branch, &base, commits))),
+                AutoMerge::Conflict { branch, base, files } => self.toast(Notice::Error(format!("Not merged: {branch} conflicts with {base} in {}. Its session was closed; open it again to resolve them.", files.join(", ")))),
+                AutoMerge::Nothing | AutoMerge::Skipped(_) => {}
+            }
         }
         self.git_refresh(cx);
         cx.notify();
@@ -116,12 +192,12 @@ impl ChatView {
             AutoMerge::Merged { branch, base, commits } => {
                 self.outbox.merge_conflict_sent = false;
                 self.outbox.merge_skip = None;
-                self.transcript.push_notice(Notice::Info(format!("Merged {commits} commit{} from {branch} into {base}.", if commits == 1 { "" } else { "s" })));
+                self.transcript.push_notice(Notice::Info(merged_text(&branch, &base, commits)));
             }
             AutoMerge::Skipped(why) => {
                 // The same reason after every turn would only be noise.
                 if self.outbox.merge_skip.as_ref() != Some(&why) {
-                    self.transcript.push_notice(Notice::Warn(format!("Not merged yet: {why}.")));
+                    self.transcript.push_notice(Notice::Warn(format!("Not merged yet: {why}. ccx tries again when a session finishes a turn or you commit from the Git card.")));
                     self.outbox.merge_skip = Some(why);
                 }
             }
@@ -283,6 +359,67 @@ mod tests {
         assert!(wt.exists());
         assert_eq!(std::fs::read_to_string(d.path().join("b.txt")).unwrap(), "from main\n");
         view.read_with(cx, |v, _| assert!(v.git.pending.is_some(), "the card stays up with the reason"));
+    }
+
+    /// A session on a worktree whose finished work the main checkout's uncommitted `a.txt` keeps out.
+    fn blocked(cx: &mut TestAppContext) -> (tempfile::TempDir, Entity<ChatView>, &mut VisualTestContext) {
+        cx.executor().allow_parking();
+        let (d, wt) = repo();
+        commit_file(&wt, "a.txt", "from the worktree\n");
+        std::fs::write(d.path().join("a.txt"), "someone's draft\n").unwrap();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts(wt)));
+        view.update(cx, |v, cx| {
+            v.settings.auto_merge_worktree = true;
+            v.settings.confirm_auto_merge = false;
+            v.submit("hi".into(), cx);
+        });
+        wait_for(&view, cx, "the refusal", |v| said(v, "uncommitted changes in the main checkout to a.txt"));
+        view.read_with(cx, |v, _| assert_eq!(v.merge_waiting.len(), 1));
+        (d, view, cx)
+    }
+
+    #[gpui::test]
+    fn a_merge_that_was_in_the_way_is_done_once_the_way_is_clear(cx: &mut TestAppContext) {
+        let (d, view, cx) = blocked(cx);
+        // Still blocked: it goes on waiting, without another notice.
+        view.update(cx, |v, cx| v.retry_waiting_merges(cx));
+        wait_for(&view, cx, "the second try", |v| v.merge_waiting.len() == 1);
+        view.read_with(cx, |v, _| {
+            let notices = v.transcript.items.iter().filter(|i| matches!(i, Item::Notice(Notice::Warn(t)) if t.contains("Not merged yet"))).count();
+            assert_eq!(notices, 1);
+        });
+        std::fs::remove_file(d.path().join("a.txt")).unwrap();
+        // While a turn runs here the merge is left to the end of that turn.
+        view.update(cx, |v, cx| {
+            v.turn_active = true;
+            v.retry_waiting_merges(cx);
+            assert_eq!(v.merge_waiting.len(), 1);
+            v.turn_active = false;
+            // Another session's turn ended.
+            v.merge_retry = true;
+            v.drain_outboxes(cx);
+        });
+        wait_for(&view, cx, "the merge", |v| said(v, "Merged 2 commits from w1 into main"));
+        assert_eq!(std::fs::read_to_string(d.path().join("a.txt")).unwrap().trim_end(), "from the worktree");
+        view.read_with(cx, |v, _| assert!(v.merge_waiting.is_empty()));
+    }
+
+    #[gpui::test]
+    fn a_waiting_merge_outlives_its_session(cx: &mut TestAppContext) {
+        let (d, view, cx) = blocked(cx);
+        std::fs::remove_file(d.path().join("a.txt")).unwrap();
+        view.update(cx, |v, cx| {
+            v.new_session(d.path().to_path_buf(), cx);
+            v.parked.clear();
+            v.settings.auto_merge_worktree = true;
+            v.settings.confirm_auto_merge = true;
+            v.retry_waiting_merges(cx);
+            assert_eq!(v.merge_waiting.len(), 1, "no session left to ask");
+            v.settings.confirm_auto_merge = false;
+            v.retry_waiting_merges(cx);
+        });
+        wait_for(&view, cx, "the merge", |v| v.toasts.list.iter().any(|t| matches!(&t.notice, Notice::Info(s) if s.contains("Merged 2 commits from w1 into main"))));
+        assert!(d.path().join("a.txt").exists());
     }
 
     #[gpui::test]

@@ -2,6 +2,10 @@
 
 use super::{list_worktrees, run, status};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+/// One merge at a time: two sessions finishing together would fail on git's index lock.
+static MERGING: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AutoMerge {
@@ -22,6 +26,7 @@ pub fn auto_merge(dir: &Path) -> AutoMerge {
 }
 
 /// Every check of [`auto_merge`] without merging: `Merged` means "would merge these commits now". Touches nothing.
+/// Uncommitted work in the way is reported here too.
 pub fn auto_merge_preview(dir: &Path) -> AutoMerge {
     try_merge(dir, true).unwrap_or_else(AutoMerge::Skipped)
 }
@@ -62,12 +67,29 @@ fn why(o: &super::Out) -> String {
     o.stderr.lines().chain(o.stdout.lines()).map(str::trim).find(|l| !l.is_empty()).unwrap_or("git failed").to_owned()
 }
 
+/// Most files named in a reason; the rest are counted.
+const NAMED: usize = 5;
+
+/// The main checkout's uncommitted files that the merged `tree` would change, in words; `None` when none is in the way.
+fn in_the_way(main: &Path, base: &str, tree: &str) -> Option<String> {
+    let changed = run(main, &["diff", "--name-only", "--no-renames", "-z", &format!("refs/heads/{base}"), tree]).ok().filter(|o| o.ok)?;
+    let changed: Vec<&str> = changed.stdout.split('\0').filter(|f| !f.is_empty()).collect();
+    let dirty = status(main).ok()??;
+    // A wholly untracked folder is one entry, `dir/`.
+    let hit = |p: &str| changed.iter().any(|c| *c == p || (p.ends_with('/') && c.starts_with(p)));
+    let files: Vec<&str> = dirty.entries.iter().map(|e| e.path.as_str()).filter(|p| hit(p)).collect();
+    let more = files.len().saturating_sub(NAMED);
+    let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+    (!files.is_empty()).then(|| format!("it would overwrite uncommitted changes in the main checkout to {}{more}", files[..files.len().min(NAMED)].join(", ")))
+}
+
 fn same_dir(a: &Path, b: &Path) -> bool {
     let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     canon(a) == canon(b)
 }
 
 fn try_merge(dir: &Path, dry: bool) -> Result<AutoMerge, String> {
+    let _one = MERGING.lock().unwrap_or_else(PoisonError::into_inner);
     let top = run(dir, &["rev-parse", "--show-toplevel"])?;
     if !top.ok {
         return Ok(AutoMerge::Nothing);
@@ -107,7 +129,11 @@ fn try_merge(dir: &Path, dry: bool) -> Result<AutoMerge, String> {
         }
         return Err(why(&trial));
     }
+    let tree = trial.stdout.lines().next().unwrap_or_default();
     if dry {
+        if let Some(why) = in_the_way(&main.path, &base, tree) {
+            return Err(why);
+        }
         return Ok(AutoMerge::Merged { branch, base, commits });
     }
     let merge = run(&main.path, &["merge", "--no-edit", &branch])?;
@@ -116,7 +142,7 @@ fn try_merge(dir: &Path, dry: bool) -> Result<AutoMerge, String> {
         if run(&main.path, &["rev-parse", "-q", "--verify", "MERGE_HEAD"])?.ok {
             run(&main.path, &["merge", "--abort"])?;
         }
-        return Err(why(&merge));
+        return Err(in_the_way(&main.path, &base, tree).unwrap_or_else(|| why(&merge)));
     }
     Ok(AutoMerge::Merged { branch, base, commits })
 }

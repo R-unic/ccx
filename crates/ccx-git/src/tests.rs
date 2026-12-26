@@ -162,7 +162,9 @@ fn auto_merge_takes_committed_work_and_nothing_else() {
     assert_eq!(auto_merge(&wt), AutoMerge::Nothing);
     // Work that it would overwrite makes git refuse.
     commit_file(&wt, "a.txt", "theirs\n");
-    assert!(matches!(auto_merge(&wt), AutoMerge::Skipped(_)));
+    let blocked = AutoMerge::Skipped("it would overwrite uncommitted changes in the main checkout to a.txt".into());
+    assert_eq!(auto_merge_preview(&wt), blocked, "asking first would offer a merge that cannot work");
+    assert_eq!(auto_merge(&wt), blocked);
     assert_eq!(std::fs::read_to_string(d.path().join("a.txt")).unwrap(), "mine\n");
 }
 

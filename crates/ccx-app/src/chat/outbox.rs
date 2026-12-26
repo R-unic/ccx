@@ -179,6 +179,9 @@ impl ChatView {
             parked.append(&mut self.parked);
             self.parked = parked;
         }
+        if std::mem::take(&mut self.merge_retry) {
+            self.retry_waiting_merges(cx);
+        }
         self.start_follow_ups(cx);
     }
 
@@ -230,6 +233,9 @@ impl ChatView {
             self.workflows.fire_event(ccx_workflow::spec::Event::TurnEnd, &cwd);
             self.workflows.check_commit(&cwd);
         }
+        // Its next merge is decided by this turn, not by an earlier refusal; another session's may be possible now.
+        self.forget_waiting_merge();
+        self.merge_retry = true;
         if ok == Some(true) {
             self.auto_merge_after_turn(cx);
         }
