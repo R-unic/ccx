@@ -184,7 +184,8 @@ pub fn check(cfg: &Config, cargo: &mut dyn FnMut(&[String]) -> Result<Ran, Strin
     }
     let every = affected.test == workspace.names();
     let tree = work_tree(cfg.root);
-    if let Some(g) = cfg.history.green(cfg.root).filter(|g| Some(&g.tree) == tree.as_ref() && affected.test.iter().all(|p| g.packages.contains(p))) {
+    // `--all` always runs.
+    if let Some(g) = cfg.history.green(cfg.root).filter(|g| !cfg.all && Some(&g.tree) == tree.as_ref() && affected.test.iter().all(|p| g.packages.contains(p))) {
         return report(0, "cached", format!("passed {} and no file has changed since ({}).", ago(cfg.now.saturating_sub(g.at)), list(&affected.test)));
     }
 
