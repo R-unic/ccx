@@ -220,7 +220,7 @@ pub fn check(cfg: &Config, cargo: &mut dyn FnMut(&[String]) -> Result<Ran, Strin
     let passed = |history: &History| {
         // Only for the files that were tested: an edit made while the tests ran is not covered.
         if let Some(t) = tree.clone().filter(|t| work_tree(cfg.root).as_ref() == Some(t)) {
-            history.set_green(cfg.root, &Green { tree: t, packages: affected.test.iter().cloned().collect(), at: cfg.now });
+            history.set_green(cfg.root, &Green { tree: t, packages: affected.test.iter().cloned().collect(), at: cfg.now + started.elapsed().as_secs() });
         }
     };
     if ran.ok() {
