@@ -19,6 +19,7 @@ members = [
     "crates/ccx-tray",
     "crates/ccx-term",
     "crates/ccx-workflow",
+    "crates/ccx-check",
     "crates/ccx-app",
     "tools/bench",
     "tools/mock-claude",
@@ -57,6 +58,13 @@ ccx-session = { path = "crates/ccx-session" }
 ccx-tray = { path = "crates/ccx-tray" }
 ccx-term = { path = "crates/ccx-term" }
 ccx-workflow = { path = "crates/ccx-workflow" }
+ccx-check = { path = "crates/ccx-check" }
+
+# What `ccx check` cannot see in the dependencies (docs/design/agent-tools.md): `wiki` and `ccx-bench` read other
+# crates' files, and these tests run the mock programs.
+[workspace.metadata.ccx.check]
+always = ["wiki", "ccx-bench"]
+used-by = { mock-claude = ["ccx-app", "ccx-session", "ccx-workflow"], mock-cswap = ["ccx-app", "ccx-accounts"] }
 
 # GPUI 0.2.2 with one change for the bundled emoji font: see vendor/README.md.
 [patch.crates-io]

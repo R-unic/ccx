@@ -610,7 +610,7 @@ pub fn commit_mine(store: &Store, cwd: &Path, sid: &str, message: &str, paths: &
 
 /// The session whose shell this is: Codex sets `CODEX_THREAD_ID` for the commands it runs (codex-cli 0.179.0), Claude Code
 /// `CLAUDE_CODE_SESSION_ID`. Codex's wins, since a ccx started from a Claude shell passes Claude's on to every child.
-fn shell_session(var: impl Fn(&str) -> Option<String>) -> Option<String> {
+pub(crate) fn shell_session(var: impl Fn(&str) -> Option<String>) -> Option<String> {
     ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"].into_iter().filter_map(var).find(|s| !s.is_empty())
 }
 

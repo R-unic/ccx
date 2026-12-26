@@ -28,6 +28,7 @@ pub fn dispatch() -> Option<i32> {
             Some(run_filter(rest))
         }
         "commit-mine" => Some(crate::commit_mine::run(a.collect())),
+        "check" => Some(crate::check_cmd::run(a.collect())),
         "mcp" => Some(if a.next().as_deref() == Some("peers") { crate::peers_mcp::run_stdio() } else { crate::term_mcp::run_stdio() }),
         "tags" => Some(crate::tags_cmd::run(a.collect())),
         "quality-report" => {
@@ -58,8 +59,9 @@ pub fn dispatch() -> Option<i32> {
             Some("guard") => Some(crate::guard::run_hook()),
             Some("guard-bash") => Some(crate::guard_bash::run_hook()),
             Some("build-lock") => Some(crate::build_lock::run_hook()),
+            Some("test-note") => Some(crate::test_note::run_hook()),
             _ => {
-                eprintln!("ccx hook: expected `pre-tool`, `read-dedup`, `bulk-output`, `guard`, `guard-bash`, `build-lock` or `new-session`");
+                eprintln!("ccx hook: expected `pre-tool`, `read-dedup`, `bulk-output`, `guard`, `guard-bash`, `build-lock`, `test-note` or `new-session`");
                 Some(2)
             }
         },

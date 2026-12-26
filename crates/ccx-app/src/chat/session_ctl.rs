@@ -97,11 +97,19 @@ impl ChatView {
             let rest = cfg.append_system_prompt.take().unwrap_or_default();
             cfg.append_system_prompt = Some(format!("{}\n{rest}", crate::no_folder::PROMPT));
         }
+        // What the test note's facts mean; the note itself gives no orders.
+        let test_note = crate::test_note::hook_command(&self.settings).filter(|_| self.agent == ccx_session::Agent::Claude);
+        if test_note.is_some() {
+            let rest = cfg.append_system_prompt.take().unwrap_or_default();
+            cfg.append_system_prompt = Some(format!("{}\n{rest}", crate::test_note::PROMPT));
+        }
         cfg.terse = self.settings.terse_output;
         cfg.bash_hook = crate::filter_cmd::hook_command(&self.settings);
         cfg.read_hook = crate::read_dedup::hook_command(&self.settings);
         // Conflict guard and build lock.
         cfg.hooks = crate::guard::hook_groups(crate::guard::hook_command(&self.settings).as_deref(), crate::build_lock::hook_command(&self.settings).as_deref());
+        // Failed tests are run again alone after the call.
+        cfg.hooks.extend(test_note.map(|c| crate::test_note::hook_groups(&c)).unwrap_or_default());
         // Refuses once a Bash call that would print a big file bundle or a transcript whole.
         cfg.hooks.extend(crate::bulk_output::hook_command(&self.settings).map(|c| crate::bulk_output::hook_groups(&c)).unwrap_or_default());
         // Edits made through Bash or PowerShell: async hooks on every call, so none of them waits.
@@ -148,6 +156,10 @@ impl ChatView {
         cfg.mcp_config = self.mcp_config_for(self.uid, cfg.agent);
         // Before the hook trust lookup, which must run with the same environment as the process.
         cfg.env = env.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+        // So the agent's shell finds `ccx check`.
+        if let Some(path) = crate::hot::exe_path().and_then(|exe| crate::check_cmd::path_with_ccx(&cfg.env, &exe, std::env::var_os("PATH"))) {
+            cfg.env.push(("PATH".into(), path));
+        }
         // An extra ChatGPT login: Codex reads that login, and keeps this session's history, in the login's folder.
         if let Some(home) = self.login_home(self.codex_login).filter(|_| self.agent == ccx_session::Agent::Codex) {
             let _ = std::fs::create_dir_all(&home);

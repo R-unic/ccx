@@ -8,7 +8,8 @@ comment at the top of each source file, so to change a line here, change the doc
 | Crate | Path | Depends on (workspace) |
 |---|---|---|
 | [`ccx-accounts`](#ccx-accounts) | `crates/ccx-accounts` | `ccx-log`, `ccx-proc` |
-| [`ccx-app`](#ccx-app) | `crates/ccx-app` | `ccx-accounts`, `ccx-checkpoint`, `ccx-config`, `ccx-dictate`, `ccx-diff`, `ccx-filter`, `ccx-git`, `ccx-history`, `ccx-index`, `ccx-log`, `ccx-md`, `ccx-proc`, `ccx-proto`, `ccx-session`, `ccx-term`, `ccx-tray`, `ccx-usage`, `ccx-workflow` |
+| [`ccx-app`](#ccx-app) | `crates/ccx-app` | `ccx-accounts`, `ccx-check`, `ccx-checkpoint`, `ccx-config`, `ccx-dictate`, `ccx-diff`, `ccx-filter`, `ccx-git`, `ccx-history`, `ccx-index`, `ccx-log`, `ccx-md`, `ccx-proc`, `ccx-proto`, `ccx-session`, `ccx-term`, `ccx-tray`, `ccx-usage`, `ccx-workflow` |
+| [`ccx-check`](#ccx-check) | `crates/ccx-check` | `ccx-git`, `ccx-proc` |
 | [`ccx-checkpoint`](#ccx-checkpoint) | `crates/ccx-checkpoint` | - |
 | [`ccx-config`](#ccx-config) | `crates/ccx-config` | - |
 | [`ccx-dictate`](#ccx-dictate) | `crates/ccx-dictate` | - |
@@ -57,6 +58,7 @@ _No crate doc comment._
 | `build_lock` | Build lock (docs/design/sessions.md#build-lock): one build or test at a time per checkout, across sessions. |
 | `bulk_output` | Bulk-output guard: `ccx hook bulk-output` runs before a `Bash` call that would pour a big file into the context, `cat a b c` of several files or a script that prints a session transcript (`.jsonl`) whole, and refuses it once with a pointer to searching first and reading ranges. Retros found these calls returning 20-27k characters each time, recurring across sessions (docs/findings/retro-review-2026-12-18.md). |
 | `chat` | The single-session chat view: header pickers, virtualized transcript, permission bar, composer, status line. |
+| `check_cmd` | `ccx check [--all] [--session <id>]`: test what this session's uncommitted files can affect (`ccx_check::check`, docs/design/agent-tools.md), and put `ccx` where the agent's shell finds it. |
 | `cli_defaults` | What the `claude` CLI picks for model and effort when ccx passes no `--model` / `--effort`, so the composer chips can say "Default · Opus 5.5" instead of an ambiguous "Default". |
 | `commit_mine` | `ccx commit-mine -m <message> -- <paths>`: commit only this session's changes in a checkout that other sessions are editing too (docs/design/sessions.md#commit-only-my-changes). |
 | `composer` | Multi-line prompt editor: wrapping, selection, clipboard, word motion, IME (via `EntityInputHandler`). Enter sends, Shift+Enter inserts a newline. No undo/redo yet (M3+). |
@@ -96,6 +98,7 @@ _No crate doc comment._
 | `term_msg` | The message sent to Claude when a command run from the terminal panel finishes (M8.2): the command, its exit code and its output, filtered by `ccx-filter` and capped. Pure; the caller saves the unfiltered output when this reports that something was dropped. |
 | `term_view` | The terminal panel (M8.1): draws a `ccx_term::Terminal` and turns keys, paste and the wheel into input for it. |
 | `test_mock` | Finds the mock programs for tests. |
+| `test_note` | The test note (docs/design/agent-tools.md): after a failed test run, `ccx hook test-note` runs the failed tests again, each alone, and adds to the call's result which are flaky and which are real. |
 | `theme` | Design tokens. One `Theme` struct, a dark and a light instance, and a process-wide current mode. Call sites keep using the free functions (`theme::bg()` ...), which read the current theme, so switching is live after a re-render. Original palette: soft, low-glare neutrals and a muted warm orange accent that blends gently into a coral (`accent_2`) on the primary action, the brand mark and progress. Surfaces step in small lightness deltas; borders are quiet; text is softened, not pure white. Contrast floors (checked in tests): body, muted, accent and status text 4.5:1 on every surface. |
 | `theme_file` | The user's theme: `%APPDATA%\ccx\theme.json`, applied live. Claude can write it ("make my theme pink") and so can the Appearance page. |
 | `theme_store` | Undo history and saved themes for `theme.json` (X0). Every change to the file, whoever makes it (Claude, the Appearance page, a text editor), first snapshots the previous contents to `%APPDATA%\ccx\theme-history\` (newest 50 kept), so "Claude changed your theme" is always one click from undone. Saved themes are plain copies of the file in `%APPDATA%\ccx\themes\<name>.json`. An empty snapshot means "there was no theme file". |
@@ -104,6 +107,22 @@ _No crate doc comment._
 | `turn_log` | Where the live turn breakdown (V0.3) is kept: one line per turn in `%APPDATA%\ccx\turns.jsonl`, read by `ccx speed-report`. Nothing is sent anywhere. A line is about 200 bytes, so the file is left to grow. |
 | `ui` | Small shared components on top of the theme tokens: buttons, chips, keycaps, live status dots, spinners, bars and the entrance animations. Everything here is stateless; callers add ids, handlers and children. |
 | `updates` | Keeps the `claude` CLI, `cswap` and (when installed) ccx itself up to date in the background. |
+
+## ccx-check
+
+`crates/ccx-check`
+
+Test tools for agents (docs/design/agent-tools.md): failed tests run again alone, and `ccx check`, which tests what the uncommitted files can affect. Cargo only.
+
+| Module | Purpose |
+|---|---|
+| `check` | `ccx check`: test what the uncommitted files can affect, say only what really fails, and answer at once when nothing has changed since it last passed. |
+| `command` | A `cargo test` or `cargo nextest run` command: what of it a rerun of single tests has to keep. |
+| `exec` | Run a program hidden with a time limit, both streams into one text, killing its whole tree when time runs out. |
+| `history` | What is remembered per checkout, under `%APPDATA%\ccx\check`: how often each test failed in a full run and passed alone, and the last files `ccx check` passed on. |
+| `output` | Which tests failed or passed in the output of `cargo nextest run` or `cargo test`, raw or cut down by rtk or ccx's own filter (recorded in `fixtures/test-output`). |
+| `rerun` | Run failed tests again, each alone, to tell a flaky one from a real failure. |
+| `workspace` | The cargo workspace as `cargo metadata` shows it: which package a file belongs to and which packages a change can affect. |
 
 ## ccx-checkpoint
 

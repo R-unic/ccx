@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 gpui = "0.2.2"
+ccx-check.workspace = true
 ccx-proto.workspace = true
 ccx-log.workspace = true
 ccx-accounts.workspace = true

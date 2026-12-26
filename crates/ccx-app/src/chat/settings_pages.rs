@@ -410,6 +410,15 @@ impl ChatView {
         let guard = switch("set-guard", self.settings.conflict_guard, |s| s.conflict_guard = !s.conflict_guard, cx);
         let partial = switch("set-partial-commits", self.settings.partial_commits, |s| s.partial_commits = !s.partial_commits, cx);
         let lock = switch("set-build-lock", self.settings.build_lock, |s| s.build_lock = !s.build_lock, cx);
+        let test_note = switch("set-test-note", self.settings.test_note, |s| s.test_note = !s.test_note, cx);
+        let checks = switch("set-ccx-check", self.settings.ccx_check, |s| s.ccx_check = !s.ccx_check, cx);
+        let checks = div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap_1()
+            .child(checks)
+            .child(ui::button("set-ccx-check-rule", "Copy rule", ui::Kind::Ghost).text_xs().on_click(cx.listener(|_, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(crate::check_cmd::RULE.to_owned())))));
         let out_filter = switch("set-output-filter", self.settings.output_filter, |s| s.output_filter = !s.output_filter, cx);
         let filter_rtk = switch("set-filter-over-rtk", self.settings.filter_over_rtk, |s| s.filter_over_rtk = !s.filter_over_rtk, cx);
         let dedup = switch("set-read-dedup", self.settings.read_dedup, |s| s.read_dedup = !s.read_dedup, cx);
@@ -489,6 +498,8 @@ impl ChatView {
             ("Conflict guard", "Before {agent} edits a file another session has uncommitted changes in, it is told who and how to message them. A git add or commit that would take only another session's files is refused once (the same command again goes through). Spends no tokens unless it fires. New sessions.", guard),
             ("Partial commits", "When {agent} commits only its own changes (ccx commit-mine), files it cannot separate from another session's are left out and listed, and the rest is committed. Off: one such file stops the whole commit. Takes effect at once.", partial),
             ("One build at a time", "A build or test (cargo, gradlew, dotnet, npm, ...) waits while another session's runs in the same checkout, up to 10 minutes, and {agent} is told how long it waited. New sessions.", lock),
+            ("Check failed tests again", "After a failed cargo test run, ccx runs the failed tests again, each alone (up to 15, 3 minutes), and tells {agent} which are flaky and which are real. Ignored tests are never run again. Claude sessions; new sessions.", test_note),
+            ("ccx check", "A command that tests what your uncommitted files can affect and prints only real failures (cargo projects). {agent} uses it when the project's CLAUDE.md or AGENTS.md says so: Copy rule gives you the line. Off: it runs every test.", checks.into_any_element()),
             ("Output filter", "Runs simple git, cargo and test-runner commands through ccx filter, which trims their output before {agent} reads it. The raw output is kept on disk. New sessions.", out_filter),
             ("Filter even with rtk", "Filter Bash output even when the global rtk hook is installed. Off: Bash is left to rtk, since two rewriting hooks would race. New sessions.", filter_rtk),
             ("Read dedup", "Refuses a repeat Read of lines {agent} already has and that have not changed. Its hook adds about 80 ms to every Read, so it is off by default. New sessions.", dedup),

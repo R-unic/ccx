@@ -1,0 +1,55 @@
+   Compiling toy-core v0.1.0 (D:\ccx-probe\test-note\toy\core)
+   Compiling toy-slow v0.1.0 (D:\ccx-probe\test-note\toy\slow)
+   Compiling toy-mid v0.1.0 (D:\ccx-probe\test-note\toy\mid)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.38s
+────────────
+ Nextest run ID b0567eb3-55f1-4dab-a855-4cee439d9b45 with nextest profile: default
+    Starting 5 tests across 4 binaries
+        PASS [   0.014s] (1/5) toy-mid::api doubles
+        FAIL [   0.020s] (2/5) toy-core tests::broken_sum
+  stdout ───
+
+    running 1 test
+    test tests::broken_sum ... FAILED
+
+    failures:
+
+    failures:
+        tests::broken_sum
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::broken_sum' (40672) panicked at core\src\lib.rs:14:9:
+    assertion `left == right` failed: the sum is wrong
+      left: 4
+     right: 5
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.046s] (3/5) toy-core tests::adds
+        FAIL [   0.541s] (4/5) toy-slow tests::needs_the_flag_free
+  stdout ───
+
+    running 1 test
+    test tests::needs_the_flag_free ... FAILED
+
+    failures:
+
+    failures:
+        tests::needs_the_flag_free
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.50s
+
+  stderr ───
+
+    thread 'tests::needs_the_flag_free' (37112) panicked at slow\src\lib.rs:19:9:
+    another test holds the flag
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   1.537s] (5/5) toy-slow tests::holds_the_flag
+────────────
+     Summary [   1.542s] 5 tests run: 3 passed, 2 failed, 0 skipped
+        FAIL [   0.020s] (2/5) toy-core tests::broken_sum
+        FAIL [   0.541s] (4/5) toy-slow tests::needs_the_flag_free
+error: test run failed

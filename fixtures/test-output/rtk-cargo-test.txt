@@ -1,0 +1,24 @@
+---- tests::broken_sum stdout ----
+
+thread 'tests::broken_sum' (41720) panicked at core\src\lib.rs:14:9:
+assertion `left == right` failed: the sum is wrong
+  left: 4
+ right: 5
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+---- tests::needs_the_flag_free stdout ----
+
+thread 'tests::needs_the_flag_free' (39360) panicked at slow\src\lib.rs:19:9:
+another test holds the flag
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.50s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+[full output: ~/AppData\Local\rtk\tee\1798315936_cargo_test.log]

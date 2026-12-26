@@ -1,0 +1,30 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.02s
+────────────
+ Nextest run ID 30c2b2ea-b4b4-42b5-81b5-e3d71237d5c8 with nextest profile: default
+    Starting 2 tests across 2 binaries (2 tests and 2 binaries skipped)
+        FAIL [   0.009s] (1/2) toy-core tests::broken_sum
+  stdout ───
+
+    running 1 test
+    test tests::broken_sum ... FAILED
+
+    failures:
+
+    failures:
+        tests::broken_sum
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::broken_sum' (37132) panicked at core\src\lib.rs:14:9:
+    assertion `left == right` failed: the sum is wrong
+      left: 4
+     right: 5
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.510s] (2/2) toy-slow tests::needs_the_flag_free
+────────────
+     Summary [   0.521s] 2 tests run: 1 passed, 1 failed, 2 skipped
+        FAIL [   0.009s] (1/2) toy-core tests::broken_sum
+error: test run failed

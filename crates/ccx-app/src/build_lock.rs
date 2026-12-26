@@ -88,6 +88,8 @@ pub fn is_build(words: &[String]) -> bool {
         "npm" | "pnpm" => matches!(sub, Some("test" | "t" | "run" | "run-script" | "install" | "i" | "ci" | "build" | "exec" | "rebuild")),
         "yarn" => sub.is_none() || matches!(sub, Some("test" | "run" | "install" | "build" | "exec")),
         "gradlew" | "gradle" | "mvn" | "mvnw" | "make" | "msbuild" => true,
+        // `ccx check` builds and runs tests (`check_cmd.rs`).
+        "ccx" => sub == Some("check"),
         _ => false,
     }
 }
@@ -196,6 +198,11 @@ fn lock_dir(builds: &[Build]) -> Option<PathBuf> {
         Some(t) if builds.iter().all(|b| b.target.as_deref().map(k) == Some(k(t))) && k(t) != k(&shared()) => Some(t.clone()),
         _ => Some(first.dir.clone()),
     }
+}
+
+/// The lock the command would take, for a hook that runs tests of its own after it (`test_note.rs`).
+pub(crate) fn lock_for(store_dir: &Path, tool: &str, cmd: &str, cwd: &Path) -> Option<Lock> {
+    Some(Lock::new(&locks_dir(store_dir), &lock_dir(&builds(tool, cmd, cwd))?))
 }
 
 /// What can be offered instead of waiting.

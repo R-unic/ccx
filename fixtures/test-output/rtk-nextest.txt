@@ -1,0 +1,42 @@
+FAIL [   0.068s] (3/5) toy-core tests::broken_sum
+  stdout ───
+
+    running 1 test
+    test tests::broken_sum ... FAILED
+
+    failures:
+
+    failures:
+        tests::broken_sum
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::broken_sum' (39944) panicked at core\src\lib.rs:14:9:
+    assertion `left == right` failed: the sum is wrong
+      left: 4
+     right: 5
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+FAIL [   0.549s] (4/5) toy-slow tests::needs_the_flag_free
+  stdout ───
+
+    running 1 test
+    test tests::needs_the_flag_free ... FAILED
+
+    failures:
+
+    failures:
+        tests::needs_the_flag_free
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.51s
+
+  stderr ───
+
+    thread 'tests::needs_the_flag_free' (13756) panicked at slow\src\lib.rs:19:9:
+    another test holds the flag
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+cargo nextest: 3 passed, 2 failed (4 binaries, 1.611s)
+[full output: ~/AppData\Local\rtk\tee\1798315934_cargo_nextest.log]

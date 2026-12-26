@@ -868,6 +868,7 @@ dependencies = [
  "arboard",
  "async-channel 2.5.0",
  "ccx-accounts",
+ "ccx-check",
  "ccx-checkpoint",
  "ccx-config",
  "ccx-dictate",
@@ -904,6 +905,16 @@ dependencies = [
  "ccx-proc",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ccx-check"
+version = "0.63.1"
+dependencies = [
+ "ccx-git",
+ "ccx-proc",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
