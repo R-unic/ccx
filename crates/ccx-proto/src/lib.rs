@@ -310,7 +310,7 @@ pub fn parse_line(line: &str) -> Result<Option<Parsed>, ParseError> {
         }
         "result" => Event::Result(TurnResult {
             subtype: s(&v["subtype"]),
-            is_error: v["is_error"].as_bool().unwrap_or(false),
+            is_error: v["is_error"].as_bool().unwrap_or(false) && !ended_normally(&v),
             session_id: s(&v["session_id"]),
             total_cost_usd: v["total_cost_usd"].as_f64().unwrap_or(0.0),
             duration_ms: v["duration_ms"].as_u64().unwrap_or(0),
@@ -533,6 +533,12 @@ fn flatten_result_content(c: &Value) -> String {
     out
 }
 
+/// The turn ran to its end: the CLI (seen from 2.1.356) sets `is_error` on some such turns, whose reply is complete and
+/// whose `terminal_reason` is `completed`, with no API error named. Nothing failed in them.
+fn ended_normally(result: &Value) -> bool {
+    result["subtype"] == "success" && result["terminal_reason"] == "completed" && ["api_error_status", "api_error_type", "api_error_code"].iter().all(|k| result[*k].is_null())
+}
+
 fn error_detail(result: &Value) -> Option<String> {
     let parts: Vec<String> = ["terminal_reason", "api_error_status", "api_error_type", "api_error_code"]
         .iter()
@@ -688,5 +694,19 @@ mod ledger_tests {
         let l = r#"{"type":"result","subtype":"success","total_cost_usd":0.0045,"usage":{"input_tokens":4,"cache_creation_input_tokens":419,"cache_read_input_tokens":33042,"output_tokens":37}}"#;
         let Event::Result(r) = parse_line(l).unwrap().unwrap().event else { panic!() };
         assert_eq!((r.input_tokens, r.cache_write_tokens, r.cache_read_tokens, r.output_tokens), (4, 419, 33_042, 37));
+    }
+
+    #[test]
+    fn a_turn_that_completed_is_not_an_error_whatever_the_flag_says() {
+        let failed = |rest: &str| {
+            let Event::Result(r) = parse_line(&format!(r#"{{"type":"result","is_error":true,"result":"Done.",{rest}}}"#)).unwrap().unwrap().event else { panic!() };
+            r.is_error
+        };
+        assert!(!failed(r#""subtype":"success","terminal_reason":"completed""#));
+        assert!(!failed(r#""subtype":"success","terminal_reason":"completed","api_error_status":null"#));
+        assert!(failed(r#""subtype":"success","terminal_reason":"completed","api_error_status":529"#));
+        assert!(failed(r#""subtype":"success","terminal_reason":"api_error""#));
+        assert!(failed(r#""subtype":"error_during_execution","terminal_reason":"aborted_tools""#));
+        assert!(failed(r#""subtype":"success""#), "an older CLI gives no reason: the flag is all there is");
     }
 }
