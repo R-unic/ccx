@@ -223,8 +223,8 @@ only the guard names it ([roadmap](../roadmap/multi-session.md#step-6-commit-onl
 
 One build or test at a time per checkout, across sessions (`build_lock.rs`, setting `build_lock`, on by default, new
 sessions). The hook `ccx hook build-lock` runs on every shell call, one entry per tool and event, and picks out the
-builds itself: `cargo`, `dotnet`, `go`, `npm`, `pnpm`, `yarn`, `gradlew`, `gradle`, `mvn`, `mvnw`, `make` and
-`msbuild`. Version and help queries, `cargo fmt` and other non-builds pass straight through. It looks past `rtk`,
+builds itself: `cargo`, `dotnet`, `go`, `npm`, `pnpm`, `yarn`, `gradlew`, `gradle`, `mvn`, `mvnw`, `make`,
+`msbuild` and [`ccx check`](agent-tools.md). Version and help queries, `cargo fmt` and other non-builds pass straight through. It looks past `rtk`,
 `rtk proxy` and `ccx filter --`: Post hooks see the command after `rtk` or ccx's output filter rewrote it, so
 without this a failed or finished build never released its lock and the next session waited until it expired.
 

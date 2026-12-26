@@ -82,6 +82,7 @@ crates/ccx-usage      token ledger
 crates/ccx-config     safe JSON writer, permission rules, extensions inventory
 crates/ccx-git        git runner, porcelain parser, commit, push, worktrees
 crates/ccx-workflow   workflow spec and runner, retro signals and inbox
+crates/ccx-check      failed tests run again alone, `ccx check` (cargo projects)
 crates/ccx-tray       Win32 tray icon, hide/show, single instance
 crates/ccx-dictate    voice dictation through the Windows speech engine
 crates/ccx-log        logging

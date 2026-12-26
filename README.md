@@ -96,6 +96,7 @@ Savings are only worth having if the model still sees what it needs.
 |---|---|
 | **Parallel sessions** | Up to 8 live `claude` or `codex` processes (default 4); the least-recently-used idle one is stopped |
 | **Conflict guard** | A session hears about another's uncommitted edits before it edits the same file, a commit of only another session's files is refused once, `ccx commit-mine` commits one session's hunks of a shared file, builds in one checkout run one at a time, and a blocked session can wait for the other one to go idle and carry on by itself |
+| **Failed tests** | After a failed cargo test run, the failed tests run again alone and Claude is told which are only flaky. `ccx check` tests what the uncommitted files can affect. [Not measured in real sessions](docs/design/agent-tools.md) |
 | **Session messages** | Messages sessions send each other, Claude or ChatGPT, show as rows, sessions go by their titles, and a held message waits for your Deliver or Drop |
 | **Organise** | Pins, archive, rename, full-text search across all folders |
 | **No folder** | Chat with Claude without picking a project, from the start screen or the folder picker |

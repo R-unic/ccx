@@ -24,6 +24,7 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `codex\<n>\` | One folder per ChatGPT login added in ccx, used as Codex's `CODEX_HOME` ([logins](design/agents.md#chatgpt-logins)). Codex keeps that login and its conversations there; ccx never reads it. Remove on the Accounts page moves it to the Recycle Bin | `codex` |
 | `guard\blobs\`, `guard\pre\` | File content before and after each edit in a git checkout, for [`ccx commit-mine`](design/sessions.md#commit-only-my-changes). Files over 2 MB are not kept; blobs go after a week, or oldest first past 100 MB | `ccx hook guard` |
 | `guard\edits.jsonl`, `guard\peers.json`, `guard\locks\`, `guard\bash\`, `guard\said\`, `guard\log.jsonl` | Conflict guard and build lock ([sessions](design/sessions.md#conflict-guard)): which session edited which file (pruned to a week past 1 MB), the running sessions' names and agents, build locks, shell calls' time windows (kept 10 min after the call), an empty marker per tool call the guard spoke on (so it speaks once; swept after an hour), and one line per hook run for the cost report | `ccx hook guard`, `ccx hook guard-bash`, `ccx hook build-lock`, the app |
+| `check\` | Per checkout: how often each test failed in a full run and passed alone, and the files [`ccx check`](design/agent-tools.md) last passed on; `last.txt` holds the output of a failed build that was too long to print | `ccx check`, `ccx hook test-note` |
 | `chat\` | Working folder of [No folder](design/interface.md) sessions: empty unless Claude writes a file there | the app, Claude |
 | `turns.jsonl` | One line per turn: time in the model, tools and waiting for you (`turn_timing`) | the app |
 | `dismissed-tips.json`, `updates.json` | Dismissed tips, last update check | the app |
@@ -104,6 +105,8 @@ The Settings modal (Ctrl+,) writes the same file.
 | `conflict_guard` | bool | true | Code | Tell a session about another session's uncommitted edits before it edits the same file, and refuse once a `git add`/`git commit` of files only another session changed ([sessions](design/sessions.md#conflict-guard)), and keep edited files' content so [`ccx commit-mine`](design/sessions.md#commit-only-my-changes) can split a shared file. New sessions |
 | `partial_commits` | bool | true | Code | `ccx commit-mine` commits the files it can and lists those it leaves out (another session's, shared lines, ...) and named paths with no changes ([sessions](design/sessions.md#commit-only-my-changes)). Off: any of those commits nothing. At once |
 | `build_lock` | bool | true | Code | One build or test at a time per checkout across sessions ([sessions](design/sessions.md#build-lock)). New sessions |
+| `test_note` | bool | true | Code | After a failed `cargo test`, run the failed tests again, each alone, and say which are flaky ([agent tools](design/agent-tools.md)). Claude, new sessions |
+| `ccx_check` | bool | true | Code | `ccx check` tests only what the uncommitted files can affect ([agent tools](design/agent-tools.md)). Off: every test. At once |
 | `prewarm` | bool | true | Code | Start an idle `claude` for a new empty session before the first message (V3.1). 0.6 to 1.5 s faster first reply, no tokens spent until you send |
 | `worktree` | bool | false | Start screen, composer chip | The last "Work on a separate copy" (git worktree) choice; new sessions in a git project start with it |
 | `remember_worktree` | bool | true | Code | Keep that choice for new sessions. Off: each one starts without a separate copy |
@@ -272,6 +275,12 @@ error. The session comes from `CODEX_THREAD_ID` or `CLAUDE_CODE_SESSION_ID`, whi
 Claude Code set for their shell tools. In PowerShell, end the command with `| Out-String`: without a pipe PowerShell does not
 wait for `ccx.exe` or show what it says.
 
+`ccx check [--all] [--session <id>]` tests what the uncommitted files can affect and prints only real failures
+([agent tools](design/agent-tools.md)). It exits 0 when they pass, 1 when they fail, 2 when it cannot check (not a
+cargo project, not a git repository). ccx adds the folder of `ccx.exe` to the end of each session's `PATH`, so agents
+find it as `ccx`. A project can set `[workspace.metadata.ccx.check]` (`always`, `used-by`) in its root `Cargo.toml`. In
+PowerShell, end it with `| Out-String`.
+
 `ccx speed-report [DIR]` prints where time went: from past transcripts (`DIR`, default `~/.claude/projects`), then from the
 turns ccx timed itself.
 `ccx.exe` also has hidden subcommands that `claude` calls: `hook ...` (the Bash and new-session hooks), `filter` and
@@ -289,7 +298,7 @@ the inline `--mcp-config`, and does nothing useful without a running ccx).
 | `CCX_DISCORD_APP_ID` | Discord application id, used only when none is set in Settings > Window |
 | `CCX_NEW_PREFIX` | Overrides the Remote Control new-session prefix |
 | `CCX_RAW` | Set to make `ccx filter` pass output through unfiltered |
-| `CCX_NO_GUARD`, `CCX_NO_BUILD_LOCK` | Set (in a session's environment) to make the conflict guard or the build lock hook do nothing |
+| `CCX_NO_GUARD`, `CCX_NO_BUILD_LOCK`, `CCX_NO_TEST_NOTE` | Set (in a session's environment) to make the conflict guard, build lock or test note hook do nothing |
 | `CCX_STATS`, `CCX_BENCH_SESSIONS` | Benchmark and measurement output |
 
 ## Logging

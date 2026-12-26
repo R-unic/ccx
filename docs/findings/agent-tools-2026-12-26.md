@@ -92,6 +92,21 @@ and line. Eight questions about unfamiliar code, asked in a session that already
 - The helper alone, on 24 questions it had not been tuned on: median 7 s, $0.003, the right code 24 of 24 times, 92 % of
   the key facts, nothing misleading. The questions a main agent asks are broader and took about 17 s.
 
+## The built tools, without a model
+
+Same day, after building the [test note and `ccx check`](../design/agent-tools.md): the debug `ccx.exe` driven with
+hook payloads and from a shell, on the toy workspace and on this repository (no tokens). Times are single runs on one
+machine.
+
+- **The note on the toy** named the flaky and the real failure after both `cargo nextest run` and `cargo test`, in 1.2
+  to 1.8 s with the build warm.
+- **`ccx check` on this repository**, one file changed in a small crate: 556 tests in 87 s, against 141 s for the full
+  run of 1,245 the same hour. Asked again with nothing changed: 2.4 s.
+- **What rtk's `cargo test` summary drops:** the `test .. FAILED` and `Running` lines. The failures' `---- name stdout`
+  blocks stay, so the names are read from those, without their package.
+- **cargo test's package lines are on stderr.** With stdout and stderr not interleaved they come after all the output
+  and cannot be matched to a failure; ccx then names no package.
+
 ## Not worth a tool
 
 | Idea | Figure |

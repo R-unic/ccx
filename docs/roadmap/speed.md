@@ -34,7 +34,7 @@ against a real long command, so its time saved is unmeasured), and a pre-warmed 
 - **V4.4 Test waits (this repository):** `cargo nextest` is in use and saves about 15 s of 120 s
   ([figures](../findings/test-wait-2026-12-12.md)). Left: speed up the two slow app tests (large-image scaling, build
   lock rewrite), and time both commands while another session builds. Running only affected crates saves less, since
-  every change needs the app tests. For any project: the test note and `ccx check` in [agent-tools.md](agent-tools.md).
+  every change needs the app tests. For any project: the [test note and `ccx check`](../design/agent-tools.md).
 
 ### 3. Serial round trips
 

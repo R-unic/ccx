@@ -29,6 +29,7 @@ into `target-shot\` the first time. `shots\` is gitignored.
 | [design/agents.md](design/agents.md) | ChatGPT (Codex) beside Claude: what a ChatGPT session has, driver, saved conversations, logins, messages, guards, local models (M15) |
 | [design/benchmark.md](design/benchmark.md) | Outcome benchmark: past commits redone and scored, one setup against another (M10.0) |
 | [design/features.md](design/features.md) | Theme, prompts, git, search, usage, permissions, extensions, branches, routing (X0 to X10) |
+| [design/agent-tools.md](design/agent-tools.md) | The flaky-test note after a failed run, and `ccx check` (A1, A2) |
 
 ## Findings (verified facts and measurements)
 
