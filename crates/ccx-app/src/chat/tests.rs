@@ -1343,6 +1343,17 @@ fn git_card_status_and_commit(cx: &mut TestAppContext) {
     view.update(cx, |v, cx| v.git_refresh(cx));
     wait(cx, &view, &|v| v.git.status.is_some());
     assert_eq!(view.read_with(cx, |v, _| v.git.status.as_ref().unwrap().entries.len()), 2);
+    // A row's diff opens on the page without ticking the file, and closes again.
+    view.update(cx, |v, cx| {
+        v.toggle_git_page(cx);
+        v.git_toggle_diff("a.txt", cx);
+        v.git_toggle_diff("b.txt", cx);
+    });
+    let counts = |v: &ChatView, p: &str| v.git.diffs.get(p).and_then(|d| d.as_ref()?.as_ref().ok()).map(|d| (d.files[0].0.diff.added, d.files[0].0.diff.removed));
+    wait(cx, &view, &|v| counts(v, "a.txt") == Some((1, 1)) && counts(v, "b.txt") == Some((1, 0)));
+    assert!(view.read_with(cx, |v, _| v.git.selected.is_empty()));
+    view.update(cx, |v, cx| v.git_toggle_diff("b.txt", cx));
+    assert!(view.read_with(cx, |v, _| !v.git.diffs.contains_key("b.txt")));
     // Nothing ticked: asking to commit is refused with a message, not a dialog.
     view.update(cx, |v, cx| v.git_ask_commit(cx));
     assert!(view.read_with(cx, |v, _| v.git.pending.is_none() && matches!(v.git.result, Some(Err(_)))));
@@ -1371,6 +1382,7 @@ fn git_card_status_and_commit(cx: &mut TestAppContext) {
     wait(cx, &view, &|v| v.git.pending.is_none() && v.git.status.as_ref().is_some_and(|s| s.entries.len() == 1));
     assert!(view.read_with(cx, |v, _| v.git.running.is_empty() && matches!(v.git.result, Some(Ok(_)))));
     assert_eq!(view.read_with(cx, |v, _| v.git.status.as_ref().unwrap().entries[0].path.clone()), "b.txt");
+    assert!(view.read_with(cx, |v, _| v.git.diffs.is_empty()), "a committed file's diff closes");
 }
 
 /// Ctrl+Tab steps through live sessions in sidebar order and wraps; Ctrl+J jumps to the one waiting for a permission.

@@ -140,7 +140,7 @@ Voice dictation. On Windows this drives the built-in `Windows.Media.SpeechRecogn
 
 `crates/ccx-diff`
 
-Line diffs with word-level highlights for the Edit/Write/MultiEdit tool cards. Pure: strings in, rows out.
+Line diffs with word-level highlights for the Edit/Write/MultiEdit tool cards and the Git card. Pure: strings in, rows out.
 
 ## ccx-filter
 
@@ -171,6 +171,7 @@ Git awareness for ccx (X2): parse `git status --porcelain=v2 -z --branch`, run a
 | `draft` | "Draft with Claude" or "Draft with ChatGPT" for a commit message (X2b): one short run of the session's own agent with no tools and no saved session, fed only the diff of the selected files. The result is shown in the confirmation box for the user to edit; nothing is committed by this. Costs a few thousand tokens at most (the diff is capped). |
 | `head` | The commit a folder's checkout is at, read straight from `.git` (no process is spawned), so the app can notice a new commit cheaply after each turn. Handles plain repos, linked worktrees (`.git` is a file) and packed refs. |
 | `parse` | `git status --porcelain=v2 -z --branch` parser. With `-z`, entries are NUL separated; a rename entry (`2`) is followed by one extra NUL-separated field holding the original path. Header lines (`# branch.*`) are NUL separated too. |
+| `patch` | What a changed file looks like against `HEAD`, as unified diffs for the Git card to show. |
 | `tests` | _undocumented_ |
 | `worktree` | Worktree lifecycle: add, list (`git worktree list --porcelain`), remove (never silent about losing work). |
 

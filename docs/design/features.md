@@ -28,6 +28,11 @@ Claude command. The queue itself is W1.
 
 - Branch chip and Git card: dirty files, which ones Claude edited (this session's edits plus any session's in the guard ledger), refresh on `.git` changes and after each turn.
   Files are ticked one by one, all at once (**Select all** / **Deselect all**) or with **Select Claude's edits**.
+- **View changes:** the **▸** beside a file opens its diff under the row, in the same view as the edit cards. It is
+  `git diff HEAD` (staged and unstaged together, which is what a commit of the file takes), so line endings and filters
+  are git's own. A new file is all additions; an untracked folder shows its first 20 files; a binary file, a pure rename
+  or a new file over 512 KB gets one line saying so. Open diffs are read again on every refresh (`.git` changes, after
+  each turn, opening the page).
 - **Commit** and **push** each need a confirmation showing the exact commands. Never `--no-verify` or `--force`.
   Optional one-line `commit_trailer`. From **Confirm** until git returns, the card says what is running
   (**Pushing…**) and takes no second click.
