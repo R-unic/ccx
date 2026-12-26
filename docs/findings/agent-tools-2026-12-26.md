@@ -107,6 +107,18 @@ machine.
 - **cargo test's package lines are on stderr.** With stdout and stderr not interleaved they come after all the output
   and cannot be matched to a failure; ccx then names no package.
 
+### The note with a real `claude`
+
+Same day, with the owner's OK: two one-turn sessions on Haiku 5.5 through `cswap run` on a non-active account, on the
+toy workspace, the hook registered as ccx registers it, the global rtk hook on. 13 s and $0.0040, 11 s and $0.0034.
+
+- **The note reached the model from both events**, whole: `PostToolUseFailure` after `cargo test`, `PostToolUse` after
+  `cargo nextest run .. 2>&1 | tail -n 60` (exit 0). The `if` rule started the hook for both (1.4 and 1.1 s).
+- **Under the rtk hook the failed call's `error` is rtk's summary**, so the `cargo test` failures named no package.
+  The note now gives the file it panicked in instead.
+- With the uncommitted file under the flaky test, the note said a race brought in by it would also pass alone.
+- It showed delivery only: each prompt asked for the note's text, so what an agent does with it was not tested.
+
 ## Not worth a tool
 
 | Idea | Figure |

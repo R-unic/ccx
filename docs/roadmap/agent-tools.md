@@ -8,9 +8,11 @@ The [test note and `ccx check`](../design/agent-tools.md) (A1, A2) are built. Dr
 
 ## Built, not proven or measured
 
-- **No real `claude` run yet** with the built tools: that the `if` rule starts the hook, that the note reaches the model
-  from both events, and whether the `error` of a failed call mixes stderr into stdout as the parser hopes (when it does
-  not, `cargo test` failures are named without their package).
+- **The note** [reaches a real Claude](../findings/agent-tools-2026-12-26.md#the-note-with-a-real-claude) from both
+  events. Not seen: whether an agent then commits past a flaky test as in the trials, and whether the `error` of a failed
+  call mixes stderr into stdout without the rtk hook (when it does not, `cargo test` failures are named without their
+  package).
+- **`ccx check`** has not been run by a real agent.
 - **ChatGPT** has not run `ccx check`.
 - **A1 done when** `failed_runs.py` shows fewer responses and seconds before a commit with nothing edited, and no flaky
   verdict in two weeks turns out to be a real failure.

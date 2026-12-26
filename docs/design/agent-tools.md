@@ -24,7 +24,8 @@ Failed again on its own:
   `Bash` and `PowerShell` calls holding "test" (an `if` rule, so other commands start no process). The call waits for
   it: the note arrives with the result. Claude sessions only: Codex has no event for a failed tool.
 - **Reading the failures.** From nextest's and cargo test's own output, and as rtk or ccx's output filter cut it down
-  (recorded in `fixtures/test-output`).
+  (recorded in `fixtures/test-output`). rtk's `cargo test` summary names no package: a test is then named with the file
+  it panicked in.
 - **Running them again.** In the command's folder, with its `CARGO_TARGET_DIR` and build flags, so nothing is rebuilt.
   nextest: one call, `--test-threads 1`, a filter of exactly those tests. cargo test: one call per test with `--exact`.
 - **It does not run** tests again when the command asked for ignored tests (`--ignored`, `--include-ignored`,
