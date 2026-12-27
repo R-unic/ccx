@@ -642,6 +642,23 @@ pub fn load_history_timed(path: &Path, max: usize) -> Vec<(Option<u64>, HistoryE
     out.into()
 }
 
+/// Whether the background task writing `output` still runs. Its shell holds the file open for writing until it ends,
+/// however it ends (finished, stopped, or its process gone), so a file nobody is writing belongs to a dead task.
+pub fn task_running(output: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        const FILE_SHARE_DELETE: u32 = 4;
+        const ERROR_SHARING_VIOLATION: i32 = 32;
+        // Not sharing writes makes the open fail while a writer has the file; other readers do not count.
+        let open = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE).open(output);
+        matches!(open, Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
+    }
+    #[cfg(not(windows))]
+    output.exists()
+}
+
 /// A background Bash task a saved session started that has no completion notice yet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingTask {
@@ -652,10 +669,10 @@ pub struct PendingTask {
     pub started: Option<u64>,
 }
 
-/// Background tasks a session started and never saw finish, read from its file: a Bash result "Command running in
-/// background with ID: <id>. Output is being written to: <path>" opens one, a `<task-id>` in a task-notification turn
-/// closes it. This is how tasks of a session started in another Claude Code (whose process ccx cannot attach to) can
-/// still be listed. A task whose output file is gone is dropped (its process tree was cleaned up).
+/// Background tasks of a session that still run, read from its file: a Bash result "Command running in background with
+/// ID: <id>. Output is being written to: <path>" opens one, a `<task-id>` in a task-notification turn or a `TaskStop`
+/// result (which gets no notification) closes it. This is how tasks of a session started in another Claude Code (whose
+/// process ccx cannot attach to) can still be listed. A task that ended without a trace is dropped by `task_running`.
 pub fn pending_tasks(path: &Path) -> Vec<PendingTask> {
     let Ok(f) = File::open(path) else { return Vec::new() };
     let mut described: std::collections::HashMap<String, String> = std::collections::HashMap::new();
@@ -671,7 +688,12 @@ pub fn pending_tasks(path: &Path) -> Vec<PendingTask> {
             }
             continue;
         }
-        if line.contains("\"run_in_background\":true") {
+        if line.contains("Successfully stopped task: ") {
+            let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+            if let Some(id) = v.get("toolUseResult").and_then(|r| r.get("task_id")).and_then(Value::as_str) {
+                open.retain(|t| t.task_id != id);
+            }
+        } else if line.contains("\"run_in_background\":true") {
             let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
             for b in v.get("message").and_then(|m| m.get("content")).and_then(Value::as_array).into_iter().flatten() {
                 let (Some(id), Some(input)) = (b.get("id").and_then(Value::as_str), b.get("input")) else { continue };
@@ -703,7 +725,7 @@ pub fn pending_tasks(path: &Path) -> Vec<PendingTask> {
             }
         }
     }
-    open.retain(|t| Path::new(&t.output_path).exists());
+    open.retain(|t| task_running(Path::new(&t.output_path)));
     open
 }
 
@@ -740,22 +762,30 @@ mod load_tests {
     #[test]
     fn pending_tasks_are_started_minus_notified() {
         let dir = tempfile::tempdir().unwrap();
-        let (o1, o2) = (dir.path().join("a.output"), dir.path().join("b.output"));
-        std::fs::write(&o1, "").unwrap();
-        std::fs::write(&o2, "").unwrap();
+        let (o1, o2, o3) = (dir.path().join("a.output"), dir.path().join("b.output"), dir.path().join("c.output"));
+        // A running task's shell has its output file open for writing.
+        let writer = |p: &Path| std::fs::File::create(p).unwrap();
+        let (_w1, w2, _w3) = (writer(&o1), writer(&o2), writer(&o3));
         let use_line = |id: &str, d: &str| format!(r#"{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"tool_use","id":"{id}","name":"Bash","input":{{"command":"x","description":"{d}","run_in_background":true}}}}]}}}}"#);
         let res_line = |id: &str, t: &str, o: &std::path::Path| {
             let out = o.to_string_lossy().replace('\\', "\\\\");
             format!(r#"{{"type":"user","timestamp":"1970-01-01T00:01:00.000Z","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"{id}","content":"Command running in background with ID: {t}. Output is being written to: {out}"}}]}}}}"#)
         };
         let done = r#"{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>t1</task-id>\n</task-notification>"}}"#;
-        let text = [use_line("u1", "first"), res_line("u1", "t1", &o1), use_line("u2", "second"), res_line("u2", "t2", &o2), done.to_owned()].join("\n");
+        let stopped = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"u4","content":"{\"message\":\"Successfully stopped task: t3 (x)\"}"}]},"toolUseResult":{"message":"Successfully stopped task: t3 (x)","task_id":"t3","task_type":"local_bash"}}"#;
+        let text = [use_line("u1", "first"), res_line("u1", "t1", &o1), use_line("u2", "second"), res_line("u2", "t2", &o2), use_line("u3", "third"), res_line("u3", "t3", &o3), done.to_owned(), stopped.to_owned()].join("\n");
         let p = dir.path().join("s.jsonl");
         std::fs::write(&p, text).unwrap();
         let got = pending_tasks(&p);
-        assert_eq!(got.len(), 1);
+        assert_eq!(got.len(), 1, "notified and stopped tasks are over: {got:?}");
         assert_eq!((got[0].task_id.as_str(), got[0].description.as_str()), ("t2", "second"));
         assert_eq!(got[0].started, Some(60_000));
+        // Killed with its process: no line says so, but nothing writes its output any more.
+        drop(w2);
+        if cfg!(windows) {
+            let _reader = std::fs::File::open(&o2).unwrap();
+            assert_eq!(pending_tasks(&p), []);
+        }
     }
 
     #[test]

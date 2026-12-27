@@ -72,6 +72,24 @@ fn a_background_task_keeps_its_start_time_while_it_is_listed() {
 }
 
 #[test]
+fn a_task_read_from_the_history_file_is_dropped_once_nothing_writes_its_output() {
+    let mut t = Transcript::new(None);
+    for id in ["b1", "b2"] {
+        t.background.push(BackgroundTask { task_id: id.into(), task_type: "local_bash".into(), description: id.into() });
+        t.background_from_file.insert(id.into());
+        t.task_outputs.insert(id.into(), format!("{id}.output"));
+    }
+    assert!(!t.drop_ended_file_tasks(|_| true));
+    assert!(t.drop_ended_file_tasks(|path| path == "b2.output"));
+    assert_eq!(t.background.iter().map(|t| t.task_id.as_str()).collect::<Vec<_>>(), ["b2"]);
+    assert!(t.background_ended.is_none(), "no notification turn follows, so nothing to settle");
+    // A list from the process is its own: the files are no longer consulted.
+    feed(&mut t, r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b3","task_type":"local_agent","description":"x"}]}"#);
+    assert!(!t.drop_ended_file_tasks(|_| false));
+    assert_eq!(t.background.len(), 1);
+}
+
+#[test]
 fn background_tasks_listed_under_a_sub_agent_still_count() {
     let mut t = Transcript::new(None);
     feed(&mut t, r#"{"type":"system","subtype":"background_tasks_changed","parent_tool_use_id":"toolu_1","tasks":[{"task_id":"b1","task_type":"local_bash","description":"Dev server"}]}"#);

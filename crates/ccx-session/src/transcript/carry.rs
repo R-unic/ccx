@@ -92,6 +92,7 @@ impl Transcript {
         self.context_window = c.context_window;
         self.context_usage = c.context_usage;
         self.background = c.background;
+        self.background_from_file.clear();
         self.background_since.extend(c.background_since);
         self.background_since.retain(|id, _| self.background.iter().any(|t| t.task_id == *id));
         self.task_outputs.extend(c.task_outputs);

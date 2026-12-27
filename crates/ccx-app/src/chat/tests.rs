@@ -1245,13 +1245,14 @@ fn a_wrap_up_holds_the_queue_until_the_continue(cx: &mut TestAppContext) {
     });
 }
 
-/// A saved session whose transcript has an unfinished background task lists it right after opening.
+/// A saved session whose transcript has an unfinished background task lists it right after opening, until the task
+/// is killed: nothing writes its output any more.
 #[gpui::test]
 fn opening_a_saved_session_lists_its_unfinished_tasks(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("t1.output");
-    std::fs::write(&out, "").unwrap();
+    let writer = std::fs::File::create(&out).unwrap();
     let o = out.to_string_lossy().replace('\\', "\\\\");
     let text = [
         r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"u1","name":"Bash","input":{"command":"x","description":"gate","run_in_background":true}}]}}"#.to_owned(),
@@ -1263,6 +1264,12 @@ fn opening_a_saved_session_lists_its_unfinished_tasks(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
     view.update(cx, |v, cx| v.open_saved(ccx_history::SessionInfo { id: "s".into(), path, env: ccx_history::Environment::from_path(&std::env::temp_dir()), title: "t".into(), renamed: false, last_prompt: None, modified: std::time::SystemTime::now(), bytes: 0 }, cx));
     view.read_with(cx, |v, _| assert_eq!(v.transcript.background.len(), 1));
+    drop(writer);
+    if cfg!(windows) {
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert!(v.transcript.background.is_empty()));
+    }
 }
 
 /// Going back to before the first message sent after reopening a session continues the saved conversation (a fork

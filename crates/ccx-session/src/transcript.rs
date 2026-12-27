@@ -203,6 +203,9 @@ pub struct Transcript {
     /// When each task in `background` started (task id -> time): first listed by the CLI, or read from the history
     /// file. A task with no known start has no entry.
     pub background_since: HashMap<String, SystemTime>,
+    /// Tasks in `background` that were read from the history file: no process reports their end, so the host watches
+    /// their output files (`drop_ended_file_tasks`). Empty once a process lists its own.
+    pub background_from_file: HashSet<String>,
     /// When `background` last went from non-empty to empty. A task that finishes makes the CLI start a turn for its
     /// notification a moment later, so for that moment the session looks idle but is not.
     pub background_ended: Option<std::time::Instant>,
@@ -251,6 +254,18 @@ impl Transcript {
         !self.background.is_empty() || self.background_ended.is_some_and(|t| t.elapsed() < BACKGROUND_SETTLE)
     }
 
+    /// Drop the tasks read from the history file whose output file `running` says is finished with. Returns true when
+    /// any was dropped.
+    pub fn drop_ended_file_tasks(&mut self, running: impl Fn(&str) -> bool) -> bool {
+        let ended: Vec<String> = self.background_from_file.iter().filter(|id| !self.task_outputs.get(*id).is_some_and(|path| running(path))).cloned().collect();
+        for id in &ended {
+            self.background_from_file.remove(id);
+            self.background_since.remove(id);
+        }
+        self.background.retain(|t| !ended.contains(&t.task_id));
+        !ended.is_empty()
+    }
+
     pub fn new(highlighter: Option<Highlighter>) -> Self {
         Self {
             items: Vec::new(),
@@ -282,6 +297,7 @@ impl Transcript {
             status: String::new(),
             background: Vec::new(),
             background_since: HashMap::new(),
+            background_from_file: HashSet::new(),
             background_ended: None,
             task_outputs: HashMap::new(),
             stderr_tail: Vec::new(),
@@ -455,6 +471,7 @@ impl Transcript {
         self.waiting.clear(); // and so does an idle subscription
         self.background.clear(); // the process tree is gone, and its tasks with it
         self.background_since.clear();
+        self.background_from_file.clear();
         self.remote.process_ended();
     }
 
@@ -488,6 +505,7 @@ impl Transcript {
                     }
                 }
                 self.background = t.clone();
+                self.background_from_file.clear();
             }
             Event::RateLimit(r) => {
                 // One entry per window (5-hour, weekly, ...), so a 5-hour figure is not lost when the event is about the week.

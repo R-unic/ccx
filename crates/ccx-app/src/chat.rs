@@ -898,6 +898,7 @@ fn load_history_into_max(t: &mut Transcript, path: &std::path::Path, max: usize)
         if let Some(ms) = p.started {
             t.background_since.insert(p.task_id.clone(), std::time::UNIX_EPOCH + Duration::from_millis(ms));
         }
+        t.background_from_file.insert(p.task_id.clone());
         t.background.push(ccx_proto::BackgroundTask { task_id: p.task_id, task_type: "local_bash".into(), description: p.description });
     }
 }
@@ -985,10 +986,14 @@ impl ChatView {
 
         // The running time on background tasks. Between turns nothing else redraws, so tick once a second while the
         // session on screen has a task and the window can be seen. Also tick while something waits for background work
-        // to be over: the settle time after a task ends passes without any event to wake us.
+        // to be over: the settle time after a task ends passes without any event to wake us. A task listed from the
+        // history file is also checked here, as nothing else reports that it ended or was killed.
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             let tick = this.update(cx, |this, cx| {
+                if this.transcript.drop_ended_file_tasks(|path| ccx_history::task_running(std::path::Path::new(path))) {
+                    cx.notify();
+                }
                 if this.waiting_to_act() {
                     if this.shell_hidden() {
                         this.pump(cx);

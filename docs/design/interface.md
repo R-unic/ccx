@@ -45,6 +45,8 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
 - **Background tasks:** a card above the composer lists the shells and agents still running, each with how long it has
   run; a row opens its output. **stop** on a row, or in the output view, ends that task (the CLI's `stop_task`
   request, and Claude is told); it is there only while the session's process is alive, and a refusal shows in the chat.
+  A reopened session lists the tasks its file shows as unfinished, and only those whose output file something is still
+  writing: a task stopped or lost with its process is not listed, and one that ends later leaves within a second.
 - **Task list:** Claude's checklist sits above the composer while it is current. With open tasks it reads "Paused" only
   when nothing is working on it: between turns, a running background task keeps it shown as in progress.
 - **Dialogs:** Settings, Accounts, Git, Workflows, Prompts, Branches, Improvements, Token history, search and the quick
