@@ -1,5 +1,6 @@
 //! Markdown block model -> GPUI elements. Only rows that are on screen are ever rendered (the list is virtualized).
 
+use crate::file_links;
 use crate::select;
 use crate::theme;
 use crate::ui;
@@ -101,7 +102,33 @@ impl Pieces<'_> {
     }
 }
 
-fn styled(i: &Inline) -> StyledText {
+/// The file links of one inline: markdown links to files, code spans that are a path, and paths in the prose.
+fn file_links_in(i: &Inline) -> file_links::Links {
+    let mut links = file_links::Links::new();
+    let overlaps = |links: &file_links::Links, r: &std::ops::Range<usize>| links.iter().any(|(l, _)| l.start < r.end && r.start < l.end);
+    for (r, s) in &i.runs {
+        let address = match &s.link {
+            Some(url) if !safe_url(url) => file_links::link_destination(url),
+            None if s.code => file_links::whole(&i.text[r.clone()]),
+            _ => None,
+        };
+        let Some(address) = address else { continue };
+        match links.last_mut() {
+            Some((last, a)) if last.end == r.start && *a == address => last.end = r.end,
+            _ => links.push((r.clone(), address)),
+        }
+    }
+    // Everything the above did not claim, web links excluded.
+    for (r, address) in file_links::find(&i.text).iter() {
+        if !overlaps(&links, r) && !i.runs.iter().any(|(run, s)| s.link.is_some() && run.start < r.end && r.start < run.end) {
+            links.push((r.clone(), address.clone()));
+        }
+    }
+    links.sort_by_key(|(r, _)| r.start);
+    links
+}
+
+fn styled(i: &Inline, files: &file_links::Links) -> StyledText {
     let runs = i.runs.iter().map(|(r, s)| {
         let mut h = HighlightStyle::default();
         if s.bold {
@@ -117,7 +144,7 @@ fn styled(i: &Inline) -> StyledText {
             h.color = Some(theme::inline_code_fg());
             h.background_color = Some(theme::inline_code_bg());
         }
-        if s.link.is_some() {
+        if s.link.as_deref().is_some_and(safe_url) {
             h.color = Some(theme::link());
             // A link that is only a site name reads as a source pill.
             if ccx_md::is_source_pill(&i.text[r.clone()]) {
@@ -127,10 +154,11 @@ fn styled(i: &Inline) -> StyledText {
         }
         (r.clone(), h)
     });
-    StyledText::new(i.text.clone()).with_highlights(runs.collect::<Vec<_>>())
+    StyledText::new(i.text.clone()).with_highlights(combine_highlights(runs.collect::<Vec<_>>(), file_links::colored(files)).collect::<Vec<_>>())
 }
 
-/// Only web and mail links are opened; anything else (file:, javascript:, custom schemes) is ignored.
+/// Only web and mail addresses go to the browser. Another destination is linked when it names a file that exists
+/// (`file_links`); anything else (javascript:, custom schemes) is ignored.
 fn safe_url(u: &str) -> bool {
     let l = u.trim().to_ascii_lowercase();
     l.starts_with("https://") || l.starts_with("http://") || l.starts_with("mailto:")
@@ -149,7 +177,10 @@ fn inline_el(i: &Inline, p: &mut Pieces) -> AnyElement {
             _ => links.push((r.clone(), url.to_string().into())),
         }
     }
-    select::text(key, styled(i), text).links(links).into_any_element()
+    let files = file_links_in(i);
+    let shown = styled(i, &files);
+    links.extend(files);
+    select::text(key, shown, text).links(links).into_any_element()
 }
 
 fn render_block(b: &Block, id: usize, p: &mut Pieces) -> AnyElement {
@@ -334,6 +365,7 @@ fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
         _ => {}
     }
     let text = SharedString::from(c.text.clone());
+    let paths = file_links::find(&c.text);
     let body = match c.hl.get() {
         Some(runs) => {
             let hs = runs
@@ -496,7 +528,7 @@ fn code_block(c: &CodeBlock, id: usize, p: &mut Pieces) -> AnyElement {
                     .children(blocks.iter().enumerate().map(|(i, b)| render_block(b, id * 64 + i + 1, p)))
                     .into_any_element()
             }
-            _ => div().px_3().py_2().font_family(ui::MONO).text_size(ui::code_size()).child(select::text(p.next(), body, text)).into_any_element(),
+            _ => div().px_3().py_2().font_family(ui::MONO).text_size(ui::code_size()).child(select::text(p.next(), body, text).links(paths.to_vec())).into_any_element(),
         })
         .into_any_element()
 }

@@ -553,6 +553,9 @@ pub struct ChatView {
     live_order: Vec<u64>,
     /// Quit was asked for while sessions were busy: the "Quit anyway?" banner is up (a second Ctrl+Q confirms).
     confirm_quit: bool,
+    /// The files the shown session's tools have named, for bare file names in the transcript; kept until the session or
+    /// its number of rows changes.
+    linked_files: ((u64, usize), Rc<Vec<PathBuf>>),
     /// Most `claude` processes alive at once; creating another stops the least recently active idle one.
     max_live: usize,
     /// Stop an idle `claude` after this long; `None` = never. Starts from `opts.idle_exit`, changed in Settings > Code.
@@ -1408,6 +1411,7 @@ impl ChatView {
             confirm_close: None,
             live_order: Vec::new(),
             confirm_quit: false,
+            linked_files: Default::default(),
             images: Default::default(),
             lightbox: None,
             bg_view: None,

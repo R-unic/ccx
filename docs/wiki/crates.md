@@ -67,6 +67,7 @@ _No crate doc comment._
 | `editor` | Pure text-editing helpers on `&str` + byte offsets (no UI types), so they can be unit tested. |
 | `efficiency` | Efficiency guidance appended to Claude's system prompt (`--append-system-prompt`, verified on CLI 2.1.336) and sent to Codex as the thread's `developerInstructions`. |
 | `effort_hint` | Effort steering (docs/roadmap/speed.md V2.2): a one-line suggestion in the effort picker, from the last few turns. |
+| `file_links` | File paths in the transcript are links: find them in a piece of text, check that they exist, and open them in an editor (never by running them). A path is only a link when the file or folder is really there, looked up from the session's folder, its repository root, or the files the session's tools have touched. Network shares are never looked up (a path in a reply must not make this machine sign in to someone's server). |
 | `filter_cmd` | Built-in output filter (docs/design/token-saving.md, section 2): `ccx.exe` doubles as the PreToolUse hook and the filter runner, so nothing else needs installing. |
 | `frame_stats` | Frame timing for `--stats` (M9.0): how long `render`, `pump` and `pump_parked` take on the UI thread and how often the reader threads wake it. Off unless `--stats` turns it on, so a normal run pays one relaxed load per call. |
 | `guard` | Conflict guard (docs/design/sessions.md#conflict-guard): tell a session about another session's uncommitted work before it collides with it. `ccx hook guard` runs as three hooks, all in the inline `--settings`: |

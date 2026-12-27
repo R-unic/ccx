@@ -32,6 +32,7 @@ impl Render for ChatView {
                 eprintln!("[ccx] first frame {:?} after process start", self.opts.started.elapsed());
             }
         }
+        self.link_files();
         let busy = self.busy();
         let title = self.title_for(&self.transcript, self.current_session_id());
         let title = if busy { format!("{title} (working) — ccx") } else { format!("{title} — ccx") };

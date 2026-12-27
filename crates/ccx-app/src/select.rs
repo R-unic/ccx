@@ -10,8 +10,9 @@
 //! the wrap-boundary ambiguity of `position_for_index` (the first character of a wrapped row reports the end of the row
 //! above).
 //!
-//! A piece may carry links: they get the hand pointer, a dotted underline while hovered, a click that opens them and
-//! the preview card of [`crate::link_preview`].
+//! A piece may carry links: they get the hand pointer, a dotted underline while hovered, a click that opens them (a
+//! web address in the browser, a file through [`crate::file_links`]) and, for web ones, the preview card of
+//! [`crate::link_preview`].
 
 use crate::link_preview;
 use crate::theme;
@@ -257,7 +258,10 @@ impl Selectable {
             if let Some(i) = link_at(&layout, &links, e.position) {
                 if PRESSED.get() == Some((key, i)) {
                     PRESSED.set(None);
-                    cx.open_url(&links[i].1);
+                    // Ctrl+click on a file shows it in Explorer instead.
+                    if !crate::file_links::open(&links[i].1, e.modifiers.control, cx) {
+                        cx.open_url(&links[i].1);
+                    }
                 }
             }
         });

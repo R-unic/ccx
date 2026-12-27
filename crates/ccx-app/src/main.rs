@@ -21,6 +21,7 @@ mod editor;
 mod discord;
 mod effort_hint;
 mod efficiency;
+mod file_links;
 mod filter_cmd;
 mod handoff;
 mod read_dedup;

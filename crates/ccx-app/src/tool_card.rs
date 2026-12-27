@@ -1,5 +1,6 @@
 //! Tool card bodies and the diff view. Plain data in, GPUI elements out; the chat view owns state and callbacks.
 
+use crate::file_links;
 use crate::theme;
 use ccx_diff::{EditPreview, FileDiff, Kind};
 use gpui::*;
@@ -153,8 +154,9 @@ pub fn diff_view(key: &str, p: &EditPreview) -> AnyElement {
         .into_any_element()
 }
 
-fn code_block(text: String) -> Div {
-    code_frame().child(text)
+/// A plain code block whose file paths are links; `id` must be unique on screen.
+fn code_block(id: String, text: String) -> Div {
+    code_frame().child(file_links::text(SharedString::from(id), text.into(), Vec::new()))
 }
 
 fn code_frame() -> Div {
@@ -162,10 +164,10 @@ fn code_frame() -> Div {
 }
 
 /// A code block with syntax colours and its indentation kept (spaces and tabs are not collapsed or trimmed).
-fn highlighted_block(text: &str, runs: Vec<(std::ops::Range<usize>, Hsla)>) -> Div {
+fn highlighted_block(id: String, text: &str, runs: Vec<(std::ops::Range<usize>, Hsla)>) -> Div {
     let text = SharedString::from(indent_safe(text));
     let hs = runs.into_iter().map(|(r, c)| (r, HighlightStyle { color: Some(c), ..Default::default() })).collect::<Vec<_>>();
-    code_frame().child(StyledText::new(text).with_highlights(hs))
+    code_frame().child(file_links::text(SharedString::from(id), text, hs))
 }
 
 /// Spaces become non-breaking ones and tabs four of them, so a diff line keeps its indent inside a flex box.
@@ -305,6 +307,7 @@ fn clip_lines(s: &str, max: usize) -> (String, usize) {
 
 /// A code block that shows `max` lines, with a toggle for the rest. `key` owns the expanded flag.
 fn long_block(key: &str, text: &str, max: usize, lang: Option<&str>, style: impl Fn(Div) -> Div) -> AnyElement {
+    let id = format!("{key}-text");
     let key = crate::ui::scroll_key(key);
     let expanded = diff_state(key).expanded;
     let (shown, left) = clip_lines(text, if expanded { MAX_EXPANDED_LINES } else { max });
@@ -312,9 +315,9 @@ fn long_block(key: &str, text: &str, max: usize, lang: Option<&str>, style: impl
     let block = match lang {
         Some(lang) => {
             let (display, runs) = highlighted_text(lang, &shown);
-            style(highlighted_block(&display, runs))
+            style(highlighted_block(id, &display, runs))
         }
-        None => style(code_block(indent_safe(&shown))),
+        None => style(code_block(id, indent_safe(&shown))),
     };
     if hidden == 0 {
         return block.into_any_element();
@@ -344,7 +347,8 @@ fn expand_toggle(key: u64, label: String) -> Stateful<Div> {
 /// tools, the formatted input for everything else (the generic JSON card for unknown tools).
 pub fn input_body(key: &str, name: &str, input: Option<&Value>, preview: Option<&EditPreview>) -> AnyElement {
     if let Some(p) = preview {
-        return div().w_full().flex().flex_col().gap_1().child(div().flex().gap_2().text_xs().child(div().min_w_0().font_family(mono()).text_color(theme::tool_text()).child(p.path.clone())).child(counts(&p.diff))).child(diff_view(key, p)).into_any_element();
+        let path = file_links::whole_link(SharedString::from(format!("{key}-path")), &p.path, p.path.clone());
+        return div().w_full().flex().flex_col().gap_1().child(div().flex().gap_2().text_xs().child(div().min_w_0().flex().font_family(mono()).text_color(theme::tool_text()).child(path)).child(counts(&p.diff))).child(diff_view(key, p)).into_any_element();
     }
     let Some(v) = input else { return div().text_xs().text_color(theme::tool_text()).child("Waiting for input…").into_any_element() };
     match name {
@@ -360,31 +364,31 @@ pub fn input_body(key: &str, name: &str, input: Option<&Value>, preview: Option<
             let runs = highlight("bash", &cmd);
             // The "$ " prompt is two bytes in front of the command, so every run moves by two.
             let runs = runs.into_iter().map(|(r, c)| (r.start + 2..r.end + 2, c)).collect();
-            let mut d = div().w_full().flex().flex_col().gap_1().child(highlighted_block(&format!("$ {cmd}"), runs));
+            let mut d = div().w_full().flex().flex_col().gap_1().child(highlighted_block(format!("{key}-command"), &format!("$ {cmd}"), runs));
             if let Some(desc) = v.get("description").and_then(Value::as_str) {
                 d = d.child(div().text_xs().text_color(theme::tool_text()).child(desc.to_owned()));
             }
             d.into_any_element()
         }
         "Read" if str_field(v, "file_path").is_some() => {
-            let mut d = labelled(v, &[("file", "file_path")], true);
+            let mut d = labelled(key, v, &[("file", "file_path")], true);
             if let Some(r) = read_range(v) {
                 d = d.child(note(r));
             }
             d.into_any_element()
         }
         "Grep" if str_field(v, "pattern").is_some() => {
-            let mut d = div().w_full().flex().flex_col().gap_1().child(code_block(format!("/{}/", str_field(v, "pattern").unwrap_or(""))));
+            let mut d = div().w_full().flex().flex_col().gap_1().child(code_block(format!("{key}-pattern"), format!("/{}/", str_field(v, "pattern").unwrap_or(""))));
             let opts = grep_options(v);
             if !opts.is_empty() {
-                d = d.child(note(opts));
+                d = d.child(note(String::new()).child(file_links::text(SharedString::from(format!("{key}-options")), opts.into(), Vec::new())));
             }
             d.into_any_element()
         }
         "Glob" if str_field(v, "pattern").is_some() => {
-            let mut d = div().w_full().flex().flex_col().gap_1().child(code_block(str_field(v, "pattern").unwrap_or("").to_owned()));
+            let mut d = div().w_full().flex().flex_col().gap_1().child(code_block(format!("{key}-pattern"), str_field(v, "pattern").unwrap_or("").to_owned()));
             if let Some(p) = str_field(v, "path") {
-                d = d.child(note(format!("in {p}")));
+                d = d.child(note(String::new()).child(file_links::text(SharedString::from(format!("{key}-in")), format!("in {p}").into(), Vec::new())));
             }
             d.into_any_element()
         }
@@ -397,7 +401,7 @@ pub fn input_body(key: &str, name: &str, input: Option<&Value>, preview: Option<
             if v["notify_when_idle"] == true {
                 d = d.child(note("and hear when it is idle again".to_owned()));
             }
-            d.children(message_text(v).map(|t| code_block(t.to_owned()))).into_any_element()
+            d.children(message_text(v).map(|t| code_block(format!("{key}-message"), t.to_owned()))).into_any_element()
         }
         "Task" | "Agent" if str_field(v, "prompt").is_some() => {
             let head = [str_field(v, "subagent_type"), str_field(v, "description")].into_iter().flatten().collect::<Vec<_>>().join(": ");
@@ -426,15 +430,15 @@ fn message_text(v: &Value) -> Option<&str> {
 }
 
 fn note(text: String) -> Div {
-    div().text_xs().text_color(theme::tool_text()).child(text)
+    div().text_xs().text_color(theme::tool_text()).children((!text.is_empty()).then_some(text))
 }
 
-fn labelled(v: &Value, fields: &[(&str, &str)], mono_text: bool) -> Div {
+fn labelled(id: &str, v: &Value, fields: &[(&str, &str)], mono_text: bool) -> Div {
     let mut d = div().w_full().flex().flex_col().gap_1();
     for (label, key) in fields {
         if let Some(t) = str_field(v, key) {
             let mut row = div().flex().gap_2().text_xs().child(div().text_color(theme::tool_text()).child((*label).to_owned()));
-            let val = div().flex_1().min_w_0().child(t.to_owned());
+            let val = div().flex_1().min_w_0().flex().child(file_links::whole_link(SharedString::from(format!("{id}-{key}")), t, t.to_owned()));
             row = row.child(if mono_text { val.font_family(mono()) } else { val });
             d = d.child(row);
         }

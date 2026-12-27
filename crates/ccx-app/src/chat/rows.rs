@@ -54,6 +54,17 @@ fn edit_count(items: &[Item], ix: usize) -> usize {
 }
 
 impl ChatView {
+    /// Tells `file_links` which folder and files the paths on screen belong to. Called on every frame.
+    pub(super) fn link_files(&mut self) {
+        let key = (self.uid, self.transcript.items.len());
+        if self.linked_files.0 != key {
+            let named = self.transcript.items.iter().filter_map(|i| if let Item::Tool(t) = i { t.input.as_ref() } else { None });
+            let files = named.filter_map(|v| v.get("file_path").or_else(|| v.get("notebook_path"))?.as_str()).map(PathBuf::from).collect();
+            self.linked_files = (key, Rc::new(files));
+        }
+        crate::file_links::set_context(&self.cwd, &self.linked_files.1);
+    }
+
     /// The diff of the `count` edits starting at item `ix` as one file's hunks, cached until another edit joins them.
     fn merged_preview(&mut self, ix: usize, count: usize) -> Option<Rc<EditPreview>> {
         let Item::Tool(head) = &self.transcript.items[ix] else { return None };
@@ -277,7 +288,9 @@ impl ChatView {
                     )
                     .children(open.then(|| {
                         // The bar is exactly as tall as the text: no vertical padding, a line height that fits text_xs.
-                        div().ml_3().pl_3().border_l_2().border_color(theme::border()).italic().line_height(rems(1.15)).child(select::text((ix, 0), StyledText::new(t.clone()), t))
+                        let paths = crate::file_links::find(&t).to_vec();
+                        let styled = StyledText::new(t.clone()).with_highlights(crate::file_links::colored(&paths));
+                        div().ml_3().pl_3().border_l_2().border_color(theme::border()).italic().line_height(rems(1.15)).child(select::text((ix, 0), styled, t).links(paths))
                     }))
                     .into_any_element()
             }
@@ -694,6 +707,18 @@ impl ChatView {
         // the call is open or waiting for a decision.
         let framed = t.expanded || t.status == ToolStatus::AwaitingPermission;
         let edits = edit_count(&self.transcript.items, item_ix);
+        // The file the call is about is a link on its name in the sentence: a click there opens the file and leaves the
+        // card as it is.
+        let file = t.input.as_ref().and_then(|v| v.get("file_path").or_else(|| v.get("notebook_path"))?.as_str());
+        let sentence = memory.as_ref().map_or_else(|| plain.as_ref().map_or_else(|| t.name.clone(), |p| p.0.clone()), |m| m.0.to_owned());
+        let named = file.filter(|_| memory.is_none()).and_then(|f| {
+            let name = f.rsplit(['/', '\\']).next().filter(|n| !n.is_empty())?;
+            Some((sentence.strip_suffix(name)?.trim_end().to_owned(), name.to_owned(), f))
+        });
+        let title: AnyElement = match named {
+            Some((verb, name, f)) => div().flex().gap_1().child(verb).child(crate::file_links::whole_link(("tool-file", item_ix), f, name)).into_any_element(),
+            None => sentence.into_any_element(),
+        };
         let header = div()
             .id(("tool", item_ix))
             .flex()
@@ -702,7 +727,7 @@ impl ChatView {
             .cursor_pointer()
             .child(div().w(px(if framed { 22. } else { 16. })).flex_none().flex().justify_center().child(ui::glyph(glyph, 14., gcolor)))
             .tooltip(ui::tip_owned(format!("{} {}", t.name, t.summary).trim().to_owned()))
-            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).when(!framed, |d| d.text_color(if memory.is_some() { theme::accent() } else { theme::text() })).child(memory.as_ref().map_or_else(|| plain.as_ref().map_or_else(|| t.name.clone(), |p| p.0.clone()), |m| m.0.to_owned())))
+            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).when(!framed, |d| d.text_color(if memory.is_some() { theme::accent() } else { theme::text() })).child(title))
             .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::dim()).font_family(ui::MONO).child(ui::ellipsis(memory.as_ref().map_or_else(|| if plain.as_ref().is_some_and(|p| p.1) { String::new() } else { t.summary.clone() }, |m| m.1.clone()))))
             .children((edits > 1).then(|| div().flex_none().text_xs().text_color(theme::dim()).child(format!("{edits} edits"))))
             .children(preview.map(|p| tool_card::counts(&p.diff)))
@@ -812,10 +837,11 @@ impl ChatView {
     /// Text of a sent message: `/command` and `@file` tokens are highlighted and show what they are on hover.
     fn user_text_el(&self, ix: usize, item_ix: usize, text: &str) -> AnyElement {
         let shared = SharedString::from(text.to_owned());
-        let st = StyledText::new(shared.clone()).with_highlights(mention_runs(text));
+        let paths = crate::file_links::find(text).to_vec();
+        let st = StyledText::new(shared.clone()).with_highlights(combine_highlights(mention_runs(text), crate::file_links::colored(&paths)).collect::<Vec<_>>());
         let ranges = super::mention_tip::mention_ranges(text);
         if ranges.is_empty() {
-            return select::text((ix, 0), st, shared).into_any_element();
+            return select::text((ix, 0), st, shared).links(paths).into_any_element();
         }
         let layout = st.layout().clone();
         let (cwd, known, body) = (self.cwd.clone(), self.transcript.commands.clone(), text.to_owned());
@@ -827,7 +853,7 @@ impl ChatView {
                 detail.map(|d| ui::tip_owned(d)(w, cx))
             })
             .into_any_element();
-        select::with_child((ix, 0), layout, shared, child).into_any_element()
+        select::with_child((ix, 0), layout, shared, child).links(paths).into_any_element()
     }
 
     /// A message from another session: on Claude's side of the column and labelled with its sender, so it can never
@@ -886,7 +912,10 @@ impl ChatView {
                             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(ui::ellipsis(format!("From session “{name}”"))))
                             .child(copy),
                     )
-                    .child(div().text_color(theme::chat_text()).child(select::text((ix, 0), StyledText::new(body.clone()), body))),
+                    .child(div().text_color(theme::chat_text()).child({
+                        let paths = crate::file_links::find(&body).to_vec();
+                        select::text((ix, 0), StyledText::new(body.clone()).with_highlights(crate::file_links::colored(&paths)), body).links(paths)
+                    })),
             )
             .into_any_element()
     }

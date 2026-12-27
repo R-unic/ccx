@@ -115,6 +115,17 @@ address when the page gives none. The page is requested by the hidden `curl.exe`
 size and time limits, redirects checked one by one, never a local or private network address. The `link_previews`
 setting (Settings > Privacy) turns the bubble and the request off. Code: `select.rs`, `link_preview.rs`.
 
+File paths are links too: in replies (prose, code spans, markdown links, code blocks), your messages, messages from
+other sessions, thinking, and tool cards (the file named on the row, the diff's and Read's path, commands and output,
+where they are underlined). `path:12:5`, `path:12-20`, `path#L12` and `path(12,5)` carry the line. A path is a link only
+when it exists: looked up from the session's folder, its repository root, and, for a bare name such as `view.rs`, the
+files the session's tools used (only when exactly one matches). Absolute paths may hold spaces; `/c/...`, `/mnt/c/...`,
+`~/...` and a WSL session's Linux paths are understood. Network shares are never looked up.
+
+A click opens the file in the editor at that line (`editor` setting); images and Office or PDF documents open in their
+own app, folders in Explorer; Ctrl+click shows the file in Explorer. A click never runs a file: without an editor, a
+script or program is only shown in Explorer. Code: `file_links.rs`.
+
 ## Brand mark
 
 An original mark with no Anthropic names, logos or sunburst shapes. Files and regeneration are described in
