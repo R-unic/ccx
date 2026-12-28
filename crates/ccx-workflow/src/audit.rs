@@ -168,9 +168,10 @@ pub fn audit(i: &AuditInput) -> Audit {
         match &p.status {
             Status::Pending => {
                 st.pending += 1;
-                let age = i.now_ms.saturating_sub(p.created_unix_ms) / DAY_MS;
+                let age = i.now_ms.saturating_sub(p.trial_since.unwrap_or(p.created_unix_ms)) / DAY_MS;
                 if age >= STALE_DAYS {
-                    add(Severity::Info, Some(p.id), format!("Pending for {age} days: “{}”. Accept or reject it so retros learn from the answer.", short(&p.text)));
+                    let what = if p.on_trial() { "On trial" } else { "Pending" };
+                    add(Severity::Info, Some(p.id), format!("{what} for {age} days: “{}”. Accept or reject it so retros learn from the answer.", short(&p.text)));
                 }
                 // The guardrails may be stricter than when it was filed.
                 let bad = match p.kind {
@@ -292,7 +293,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn prop(id: u64, kind: K, text: &str, status: Status) -> Proposal {
-        Proposal { id, folder: PathBuf::from("/p"), session_id: format!("s{id}"), created_unix_ms: 0, kind, text: text.into(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None, from_fix: None }
+        Proposal { id, folder: PathBuf::from("/p"), session_id: format!("s{id}"), created_unix_ms: 0, kind, text: text.into(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None, from_fix: None, trial_since: None }
     }
     fn acc(baseline: Option<f32>) -> Status {
         Status::Accepted { at_unix_ms: 0, target: None, backup: None, baseline }

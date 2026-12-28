@@ -54,12 +54,26 @@ pub struct Proposal {
     /// The `fix` commit whose escaped bug this was proposed from ([`crate::escaped`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_fix: Option<String>,
+    /// When the trial of this line began ([`crate::trial`]). Pending with this set is on trial; kept once decided, so
+    /// its "before" figure leaves the trial's sessions out. A field and not a status: an older ccx sets an inbox with an
+    /// unknown status aside and starts empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trial_since: Option<u64>,
 }
 
 impl Proposal {
     /// Accepted, and its change still meant to be in force.
     pub fn in_use(&self) -> bool {
         matches!(self.status, Status::Accepted { .. }) && self.retired_by.is_none()
+    }
+
+    pub fn on_trial(&self) -> bool {
+        self.status == Status::Pending && self.trial_since.is_some()
+    }
+
+    /// Whether it can be tried first: a `CLAUDE.md` line whose failure the signatures can follow ([`crate::targets`]).
+    pub fn can_try(&self) -> bool {
+        self.status == Status::Pending && self.trial_since.is_none() && self.kind == ProposalKind::ClaudeMd && self.from_fix.is_none() && !crate::targets::of_evidence(&self.evidence).is_empty()
     }
 }
 
@@ -201,6 +215,7 @@ impl Inbox {
                 removes: None,
                 retired_by: None,
                 from_fix: from_fix.map(str::to_owned),
+                trial_since: None,
             });
             added += 1;
         }
@@ -224,7 +239,30 @@ impl Inbox {
 
     pub fn accepted_for(&self, folder: &Path) -> Vec<String> {
         let folder = project_of(folder);
-        self.items.iter().filter(|p| p.folder == folder && p.kind != ProposalKind::Retire && p.in_use()).map(|p| p.text.clone()).collect()
+        // A line on trial too: a retro must not propose it again in other words.
+        self.items.iter().filter(|p| p.folder == folder && p.kind != ProposalKind::Retire && (p.in_use() || p.on_trial())).map(|p| p.text.clone()).collect()
+    }
+
+    /// The lines on trial in `folder`'s project.
+    pub fn trials(&self, folder: &Path) -> impl Iterator<Item = &Proposal> {
+        let folder = project_of(folder);
+        self.items.iter().filter(move |p| p.folder == folder && p.on_trial())
+    }
+
+    /// Try a pending line in half of the new sessions before it is written anywhere ([`crate::trial`]).
+    pub fn start_trial(&mut self, id: u64) -> Result<(), String> {
+        let p = self.items.iter_mut().find(|p| p.id == id).ok_or("no such proposal")?;
+        if !p.can_try() {
+            return Err("only a pending CLAUDE.md line about a failure that can be counted can be tried".into());
+        }
+        p.trial_since = Some(now_ms());
+        Ok(())
+    }
+
+    pub fn stop_trial(&mut self, id: u64) -> Result<(), String> {
+        let p = self.items.iter_mut().find(|p| p.id == id).filter(|p| p.on_trial()).ok_or("this proposal is not on trial")?;
+        p.trial_since = None;
+        Ok(())
     }
 
     /// File a removal for each accepted CLAUDE.md line in `candidates` (proposal id, why) that is still in its file. One
@@ -256,6 +294,7 @@ impl Inbox {
                 removes: Some(*id),
                 retired_by: None,
                 from_fix: None,
+                trial_since: None,
             };
             self.items.push(next);
             added += 1;
@@ -269,6 +308,9 @@ impl Inbox {
         let p = self.items.iter_mut().find(|p| p.id == id).ok_or("no such proposal")?;
         if p.status != Status::Pending {
             return Err("only a pending proposal can be edited".into());
+        }
+        if p.on_trial() {
+            return Err("its sessions are being counted for this text; stop the trial first".into());
         }
         if p.kind == ProposalKind::Retire {
             return Err("a removal names a line as it was added; Reject it to keep the line".into());

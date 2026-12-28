@@ -309,7 +309,8 @@ pub fn wanted(modified_ms: &[u64], accepted_ms: &[u64]) -> HashSet<usize> {
 }
 
 /// How the sessions went around an accepted proposal. `None` when it is not accepted or its evidence has no signature.
-/// The session the proposal came from is left out: it hit the failure by definition.
+/// The session the proposal came from is left out: it hit the failure by definition. After a trial, "before" ends where
+/// the trial began: half of its sessions already had the line.
 pub fn measure(p: &Proposal, sessions: &[Seen]) -> Option<Hits> {
     let Status::Accepted { at_unix_ms, .. } = p.status else { return None };
     let want = of_evidence(&p.evidence);
@@ -318,8 +319,9 @@ pub fn measure(p: &Proposal, sessions: &[Seen]) -> Option<Hits> {
     }
     let mut newest: Vec<&Seen> = sessions.iter().filter(|s| s.id != p.session_id).collect();
     newest.sort_by_key(|s| std::cmp::Reverse(s.modified_ms));
+    let before_ms = p.trial_since.unwrap_or(at_unix_ms);
     let count = |after: bool| {
-        let side: Vec<&&Seen> = newest.iter().filter(|s| (s.modified_ms > at_unix_ms) == after).take(WINDOW).collect();
+        let side: Vec<&&Seen> = newest.iter().filter(|s| if after { s.modified_ms > at_unix_ms } else { s.modified_ms <= before_ms }).take(WINDOW).collect();
         let hit = |only_exact: bool| side.iter().filter(|s| want.iter().any(|w| (!only_exact || exact(w)) && s.signatures.contains(w))).count() as u32;
         (hit(false), hit(true), side.len() as u32)
     };
@@ -430,6 +432,7 @@ mod tests {
             removes: None,
             retired_by: None,
             from_fix: None,
+            trial_since: None,
         }
     }
 
@@ -452,6 +455,17 @@ mod tests {
         let mut typed = proposal(100);
         typed.evidence[0].kind = Kind::Correction;
         assert_eq!(measure(&typed, &s), None);
+    }
+
+    #[test]
+    fn after_a_trial_before_ends_where_it_began() {
+        let mut p = proposal(100);
+        p.trial_since = Some(50);
+        let mut s: Vec<Seen> = (0..4).map(|i| seen(&format!("b{i}"), 10 + i, true)).collect();
+        s.extend((0..4).map(|i| seen(&format!("t{i}"), 60 + i, false)));
+        s.extend((0..5).map(|i| seen(&format!("a{i}"), 200 + i, false)));
+        let h = measure(&p, &s).unwrap();
+        assert_eq!((h.before, h.before_n, h.after, h.after_n), (4, 4, 0, 5));
     }
 
     #[test]

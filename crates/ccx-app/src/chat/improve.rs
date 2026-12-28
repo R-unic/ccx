@@ -8,6 +8,8 @@ use std::path::Path;
 use ccx_workflow::inbox::{Inbox, Proposal, Status as PStatus};
 use ccx_workflow::retro::{CodexRetroRun, ProposalKind, RetroRun, RetroRunner};
 use ccx_workflow::signals::SessionSignals;
+use ccx_workflow::targets::Verdict;
+use ccx_workflow::trial;
 
 /// Model and cap for a retro: a short structured answer, so a mid-size model and a small cap are enough.
 const RETRO_MODEL: &str = "sonnet";
@@ -54,6 +56,10 @@ pub(super) struct Improve {
     /// Sessions that ended a turn in the background with enough friction for a retro and have not been opened since:
     /// the sidebar marks them. Filled by a worker thread, so shared.
     suggested: std::sync::Arc<std::sync::Mutex<HashSet<String>>>,
+    /// Where each session's trial groups are written ([`ccx_workflow::trial`]); none in tests unless one sets it.
+    pub(super) trial_log: Option<PathBuf>,
+    /// The trial groups of each running process (by live session), and the session id they were last written under.
+    arms: HashMap<u64, (trial::Arms, String)>,
 }
 
 /// How many proposals wait or were accepted in one folder, and how many wait in other folders.
@@ -118,7 +124,7 @@ impl Improve {
         if cfg!(test) {
             return Improve::default();
         }
-        Improve { inbox: Inbox::default_path().map(|p| Inbox::load(&p)).unwrap_or_default(), ..Default::default() }
+        Improve { inbox: Inbox::default_path().map(|p| Inbox::load(&p)).unwrap_or_default(), trial_log: trial::Log::default_path(), ..Default::default() }
     }
 
     pub(super) fn is_running(&self, id: &str) -> bool {
@@ -557,6 +563,65 @@ impl ChatView {
         .detach();
     }
 
+    /// The lines on trial that the process about to start for this session is to be told. A new session is put in a
+    /// group of each running trial; a resumed one keeps what it started with, and one from before the trial is in none.
+    /// Claude only: Codex reads no `CLAUDE.md`.
+    pub(super) fn trial_prompt(&mut self, resume: Option<&str>) -> Option<String> {
+        self.improve.arms.remove(&self.uid);
+        if self.agent != ccx_session::Agent::Claude {
+            return None;
+        }
+        // A mock run has the real inbox but no sessions worth counting.
+        let mock = self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude");
+        let path = self.improve.trial_log.as_deref().filter(|_| cfg!(test) || !mock)?;
+        let running: Vec<(u64, u64)> = self.improve.inbox.trials(&self.cwd).filter_map(|p| Some((p.id, p.trial_since?))).collect();
+        if running.is_empty() {
+            return None;
+        }
+        let log = trial::Log::load(path);
+        let arms = match resume {
+            Some(id) => log.get(id)?.arms.clone(),
+            None => log.assign(&running),
+        };
+        let prompt = trial::prompt(&self.improve.inbox, &self.cwd, &arms);
+        self.improve.arms.insert(self.uid, (arms, String::new()));
+        prompt
+    }
+
+    /// The process on screen (or being drained) reported its session id: write down which groups it is in.
+    pub(super) fn record_trial(&mut self, session: &str) {
+        let Some(path) = self.improve.trial_log.as_deref() else { return };
+        let Some((arms, written)) = self.improve.arms.get_mut(&self.uid) else { return };
+        if session.is_empty() || arms.is_empty() || written == session {
+            return;
+        }
+        let entry = trial::Entry { session: session.to_owned(), at_ms: ccx_workflow::spend::now_ms(), arms: arms.clone() };
+        match trial::Log::append(path, &entry) {
+            Ok(()) => *written = session.to_owned(),
+            Err(e) => ccx_log::warn!("could not write the trial log: {e}"),
+        }
+    }
+
+    /// "Try it first" on a pending CLAUDE.md line, and "Stop trial".
+    pub(super) fn set_trial(&mut self, id: u64, on: bool, cx: &mut Context<Self>) {
+        self.reload_inbox();
+        let done = if on { self.improve.inbox.start_trial(id) } else { self.improve.inbox.stop_trial(id) };
+        match done {
+            Ok(()) => {
+                if self.improve.editing.as_ref().is_some_and(|(e, _)| *e == id) {
+                    self.improve.editing = None;
+                }
+                self.save_inbox();
+                if on {
+                    self.toast(Notice::Info("On trial: every other new Claude session in this folder is given this line. CLAUDE.md is not changed.".into()));
+                }
+            }
+            Err(e) => self.toast(Notice::Error(format!("Could not {} the trial: {e}", if on { "start" } else { "stop" }))),
+        }
+        self.refresh_audit(cx);
+        cx.notify();
+    }
+
     pub(super) fn save_inbox(&mut self) {
         if cfg!(test) {
             return;
@@ -791,6 +856,11 @@ impl ChatView {
                 .into_any_element(),
             None => div().font_family(ui::MONO).whitespace_normal().child(p.text.clone()).into_any_element(),
         };
+        let on_trial = p.on_trial();
+        // How the two groups have gone, once the view has read the sessions.
+        let tally = self.improve_ui.data.as_ref().and_then(|d| d.trials.get(&id));
+        let verdict = tally.filter(|_| on_trial).and_then(trial::Tally::verdict);
+        let trial_line = on_trial.then(|| trial_line(tally));
         let accept_label = match p.kind {
             ProposalKind::ClaudeMd => "Add to CLAUDE.md",
             ProposalKind::PermissionRule if confirm => "Click again to allow",
@@ -822,6 +892,11 @@ impl ChatView {
             .child(div().child(p.why.clone()))
             .children(evidence)
             .children(eval_line.map(|l| div().text_color(if p.eval.as_ref().is_some_and(|e| e.verdict == ccx_workflow::skill_eval::Verdict::Worse) { theme::warn() } else { theme::dim() }).child(l)))
+            .children(trial_line.map(|l| div().text_color(match verdict {
+                Some(Verdict::Helped) => theme::ok(),
+                Some(Verdict::Hurt) => theme::warn(),
+                _ => theme::dim(),
+            }).child(l)))
             .children(rejecting.clone().map(|ed| div().p_1().rounded(ui::radius(6.)).bg(theme::surface()).border_1().border_color(theme::accent()).child(ed)))
             .child(
                 div()
@@ -829,7 +904,7 @@ impl ChatView {
                     .gap_2()
                     .pt_1()
                     .child(
-                        ui::button(("imp-accept", id as usize), accept_label, if confirm { Kind::Primary } else { Kind::Secondary })
+                        ui::button(("imp-accept", id as usize), accept_label, if confirm || verdict == Some(Verdict::Helped) { Kind::Primary } else { Kind::Secondary })
                             .on_click(cx.listener(move |this, _, _, cx| this.accept_proposal(id, cx))),
                     )
                     .map(|d| {
@@ -844,12 +919,20 @@ impl ChatView {
                                 this.improve.editing = None;
                                 cx.notify();
                             })))
-                        } else if p.kind == ProposalKind::Retire {
+                        } else if p.kind == ProposalKind::Retire || on_trial {
                             d
                         } else {
                             d.child(ui::button(("imp-edit", id as usize), "Edit", Kind::Ghost).tooltip(ui::tip("Change the text before accepting it")).on_click(cx.listener(move |this, _, w, cx| this.start_edit_proposal(id, w, cx))))
                         }
                     })
+                    .children(((p.can_try() || on_trial) && !editing).then(|| {
+                        let (label, tip) = if on_trial {
+                            ("Stop trial", "Sessions started from now on are not given this line")
+                        } else {
+                            ("Try it first", "Give this line to every other new Claude session in this folder, and count the failure it targets in the sessions with and without it, before it goes into CLAUDE.md")
+                        };
+                        ui::button(("imp-trial", id as usize), label, Kind::Ghost).tooltip(ui::tip(tip)).on_click(cx.listener(move |this, _, _, cx| this.set_trial(id, !on_trial, cx)))
+                    }))
                     .children((p.kind == ProposalKind::SkillEdit && p.eval_task.is_some() && !editing).then(|| {
                         let cap = EVAL_RUN_BUDGET_USD * 3.0;
                         let label = if evaluating { "Evaluating…".to_owned() } else if eval_ask { format!("Click again (≤${cap:.2})") } else if p.eval.is_some() { "Evaluate again".to_owned() } else { "Evaluate".to_owned() };
@@ -935,6 +1018,21 @@ impl ChatView {
     }
 }
 
+/// A trial's figures and what they say so far; `None` until the view has read the sessions.
+fn trial_line(tally: Option<&trial::Tally>) -> String {
+    let Some(t) = tally else { return "On trial: reading the sessions…".into() };
+    if t.with_n + t.without_n == 0 {
+        return "On trial: no sessions yet. New Claude sessions in this folder count; ones already running do not.".into();
+    }
+    let says = match t.verdict() {
+        Some(Verdict::Helped) => "It helps.".to_owned(),
+        Some(Verdict::Hurt) => "Sessions with it fail more.".to_owned(),
+        Some(Verdict::Flat) => "No clear difference.".to_owned(),
+        None => format!("No verdict yet: that takes {} sessions each way and the failure in {} of one group. A failure too rare for that is your call.", trial::MIN_GROUP, trial::MIN_HITS),
+    };
+    format!("On trial: {}. {says}", t.summary())
+}
+
 /// What a proposal's status line adds when it came from a bug that got through, not from a session's friction.
 fn from_escape(p: &Proposal) -> String {
     p.from_fix.as_deref().map(|f| format!(", from the bug fixed in {}", f.get(..7).unwrap_or(f))).unwrap_or_default()
@@ -974,7 +1072,7 @@ mod tests {
     }
 
     fn proposal(id: u64, folder: &std::path::Path, status: PStatus) -> ccx_workflow::inbox::Proposal {
-        ccx_workflow::inbox::Proposal { id, folder: folder.to_path_buf(), session_id: String::new(), created_unix_ms: 0, kind: ProposalKind::Note, text: String::new(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None, from_fix: None }
+        ccx_workflow::inbox::Proposal { id, folder: folder.to_path_buf(), session_id: String::new(), created_unix_ms: 0, kind: ProposalKind::Note, text: String::new(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None, from_fix: None, trial_since: None }
     }
 
     /// The card draws every frame, so its counts are kept; they must still follow the inbox and the folder.
@@ -1052,6 +1150,43 @@ mod tests {
         view.read_with(cx, |v, _| {
             assert!(v.improve.rejecting.is_none());
             assert_eq!(v.improve.inbox.get(id).unwrap().status, PStatus::Rejected { reason: "too slow".into() });
+        });
+    }
+
+    /// A line on trial reaches the sessions put on it, which are written down once they have an id, and a resumed one
+    /// keeps its group.
+    #[gpui::test]
+    fn a_line_on_trial_reaches_every_other_session(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts()));
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("trials.jsonl");
+        view.update(cx, |v, cx| {
+            v.cwd = d.path().to_path_buf();
+            v.improve.trial_log = Some(path.clone());
+            assert_eq!(v.trial_prompt(None), None, "nothing on trial");
+            let signals = SessionSignals { evidence: vec![ccx_workflow::signals::Evidence { kind: ccx_workflow::signals::Kind::Denial, excerpt: "denied".into(), context: "Bash rm x".into() }], ..Default::default() };
+            let draft = Draft { kind: ProposalKind::ClaudeMd, text: "Never delete with rm.".into(), why: "w".into(), evidence: vec![1], skill: None, eval_task: None };
+            v.improve.inbox.add_from_retro(&v.cwd.clone(), &signals, &[], vec![draft]);
+            let id = v.improve.inbox.items[0].id;
+            v.set_trial(id, true, cx);
+            assert!(v.improve.inbox.items[0].on_trial());
+
+            let mut told = Vec::new();
+            for session in ["one", "two"] {
+                let prompt = v.trial_prompt(None);
+                v.record_trial(session);
+                told.push(prompt.is_some_and(|p| p.contains("Never delete with rm.")));
+            }
+            assert_ne!(told[0], told[1], "one of two is given the line");
+            for (session, was) in ["one", "two"].into_iter().zip(&told) {
+                assert_eq!(v.trial_prompt(Some(session)).is_some(), *was, "resumed with the same group");
+            }
+            assert_eq!(v.trial_prompt(Some("from before")), None);
+            v.record_trial("from before");
+            assert!(ccx_workflow::trial::Log::load(&path).get("from before").is_none(), "in neither group");
+            v.set_trial(id, false, cx);
+            assert_eq!(v.trial_prompt(Some("one")), None);
         });
     }
 

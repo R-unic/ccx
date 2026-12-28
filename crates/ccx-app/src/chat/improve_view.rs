@@ -17,6 +17,7 @@ use ccx_workflow::inbox::{Proposal, Status as PStatus};
 use ccx_workflow::record::{RunRecord, RunStats};
 use ccx_workflow::signals;
 use ccx_workflow::targets::{self, Hits, Seen};
+use ccx_workflow::trial;
 
 /// Sessions drawn in the trend (newest), and averaged for the headline figures.
 const TREND_SESSIONS: usize = 24;
@@ -80,6 +81,8 @@ pub(super) struct ImproveData {
     pub audit: Option<ccx_workflow::audit::Audit>,
     /// Accepted proposals (by id) with how often what they target happened before and since.
     pub hits: HashMap<u64, Hits>,
+    /// Lines on trial (by proposal id) with how the sessions given them and the others have gone.
+    pub trials: HashMap<u64, trial::Tally>,
 }
 
 /// Mean friction over the newest [`AVERAGED`] sessions written after `since_ms` (`sessions` oldest first), with how
@@ -213,6 +216,7 @@ impl ChatView {
         let folder = self.cwd.clone();
         let names = self.workflows.names();
         let inbox = self.improve.inbox.clone();
+        let trial_log = self.improve.trial_log.clone();
         cx.spawn(async move |this, cx| {
             let data = cx
                 .background_executor()
@@ -229,15 +233,19 @@ impl ChatView {
                         .collect();
                     let ms_of = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
                     let times: Vec<u64> = all.iter().map(|s| ms_of(s.modified)).collect();
-                    let accepted: Vec<u64> = inbox.items.iter().filter(|p| ccx_history::project_of(&p.folder) == want).filter_map(|p| match p.status {
-                        PStatus::Accepted { at_unix_ms, .. } => Some(at_unix_ms),
-                        _ => None,
-                    }).collect();
+                    // And where each trial began: after it, that is where "before" ends.
+                    let accepted: Vec<u64> = inbox.items.iter().filter(|p| ccx_history::project_of(&p.folder) == want).flat_map(|p| match p.status {
+                        PStatus::Accepted { at_unix_ms, .. } => [Some(at_unix_ms), p.trial_since],
+                        _ => [None, None],
+                    }).flatten().collect();
                     // The trend's newest sessions (`scan_dir` lists newest first), and those around each accepted change.
                     let measured = targets::wanted(&times, &accepted);
+                    let trying: Vec<u64> = inbox.trials(&folder).map(|p| p.id).collect();
+                    let log = trial_log.filter(|_| !trying.is_empty()).map(|p| trial::Log::load(&p)).unwrap_or_default();
+                    let in_trial: HashSet<&str> = log.sessions_of(&trying).collect();
                     let mut seen: Vec<Seen> = Vec::new();
                     let mut sessions: Vec<Point> = Vec::new();
-                    for (i, s) in all.iter().enumerate().filter(|(i, _)| *i < TREND_SESSIONS || measured.contains(i)) {
+                    for (i, s) in all.iter().enumerate().filter(|(i, s)| *i < TREND_SESSIONS || measured.contains(i) || in_trial.contains(s.id.as_str())) {
                         let (point, one) = score(&s.path, times[i]);
                         seen.push(one);
                         if i < TREND_SESSIONS {
@@ -246,6 +254,7 @@ impl ChatView {
                     }
                     sessions.reverse();
                     let hits: HashMap<u64, Hits> = inbox.items.iter().filter(|p| ccx_history::project_of(&p.folder) == want).filter_map(|p| Some((p.id, targets::measure(p, &seen)?))).collect();
+                    let trials: HashMap<u64, trial::Tally> = inbox.trials(&folder).filter_map(|p| Some((p.id, trial::measure(p, &log, &seen)?))).collect();
                     let root = RunRecord::default_root();
                     let runs = names
                         .into_iter()
@@ -263,7 +272,7 @@ impl ChatView {
                         _ => None,
                     };
                     let audit = ccx_workflow::audit::audit(&ccx_workflow::audit::AuditInput { inbox: &inbox, folder: Some(&want), spend: &spend, now_ms: ccx_workflow::spend::now_ms(), after: &after, hits: &|p| hits.get(&p.id).copied(), check_files: true });
-                    ImproveData { sessions, runs, audit: Some(audit), hits }
+                    ImproveData { sessions, runs, audit: Some(audit), hits, trials }
                 })
                 .await;
             let _ = this.update(cx, |t, cx| {

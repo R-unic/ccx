@@ -18,7 +18,8 @@
 //! [`improve::retro_session`]. [`targets`] measures whether an accepted change stopped what it was made for.
 //! What ccx itself should handle goes to [`ccx_tasks`] instead, also from [`self_audit`], a weekly look at ccx's own records.
 //! [`escaped`] learns from bugs that got through: what a later `fix` commit had to correct. [`answers`] reads what the
-//! user chose when asked, so a repeated choice can become a preference.
+//! user chose when asked, so a repeated choice can become a preference. [`trial`] tries a proposed line in every other
+//! session before it is written.
 
 pub mod answers;
 pub mod audit;
@@ -40,6 +41,7 @@ pub mod skills;
 pub mod spec;
 pub mod spend;
 pub mod targets;
+pub mod trial;
 
 pub use check::{run_check, CheckResult};
 pub use record::RunRecord;

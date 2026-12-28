@@ -344,6 +344,7 @@ Workflows (W5 in `docs/design/automation.md`): repeatable `claude` jobs that sen
 | `spec` | Workflow files: one TOML file per workflow, in `%APPDATA%\ccx\workflows\` (global) or `<repo>\.ccx\workflows\` (per project). Format in `docs/design/automation.md` (W5). |
 | `spend` | What retros and skill evals have cost: a small ledger (`%APPDATA%\ccx\retro_spend.json`) so a weekly cap can stop the self-improvement loop from running up a bill. Costs are the `total_cost_usd` the CLI reports for each run; before a run, the most it may cost (its `--max-budget-usd`) is counted as if spent. |
 | `targets` | What a change was meant to stop (W6, no tokens): a signature per kind of failure, how many sessions hit it before and after the change, and whether an accepted rule has earned its place. |
+| `trial` | Trial period for a rule (W6, no tokens): a proposed `CLAUDE.md` line goes to every other new Claude session through ccx's prompt addition, and the failure it targets is counted in the sessions with it and in those without. |
 
 ## ccx-bench
 

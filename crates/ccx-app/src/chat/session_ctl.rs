@@ -91,6 +91,11 @@ impl ChatView {
             let rest = cfg.append_system_prompt.take().unwrap_or_default();
             cfg.append_system_prompt = Some(format!("{}\n{rest}", crate::customize::AUTO_MERGE));
         }
+        // Lines of CLAUDE.md being tried in every other session before they are written there.
+        if let Some(lines) = self.trial_prompt(resume.as_deref()) {
+            let rest = cfg.append_system_prompt.take().unwrap_or_default();
+            cfg.append_system_prompt = Some(format!("{lines}\n{rest}"));
+        }
         if crate::no_folder::is(&self.cwd) {
             // The CLI cannot start in a folder that was deleted.
             let _ = std::fs::create_dir_all(&self.cwd);
@@ -661,6 +666,9 @@ impl ChatView {
                     if self.agent == ccx_session::Agent::Codex || matches!(p.event, Event::Assistant(_)) {
                         self.turn_end.insert(self.turns, u.clone());
                     }
+                }
+                if let Event::Init(i) = &p.event {
+                    self.record_trial(&i.session_id);
                 }
                 if let Event::Models(l) = &p.event {
                     self.codex_models = Some(l.clone());
