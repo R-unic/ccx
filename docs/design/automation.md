@@ -219,6 +219,20 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     dismissed, and a done one is filed again only if it happened often enough since. **Check now** in the panel runs it at
     once; `cargo run -p ccx-workflow --example self_audit` prints the findings and files nothing. On past records it finds
     both faults of the 2026-12-26 hand audit ([findings](../findings/self-audit-2026-12-27.md)). Not run with the mock.
+12. **Escaped bugs** (`escaped`, `chat/escaped_view.rs`; built 2026-12-27). Friction signals say nothing about work that
+    went smoothly and was wrong. When the view opens on a git repository, each `fix` commit of the last six weeks is
+    traced, off the UI thread and with no tokens, to the commit that wrote most of the lines it removed: `git blame -w
+    -M -C`, so moved code counts for who wrote it, ignoring braces, comments, imports and text or lock files. A fix
+    that only adds lines cannot be traced. The view shows the share of each week's changes corrected within 3 days (the
+    trend; only changes that have had their 3 days are counted, and `docs`, `chore`, `test`, `ci`, `build`, `style` and
+    `revert` commits are not changes), and the newest such fixes. **What would have caught it?** on one of them (two
+    clicks) runs a retro (step 2's runner, cap, account and weekly budget) given what the session was asked, the change,
+    the build and test commands it ran before committing, and the fix. The session is the one whose `git commit` printed
+    the hash or, for a quiet commit, holds the subject in its command; without one the retro gets the change and the fix
+    only. Its proposals say which fix they came from, are filed under no session (the writing session can still get a
+    retro of its own), and are never offered for removal, since no signature can follow them: the trend is their
+    measure. `cargo run -p ccx-workflow --example escaped -- <repo> [fix]` prints the trace or one case's prompt at no
+    cost. Figures from this repository are in [findings](../findings/escaped-bugs-2026-12-27.md).
 
 **Guardrails.** Transcripts may contain injected text, so proposals are data and are never executed. Broad or
 destructive allow rules are dropped whatever the model says; proposed workflows are manual-trigger only with narrow

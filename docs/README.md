@@ -41,6 +41,7 @@ into `target-shot\` the first time. `shots\` is gitignored.
 | [findings/usage-audit-2026-12-10.md](findings/usage-audit-2026-12-10.md) | Where usage cuts are still lacking, 12-08 to 12-10 |
 | [findings/usage-audit-2026-12-13.md](findings/usage-audit-2026-12-13.md) | Interference unchanged, worktree sessions flagged less, where live turns go |
 | [findings/improvement-measure-2026-12-11.md](findings/improvement-measure-2026-12-11.md) | Why the self-improvement before/after figure is unreliable |
+| [findings/escaped-bugs-2026-12-27.md](findings/escaped-bugs-2026-12-27.md) | How many of this repository's fixes trace to a recent change and its session |
 | [findings/codex-exec-retro-2026-12-18.md](findings/codex-exec-retro-2026-12-18.md) | `codex exec` as a retro runner: strict schema, model choice, output shape |
 | [findings/m15-spikes-2026-12-18.md](findings/m15-spikes-2026-12-18.md) | Live Codex app-server run and Claude Code on Ollama (blocked by chat template) |
 | [findings/codex-live-approvals-2026-12-18.md](findings/codex-live-approvals-2026-12-18.md) | Live Codex approvals, deny, interrupt and mode change |

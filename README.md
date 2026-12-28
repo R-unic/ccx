@@ -117,7 +117,7 @@ Savings are only worth having if the model still sees what it needs.
 | | |
 |---|---|
 | **Workflows** | Runner with triggers and a budget guard; runs are sessions |
-| **Retro** | Improvement loop that feeds an inbox |
+| **Retro** | Improvement loop that feeds an inbox, from friction in a session or from a bug a later `fix` had to correct; shows the share of changes fixed within days |
 | **Remote Control** | Start a new session from a phone prompt |
 | **Hot reload** | Ask Claude to change ccx; it rebuilds and reopens with your sessions still running, and a failed build sends the errors back |
 
