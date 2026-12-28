@@ -196,6 +196,19 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    flagged by length alone ([findings](../findings/retro-long-sessions-2026-12-21.md)); corrections, interrupts,
    denials and repeated failures stay plain counts.
 
+10. **Tasks for ccx** (`ccx_tasks`, `chat/ccx_tasks_view.rs`; built 2026-12-27). What ccx itself should handle goes to
+    `%APPDATA%\ccx\ccx_tasks.json`, not to a project's CLAUDE.md: 7 of 13 rejections said so in words. Two ways in: a
+    retro may answer with kind `ccx_feature` (its prompt lists the tasks already filed), and **ccx should do this**
+    rejects a proposal and files it with its evidence. That button shows while a proposal is being rejected (what is
+    typed becomes the reason) and on opened rejected ones. The "Tasks for ccx" panel in the view shows them whatever
+    folder is open, and the Improvements card counts them. **Start a session** opens a new session in ccx's source folder
+    with the task in the message box; ccx never sends it, and the quotes in it are marked as data. **Done** lets the same
+    thing be filed again if it comes back, **Dismiss** does not. A task that says the same as an open or dismissed one is
+    not filed. All of it is there only when ccx's source is on the machine (next to the installed exe, or the checkout it
+    was built from); without it, a retro is not asked for the kind. Tasks have their own file because they belong to no
+    project, and because an older ccx sets an inbox with an unknown kind aside and starts empty. Not measured yet: whether
+    real retros use the kind well.
+
 **Guardrails.** Transcripts may contain injected text, so proposals are data and are never executed. Broad or
 destructive allow rules are dropped whatever the model says; proposed workflows are manual-trigger only with narrow
 tools and a single known check program. Credentials, accounts, hooks, `deny` rules and the global CLAUDE.md are never

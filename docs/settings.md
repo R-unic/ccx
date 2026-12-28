@@ -19,6 +19,7 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `ledger.jsonl` | Token ledger: turn usage, the usage of retro and skill eval runs, and what ccx kept out of the context ([token saving](design/token-saving.md)), and session tags (`terse`, `rc`, `retro-suggested`, each with start and end times; list them with `ccx tags [tag]`; Usage shows a "Sessions by tag" panel comparing turns, output tokens and cost per turn with and without each tag) | the app |
 | `tee\` | Raw output saved when the filter trims a command (pruned) | `ccx filter` |
 | `improvements.json`, `backups\`, `runs\` | Retro inbox, backups of files it edits, workflow run records ([automation](design/automation.md)) | the app |
+| `ccx_tasks.json` | Tasks for ccx itself, from retros and rejected proposals ([W6](design/automation.md#w6-self-improvement-loop)) | the app |
 | `prompts\`, `workflows\` | Prompt library and global workflow files | you; the app |
 | `index.db`, `usage-series.json` | Search and token-history index; usage samples for the forecast | the app |
 | `codex\<n>\` | One folder per ChatGPT login added in ccx, used as Codex's `CODEX_HOME` ([logins](design/agents.md#chatgpt-logins)). Codex keeps that login and its conversations there; ccx never reads it. Remove on the Accounts page moves it to the Recycle Bin | `codex` |
