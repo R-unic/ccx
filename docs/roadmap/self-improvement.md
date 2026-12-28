@@ -1,11 +1,11 @@
 # Self-improvement: next steps (planned)
 
 Gaps in [the loop as built](../design/automation.md#w6-self-improvement-loop), from the inbox of one user (46 proposals
-read 2026-12-12, 82 on 2026-12-27). None is built or measured. In suggested order.
+read 2026-12-12, 82 on 2026-12-27). What is listed here is not built. In suggested order.
 
 On 2026-12-27 most of what the loop learned from was tool trouble, and most of what it produced was one kind of change:
 187 of 218 evidence items were failed calls, big outputs or refetched outputs (3 were corrections or interrupts), and 64
-of 82 proposals were CLAUDE.md lines, with no skill edit or allow rule and one workflow. S8 to S11 and S15 are about
+of 82 proposals were CLAUDE.md lines, with no skill edit or allow rule and one workflow. S9 to S11 and S15 are about
 better evidence, S12 to S14 about better changes. Retros have room to cost more: the 17 in the ledger came to $2.95,
 against $3,967 for turns.
 
@@ -13,10 +13,11 @@ S2 and S3 (measuring the targeted failure, retiring rules) are built; open for t
 changes have a verdict, and see how many removals get accepted.
 S1 (tasks for ccx) is [built](../design/automation.md#w6-self-improvement-loop); open for it: whether real retros file
 good ones, and whether tasks get started rather than pile up.
+S8 (a weekly check of ccx's own records) is [built](../findings/self-audit-2026-12-27.md); open for it: a run in the
+app when a week is up, and how many of its tasks lead to a fix.
 
 | # | Idea | Evidence | How | Done when |
 |---|---|---|---|---|
-| S8 | **ccx audits itself weekly.** A local scan of ccx's own records files anything unusual as a ccx task (S1) | The hand-run audits found what a retro cannot see, since a retro sees one session's tool calls: 22 good turns marked as failed, 8 refused merges against 5 that worked ([2026-12-26](../findings/retro-audit-2026-12-26.md)) | No tokens: the log, guard refusals and turn results of the last 7 days against the 7 before | It reports the two problems above when run on the records of those days, and a quiet week files nothing |
 | S9 | **Learn from escaped bugs.** Trace each `fix` commit to the commit and session that wrote the broken lines, and give a retro the request, the diff and the fix: what would have caught it? | 55 of 137 traceable `fix` commits here changed lines at most 3 days old, though some of those lines had only been moved | `git blame` on the lines a fix removed, ignoring moves; the share of work fixed within days is also a quality trend, and each case can become a [benchmark](../design/benchmark.md) task | A proposal from an escaped bug is accepted, and the trend shows in the view |
 | S10 | **Learn from your answers.** A choice you keep making becomes a preference line, so Claude asks less and guesses better | The recommended option was taken in about 153 of 363 questions (answers with several choices are counted roughly); questions are 19 of 120 recorded turn hours, time away included | Count the questions and answers in history (no tokens), add the repeated ones to the retro's evidence | Fewer questions per turn in a project, with no more corrections |
 | S11 | **Trial period for a rule.** A new rule goes to every other session through ccx's own prompt addition, and joins CLAUDE.md only if those sessions fail less | The before/after figure is [unreliable](../findings/improvement-measure-2026-12-11.md): a baseline is taken at a spike. Two groups over the same days do not have that flaw | Sessions are assigned by their id; the [signature](../design/automation.md#w6-self-improvement-loop) of the failure is counted in both groups. A rare failure gets no verdict and stays the user's call | 5 rules have a verdict from both groups |

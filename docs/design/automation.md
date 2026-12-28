@@ -208,6 +208,17 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     was built from); without it, a retro is not asked for the kind. Tasks have their own file because they belong to no
     project, and because an older ccx sets an inbox with an unknown kind aside and starts empty. Not measured yet: whether
     real retros use the kind well.
+11. **Weekly check of ccx's own records** (`self_audit`, on; no tokens; built 2026-12-27). A retro reads one session's
+    tool calls, so it cannot see ccx failing. Once a week, while ccx runs, the last 7 days of `ccx.log` and
+    `guard\log.jsonl` are compared with the 7 before, off the UI thread. It names no particular fault; it reports a
+    warning that is new or 3 times as frequent (3 or more a week; one new error is enough), 3 or more separate copies whose
+    last merge attempt failed, a guard that refuses 3 times as large a share of its calls (10 or more), and a guard whose
+    slowest twentieth takes 100 ms or more and twice what it did. Trouble of the service, the account or the network, and
+    turns the user stopped, are left out, and without a day of the earlier week on record nothing is called new. Each
+    finding becomes a task (step 10) with up to 3 log lines: an open one gets the new figures, a dismissed one stays
+    dismissed, and a done one is filed again only if it happened often enough since. **Check now** in the panel runs it at
+    once; `cargo run -p ccx-workflow --example self_audit` prints the findings and files nothing. On past records it finds
+    both faults of the 2026-12-26 hand audit ([findings](../findings/self-audit-2026-12-27.md)). Not run with the mock.
 
 **Guardrails.** Transcripts may contain injected text, so proposals are data and are never executed. Broad or
 destructive allow rules are dropped whatever the model says; proposed workflows are manual-trigger only with narrow

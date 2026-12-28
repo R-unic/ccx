@@ -56,6 +56,7 @@ into `target-shot\` the first time. `shots\` is gitignored.
 | [findings/retro-audit-2026-12-25.md](findings/retro-audit-2026-12-25.md) | What a retro is given and pays for: MCP schemas, compaction text as evidence, searches counted as failures |
 | [findings/retro-audit-2026-12-26.md](findings/retro-audit-2026-12-26.md) | Successful turns taken as failed, merges given up, rules removed on loose matches |
 | [findings/agent-tools-2026-12-26.md](findings/agent-tools-2026-12-26.md) | Commands an agent could call, tried live: flaky-test note, scoped tests, a check of what a commit claims, a helper that reads code |
+| [findings/self-audit-2026-12-27.md](findings/self-audit-2026-12-27.md) | The weekly check of ccx's own records, replayed on past weeks |
 
 ## Roadmap (unfinished)
 
