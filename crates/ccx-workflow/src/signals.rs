@@ -225,6 +225,10 @@ pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignal
             }
             HistoryEntry::Tool { name, input, result, is_error, .. } => {
                 s.tool_calls += 1;
+                // Not friction: only what a preference line made from answers is measured by.
+                if name == crate::answers::ASK_TOOL {
+                    s.signatures.extend(crate::answers::headers(input).filter_map(|h| crate::targets::signature(Kind::Correction, "", &format!("{name} {h}"))));
+                }
                 let r = result.as_deref().unwrap_or("");
                 let call = format!("{name} {}", one_line_input(input));
                 last_call.clone_from(&call);
@@ -455,28 +459,42 @@ pub fn repeated_instructions(sessions: &[Vec<String>], min_sessions: usize) -> V
     v
 }
 
-/// Something that recurred across several sessions of one folder: a sentence the user typed, or the same friction
-/// (failed command, denied tool, clash with another session, huge output) met again and again. A retro's strongest evidence.
+/// What an item of evidence from across a folder's sessions is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// A sentence typed in several sessions (`excerpt` is the sentence; no `context`).
+    Typed,
+    /// The same friction met again and again (`context` as in [`Evidence::context`]).
+    Friction,
+    /// A choice made when asked ([`crate::answers`]; `context` is the question's header).
+    Answer,
+}
+
+/// Something from several sessions of one folder: a sentence the user typed, the same friction (failed command, denied
+/// tool, clash with another session, huge output) met again and again, or a choice made when asked. A retro's strongest
+/// evidence.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recurring {
     pub kind: Kind,
-    /// True for a sentence typed in several sessions (`excerpt` is the sentence).
-    pub typed: bool,
+    pub source: Source,
     pub excerpt: String,
-    /// What came just before, as in [`Evidence::context`]; empty for typed sentences.
     pub context: String,
-    /// Distinct sessions it showed up in.
+    /// Distinct sessions it showed up in (for an answer: the sessions that asked anything).
     pub sessions: usize,
 }
 
 impl Recurring {
     pub fn typed(sentence: String, sessions: usize) -> Self {
-        Recurring { kind: Kind::Correction, typed: true, excerpt: sentence, context: String::new(), sessions }
+        Recurring { kind: Kind::Correction, source: Source::Typed, excerpt: sentence, context: String::new(), sessions }
     }
 
     /// The evidence item stored with a proposal that cites this.
     pub fn as_evidence(&self) -> Evidence {
-        let context = if self.typed { format!("typed in {} sessions", self.sessions) } else { format!("in {} sessions; before: {}", self.sessions, self.context) };
+        let context = match self.source {
+            Source::Typed => format!("typed in {} sessions", self.sessions),
+            Source::Friction => format!("in {} sessions; before: {}", self.sessions, self.context),
+            Source::Answer => format!("{} {}", crate::answers::ASK_TOOL, self.context),
+        };
         Evidence { kind: self.kind, excerpt: self.excerpt.clone(), context }
     }
 }
@@ -505,7 +523,7 @@ pub fn recurring_friction(sessions: &[SessionSignals], min_sessions: usize) -> V
     let mut v: Vec<Recurring> = groups
         .into_values()
         .filter(|(_, seen)| seen.len() >= min_sessions.max(2))
-        .map(|(e, seen)| Recurring { kind: e.kind, typed: false, excerpt: e.excerpt, context: e.context, sessions: seen.len() })
+        .map(|(e, seen)| Recurring { kind: e.kind, source: Source::Friction, excerpt: e.excerpt, context: e.context, sessions: seen.len() })
         .collect();
     v.sort_by(|a, b| b.sessions.cmp(&a.sessions).then_with(|| a.excerpt.cmp(&b.excerpt)));
     v

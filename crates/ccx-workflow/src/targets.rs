@@ -44,6 +44,8 @@ pub fn signature(kind: Kind, excerpt: &str, context: &str) -> Option<String> {
         return None;
     }
     Some(match kind {
+        // A preference taken from answers targets the question: a session hits it when it asks one of that header again.
+        Kind::Correction if tool == crate::answers::ASK_TOOL => format!("asked|{}", cmd.to_lowercase()),
         Kind::Correction | Kind::Interrupt | Kind::OtherSession => return None,
         Kind::ToolError | Kind::RepeatedFailure => {
             let words = error_words(tool, excerpt);

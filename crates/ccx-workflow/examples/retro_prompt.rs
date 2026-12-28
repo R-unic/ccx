@@ -33,6 +33,6 @@ fn main() {
         println!("  [{:?}] {}\n      < {}", e.kind, e.excerpt, e.context);
     }
     for r in &repeated {
-        println!("  RECURRING x{} typed={} [{:?}] {}\n      < {}", r.sessions, r.typed, r.kind, r.excerpt, r.context);
+        println!("  ACROSS x{} {:?} [{:?}] {}\n      < {}", r.sessions, r.source, r.kind, r.excerpt, r.context);
     }
 }

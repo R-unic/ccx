@@ -324,6 +324,7 @@ Workflows (W5 in `docs/design/automation.md`): repeatable `claude` jobs that sen
 
 | Module | Purpose |
 |---|---|
+| `answers` | What the user answered when asked (W6): the choices in saved sessions, so a retro can turn one made again and again into a preference line and the question need not be asked. Local, no tokens. |
 | `audit` | The self-improvement loop audits itself (W6.A, no tokens). It reads the inbox, the spend ledger and the files the accepted proposals touched, and reports where the loop is not earning its keep or has drifted from what it recorded: accepted changes that made friction worse, changes that vanished from their file, rules that today's guardrails would refuse, retros that cost money and produced nothing, kinds of proposal the owner always rejects, and so on. |
 | `builtin` | Built-in workflow templates. They are listed in the app's Workflows card and can be run as they are; "Copy to my workflows" writes one to `%APPDATA%\ccx\workflows\` where it can be edited (a file there with the same name wins). |
 | `ccx_tasks` | Tasks for ccx itself (`%APPDATA%\ccx\ccx_tasks.json`): what a retro, a rejected proposal or the weekly self-audit says ccx should handle, instead of a rule in some project's CLAUDE.md. |

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::signals::{Kind, SessionSignals};
+use crate::signals::{Kind, SessionSignals, Source};
 
 /// Proposals asked for per retro.
 pub const MAX_PROPOSALS: usize = 5;
@@ -102,6 +102,9 @@ fn kind_words(k: Kind) -> &'static str {
     }
 }
 
+/// Said only when the evidence holds answers.
+const ANSWERS_RULE: &str = "Evidence marked \"answered when asked\" is what the user chose when a question was put to them, newest sessions of this folder. When at least 3 of those answers, to different questions, show the same choice, propose one `claude_md` line that states the preference, so it is decided without asking, and cite each of them. Fewer are no preference, nor is a choice that only fitted its task.\n\n";
+
 /// The prompt (sent on stdin). Evidence is numbered so proposals can cite it.
 pub fn prompt(i: &RetroInput) -> String {
     let s = i.signals;
@@ -160,13 +163,16 @@ One more kind, \"ccx_feature\": something ccx (the desktop app this session ran 
     let base = s.evidence.len();
     for (k, r) in i.repeated.iter().enumerate() {
         let n = base + k + 1;
-        if r.typed {
-            p.push_str(&format!("{n}. [typed in {} sessions] {}\n", r.sessions, r.excerpt));
-        } else {
-            p.push_str(&format!("{n}. [recurring in {} recent sessions: {}] {}\n   before: {}\n", r.sessions, kind_words(r.kind), r.excerpt, r.context));
+        match r.source {
+            Source::Typed => p.push_str(&format!("{n}. [typed in {} sessions] {}\n", r.sessions, r.excerpt)),
+            Source::Friction => p.push_str(&format!("{n}. [recurring in {} recent sessions: {}] {}\n   before: {}\n", r.sessions, kind_words(r.kind), r.excerpt, r.context)),
+            Source::Answer => p.push_str(&format!("{n}. [answered when asked] {}\n", r.excerpt)),
         }
     }
     p.push_str("</evidence>\n\n");
+    if i.repeated.iter().any(|r| r.source == Source::Answer) {
+        p.push_str(ANSWERS_RULE);
+    }
     // A retro is a cheap run: show skills only while they fit this budget (a skill is never shown cut, since an edit must
     // replace it whole).
     let mut skill_room = SKILLS_CHARS;
@@ -716,7 +722,7 @@ Read the diff first.";
         assert_eq!(s.count(Kind::Correction), 1);
         let repeated = vec![
             crate::signals::Recurring::typed("use rtk for cargo output".to_owned(), 3),
-            crate::signals::Recurring { kind: Kind::ToolError, typed: false, excerpt: "exit 1".into(), context: "Bash cargo test".into(), sessions: 4 },
+            crate::signals::Recurring { kind: Kind::ToolError, source: Source::Friction, excerpt: "exit 1".into(), context: "Bash cargo test".into(), sessions: 4 },
         ];
         let rejected = vec![("Always run clippy".to_owned(), "too slow".to_owned())];
         let p = prompt(&RetroInput {
@@ -745,6 +751,7 @@ Read the diff.".into() }],
         assert!(p.contains("ccx's own guard") && p.contains("bounded effort") && p.contains("a rewording is a duplicate"), "rules learned from rejected proposals: {p}");
         assert!(p.contains("One more kind, \"ccx_feature\"") && p.contains("Tasks already filed for ccx (do not file again):\n- Add `-r` to `rtk grep` on a folder.\n"), "{p}");
         assert!(p.contains("{{past_runs}}"), "the placeholders are kept as they are");
+        assert!(!p.contains("answered when asked"), "nothing about answers without any");
     }
 
     #[test]

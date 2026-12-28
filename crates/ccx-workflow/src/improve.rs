@@ -79,18 +79,26 @@ pub fn friction_since(session_file: &Path, since_unix_ms: u64) -> Option<(f32, u
 
 /// Sessions a sentence or a friction must show up in before it counts as recurring.
 const RECURRING_MIN_SESSIONS: usize = 3;
-/// Typed sentences and friction patterns offered to one retro, at most each.
+/// Typed sentences, friction patterns and answers offered to one retro, at most each.
 const MAX_TYPED: usize = 10;
 const MAX_FRICTION: usize = 6;
+const MAX_ANSWERS: usize = 12;
+/// Sessions looked through for answered questions: most ask none.
+const ASKING_SIBLINGS: usize = 100;
 
 /// What recurs across the folder's newest [`SIBLINGS`] sessions (worktrees included): sentences typed in several
-/// of them, then friction met in several of them. This is what a single session's retro cannot see.
+/// of them, then friction met in several of them; then what the user recently chose when asked. This is what a single
+/// session's retro cannot see.
 pub fn recurring_in_folder(session_file: &Path) -> Vec<signals::Recurring> {
     let files = sibling_sessions(session_file, SIBLINGS);
     let turns: Vec<Vec<String>> = files.iter().map(|p| signals::user_turns(p)).collect();
     let sigs: Vec<SessionSignals> = files.iter().map(|p| signals::from_file(p)).collect();
     let typed = signals::repeated_instructions(&turns, RECURRING_MIN_SESSIONS).into_iter().take(MAX_TYPED).map(|(s, n)| signals::Recurring::typed(s, n));
-    typed.chain(signals::recurring_friction(&sigs, RECURRING_MIN_SESSIONS).into_iter().take(MAX_FRICTION)).collect()
+    let asked: Vec<_> = sibling_sessions(session_file, ASKING_SIBLINGS).iter().map(|p| crate::answers::of_file(p)).collect();
+    typed
+        .chain(signals::recurring_friction(&sigs, RECURRING_MIN_SESSIONS).into_iter().take(MAX_FRICTION))
+        .chain(crate::answers::for_retro(&asked, RECURRING_MIN_SESSIONS, MAX_ANSWERS))
+        .collect()
 }
 
 /// Run a retro on `session_file` (a `<id>.jsonl` from the CLI's history) for project `folder` (a worktree counts as its
@@ -188,6 +196,33 @@ mod tests {
             got.sort();
             assert_eq!(got, ["a", "b", "c"], "{start}");
         }
+    }
+
+    #[test]
+    fn a_retro_gets_the_answers_once_three_sessions_asked_and_the_rule_from_them_is_measurable() {
+        let d = tempfile::tempdir().unwrap();
+        let asked = |name: &str, n: u32| {
+            let question = format!("How much of part {n}?");
+            let l = [
+                serde_json::json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"AskUserQuestion","input":{"questions":[{"header":"Scope","question":question,"options":[{"label":"Core (Recommended)"},{"label":"All of it"}]}]}}]}}),
+                serde_json::json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":format!("Your questions have been answered: \"{question}\"=\"All of it\". You can now continue with these answers in mind.")}]}}),
+            ];
+            let f = d.path().join(name);
+            std::fs::write(&f, l.iter().map(|l| l.to_string() + "\n").collect::<String>()).unwrap();
+            f
+        };
+        let first = asked("a.jsonl", 1);
+        asked("b.jsonl", 2);
+        let answers = |f: &Path| recurring_in_folder(f).into_iter().filter(|r| r.source == signals::Source::Answer).collect::<Vec<_>>();
+        assert!(answers(&first).is_empty(), "two sessions are too few");
+        asked("c.jsonl", 3);
+        let got = answers(&first);
+        assert_eq!(got.len(), 3);
+        assert!(got[0].excerpt.contains("All of it (not the recommended \"Core (Recommended)\")"), "{}", got[0].excerpt);
+        // An accepted preference is measured by whether sessions still ask such a question.
+        let want = crate::targets::of_evidence(&[got[0].as_evidence()]);
+        assert_eq!(want.iter().collect::<Vec<_>>(), ["asked|scope"]);
+        assert!(signals::from_file(&first).signatures.contains("asked|scope"));
     }
 
     #[test]
