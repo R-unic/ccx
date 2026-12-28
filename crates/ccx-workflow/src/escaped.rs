@@ -54,7 +54,7 @@ pub struct Escape {
     pub origin: Commit,
     /// Lines of `origin` the fix removed or changed.
     pub lines: usize,
-    /// The files those lines were in.
+    /// The files those lines were in, as `origin` named them.
     pub files: Vec<String>,
 }
 
@@ -166,20 +166,24 @@ struct Blamed<'a> {
     line: u32,
     at_s: u64,
     subject: &'a str,
+    /// What the file was called in that commit: moved code was written under another name.
+    file: &'a str,
     text: &'a str,
 }
 
 /// Lines of `git blame --line-porcelain`.
 fn blamed(out: &str) -> Vec<Blamed<'_>> {
     let mut v = Vec::new();
-    let (mut hash, mut number, mut at_s, mut subject) = ("", 0, 0, "");
+    let (mut hash, mut number, mut at_s, mut subject, mut file) = ("", 0, 0, "", "");
     for line in out.lines() {
         if let Some(text) = line.strip_prefix('\t') {
-            v.push(Blamed { hash, line: number, at_s, subject, text });
+            v.push(Blamed { hash, line: number, at_s, subject, file, text });
         } else if let Some(t) = line.strip_prefix("author-time ") {
             at_s = t.parse().unwrap_or(0);
         } else if let Some(s) = line.strip_prefix("summary ") {
             subject = s;
+        } else if let Some(f) = line.strip_prefix("filename ") {
+            file = f;
         } else {
             let mut words = line.split(' ');
             if let Some(first) = words.next().filter(|w| w.len() >= 40 && w.bytes().all(|b| b.is_ascii_hexdigit())) {
@@ -205,12 +209,13 @@ fn trace(repo: &Path, fix: &Commit) -> Option<Escape> {
         let mut args = vec!["blame", "--line-porcelain", "-w", "-M", "-C"];
         args.extend(wide.iter().map(String::as_str));
         args.extend([parent.as_str(), "--", path.as_str()]);
+        args.splice(0..0, ["-c", "core.quotepath=false"]);
         let Some(out) = git(repo, &args) else { continue };
         for l in blamed(&out).into_iter().filter(|l| removed.contains(&l.line) && meaningful(l.text)) {
             let e = by.entry(l.hash.to_owned()).or_insert_with(|| (0, Commit { hash: l.hash.to_owned(), at_s: l.at_s, subject: l.subject.to_owned() }, Vec::new()));
             e.0 += 1;
-            if !e.2.contains(&path) {
-                e.2.push(path.clone());
+            if !e.2.iter().any(|f| f == l.file) {
+                e.2.push(l.file.to_owned());
             }
         }
     }
@@ -274,7 +279,7 @@ pub fn scan(repo: &Path, now_s: u64, cache: Option<&Path>) -> Option<Report> {
     let escapes: Vec<Escape> = traced.into_iter().filter_map(|(_, e)| e).collect();
     let escaped: HashSet<&str> = escapes.iter().filter(|e| e.age_s() <= DAYS * DAY_S).map(|e| e.origin.hash.as_str()).collect();
     let mut weeks = [Week::default(); WEEKS];
-    for (c, committed) in commits.iter().filter(|(c, at)| is_work(&c.subject) && *at <= settled) {
+    for (c, committed) in commits.iter().filter(|(c, committed)| is_work(&c.subject) && *committed <= settled) {
         if let Some(w) = weeks.get_mut(((settled - committed) / (7 * DAY_S)) as usize) {
             w.work += 1;
             w.fixed += usize::from(escaped.contains(c.hash.as_str()));
@@ -551,6 +556,8 @@ mod tests {
         commit(d, NOW - 7 * DAY_S, "b.rs", &body.replace("+ 100", "+ 1"), "fix: off by ninety-nine");
         let r = scan(d, NOW, None).unwrap();
         assert_eq!(r.escapes[0].origin.hash, wrote);
+        assert_eq!(r.escapes[0].files, ["a.rs"], "as the commit that wrote them named the file");
+        assert!(shown(d, &wrote, &["a.rs"]).contains("trimmed_input_value.len() + 100"));
     }
 
     /// A saved session that was asked for the feature, ran the tests and committed it.
