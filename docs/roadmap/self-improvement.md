@@ -5,12 +5,14 @@ read 2026-12-12, 82 on 2026-12-27). What is listed here is not built. In suggest
 
 On 2026-12-27 most of what the loop learned from was tool trouble, and most of what it produced was one kind of change:
 187 of 218 evidence items were failed calls, big outputs or refetched outputs (3 were corrections or interrupts), and 64
-of 82 proposals were CLAUDE.md lines, with no skill edit or allow rule and one workflow. S11 and S15 are about
+of 82 proposals were CLAUDE.md lines, with no skill edit or allow rule and one workflow. S15 is about
 better evidence, S12 to S14 about better changes. Retros have room to cost more: the 17 in the ledger came to $2.95,
 against $3,967 for turns.
 
 S2 and S3 (measuring the targeted failure, retiring rules) are built; open for them: tune the thresholds once 10+
 changes have a verdict, and see how many removals get accepted.
+S11 (a trial period for a rule) is [built](../design/automation.md#w6-self-improvement-loop); open for it: 5 rules with
+a verdict from both groups, how often a failure is too rare for one, and whether 5 sessions a group is enough to believe.
 S1 (tasks for ccx) is [built](../design/automation.md#w6-self-improvement-loop); open for it: whether real retros file
 good ones, and whether tasks get started rather than pile up.
 S8 (a weekly check of ccx's own records) is [built](../findings/self-audit-2026-12-27.md); open for it: a run in the
@@ -25,7 +27,6 @@ of 120 recorded turn hours, time away included).
 
 | # | Idea | Evidence | How | Done when |
 |---|---|---|---|---|
-| S11 | **Trial period for a rule.** A new rule goes to every other session through ccx's own prompt addition, and joins CLAUDE.md only if those sessions fail less | The before/after figure is [unreliable](../findings/improvement-measure-2026-12-11.md): a baseline is taken at a spike. Two groups over the same days do not have that flaw | Sessions are assigned by their id; the [signature](../design/automation.md#w6-self-improvement-loop) of the failure is counted in both groups. A rare failure gets no verdict and stays the user's call | 5 rules have a verdict from both groups |
 | S12 | **Merge rules that say the same thing** | Three lines in this repository's CLAUDE.md only list files too big to read whole, and every response carries them | A "merge" proposal that replaces several accepted lines with one; for big files, a size note from ccx when the file is read, which cannot go stale | CLAUDE.md gets shorter and the failures behind the merged lines do not return |
 | S13 | **Learned file map.** For a new task, name the files that similar past tasks read and changed | A median of 19 tool calls up to and including the first edit (1,465 sessions, all projects). One fixed list would not do: no file is opened before the first edit in more than 23 % of sessions in the two busiest projects | Replay first, no tokens: predict the files from the prompt of past sessions and compare with what they edited. Build only if that works | Fewer calls before the first edit, in paired runs |
 | S14 | **Every guard and filter must earn its place.** Each records what it saved and what it cost, and proposes its own removal | In 8 of 19 bulk-output refusals Claude then fetched more than was refused ([2026-12-26](../findings/retro-audit-2026-12-26.md)) | The rule of retiring CLAUDE.md lines, applied to ccx's own features, filed through S1 | One feature is changed or removed because of its own figures |

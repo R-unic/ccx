@@ -20,6 +20,7 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `tee\` | Raw output saved when the filter trims a command (pruned) | `ccx filter` |
 | `improvements.json`, `backups\`, `runs\` | Retro inbox, backups of files it edits, workflow run records ([automation](design/automation.md)) | the app |
 | `escaped.json` | Which commit each recent `fix` corrected, per repository, so a fix is traced with `git blame` only once ([W6](design/automation.md#w6-self-improvement-loop)); safe to delete | the app |
+| `trials.jsonl` | One line per session in the trial of a CLAUDE.md line: which lines it was given and which it was counted against ([W6](design/automation.md#w6-self-improvement-loop)) | the app |
 | `ccx_tasks.json` | Tasks for ccx itself, from retros, rejected proposals and the weekly check of ccx's own records ([W6](design/automation.md#w6-self-improvement-loop)) | the app |
 | `prompts\`, `workflows\` | Prompt library and global workflow files | you; the app |
 | `index.db`, `usage-series.json` | Search and token-history index; usage samples for the forecast | the app |

@@ -130,7 +130,7 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
 3. **Inbox** (`improvements.json`): kinds are CLAUDE.md line, permission allow rule, note, workflow file, skill edit, and
    removal of a CLAUDE.md line (step 5, filed by ccx, never by a retro). Each
    shows its evidence with Accept, Edit, Reject (with a reason fed to later retros) and Revert. Accepted and rejected proposals expand to show why they were made and their evidence (older rejected ones are counted, not listed). Targets are backed up
-   first. **Committed** (`commit_retro_changes`, on): a CLAUDE.md or skill change that Accept or Revert makes to a
+   first. A CLAUDE.md line can be tried before it is added (step 13). **Committed** (`commit_retro_changes`, on): a CLAUDE.md or skill change that Accept or Revert makes to a
    tracked file is committed at once, that file alone, as `docs(retro): …`, on the branch the checkout is on. Left
    uncommitted it read as another session's edit to every session in the folder, and a separate copy, made from the
    last commit, did not have the rule ([figures](../findings/measurements.md#the-guard-after-17-days-2026-12-25)). A
@@ -239,6 +239,19 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     retro of its own), and are never offered for removal, since no signature can follow them: the trend is their
     measure. `cargo run -p ccx-workflow --example escaped -- <repo> [fix]` prints the trace or one case's prompt at no
     cost. Figures from this repository are in [findings](../findings/escaped-bugs-2026-12-27.md).
+
+13. **Trial before a rule is written** (`trial`; built 2026-12-28). **Try it first** on a pending CLAUDE.md line gives it
+    to every other new Claude session of the project through ccx's prompt addition; CLAUDE.md is not changed. A new
+    session is put in the smaller group of each running trial (a random one when they are level, so two trials do not
+    split the sessions alike), and its group is written to `%APPDATA%\ccx\trials.jsonl` once it has an id. A resumed
+    session keeps its group. Sessions already running, older ones resumed, and sessions run outside ccx are in neither
+    group and never get the line. The proposal shows the failure it targets (step 4's signatures) in both groups,
+    "hit in 1 of 6 sessions with it, 4 of 7 without", with a verdict once each group has 5 sessions and one of them hit
+    it 3 times: **helps** at half the rate or less, **fails more** at 20 points higher. A rarer failure gets none. The
+    line joins CLAUDE.md only by **Add to CLAUDE.md**, whatever the figures say; **Stop trial** and **Reject** end it,
+    and its text cannot be edited meanwhile. After a trial, step 4's "before" ends where the trial began. Not offered for
+    a line built only on corrections, interrupts or clashes (nothing to count), nor for one from an escaped bug.
+    ChatGPT sessions take no part: Codex does not read CLAUDE.md. The thresholds are untuned guesses.
 
 **Guardrails.** Transcripts may contain injected text, so proposals are data and are never executed. Broad or
 destructive allow rules are dropped whatever the model says; proposed workflows are manual-trigger only with narrow
