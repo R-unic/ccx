@@ -1594,3 +1594,40 @@ fn a_local_model_id_survives_the_picker_lookup_and_a_foreign_name_does_not() {
     assert_eq!(defaults::model_id(Some("ollama:a:1b")).map(|a| a.as_ptr()), defaults::model_id(Some("ollama:a:1b")).map(|a| a.as_ptr()));
     assert_eq!(defaults::model_id(Some("llama3")), None);
 }
+
+/// Hovering a reply gives its token count a line of its own: the row grows, the rows below move down by as much instead
+/// of being covered, the chat still counts as at the bottom, and leaving puts everything back.
+#[gpui::test]
+fn hovering_a_reply_moves_the_next_row_down_for_its_token_count(cx: &mut TestAppContext) {
+    let exe = crate::test_mock::exe("mock-claude");
+    cx.executor().allow_parking();
+    let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+    view.update(cx, |v, cx| {
+        v.live_from = usize::MAX; // no entry animation, so rows have their final size at once
+        v.transcript.begin_frame();
+        v.transcript.push_user("go");
+        for i in 1..=60 {
+            v.transcript.push_history_text(&format!("Reply {i}."));
+            v.transcript.tokens.insert(i, 1986);
+        }
+        v.splice_list();
+        v.list.scroll_to(ListOffset { item_ix: usize::MAX, offset_in_item: px(0.) });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    // One row each: the hovered reply and the one under it, both near the bottom of the screen.
+    let rows = |cx: &mut gpui::VisualTestContext| view.update(cx, |v, _| (v.list.bounds_for_item(58).unwrap(), v.list.bounds_for_item(59).unwrap()));
+    let (reply, next) = rows(cx);
+    cx.simulate_mouse_move(point(reply.center().x, reply.bottom() - px(8.)), None, Modifiers::default());
+    cx.run_until_parked();
+    let (hovered, moved) = rows(cx);
+    let grown = hovered.size.height - reply.size.height;
+    assert!(grown > px(10.), "{reply:?} {hovered:?}");
+    assert_eq!((hovered.top(), moved.top() - next.top()), (reply.top(), grown), "the row under it moves down, the reply stays");
+    assert!(view.update(cx, |v, _| v.at_bottom()), "new replies are still followed while the count shows");
+
+    cx.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(rows(cx), (reply, next));
+}

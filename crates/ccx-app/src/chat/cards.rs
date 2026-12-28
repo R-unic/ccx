@@ -192,7 +192,7 @@ impl ChatView {
                 }
                 if pinned {
                     // The card's height changes the chat's: stay at the bottom if we were there.
-                    if this.list.max_offset_for_scrollbar().height + this.list.scroll_px_offset_for_scrollbar().y <= px(4.) {
+                    if this.at_bottom() {
                         this.list.scroll_to(ListOffset { item_ix: usize::MAX, offset_in_item: px(0.) });
                     }
                 } else {

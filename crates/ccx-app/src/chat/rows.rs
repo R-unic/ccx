@@ -210,23 +210,32 @@ impl ChatView {
                 let block = if block_ix < c { Some(&*md.committed()[block_ix]) } else { md.tail().get(block_ix - c) };
                 let last = block_ix + 1 == c + md.tail().len();
                 let tokens = self.transcript.tokens.get(&item_ix).copied().filter(|_| last && !nested && !*streaming);
-                // A notice right under the reply would sit beneath the overlaid token line, so that case reserves room for it.
-                let notice_below = tokens.is_some() && matches!(self.transcript.items.get(item_ix + 1), Some(Item::Notice(_)));
                 match block {
                     Some(b) => {
-                        let g = format!("reply-{item_ix}");
-                        div()
-                            .group(g.clone())
-                            .relative()
+                        let row = div()
                             .w_full()
                             .px_1()
-                            .when(notice_below, |d| d.pb(px(10.)))
                             .text_color(theme::chat_text())
                             .when(nested, |d| d.text_color(theme::dim()))
-                            .child(render_one(b, ix))
-                            // Overlaid, so the hidden line reserves no padding under the reply.
-                            .children(tokens.map(|n| token_tip(n, false).absolute().left_1().bottom(px(if notice_below { -4. } else { -14. })).bg(theme::bg()).invisible().group_hover(g, |s| s.visible())))
-                            .into_any_element()
+                            .child(render_one(b, ix));
+                        match tokens {
+                            // The count takes a line only while the pointer is on the reply: no gap otherwise, and what
+                            // follows moves down for it instead of being covered. A `group_hover` style cannot do this,
+                            // as GPUI applies those after layout.
+                            Some(n) => {
+                                let shown = self.hovered_reply == Some((self.uid, ix));
+                                row.id(("reply", ix))
+                                    .on_mouse_move(cx.listener(move |this, _, _, cx| this.hover_reply(ix, true, cx)))
+                                    .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                                        if !*over {
+                                            this.hover_reply(ix, false, cx)
+                                        }
+                                    }))
+                                    .children(shown.then(|| token_tip(n, false).h(rems(TOKEN_LINE)).line_height(rems(TOKEN_LINE))))
+                                    .into_any_element()
+                            }
+                            None => row.into_any_element(),
+                        }
                     }
                     None => div().into_any_element(),
                 }
@@ -541,6 +550,32 @@ impl ChatView {
                 }))
                 .into_any_element(),
         )
+    }
+
+    /// The pointer is on, or has left, reply row `ix`: show or drop its token line.
+    fn hover_reply(&mut self, ix: usize, over: bool, cx: &mut Context<Self>) {
+        if over != (self.hovered_reply == Some((self.uid, ix))) {
+            self.hovered_reply = over.then_some((self.uid, ix));
+            cx.notify();
+        }
+    }
+
+    /// The chat can scroll a hovered reply away from a pointer that never moves, which `on_hover` does not hear.
+    pub(super) fn drop_stale_hover(&mut self, pointer: Point<Pixels>) {
+        let Some((uid, ix)) = self.hovered_reply else { return };
+        let top = self.list.logical_scroll_top().item_ix;
+        let above = ix < top && top < self.list.item_count();
+        if uid != self.uid || above || self.list.bounds_for_item(ix).is_some_and(|b| !b.contains(&pointer)) {
+            self.hovered_reply = None;
+        }
+    }
+
+    /// Whether the chat is scrolled to its end. The token line under a hovered reply adds height below the view without
+    /// anyone scrolling, so that much still counts as the end and new replies stay followed.
+    pub(super) fn at_bottom(&self) -> bool {
+        let shown = self.hovered_reply.is_some_and(|(uid, _)| uid == self.uid);
+        let slack = if shown { ui::rem_size() * TOKEN_LINE } else { px(0.) };
+        self.list.max_offset_for_scrollbar().height + self.list.scroll_px_offset_for_scrollbar().y <= px(4.) + slack
     }
 
     pub(super) fn jump_pill(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -920,6 +955,9 @@ impl ChatView {
             .into_any_element()
     }
 }
+
+/// Height in rems of the token line shown under a hovered reply.
+const TOKEN_LINE: f32 = 1.125;
 
 /// The small "N tokens" line under a message. `approx` marks a sent message, whose share of the prompt is measured from
 /// how much the prompt grew (or estimated from its length until then).

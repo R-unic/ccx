@@ -17,11 +17,13 @@ impl TranscriptView {
 }
 
 impl Render for TranscriptView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(chat) = self.chat.upgrade() else {
             return div().size_full().into_any_element();
         };
+        let pointer = window.mouse_position();
         chat.update(cx, |this, cx| {
+            this.drop_stale_hover(pointer);
             let body = if this.list.item_count() == 0 {
                 this.empty_state(cx).into_any_element()
             } else {

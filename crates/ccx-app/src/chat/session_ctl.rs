@@ -758,7 +758,7 @@ impl ChatView {
             }
             let new_total = *self.starts.last().unwrap();
             // Top-aligned lists don't follow the tail by themselves: keep following if we were at the bottom.
-            let at_end = self.list.max_offset_for_scrollbar().height + self.list.scroll_px_offset_for_scrollbar().y <= px(4.);
+            let at_end = self.at_bottom();
             rows::splice_keeping_top(&self.list, from..old_total, new_total - from);
             self.sync_task_lists();
             if at_end {

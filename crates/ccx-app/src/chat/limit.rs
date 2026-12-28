@@ -189,7 +189,7 @@ impl ChatView {
     pub(super) fn limit_remeasure(&mut self) {
         let Some(i) = self.transcript.items.iter().rposition(|i| matches!(i, Item::Notice(Notice::Error(_)))) else { return };
         let (Some(&a), Some(&b)) = (self.starts.get(i), self.starts.get(i + 1)) else { return };
-        let at_end = self.list.max_offset_for_scrollbar().height + self.list.scroll_px_offset_for_scrollbar().y <= px(4.);
+        let at_end = self.at_bottom();
         self.list.splice(a..b, b - a);
         if at_end {
             self.list.scroll_to(ListOffset { item_ix: usize::MAX, offset_in_item: px(0.) });
