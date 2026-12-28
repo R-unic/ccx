@@ -2,6 +2,17 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.64.0] - 2026-12-26
+
+### Features
+
+- tests: Say which failed tests are flaky, and add `ccx check` for what uncommitted files affect (`096764f`)
+- git: View each changed file's diff in the Git card (`c518db6`)
+
+### Fixes
+
+- git: The Confirm button says at once that the push or commit is running and takes no second click (`fb00697`)
+
 ## [0.63.1] - 2026-12-26
 
 ### Fixes
