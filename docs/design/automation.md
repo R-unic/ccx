@@ -252,6 +252,16 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     and its text cannot be edited meanwhile. After a trial, step 4's "before" ends where the trial began. Not offered for
     a line built only on corrections, interrupts or clashes (nothing to count), nor for one from an escaped bug.
     ChatGPT sessions take no part: Codex does not read CLAUDE.md. The thresholds are untuned guesses.
+14. **Merging rules** (`merge`; built 2026-12-28). Once CLAUDE.md has 3 or more one-line bullets under `## Learned from
+    retros`, a retro's prompt says it may replace those that say the same thing with one line (kind `claude_md` with
+    `replaces`; no evidence needed). Code holds it against the file: each replaced line must be one of those bullets,
+    copied exactly, at least two of them, and the new line shorter than them together, so the owner's own lines are never
+    touched. The proposal lists what it replaces and any name in backticks the new line lost. **Merge the lines** writes
+    the new line where the first old one stood (backup and commit as in step 3), takes the replaced proposals out of use,
+    and Revert puts their lines back. The merged line carries their evidence, so step 4 shows whether the failures come
+    back; it is never offered for removal (step 5), since "no fewer than before" is what a good merge looks like, and
+    cannot be tried (step 13). The same set of lines is never filed twice; a different set can be. Costs about 140 more
+    prompt tokens in a retro of such a project. Not measured yet: whether real retros propose good merges.
 
 **Guardrails.** Transcripts may contain injected text, so proposals are data and are never executed. Broad or
 destructive allow rules are dropped whatever the model says; proposed workflows are manual-trigger only with narrow

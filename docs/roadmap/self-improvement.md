@@ -25,9 +25,15 @@ S10 (learning from your answers) is [built](../design/automation.md#w6-self-impr
 preference line from a real retro gets accepted, and fewer questions follow with no more corrections (questions are 19
 of 120 recorded turn hours, time away included).
 
+S12 (merging rules that say the same thing) is [built](../design/automation.md#w6-self-improvement-loop); open for it:
+a real retro proposes a merge that gets accepted, CLAUDE.md gets shorter and the failures behind the merged lines do
+not return. Its second half, a size note from ccx when a big file is read, is not built: a hook can only add text beside
+the result, after the whole file is already in context. The one form that acts before is a refusal, and 80 % of big
+whole reads were used ([figures](../findings/big-reads-2026-12-10.md)). Three lines in this repository's CLAUDE.md that
+only list such files are still there.
+
 | # | Idea | Evidence | How | Done when |
 |---|---|---|---|---|
-| S12 | **Merge rules that say the same thing** | Three lines in this repository's CLAUDE.md only list files too big to read whole, and every response carries them | A "merge" proposal that replaces several accepted lines with one; for big files, a size note from ccx when the file is read, which cannot go stale | CLAUDE.md gets shorter and the failures behind the merged lines do not return |
 | S13 | **Learned file map.** For a new task, name the files that similar past tasks read and changed | A median of 19 tool calls up to and including the first edit (1,465 sessions, all projects). One fixed list would not do: no file is opened before the first edit in more than 23 % of sessions in the two busiest projects | Replay first, no tokens: predict the files from the prompt of past sessions and compare with what they edited. Build only if that works | Fewer calls before the first edit, in paired runs |
 | S14 | **Every guard and filter must earn its place.** Each records what it saved and what it cost, and proposes its own removal | In 8 of 19 bulk-output refusals Claude then fetched more than was refused ([2026-12-26](../findings/retro-audit-2026-12-26.md)) | The rule of retiring CLAUDE.md lines, applied to ccx's own features, filed through S1 | One feature is changed or removed because of its own figures |
 | S15 | **A retro per failure, not per session.** Once a failure has hit several sessions, one retro gets every example of it | 2 of 13 rejections say "not enough evidence" | Start from the recurring signatures that are already counted; the session retro stays for corrections and interrupts | More of its proposals are accepted than of session retros |
