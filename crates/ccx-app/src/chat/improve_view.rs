@@ -105,6 +105,8 @@ pub(super) struct ImproveUi {
     pub loading: bool,
     /// Accepted / rejected proposals (by id) whose full text, reason and evidence are showing.
     pub expanded: std::collections::HashSet<u64>,
+    /// Bugs that got through, traced from git.
+    pub(super) escapes: super::escaped_view::Escapes,
 }
 
 /// Index of the first session written at or after `at_ms`: where a change accepted then starts to count.
@@ -116,7 +118,7 @@ pub(super) fn panel(title: &str) -> Div {
     div().flex().flex_col().gap_2().p_3().rounded(ui::radius(8.)).bg(theme::surface()).border_1().border_color(theme::border()).child(ui::label(title))
 }
 
-fn tile(caption: &str, value: String, sub: Option<String>, accent: Option<Hsla>) -> Div {
+pub(super) fn tile(caption: &str, value: String, sub: Option<String>, accent: Option<Hsla>) -> Div {
     div()
         .flex_1()
         .min_w(px(120.))
@@ -197,6 +199,7 @@ impl ChatView {
             }
             self.ccx_tasks.reload();
             self.improve_load(cx);
+            self.escapes_load(cx);
         }
         cx.notify();
     }
@@ -421,7 +424,7 @@ impl ChatView {
                 let w = data.audit.as_ref().map(|a| a.warnings());
                 tile("Audit warnings", w.map_or("n/a".to_owned(), |w| w.to_string()), Some("the loop checking itself".into()), w.filter(|w| *w > 0).map(|_| theme::warn()))
             },
-        ]);
+        ]).children(self.escapes_tile());
 
         let trend: Div = if self.improve_ui.loading && data.sessions.is_empty() {
             let bars = (0..30).map(|i| div().flex_1().child(ui::skeleton(i).w_full().h(px(18. + ((i * 29) % 19) as f32 * 4.))));
@@ -547,6 +550,7 @@ impl ChatView {
             .child(tiles)
             .child(trend)
             .child(review)
+            .children(self.escapes_panel(cx))
             .child(div().flex().gap_4().items_start().child(div().flex_1().min_w_0().child(in_use)).child(div().flex_1().min_w_0().child(rejected)))
             .children(self.ccx_tasks_panel(cx))
             .child(self.improve_audit(&data))
@@ -645,6 +649,18 @@ check = \"cargo clippy\"
             assert!(!v.improve_ui.loading);
             assert_eq!(v.improve.inbox.pending().count(), 1);
         });
+        // With a traced bug, the panel draws it; "What would have caught it?" only asks on the first click.
+        let commit = |at_s, subject: &str| ccx_workflow::escaped::Commit { hash: format!("{at_s:040}"), at_s, subject: subject.into() };
+        let escape = ccx_workflow::escaped::Escape { fix: commit(7_200, "fix: a total"), origin: commit(100, "feat: totals"), lines: 1, files: vec!["a.rs".into()] };
+        let mut weeks = [ccx_workflow::escaped::Week::default(); ccx_workflow::escaped::WEEKS];
+        weeks[0] = ccx_workflow::escaped::Week { work: 4, fixed: 1 };
+        view.update(cx, |v, cx| {
+            v.improve_ui.escapes.found = Some((v.cwd.clone(), Some(ccx_workflow::escaped::Report { escapes: vec![escape.clone()], weeks, fixes: 1 })));
+            v.run_escape_retro(escape.clone(), cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert!(v.improve.running.is_empty(), "nothing runs before the second click"));
         view.update(cx, |v, cx| v.toggle_improve(cx));
         view.read_with(cx, |v, _| assert!(!v.improve_ui.open));
     }

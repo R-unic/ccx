@@ -725,6 +725,7 @@ mod chatgpt_logins;
 mod search_view;
 mod usage_view;
 mod improve_view;
+mod escaped_view;
 mod ccx_tasks_view;
 mod pages;
 mod sidebar;

@@ -11,7 +11,7 @@ use ccx_workflow::signals::SessionSignals;
 
 /// Model and cap for a retro: a short structured answer, so a mid-size model and a small cap are enough.
 const RETRO_MODEL: &str = "sonnet";
-const RETRO_BUDGET_USD: f64 = 0.25;
+pub(super) const RETRO_BUDGET_USD: f64 = 0.25;
 const RETRO_TIMEOUT: Duration = Duration::from_secs(180);
 /// Accepted proposals listed (newest first) with a Revert button.
 /// Least time between automatic retros in one folder.
@@ -218,7 +218,7 @@ pub(super) const CAP_CHOICES: [f64; 5] = [0.0, 1.0, 2.0, 5.0, 10.0];
 impl ChatView {
     /// May a retro or eval that could cost up to `next` dollars start under the weekly cap? (Not checked in tests,
     /// which must not read the user's ledger.)
-    fn spend_gate(&self, next: f64) -> Result<(), String> {
+    pub(super) fn spend_gate(&self, next: f64) -> Result<(), String> {
         if cfg!(test) {
             return Ok(());
         }
@@ -241,7 +241,7 @@ impl ChatView {
 
     /// The agent that runs retros and its runner: `claude -p` (on the pinned account, capped, costed), or `codex exec`
     /// (ChatGPT login: no cap, no cost figure). The mock stands in for either.
-    fn retro_runner(&self) -> (Box<dyn RetroRunner + Send>, ccx_session::Agent) {
+    pub(super) fn retro_runner(&self) -> (Box<dyn RetroRunner + Send>, ccx_session::Agent) {
         let agent = self.settings.retro_agent;
         let mock = self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude");
         if agent == ccx_session::Agent::Codex {
@@ -817,7 +817,7 @@ impl ChatView {
             .border_1()
             .border_color(theme::border())
             .bg(theme::panel())
-            .child(div().text_color(theme::dim()).child(kind_label(p.kind)))
+            .child(div().text_color(theme::dim()).child(format!("{}{}", kind_label(p.kind), from_escape(p))))
             .child(text)
             .child(div().child(p.why.clone()))
             .children(evidence)
@@ -897,7 +897,7 @@ impl ChatView {
                     .gap_1()
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_proposal_expanded(id, cx)))
                     .child(div().flex_none().h(rems(1.25)).flex().items_center().child(ui::glyph(if open { "▾" } else { "▸" }, 10., theme::dim())))
-                    .child(div().min_w_0().flex_1().flex().flex_col().child(proposal_title(p, open)).child(proposal_meta(format!("{}, accepted{baseline}", kind_label(p.kind)), open)).children(show_more(is_cut(&p.text) || is_cut(&baseline), open))),
+                    .child(div().min_w_0().flex_1().flex().flex_col().child(proposal_title(p, open)).child(proposal_meta(format!("{}, accepted{}{baseline}", kind_label(p.kind), from_escape(p)), open)).children(show_more(is_cut(&p.text) || is_cut(&baseline), open))),
             )
             .when(p.kind != ProposalKind::Note, |d| {
                 d.child(ui::button(("imp-revert", id as usize), "Revert", Kind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.revert_proposal(id, cx))))
@@ -933,6 +933,11 @@ impl ChatView {
         }
         Some(card.child(div().flex().child(ui::button("imp-open", if pending > 0 { "Review" } else { "Open Self-improvement" }, if pending > 0 { Kind::Secondary } else { Kind::Ghost }).on_click(cx.listener(|this, _, _, cx| this.toggle_improve(cx))))))
     }
+}
+
+/// What a proposal's status line adds when it came from a bug that got through, not from a session's friction.
+fn from_escape(p: &Proposal) -> String {
+    p.from_fix.as_deref().map(|f| format!(", from the bug fixed in {}", f.get(..7).unwrap_or(f))).unwrap_or_default()
 }
 
 pub(super) fn kind_label(k: ProposalKind) -> &'static str {
