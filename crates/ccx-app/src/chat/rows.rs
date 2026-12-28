@@ -155,7 +155,7 @@ impl ChatView {
                     .invisible()
                     .group_hover(g.clone(), |s| s.visible())
                     .when(copied, |d| d.visible())
-                    .children(self.transcript.tokens.get(&item_ix).map(|n| token_tip(*n, true)))
+                    .children(self.transcript.tokens.get(&item_ix).map(|n| token_tip(*n)))
                     .child(action(("copy-msg", item_ix), if copied { "✓ Copied" } else { "⧉ Copy" }, if copied { theme::ok() } else { theme::dim() }).when(copied, |d| d.text_color(theme::ok())).on_click(cx.listener(move |this, _, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(t_copy.clone()));
                         this.copied = Some((item_ix, Instant::now()));
@@ -219,21 +219,17 @@ impl ChatView {
                             .when(nested, |d| d.text_color(theme::dim()))
                             .child(render_one(b, ix));
                         match tokens {
-                            // The count takes a line only while the pointer is on the reply: no gap otherwise, and what
-                            // follows moves down for it instead of being covered. A `group_hover` style cannot do this,
-                            // as GPUI applies those after layout.
-                            Some(n) => {
-                                let shown = self.hovered_reply == Some((self.uid, ix));
-                                row.id(("reply", ix))
-                                    .on_mouse_move(cx.listener(move |this, _, _, cx| this.hover_reply(ix, true, cx)))
-                                    .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                                        if !*over {
-                                            this.hover_reply(ix, false, cx)
-                                        }
-                                    }))
-                                    .children(shown.then(|| token_tip(n, false).h(rems(TOKEN_LINE)).line_height(rems(TOKEN_LINE))))
-                                    .into_any_element()
-                            }
+                            Some(n) => row
+                                .id(("reply", ix))
+                                .relative()
+                                .on_mouse_move(cx.listener(move |this, _, _, cx| this.hover_reply(ix, true, cx)))
+                                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                                    if !*over {
+                                        this.hover_reply(ix, false, cx)
+                                    }
+                                }))
+                                .children(self.token_note(ix, n))
+                                .into_any_element(),
                             None => row.into_any_element(),
                         }
                     }
@@ -552,30 +548,69 @@ impl ChatView {
         )
     }
 
-    /// The pointer is on, or has left, reply row `ix`: show or drop its token line.
+    /// The token count of reply row `ix`, if it shows one now: in the margin right of the reply, level with its last
+    /// line, so it takes no room and nothing moves when it comes or goes.
+    fn token_note(&self, ix: usize, n: u64) -> Option<AnyElement> {
+        let here = |&(uid, row, _): &(u64, usize, Instant)| (uid, row) == (self.uid, ix);
+        let hovered = self.hovered_reply.as_ref().is_some_and(here);
+        let fading = self.left_reply.as_ref().is_some_and(|l| here(l) && l.2.elapsed() < Duration::from_millis(TOKEN_FADE_MS));
+        if !hovered && !fading {
+            return None;
+        }
+        let note = div()
+            .debug_selector(|| "reply-tokens".into())
+            .absolute()
+            .left_full()
+            .bottom_0()
+            .pl_1()
+            .flex()
+            .flex_col()
+            .text_xs()
+            // Tight, so the two lines are no taller than a one-line reply.
+            .line_height(rems(0.75))
+            .text_color(theme::dim())
+            .child(n.to_string())
+            .child(if n == 1 { "token" } else { "tokens" });
+        Some(match hovered {
+            true => ui::fade(note, ("reply-tokens-in", ix), TOKEN_DELAY_MS, TOKEN_FADE_MS, false),
+            false => ui::fade(note, ("reply-tokens-out", ix), 0, TOKEN_FADE_MS, true),
+        })
+    }
+
+    /// The pointer is on, or has left, reply row `ix`.
     fn hover_reply(&mut self, ix: usize, over: bool, cx: &mut Context<Self>) {
-        if over != (self.hovered_reply == Some((self.uid, ix))) {
-            self.hovered_reply = over.then_some((self.uid, ix));
+        if over != self.hovered_reply.is_some_and(|(uid, row, _)| (uid, row) == (self.uid, ix)) {
+            self.leave_reply();
+            if over {
+                self.hovered_reply = Some((self.uid, ix, Instant::now()));
+            }
             cx.notify();
+        }
+    }
+
+    /// Ends the current hover. Only a count that had fully appeared fades out: one still on its way just goes, so a
+    /// pointer gliding across the chat shows nothing.
+    fn leave_reply(&mut self) {
+        if let Some((uid, ix, since)) = self.hovered_reply.take() {
+            if since.elapsed() >= Duration::from_millis(TOKEN_DELAY_MS + TOKEN_FADE_MS) {
+                self.left_reply = Some((uid, ix, Instant::now()));
+            }
         }
     }
 
     /// The chat can scroll a hovered reply away from a pointer that never moves, which `on_hover` does not hear.
     pub(super) fn drop_stale_hover(&mut self, pointer: Point<Pixels>) {
-        let Some((uid, ix)) = self.hovered_reply else { return };
+        let Some((uid, ix, _)) = self.hovered_reply else { return };
         let top = self.list.logical_scroll_top().item_ix;
         let above = ix < top && top < self.list.item_count();
         if uid != self.uid || above || self.list.bounds_for_item(ix).is_some_and(|b| !b.contains(&pointer)) {
-            self.hovered_reply = None;
+            self.leave_reply();
         }
     }
 
-    /// Whether the chat is scrolled to its end. The token line under a hovered reply adds height below the view without
-    /// anyone scrolling, so that much still counts as the end and new replies stay followed.
+    /// Whether the chat is scrolled to its end.
     pub(super) fn at_bottom(&self) -> bool {
-        let shown = self.hovered_reply.is_some_and(|(uid, _)| uid == self.uid);
-        let slack = if shown { ui::rem_size() * TOKEN_LINE } else { px(0.) };
-        self.list.max_offset_for_scrollbar().height + self.list.scroll_px_offset_for_scrollbar().y <= px(4.) + slack
+        self.list.max_offset_for_scrollbar().height + self.list.scroll_px_offset_for_scrollbar().y <= px(4.)
     }
 
     pub(super) fn jump_pill(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -956,13 +991,15 @@ impl ChatView {
     }
 }
 
-/// Height in rems of the token line shown under a hovered reply.
-const TOKEN_LINE: f32 = 1.125;
+/// How long the pointer rests on a reply before its token count starts to appear.
+const TOKEN_DELAY_MS: u64 = 150;
+/// How long the count takes to fade in, and out.
+const TOKEN_FADE_MS: u64 = 150;
 
-/// The small "N tokens" line under a message. `approx` marks a sent message, whose share of the prompt is measured from
-/// how much the prompt grew (or estimated from its length until then).
-fn token_tip(n: u64, approx: bool) -> Div {
-    div().flex_none().px_1().text_xs().text_color(theme::dim()).child(format!("{}{} token{}", if approx { "~" } else { "" }, n, if n == 1 { "" } else { "s" }))
+/// The small "~N tokens" figure among a sent message's actions: its share of the prompt, measured from how much the prompt
+/// grew (or estimated from its length until then).
+fn token_tip(n: u64) -> Div {
+    div().flex_none().px_1().text_xs().text_color(theme::dim()).child(format!("~{} token{}", n, if n == 1 { "" } else { "s" }))
 }
 
 /// The glyph inside an agent's reply avatar: generic shapes, no vendor logos.

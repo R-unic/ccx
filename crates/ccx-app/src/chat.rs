@@ -540,8 +540,10 @@ pub struct ChatView {
     live_from: usize,
     /// "Copied" feedback on a user message: (item index, when).
     copied: Option<(usize, Instant)>,
-    /// The reply under the pointer, as (session uid, list row): only then does its token count take a line.
-    hovered_reply: Option<(u64, usize)>,
+    /// The reply under the pointer, as (session uid, list row, since when): its token count fades in beside it.
+    hovered_reply: Option<(u64, usize, Instant)>,
+    /// The reply whose count is fading out: the one the pointer just left, and when.
+    left_reply: Option<(u64, usize, Instant)>,
     /// Calls whose "Run in background" was just clicked: the button shows as pending until the result lands.
     bg_asked: HashSet<String>,
     /// Id of the session shown now (`LiveSession::uid`); the per-session fields above belong to it.
@@ -1358,6 +1360,7 @@ impl ChatView {
             live_from,
             copied: None,
             hovered_reply: None,
+            left_reply: None,
             bg_asked: HashSet::new(),
             settings_open: false,
             dropdown_open: None,

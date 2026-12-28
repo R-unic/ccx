@@ -517,6 +517,21 @@ pub fn enter_staggered<E: IntoElement + Styled + 'static>(el: E, id: impl Into<E
     })
 }
 
+/// Fade `el` in over `ms` once `delay_ms` has passed, or with `out` away again. Opacity only, so an absolutely placed
+/// element stays where it is. With animations off it is simply there, or gone.
+pub fn fade<E: IntoElement + Styled + 'static>(el: E, id: impl Into<ElementId>, delay_ms: u64, ms: u64, out: bool) -> AnyElement {
+    if !ANIMATIONS.load(std::sync::atomic::Ordering::Relaxed) {
+        return if out { el.opacity(0.).into_any_element() } else { el.into_any_element() };
+    }
+    let total = delay_ms + ms;
+    let wait = delay_ms as f32 / total as f32;
+    el.with_animation(id, Animation::new(Duration::from_millis(total)), move |el, t| {
+        let d = ((t - wait) / (1. - wait)).clamp(0., 1.);
+        el.opacity(if out { 1. - d } else { d })
+    })
+    .into_any_element()
+}
+
 /// The colour of a usage figure (0..=100): red from 90 %, yellow from 75 %, `calm` below. Every meter, chip and card uses
 /// it, so one figure never shows in two colours.
 pub fn level_color(pct: f64, calm: Hsla) -> Hsla {

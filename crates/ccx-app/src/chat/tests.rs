@@ -1595,10 +1595,10 @@ fn a_local_model_id_survives_the_picker_lookup_and_a_foreign_name_does_not() {
     assert_eq!(defaults::model_id(Some("llama3")), None);
 }
 
-/// Hovering a reply gives its token count a line of its own: the row grows, the rows below move down by as much instead
-/// of being covered, the chat still counts as at the bottom, and leaving puts everything back.
+/// Hovering a reply shows its token count in the margin right of it: no row moves or grows. A pointer only passing
+/// through leaves nothing behind, one that rested there leaves a count that fades out.
 #[gpui::test]
-fn hovering_a_reply_moves_the_next_row_down_for_its_token_count(cx: &mut TestAppContext) {
+fn hovering_a_reply_shows_its_token_count_without_moving_any_text(cx: &mut TestAppContext) {
     let exe = crate::test_mock::exe("mock-claude");
     cx.executor().allow_parking();
     let opts = Arc::new(Options { claude: exe, cwd: std::env::temp_dir(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
@@ -1619,15 +1619,27 @@ fn hovering_a_reply_moves_the_next_row_down_for_its_token_count(cx: &mut TestApp
     // One row each: the hovered reply and the one under it, both near the bottom of the screen.
     let rows = |cx: &mut gpui::VisualTestContext| view.update(cx, |v, _| (v.list.bounds_for_item(58).unwrap(), v.list.bounds_for_item(59).unwrap()));
     let (reply, next) = rows(cx);
-    cx.simulate_mouse_move(point(reply.center().x, reply.bottom() - px(8.)), None, Modifiers::default());
+    let over = point(reply.center().x, reply.bottom() - px(8.));
+    let away = point(px(2.), px(2.));
+    assert!(cx.debug_bounds("reply-tokens").is_none());
+    cx.simulate_mouse_move(over, None, Modifiers::default());
     cx.run_until_parked();
-    let (hovered, moved) = rows(cx);
-    let grown = hovered.size.height - reply.size.height;
-    assert!(grown > px(10.), "{reply:?} {hovered:?}");
-    assert_eq!((hovered.top(), moved.top() - next.top()), (reply.top(), grown), "the row under it moves down, the reply stays");
-    assert!(view.update(cx, |v, _| v.at_bottom()), "new replies are still followed while the count shows");
+    assert_eq!(rows(cx), (reply, next), "nothing moves");
+    let note = cx.debug_bounds("reply-tokens").expect("the count shows");
+    assert!(note.left() > reply.center().x && note.right() <= reply.right(), "in the right margin: {note:?} {reply:?}");
+    assert!(note.top() >= reply.top() && note.bottom() <= reply.bottom(), "level with its reply only: {note:?} {reply:?}");
 
-    cx.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::default());
+    // Gone again at once: it was never fully visible, so there is nothing to fade out.
+    cx.simulate_mouse_move(away, None, Modifiers::default());
     cx.run_until_parked();
+    assert!(cx.debug_bounds("reply-tokens").is_none());
+
+    // After a rest it fades out instead.
+    cx.simulate_mouse_move(over, None, Modifiers::default());
+    cx.run_until_parked();
+    view.update(cx, |v, _| v.hovered_reply.as_mut().unwrap().2 -= Duration::from_secs(1));
+    cx.simulate_mouse_move(away, None, Modifiers::default());
+    cx.run_until_parked();
+    assert!(view.update(cx, |v, _| v.hovered_reply.is_none() && v.left_reply.is_some()));
     assert_eq!(rows(cx), (reply, next));
 }
