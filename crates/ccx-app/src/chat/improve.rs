@@ -87,6 +87,11 @@ pub(super) fn dollars(usd: f64, places: usize) -> Option<String> {
     (usd > 0.0).then(|| format!("${usd:.places$}"))
 }
 
+/// "2 tasks for ccx".
+fn tasks_filed(n: usize) -> String {
+    format!("{n} task{} for ccx", if n == 1 { "" } else { "s" })
+}
+
 /// The weekly spend log retro and skill eval runs add their cost to (not in tests).
 fn spend_log() -> Option<PathBuf> {
     if cfg!(test) {
@@ -281,6 +286,7 @@ impl ChatView {
         let codex = self.codex_for(self.state.codex_login_of(&id));
         let fallback = self.cwd.clone();
         let thread = id.clone();
+        let tasks = super::ccx_tasks_view::retro_target();
         self.improve.running.insert(id.clone());
         self.transcript.push_notice(Notice::Info(format!("Retro started: reviewing this session's friction (one short {} run).", agent.name())));
         cx.notify();
@@ -298,11 +304,11 @@ impl ChatView {
                             .map(|t| PathBuf::from(t.cwd))
                             .filter(|p| p.is_dir())
                             .unwrap_or(fallback);
-                        return ccx_workflow::improve::retro_thread(&thread, &entries, &folder, &inbox_path, &*run).map(|r| (r, Inbox::load(&inbox_path)));
+                        return ccx_workflow::improve::retro_thread(&thread, &entries, &folder, &inbox_path, tasks.as_deref(), &*run).map(|r| (r, Inbox::load(&inbox_path)));
                     }
                     let file = file.ok_or("no history file")?;
                     let folder = ccx_workflow::improve::session_cwd(&file).unwrap_or(fallback);
-                    ccx_workflow::improve::retro_session(&file, &folder, &inbox_path, &*run).map(|r| (r, Inbox::load(&inbox_path)))
+                    ccx_workflow::improve::retro_session(&file, &folder, &inbox_path, tasks.as_deref(), &*run).map(|r| (r, Inbox::load(&inbox_path)))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -310,13 +316,19 @@ impl ChatView {
                 match r {
                     Ok((rep, inbox)) => {
                         this.improve.inbox = inbox;
+                        this.ccx_tasks.reload();
                         let cost = dollars(rep.cost_usd, 3).map(|c| format!(" ({c})")).unwrap_or_default();
                         let msg = if rep.signals.evidence.is_empty() {
                             "Retro: no friction found in this session; nothing to propose.".to_owned()
-                        } else if rep.added == 0 {
+                        } else if rep.added + rep.tasks == 0 {
                             format!("Retro: nothing new to propose{cost}.")
+                        } else if rep.added == 0 {
+                            format!("Retro: {} in the Self-improvement view{cost}.", tasks_filed(rep.tasks))
                         } else {
-                            format!("Retro: {} proposal{} in the Self-improvement view (context panel → Improvements → Review){cost}.", rep.added, if rep.added == 1 { "" } else { "s" })
+                            {
+                                let also = if rep.tasks > 0 { format!(" and {}", tasks_filed(rep.tasks)) } else { String::new() };
+                                format!("Retro: {} proposal{}{also} in the Self-improvement view (context panel → Improvements → Review){cost}.", rep.added, if rep.added == 1 { "" } else { "s" })
+                            }
                         };
                         ccx_log::info!("retro for {id}: {msg}");
                         this.transcript.push_notice(Notice::Info(msg));
@@ -452,6 +464,7 @@ impl ChatView {
         self.improve.auto_last.insert(key, now);
         self.improve.running.insert(id.clone());
         let session = id.clone();
+        let tasks = super::ccx_tasks_view::retro_target();
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
@@ -459,7 +472,7 @@ impl ChatView {
                     if reviewed_on_disk(&session) || !ccx_workflow::signals::from_file(&file).worth_a_retro() {
                         return Ok(None);
                     }
-                    ccx_workflow::improve::retro_session(&file, &folder, &inbox_path, &*run).map(|r| Some((r, Inbox::load(&inbox_path))))
+                    ccx_workflow::improve::retro_session(&file, &folder, &inbox_path, tasks.as_deref(), &*run).map(|r| Some((r, Inbox::load(&inbox_path))))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -467,7 +480,9 @@ impl ChatView {
                 match r {
                     Ok(Some((rep, inbox))) => {
                         this.improve.inbox = inbox;
-                        ccx_log::info!("auto retro for {id}: {} proposals (${:.3})", rep.added, rep.cost_usd);
+                        this.ccx_tasks.reload();
+                        ccx_log::info!("auto retro for {id}: {} proposals, {} (${:.3})", rep.added, tasks_filed(rep.tasks), rep.cost_usd);
+                        // A task for ccx alone waits in the view without a toast: it is not about this folder.
                         if rep.added > 0 {
                             let n = rep.added;
                             this.toast(Notice::Info(format!("Automatic retro of a session that just ended: {n} proposal{} waiting in the Self-improvement view (context panel → Improvements → Review).", if n == 1 { "" } else { "s" })));
@@ -656,7 +671,7 @@ impl ChatView {
         cx.notify();
     }
 
-    fn reject_proposal(&mut self, id: u64, reason: String, cx: &mut Context<Self>) {
+    pub(super) fn reject_proposal(&mut self, id: u64, reason: String, cx: &mut Context<Self>) {
         self.improve.confirm = None;
         if self.improve.editing.as_ref().is_some_and(|(e, _)| *e == id) {
             self.improve.editing = None;
@@ -669,6 +684,11 @@ impl ChatView {
         self.save_inbox();
         self.refresh_audit(cx);
         cx.notify();
+    }
+
+    /// What is typed in the reason box of a proposal being rejected.
+    pub(super) fn rejection_text(&self, id: u64, cx: &Context<Self>) -> String {
+        self.improve.rejecting.as_ref().filter(|(e, _)| *e == id).map(|(_, ed)| ed.read(cx).text().to_owned()).unwrap_or_default()
     }
 
     pub(super) fn revert_proposal(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -777,7 +797,7 @@ impl ChatView {
             ProposalKind::PermissionRule => "Allow",
             ProposalKind::Workflow => "Add workflow",
             ProposalKind::SkillEdit => "Replace skill",
-            ProposalKind::Note => "Got it",
+            ProposalKind::Note | ProposalKind::CcxFeature => "Got it",
             ProposalKind::Retire => "Remove line",
         };
         let evaluating = self.improve.evaluating.contains(&id);
@@ -843,7 +863,8 @@ impl ChatView {
                             this.reject_proposal(id, t, cx);
                         }
                         None => this.start_reject_proposal(id, w, cx),
-                    }))),
+                    })))
+                    .children(rejecting.is_some().then(|| self.ccx_task_button(id, cx)).flatten()),
             )
     }
 
@@ -889,7 +910,8 @@ impl ChatView {
     pub(super) fn improvements_section(&self, head: &dyn Fn(&str) -> Div, cx: &mut Context<Self>) -> Option<Div> {
         let Counts { pending, accepted, elsewhere } = self.improve.counts(&self.cwd);
         let running = !self.improve.running.is_empty();
-        if pending == 0 && accepted == 0 && elsewhere == 0 && !running {
+        let for_ccx = self.ccx_tasks.waiting();
+        if pending == 0 && accepted == 0 && elsewhere == 0 && for_ccx == 0 && !running {
             return None;
         }
         let mut card = head("Improvements");
@@ -906,6 +928,9 @@ impl ChatView {
         if elsewhere > 0 {
             card = card.child(div().text_color(theme::dim()).child(format!("{elsewhere} more waiting in other folders.")));
         }
+        if for_ccx > 0 {
+            card = card.child(div().text_color(theme::dim()).child(format!("{}.", tasks_filed(for_ccx))));
+        }
         Some(card.child(div().flex().child(ui::button("imp-open", if pending > 0 { "Review" } else { "Open Self-improvement" }, if pending > 0 { Kind::Secondary } else { Kind::Ghost }).on_click(cx.listener(|this, _, _, cx| this.toggle_improve(cx))))))
     }
 }
@@ -918,6 +943,7 @@ pub(super) fn kind_label(k: ProposalKind) -> &'static str {
         ProposalKind::SkillEdit => "Skill edit",
         ProposalKind::Note => "Note",
         ProposalKind::Retire => "Remove from CLAUDE.md",
+        ProposalKind::CcxFeature => "Task for ccx",
     }
 }
 

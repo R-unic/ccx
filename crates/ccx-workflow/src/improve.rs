@@ -3,8 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::ccx_tasks::{NewTask, Source, Tasks};
 use crate::inbox::{mean_friction, Inbox};
-use crate::retro::{prompt, RetroInput, RetroRunner};
+use crate::retro::{prompt, ProposalKind, RetroInput, RetroRunner};
 use crate::signals::{self, SessionSignals};
 
 /// Sibling sessions scanned for repeated instructions and the friction metric.
@@ -15,6 +16,8 @@ pub struct RetroReport {
     pub signals: SessionSignals,
     /// Proposals added to the inbox (duplicates of earlier ones are not counted).
     pub added: usize,
+    /// Tasks filed for ccx itself.
+    pub tasks: usize,
     pub cost_usd: f64,
 }
 
@@ -92,44 +95,57 @@ pub fn recurring_in_folder(session_file: &Path) -> Vec<signals::Recurring> {
 
 /// Run a retro on `session_file` (a `<id>.jsonl` from the CLI's history) for project `folder` (a worktree counts as its
 /// project), and add its proposals to the inbox at `inbox_path`. The inbox is re-read just before writing, so a long retro does not overwrite
-/// decisions made meanwhile.
-pub fn retro_session(session_file: &Path, folder: &Path, inbox_path: &Path, run: &dyn RetroRunner) -> Result<RetroReport, String> {
+/// decisions made meanwhile. What ccx itself should handle goes to the task file at `tasks_path`; `None` (ccx's source is
+/// not here) = not asked for.
+pub fn retro_session(session_file: &Path, folder: &Path, inbox_path: &Path, tasks_path: Option<&Path>, run: &dyn RetroRunner) -> Result<RetroReport, String> {
     let sig = signals::from_file(session_file);
     let repeated = if sig.evidence.is_empty() { Vec::new() } else { recurring_in_folder(session_file) };
-    retro_signals(sig, repeated, folder, inbox_path, run, None)
+    retro_signals(sig, repeated, folder, inbox_path, tasks_path, run, None)
 }
 
 /// Run a retro on a saved Codex thread (its `thread/read` entries). Same proposals and inbox as [`retro_session`];
 /// recurrence across sibling sessions is not looked for (Codex threads are not read from disk). Any runner reviews it.
-pub fn retro_thread(thread_id: &str, entries: &[ccx_proto::codex::ThreadEntry], folder: &Path, inbox_path: &Path, run: &dyn RetroRunner) -> Result<RetroReport, String> {
+pub fn retro_thread(thread_id: &str, entries: &[ccx_proto::codex::ThreadEntry], folder: &Path, inbox_path: &Path, tasks_path: Option<&Path>, run: &dyn RetroRunner) -> Result<RetroReport, String> {
     let sig = signals::from_thread(thread_id, entries);
-    retro_signals(sig, Vec::new(), folder, inbox_path, run, Some("Codex"))
+    retro_signals(sig, Vec::new(), folder, inbox_path, tasks_path, run, Some("Codex"))
 }
 
-fn retro_signals(sig: SessionSignals, repeated: Vec<signals::Recurring>, folder: &Path, inbox_path: &Path, run: &dyn RetroRunner, product: Option<&str>) -> Result<RetroReport, String> {
+fn retro_signals(sig: SessionSignals, repeated: Vec<signals::Recurring>, folder: &Path, inbox_path: &Path, tasks_path: Option<&Path>, run: &dyn RetroRunner, product: Option<&str>) -> Result<RetroReport, String> {
     let folder = &ccx_history::project_of(folder);
     if sig.evidence.is_empty() {
         // Still a retro of this session: record it so one is not suggested afterwards.
         let mut inbox = Inbox::load(inbox_path);
         inbox.add_from_retro(folder, &sig, &[], Vec::new());
         inbox.save(inbox_path).map_err(|e| format!("could not save the inbox: {e}"))?;
-        return Ok(RetroReport { signals: sig, added: 0, cost_usd: 0.0 });
+        return Ok(RetroReport { signals: sig, added: 0, tasks: 0, cost_usd: 0.0 });
     }
     let claude_md = std::fs::read_to_string(folder.join("CLAUDE.md")).ok();
     let before = Inbox::load(inbox_path);
     let rejected = before.rejected_for(folder);
     let accepted = before.accepted_for(folder);
     let skills = crate::skills::project_skills(folder);
-    let p = prompt(&RetroInput { folder, signals: &sig, repeated: &repeated, claude_md: claude_md.as_deref(), rejected: &rejected, accepted: &accepted, skills: &skills, product });
+    let filed = tasks_path.map(|p| Tasks::load(p).known());
+    let p = prompt(&RetroInput { folder, signals: &sig, repeated: &repeated, claude_md: claude_md.as_deref(), rejected: &rejected, accepted: &accepted, skills: &skills, product, ccx_tasks: filed.as_deref() });
     let evidence_count = sig.evidence.len() + repeated.len();
     let mut out = run.run_retro(&p, evidence_count)?;
     if let Some(md) = claude_md.as_deref() {
-        out.proposals.retain(|d| !(d.kind == crate::retro::ProposalKind::ClaudeMd && crate::inbox::already_in_claude_md(md, &d.text)));
+        out.proposals.retain(|d| !(d.kind == ProposalKind::ClaudeMd && crate::inbox::already_in_claude_md(md, &d.text)));
     }
+    let (for_ccx, proposals): (Vec<_>, Vec<_>) = out.proposals.into_iter().partition(|d| d.kind == ProposalKind::CcxFeature);
     let mut inbox = Inbox::load(inbox_path);
-    let added = inbox.add_from_retro(folder, &sig, &repeated, out.proposals);
+    let added = inbox.add_from_retro(folder, &sig, &repeated, proposals);
     inbox.save(inbox_path).map_err(|e| format!("could not save the inbox: {e}"))?;
-    Ok(RetroReport { signals: sig, added, cost_usd: out.cost_usd })
+    let mut filed = 0;
+    if let Some(path) = tasks_path.filter(|_| !for_ccx.is_empty()) {
+        let mut tasks = Tasks::load(path);
+        for d in for_ccx {
+            let quote = |n: &usize| sig.evidence.get(n - 1).map(|e| e.excerpt.clone()).or_else(|| repeated.get(n - 1 - sig.evidence.len()).map(|r| r.as_evidence().excerpt));
+            let evidence = d.evidence.iter().filter_map(quote).collect();
+            filed += usize::from(tasks.file(NewTask { source: Source::Retro, text: d.text, why: d.why, evidence, folder: Some(folder.clone()) }));
+        }
+        tasks.save(path).map_err(|e| format!("could not save the tasks for ccx: {e}"))?;
+    }
+    Ok(RetroReport { signals: sig, added, tasks: filed, cost_usd: out.cost_usd })
 }
 
 /// The folder a session ran in: the `cwd` of its first line that has one.
@@ -207,7 +223,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let inbox = d.path().join("improvements.json");
         let run = RetroRun { program: "unused".into(), model: "haiku".into(), max_budget_usd: 0.1, timeout: Duration::from_secs(1), cwd: d.path().join("retro"), account: None, ledger: None, spend: None };
-        let r = retro_thread("t2", &[ThreadEntry::User("hi".into())], d.path(), &inbox, &run).unwrap();
+        let r = retro_thread("t2", &[ThreadEntry::User("hi".into())], d.path(), &inbox, None, &run).unwrap();
         assert_eq!(r.added, 0);
     }
 
@@ -236,12 +252,19 @@ mod tests {
         assert_eq!(session_cwd(&file).unwrap(), repo);
         let inbox = d.path().join("improvements.json");
         let run = RetroRun { program: mock, model: "haiku".into(), max_budget_usd: 0.1, timeout: Duration::from_secs(30), cwd: d.path().join("retro"), account: None, ledger: None, spend: None };
-        let r = retro_session(&file, &repo, &inbox, &run).unwrap();
-        assert_eq!(r.added, 2, "{r:?}");
+        let tasks = d.path().join("ccx_tasks.json");
+        let r = retro_session(&file, &repo, &inbox, Some(&tasks), &run).unwrap();
+        assert_eq!((r.added, r.tasks), (2, 1), "{r:?}");
+        let filed = Tasks::load(&tasks);
+        assert_eq!((filed.items[0].source, filed.items[0].evidence[0].as_str()), (Source::Retro, "No, use rtk cargo build."));
         assert_eq!(r.signals.count(crate::signals::Kind::Correction), 1);
         let ib = Inbox::load(&inbox);
         assert_eq!(ib.pending().count(), 2);
         // Running it again adds nothing new.
-        assert_eq!(retro_session(&file, &repo, &inbox, &run).unwrap().added, 0);
+        assert_eq!(retro_session(&file, &repo, &inbox, Some(&tasks), &run).map(|r| (r.added, r.tasks)).unwrap(), (0, 0));
+        // Without ccx's source to work on, none is filed.
+        std::fs::remove_file(&tasks).unwrap();
+        assert_eq!(retro_session(&file, &repo, &inbox, None, &run).unwrap().tasks, 0);
+        assert!(!tasks.exists());
     }
 }

@@ -118,6 +118,7 @@ fn kind_name(k: ProposalKind) -> &'static str {
         ProposalKind::SkillEdit => "skill edit",
         ProposalKind::Note => "note",
         ProposalKind::Retire => "removal",
+        ProposalKind::CcxFeature => "ccx task",
     }
 }
 
@@ -133,7 +134,7 @@ fn short(s: &str) -> String {
 /// Is what an accepted proposal added still in its file? `Ok(None)` = yes or nothing to check; `Ok(Some(why))` = no.
 fn drift(p: &Proposal, target: &Path) -> Option<String> {
     match p.kind {
-        ProposalKind::Note => None,
+        ProposalKind::Note | ProposalKind::CcxFeature => None,
         ProposalKind::Retire => std::fs::read_to_string(target).is_ok_and(|s| s.contains(p.text.trim())).then(|| "the removed line is back in CLAUDE.md".into()),
         ProposalKind::ClaudeMd => match std::fs::read_to_string(target) {
             Ok(s) if s.contains(p.text.trim()) => None,

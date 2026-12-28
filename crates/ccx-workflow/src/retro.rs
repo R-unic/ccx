@@ -27,7 +27,7 @@ const CLAUDE_MD_CHARS: usize = 16_000;
 const SKILLS_CHARS: usize = 16_000;
 
 /// JSON Schema passed to `--json-schema`.
-pub const SCHEMA: &str = r#"{"type":"object","properties":{"proposals":{"type":"array","maxItems":5,"items":{"type":"object","properties":{"kind":{"type":"string","enum":["claude_md","permission_rule","workflow","skill_edit","note"]},"text":{"type":"string"},"skill":{"type":"string"},"eval_task":{"type":"string"},"why":{"type":"string"},"evidence":{"type":"array","items":{"type":"integer"}}},"required":["kind","text","why","evidence"]}}},"required":["proposals"]}"#;
+pub const SCHEMA: &str = r#"{"type":"object","properties":{"proposals":{"type":"array","maxItems":5,"items":{"type":"object","properties":{"kind":{"type":"string","enum":["claude_md","permission_rule","workflow","skill_edit","note","ccx_feature"]},"text":{"type":"string"},"skill":{"type":"string"},"eval_task":{"type":"string"},"why":{"type":"string"},"evidence":{"type":"array","items":{"type":"integer"}}},"required":["kind","text","why","evidence"]}}},"required":["proposals"]}"#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -46,6 +46,8 @@ pub enum ProposalKind {
     /// Removal of an accepted CLAUDE.md line that does nothing. Filed by ccx itself from its own measurements, never
     /// by a retro.
     Retire,
+    /// Something ccx itself should handle. Never in the inbox: it becomes a task ([`crate::ccx_tasks`]).
+    CcxFeature,
 }
 
 /// One proposal as the retro returns it.
@@ -81,6 +83,8 @@ pub struct RetroInput<'a> {
     pub skills: &'a [crate::skills::Skill],
     /// The product the reviewed session ran on (`Agent::product()`: "Claude Code", "Codex"); `None` = Claude Code.
     pub product: Option<&'a str>,
+    /// Tasks already filed for ccx, when its source is here to work on; `None` = never propose one.
+    pub ccx_tasks: Option<&'a [String]>,
 }
 
 /// How the prompt labels a kind of evidence.
@@ -129,6 +133,12 @@ Below is evidence of friction, extracted automatically. Propose at most 5 small,
         p.push_str(&format!(
             "This session ran on {product}, not Claude Code: never use kind \"permission_rule\" (it has no allow rules in that form) and never name Claude-only tools (ListAgents, SendMessage, Read, Grep). `claude_md` lines still go to the project's CLAUDE.md.\n\n"
         ));
+    }
+    if i.ccx_tasks.is_some() {
+        p.push_str(
+            "\
+One more kind, \"ccx_feature\": something ccx (the desktop app this session ran in) should do or fix itself: its guard, filters, hooks, worktrees and merges, or a general tool's quirk it could absorb for every project. `text` is one or two sentences that name the exact message or behaviour and what should happen instead. Use it wherever a rule above says to use a `note` for such a case; it becomes a task for ccx's developer, not a change to this project.\n\n",
+        );
     }
     p.push_str(&format!("Folder: {}\n", i.folder.display()));
     p.push_str(&format!(
@@ -180,6 +190,13 @@ Below is evidence of friction, extracted automatically. Propose at most 5 small,
         p.push_str("Already accepted earlier (do not propose again):\n");
         for a in &accepted[recent(accepted.len())..] {
             p.push_str(&format!("- {}\n", one_line(a)));
+        }
+        p.push('\n');
+    }
+    if let Some(tasks) = i.ccx_tasks.filter(|t| !t.is_empty()) {
+        p.push_str("Tasks already filed for ccx (do not file again):\n");
+        for t in &tasks[recent(tasks.len())..] {
+            p.push_str(&format!("- {}\n", one_line(t)));
         }
         p.push('\n');
     }
@@ -454,7 +471,7 @@ impl RetroRun {
 
 /// The same retro through `codex exec` (ChatGPT login; no cost figure, no account pinning). Strict output schema: every
 /// key required and `additionalProperties: false`, so `skill` and `eval_task` come back as null when unused.
-pub const CODEX_SCHEMA: &str = r#"{"type":"object","properties":{"proposals":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string","enum":["claude_md","permission_rule","workflow","skill_edit","note"]},"text":{"type":"string"},"skill":{"type":["string","null"]},"eval_task":{"type":["string","null"]},"why":{"type":"string"},"evidence":{"type":"array","items":{"type":"integer"}}},"required":["kind","text","skill","eval_task","why","evidence"],"additionalProperties":false}}},"required":["proposals"],"additionalProperties":false}"#;
+pub const CODEX_SCHEMA: &str = r#"{"type":"object","properties":{"proposals":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string","enum":["claude_md","permission_rule","workflow","skill_edit","note","ccx_feature"]},"text":{"type":"string"},"skill":{"type":["string","null"]},"eval_task":{"type":["string","null"]},"why":{"type":"string"},"evidence":{"type":"array","items":{"type":"integer"}}},"required":["kind","text","skill","eval_task","why","evidence"],"additionalProperties":false}}},"required":["proposals"],"additionalProperties":false}"#;
 
 #[derive(Debug, Clone)]
 pub struct CodexRetroRun {
@@ -589,7 +606,7 @@ mod tests {
     fn accepted_lines_already_in_the_claude_md_are_not_listed_again() {
         let s = from_history("x", &[]);
         let accepted = ["- Run cargo through rtk.\n- Then read it.".to_owned(), "a note, in no file".to_owned()];
-        let of = |md| prompt(&RetroInput { folder: Path::new("C:/repo"), signals: &s, repeated: &[], claude_md: md, rejected: &[], accepted: &accepted, skills: &[], product: None });
+        let of = |md| prompt(&RetroInput { folder: Path::new("C:/repo"), signals: &s, repeated: &[], claude_md: md, rejected: &[], accepted: &accepted, skills: &[], product: None, ccx_tasks: None });
         let p = of(Some("# P\r\n- Run cargo through rtk.\r\n- Then read it.\r\n"));
         assert_eq!(p.matches("Run cargo through rtk.").count(), 1);
         assert!(p.contains("- a note, in no file\n"));
@@ -673,9 +690,9 @@ Read the diff first.";
         assert!(cut.chars().count() < CLAUDE_MD_CHARS + 100);
         let s = from_history("x", &[]);
         let rejected: Vec<(String, String)> = (0..60).map(|n| (format!("rule {n}\nname = \"{}\"", "w".repeat(5_000)), String::new())).collect();
-        let p = prompt(&RetroInput { folder: Path::new("C:/repo"), signals: &s, repeated: &[], claude_md: Some(&md), rejected: &rejected, accepted: &[], skills: &[], product: None });
+        let p = prompt(&RetroInput { folder: Path::new("C:/repo"), signals: &s, repeated: &[], claude_md: Some(&md), rejected: &rejected, accepted: &[], skills: &[], product: None, ccx_tasks: None });
         assert!(p.starts_with("You are reviewing one Claude Code session"));
-        let codex = prompt(&RetroInput { folder: Path::new("C:/repo"), signals: &s, repeated: &[], claude_md: None, rejected: &[], accepted: &[], skills: &[], product: Some("Codex") });
+        let codex = prompt(&RetroInput { folder: Path::new("C:/repo"), signals: &s, repeated: &[], claude_md: None, rejected: &[], accepted: &[], skills: &[], product: Some("Codex"), ccx_tasks: None });
         assert!(codex.starts_with("You are reviewing one Codex session to make"), "{codex}");
         assert!(codex.contains("ran on Codex, not Claude Code") && !p.contains("ran on Codex"));
         assert!(p.contains("- rule 59\n") && !p.contains("- rule 19\n") && !p.contains("www"), "{} chars", p.len());
@@ -708,6 +725,7 @@ description: d
 ---
 Read the diff.".into() }],
             product: None,
+            ccx_tasks: Some(&["Add `-r` to `rtk grep` on a folder.".to_owned()]),
         });
         assert!(p.contains("<skill name=\"review\">") && p.contains("Read the diff."), "{p}");
         assert!(p.contains("skill_edit"));
@@ -718,6 +736,8 @@ Read the diff.".into() }],
         assert!(p.contains("no CLAUDE.md yet"));
         assert!(p.contains("auto mode gave no verdict on"), "no-verdict failures are ccx's, not advice for the user");
         assert!(p.contains("ccx's own guard") && p.contains("bounded effort") && p.contains("a rewording is a duplicate"), "rules learned from rejected proposals: {p}");
+        assert!(p.contains("One more kind, \"ccx_feature\"") && p.contains("Tasks already filed for ccx (do not file again):\n- Add `-r` to `rtk grep` on a folder.\n"), "{p}");
+        assert!(p.contains("{{past_runs}}"), "the placeholders are kept as they are");
     }
 
     #[test]

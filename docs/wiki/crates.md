@@ -326,6 +326,7 @@ Workflows (W5 in `docs/design/automation.md`): repeatable `claude` jobs that sen
 |---|---|
 | `audit` | The self-improvement loop audits itself (W6.A, no tokens). It reads the inbox, the spend ledger and the files the accepted proposals touched, and reports where the loop is not earning its keep or has drifted from what it recorded: accepted changes that made friction worse, changes that vanished from their file, rules that today's guardrails would refuse, retros that cost money and produced nothing, kinds of proposal the owner always rejects, and so on. |
 | `builtin` | Built-in workflow templates. They are listed in the app's Workflows card and can be run as they are; "Copy to my workflows" writes one to `%APPDATA%\ccx\workflows\` where it can be edited (a file there with the same name wins). |
+| `ccx_tasks` | Tasks for ccx itself (`%APPDATA%\ccx\ccx_tasks.json`): what a retro or a rejected proposal says ccx should handle, instead of a rule in some project's CLAUDE.md. |
 | `check` | Running a step's check command: hidden (`CREATE_NO_WINDOW`), in a kill-on-close Job Object, with a timeout. Blocking; call it off the UI thread. |
 | `cron` | Five-field cron (`minute hour day-of-month month day-of-week`, local time) for workflow schedules. |
 | `improve` | The self-improvement loop end to end, for one session: signals → retro → inbox. Blocking; run it off the UI thread. The app only has to call [`retro_session`] and show the inbox. |

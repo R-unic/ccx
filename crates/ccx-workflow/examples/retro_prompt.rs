@@ -12,6 +12,7 @@ fn main() {
     let sig = signals::from_file(&file);
     let repeated = improve::recurring_in_folder(&file);
     let inbox = Inbox::default_path().map(|p| Inbox::load(&p)).unwrap_or_default();
+    let tasks = ccx_workflow::ccx_tasks::Tasks::default_path().map(|p| ccx_workflow::ccx_tasks::Tasks::load(&p).known()).unwrap_or_default();
     let md = std::fs::read_to_string(folder.join("CLAUDE.md")).ok();
     let p = retro::prompt(&retro::RetroInput {
         folder: &folder,
@@ -22,6 +23,7 @@ fn main() {
         accepted: &inbox.accepted_for(&folder),
         skills: &skills::project_skills(&folder),
         product: None,
+        ccx_tasks: Some(&tasks),
     });
     if full {
         return println!("{p}");

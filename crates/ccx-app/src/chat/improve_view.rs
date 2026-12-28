@@ -112,7 +112,7 @@ pub(super) fn first_after(sessions: &[Point], at_ms: u64) -> Option<usize> {
     sessions.iter().position(|p| p.modified_ms >= at_ms)
 }
 
-fn panel(title: &str) -> Div {
+pub(super) fn panel(title: &str) -> Div {
     div().flex().flex_col().gap_2().p_3().rounded(ui::radius(8.)).bg(theme::surface()).border_1().border_color(theme::border()).child(ui::label(title))
 }
 
@@ -178,7 +178,7 @@ pub(super) fn proposal_detail(p: &Proposal) -> Div {
         .children(p.evidence.iter().take(5).map(|e| div().text_color(theme::dim()).child(format!("“{}”", e.excerpt))))
 }
 
-fn empty(text: &str) -> Div {
+pub(super) fn empty(text: &str) -> Div {
     div().text_xs().text_color(theme::dim()).child(text.to_owned())
 }
 
@@ -195,6 +195,7 @@ impl ChatView {
                     self.improve.inbox = ccx_workflow::inbox::Inbox::load(&path);
                 }
             }
+            self.ccx_tasks.reload();
             self.improve_load(cx);
         }
         cx.notify();
@@ -531,7 +532,7 @@ impl ChatView {
                 .on_click(cx.listener(move |t, _, _, cx| t.toggle_proposal_expanded(id, cx)))
                 .child(div().flex_none().h(rems(1.25)).flex().items_center().child(ui::glyph(if open { "▾" } else { "▸" }, 10., theme::dim())))
                 .child(div().min_w_0().flex_1().flex().flex_col().child(proposal_title(p, open)).child(proposal_meta(format!("{}, {how}", kind_label(p.kind)), open)).children(show_more(is_cut(&p.text) || is_cut(&how), open)));
-            rejected = rejected.child(div().flex().flex_col().gap_1().child(head).when(open, |d| d.child(proposal_detail(p))));
+            rejected = rejected.child(div().flex().flex_col().gap_1().child(head).when(open, |d| d.child(proposal_detail(p)).child(div().flex().ml_4().children(self.ccx_task_button(id, cx)))));
         }
         if dropped.len() > SHOWN_REJECTED {
             rejected = rejected.child(div().text_xs().text_color(theme::dim()).child(format!("{} older not shown.", dropped.len() - SHOWN_REJECTED)));
@@ -547,6 +548,7 @@ impl ChatView {
             .child(trend)
             .child(review)
             .child(div().flex().gap_4().items_start().child(div().flex_1().min_w_0().child(in_use)).child(div().flex_1().min_w_0().child(rejected)))
+            .children(self.ccx_tasks_panel(cx))
             .child(self.improve_audit(&data))
             .child(self.improve_workflows(&data, cx));
         let folder = crate::no_folder::label(&self.cwd);

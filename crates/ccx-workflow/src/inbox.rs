@@ -152,7 +152,8 @@ impl Inbox {
         // Time-based, and past every id in use: two retros can land in the same millisecond.
         let base = (now_ms() * 100).max(self.items.iter().map(|p| p.id + 1).max().unwrap_or(0));
         let mut added = 0;
-        for (n, d) in drafts.into_iter().enumerate() {
+        // A task for ccx is not a change to this project ([`crate::ccx_tasks`]).
+        for (n, d) in drafts.into_iter().filter(|d| d.kind != ProposalKind::CcxFeature).enumerate() {
             let dup = self.items.iter().any(|p| p.folder == folder && p.kind == d.kind && same_idea(d.kind, &p.text, &d.text));
             if dup {
                 continue;
@@ -320,7 +321,7 @@ impl Inbox {
         }
         let (target, backup) = match p.kind {
             // Handled above.
-            ProposalKind::Note | ProposalKind::Retire => (None, None),
+            ProposalKind::Note | ProposalKind::Retire | ProposalKind::CcxFeature => (None, None),
             ProposalKind::ClaudeMd => {
                 let target = p.folder.join("CLAUDE.md");
                 let backup = backup_of(&target, backups, p.id)?;
@@ -572,7 +573,7 @@ pub fn already_in_claude_md(md: &str, text: &str) -> bool {
 /// Whether two proposals of one kind say the same thing. Exact text always counts. Rule and note lines also count
 /// when their words overlap a lot (the owner rejected a reworded copy as "duplicate"); workflows and skills are whole
 /// files, so they only match exactly.
-fn same_idea(kind: ProposalKind, a: &str, b: &str) -> bool {
+pub(crate) fn same_idea(kind: ProposalKind, a: &str, b: &str) -> bool {
     if a.trim() == b.trim() {
         return true;
     }

@@ -101,7 +101,7 @@ fn real_codex_workflow_then_retro_of_its_thread() {
     assert_eq!(sig.count(ccx_workflow::signals::Kind::Correction), 1);
     let inbox = tempfile::tempdir().unwrap();
     let run = ccx_workflow::retro::CodexRetroRun { program: codex, model: Some("gpt-6-luna".into()), timeout: Duration::from_secs(120), cwd: inbox.path().join("retro") };
-    let r = ccx_workflow::improve::retro_thread(&id, &entries, &cwd, &inbox.path().join("inbox.json"), &run).unwrap();
+    let r = ccx_workflow::improve::retro_thread(&id, &entries, &cwd, &inbox.path().join("inbox.json"), None, &run).unwrap();
     println!("retro: {} proposals added", r.added);
 }
 

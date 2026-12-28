@@ -588,6 +588,8 @@ pub struct ChatView {
     /// Self-improvement inbox and running retros (`improve.rs`).
     improve: improve::Improve,
     improve_ui: improve_view::ImproveUi,
+    /// What ccx itself should handle, from retros, rejected proposals and its own records (`ccx_tasks_view.rs`).
+    ccx_tasks: ccx_tasks_view::CcxTasks,
     /// Workflow definitions and runs (`workflows.rs`).
     workflows: workflows::Workflows,
     /// Session worktrees whose merge was skipped, to try again when something may have cleared the way; kept when the
@@ -721,6 +723,7 @@ mod chatgpt_logins;
 mod search_view;
 mod usage_view;
 mod improve_view;
+mod ccx_tasks_view;
 mod pages;
 mod sidebar;
 mod chips;
@@ -1434,6 +1437,7 @@ impl ChatView {
             shell: Default::default(),
             improve: improve::Improve::load(),
             improve_ui: improve_view::ImproveUi::default(),
+            ccx_tasks: ccx_tasks_view::CcxTasks::load(),
             workflows: Default::default(),
             merge_waiting: Vec::new(),
             merge_retry: false,

@@ -88,10 +88,15 @@ fn main() {
             return;
         }
         let proposals = if prompt.contains("1. [") {
-            json!([
+            let mut all = json!([
                 {"kind":"claude_md","text":"Run cargo commands through `rtk` (mock proposal).","why":"Mock: the evidence shows a correction.","evidence":[1]},
                 {"kind":"note","text":"Mock note: consider plan mode for multi-file changes.","why":"Mock.","evidence":[1]}
-            ])
+            ]);
+            // Only when the prompt offers the kind, as a real run would.
+            if let (true, Some(v)) = (prompt.contains("ccx_feature"), all.as_array_mut()) {
+                v.push(json!({"kind":"ccx_feature","text":"Mock task: ccx should add the missing flag itself.","why":"Mock.","evidence":[1]}));
+            }
+            all
         } else {
             json!([])
         };
