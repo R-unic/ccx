@@ -56,7 +56,8 @@ impl SpendLog {
 
     /// Dollars spent in the week up to `now_ms`.
     pub fn week_spent(&self, now_ms: u64) -> f64 {
-        self.entries.iter().filter(|e| now_ms.saturating_sub(e.at_unix_ms) < WEEK_MS).map(|e| e.usd).sum()
+        // From 0.0: an empty `sum` of floats is -0.0, which shows as "$-0.00".
+        self.entries.iter().filter(|e| now_ms.saturating_sub(e.at_unix_ms) < WEEK_MS).fold(0.0, |total, e| total + e.usd)
     }
 
     /// May a run that could cost up to `next` dollars start? A `cap` of 0 (or less) means no cap.
@@ -117,6 +118,7 @@ mod tests {
         l.record(now - 2 * DAY, 0.25, "retro");
         l.record(now - DAY, 0.50, "skill_eval");
         assert!((l.week_spent(now) - 0.75).abs() < 1e-9);
+        assert_eq!(format!("${:.2}", SpendLog::default().week_spent(now)), "$0.00");
     }
 
     #[test]
