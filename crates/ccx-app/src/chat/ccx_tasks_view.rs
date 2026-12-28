@@ -1,15 +1,22 @@
 //! Tasks for ccx itself in the app (`ccx_workflow::ccx_tasks`): the panel in the Self-improvement view, "ccx should do
-//! this" on a rejected proposal. Only where ccx's source is here to work on ([`crate::hot::workspace_root`]). A task is never started without the user, who sends the prompt.
+//! this" on a rejected proposal, and the weekly self-audit (`ccx_workflow::self_audit`). Only where ccx's source is here
+//! to work on ([`crate::hot::workspace_root`]). A task is never started without the user, who sends the prompt.
 
 use super::improve_view::{empty, is_cut, panel, show_more};
 use super::*;
 use ccx_workflow::ccx_tasks::{NewTask, Source, State, Task, Tasks};
+use ccx_workflow::self_audit;
+
+/// First look for a due self-audit, once startup is over, and the time between looks.
+const AUDIT_FIRST: Duration = Duration::from_secs(90);
+const AUDIT_LOOK: Duration = Duration::from_secs(6 * 3600);
 
 #[derive(Default)]
 pub(super) struct CcxTasks {
     pub(super) tasks: Tasks,
     /// Tasks (by id) showing their reason and quotes.
     expanded: HashSet<u64>,
+    auditing: bool,
 }
 
 /// Where the tasks are kept; `None` in tests, which must not touch the user's.
@@ -32,6 +39,7 @@ fn source_label(s: Source) -> &'static str {
     match s {
         Source::Retro => "From a retro",
         Source::Rejected => "From a rejected proposal",
+        Source::Audit => "From the weekly check",
     }
 }
 
@@ -79,6 +87,58 @@ impl CcxTasks {
 }
 
 impl ChatView {
+    /// Look for a due self-audit now and then. Off with `self_audit`, without ccx's source, and with the mock.
+    pub(super) fn watch_self_audit(&self, cx: &mut Context<Self>) {
+        let mock = self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude");
+        if cfg!(test) || mock || !here() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(AUDIT_FIRST).await;
+            loop {
+                let r = this.update(cx, |this, cx| {
+                    this.ccx_tasks.reload();
+                    let last = this.ccx_tasks.tasks.audited_unix_ms;
+                    if this.settings.self_audit && ccx_workflow::spend::now_ms().saturating_sub(last) >= self_audit::EVERY_MS {
+                        this.run_self_audit(false, cx);
+                    }
+                });
+                if r.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(AUDIT_LOOK).await;
+            }
+        })
+        .detach();
+    }
+
+    /// Check ccx's own records off the UI thread and file what is unusual. `asked`: the user pressed the button, so say
+    /// so when nothing was found.
+    fn run_self_audit(&mut self, asked: bool, cx: &mut Context<Self>) {
+        if self.ccx_tasks.auditing {
+            return;
+        }
+        let (Some(logs), Some(guard)) = (ccx_log::default_dir(), crate::guard::Store::default_dir()) else { return };
+        self.ccx_tasks.auditing = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let now = ccx_workflow::spend::now_ms();
+            let found = cx.background_executor().spawn(async move { if cfg!(test) { Vec::new() } else { self_audit::audit_files(&logs, &guard, now) } }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.ccx_tasks.auditing = false;
+                let added = this.ccx_tasks.change(|t| t.file_findings(found, now));
+                ccx_log::info!("self-audit: {added} new task(s) for ccx");
+                match added {
+                    0 if asked => this.toast(Notice::Info("Nothing new in ccx's own records.".into())),
+                    0 => {}
+                    n => this.toast(Notice::Info(format!("ccx's weekly check of its own records found {n} new thing{} to look at: Self-improvement view, Tasks for ccx.", if n == 1 { "" } else { "s" }))),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Make a rejected proposal a task for ccx, with its evidence. Rejects it first when it is still waiting.
     pub(super) fn proposal_to_ccx_task(&mut self, id: u64, reason: String, cx: &mut Context<Self>) {
         let Some(p) = self.improve.inbox.get(id).cloned() else { return };
@@ -193,12 +253,28 @@ impl ChatView {
         let mut open: Vec<&Task> = t.tasks.open().collect();
         open.sort_by_key(|t| std::cmp::Reverse(t.created_unix_ms));
         if open.is_empty() {
-            p = p.child(empty("Nothing to do. What a retro or a rejected proposal says ccx should handle itself is listed here, whatever folder it came from."));
+            p = p.child(empty("Nothing to do. What a retro, a rejected proposal or the weekly check says ccx should handle itself is listed here, whatever folder it came from."));
         }
         for t in open {
             p = p.child(self.ccx_task_row(t, cx));
         }
-        Some(p)
+        let last = match (t.auditing, t.tasks.audited_unix_ms) {
+            (true, _) => "Checking ccx's log and guard records…".to_owned(),
+            (_, 0) => "ccx's own records were not checked yet.".to_owned(),
+            (_, at) => format!("ccx's own records were last checked {}.", days_ago(at)),
+        };
+        Some(p.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    ui::button("ccx-audit", "Check now", Kind::Ghost)
+                        .tooltip(ui::tip("Compares the last 7 days of ccx's log and guard records with the 7 before: new warnings, separate copies that were not merged, guards that refuse more or got slow. Local, no tokens."))
+                        .on_click(cx.listener(|this, _, _, cx| this.run_self_audit(true, cx))),
+                )
+                .child(empty(&last)),
+        ))
     }
 }
 

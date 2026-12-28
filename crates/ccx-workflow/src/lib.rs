@@ -16,7 +16,7 @@
 //! Self-improvement (W6): [`signals`] (friction from saved history, no tokens) → [`retro`] (one tool-less `claude -p`
 //! run that proposes small changes) → [`inbox`] (Accept with backup / Reject with reason / Revert), tied together by
 //! [`improve::retro_session`]. [`targets`] measures whether an accepted change stopped what it was made for.
-//! What ccx itself should handle goes to [`ccx_tasks`] instead.
+//! What ccx itself should handle goes to [`ccx_tasks`] instead, also from [`self_audit`], a weekly look at ccx's own records.
 
 pub mod audit;
 pub mod builtin;
@@ -29,6 +29,7 @@ pub mod record;
 mod recovery;
 pub mod retro;
 pub mod runner;
+pub mod self_audit;
 pub mod signals;
 pub mod skill_eval;
 pub mod skills;

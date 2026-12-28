@@ -326,7 +326,7 @@ Workflows (W5 in `docs/design/automation.md`): repeatable `claude` jobs that sen
 |---|---|
 | `audit` | The self-improvement loop audits itself (W6.A, no tokens). It reads the inbox, the spend ledger and the files the accepted proposals touched, and reports where the loop is not earning its keep or has drifted from what it recorded: accepted changes that made friction worse, changes that vanished from their file, rules that today's guardrails would refuse, retros that cost money and produced nothing, kinds of proposal the owner always rejects, and so on. |
 | `builtin` | Built-in workflow templates. They are listed in the app's Workflows card and can be run as they are; "Copy to my workflows" writes one to `%APPDATA%\ccx\workflows\` where it can be edited (a file there with the same name wins). |
-| `ccx_tasks` | Tasks for ccx itself (`%APPDATA%\ccx\ccx_tasks.json`): what a retro or a rejected proposal says ccx should handle, instead of a rule in some project's CLAUDE.md. |
+| `ccx_tasks` | Tasks for ccx itself (`%APPDATA%\ccx\ccx_tasks.json`): what a retro, a rejected proposal or the weekly self-audit says ccx should handle, instead of a rule in some project's CLAUDE.md. |
 | `check` | Running a step's check command: hidden (`CREATE_NO_WINDOW`), in a kill-on-close Job Object, with a timeout. Blocking; call it off the UI thread. |
 | `cron` | Five-field cron (`minute hour day-of-month month day-of-week`, local time) for workflow schedules. |
 | `improve` | The self-improvement loop end to end, for one session: signals → retro → inbox. Blocking; run it off the UI thread. The app only has to call [`retro_session`] and show the inbox. |
@@ -335,6 +335,7 @@ Workflows (W5 in `docs/design/automation.md`): repeatable `claude` jobs that sen
 | `recovery` | Spots output that a filter (ccx's, rtk's, or ccx's read-dedup) held back and a later call had to fetch again: the filter then cost a step instead of saving context. |
 | `retro` | The retro (W6.P1): one short, tool-less `claude -p` run that turns a session's friction signals into a few small, reviewable proposals. It never edits anything; proposals go to the [`crate::inbox`] and wait for the user. |
 | `runner` | The workflow state machine. Pure: no processes, no clock reads except the record's wall-clock stamps. |
+| `self_audit` | The weekly self-audit: ccx's own log and guard records of the last 7 days against the 7 before, for faults a retro cannot see because it reads one session's tool calls. No tokens and nothing sent; findings become tasks ([`crate::ccx_tasks`]). |
 | `signals` | Friction signals (W6.P0): what went wrong in a session, computed locally from its saved history. No tokens. |
 | `skill_eval` | Trying a proposed skill edit before it is accepted: the old and the new SKILL.md each answer the same read-only task in their own throwaway git worktree of the project, then one tool-less judge run picks the better answer (without knowing which is which). Three short, capped `claude -p` runs; the result is a hint for the reviewer, never an automatic accept. |
 | `skills` | Project skills a retro may propose edits to (`<project>\.claude\skills\<name>\SKILL.md`). Only an existing skill of the project can be edited: no new skills, no user-level skills (outside the project), no other files in the skill folder. |
