@@ -2,6 +2,19 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.65.0] - 2026-12-28
+
+### Features
+
+- improve: Ccx checks its own log and guard records weekly and files what is unusual as a task (`c67a3da`)
+- improve: File what ccx itself should handle as a task, from a retro or a rejected proposal (`bef673a`)
+- transcript: File paths are links that open in your editor at the line (Ctrl+click: Explorer) (`4bdf0eb`)
+
+### Fixes
+
+- tasks: Don't list stopped or dead background tasks as running (`45d9add`)
+- tests: Tell apart failed tests of one name when the output names no package (`0f67fe0`)
+
 ## [0.64.0] - 2026-12-26
 
 ### Features
