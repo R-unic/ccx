@@ -5,7 +5,7 @@ read 2026-12-12, 82 on 2026-12-27). What is listed here is not built. In suggest
 
 On 2026-12-27 most of what the loop learned from was tool trouble, and most of what it produced was one kind of change:
 187 of 218 evidence items were failed calls, big outputs or refetched outputs (3 were corrections or interrupts), and 64
-of 82 proposals were CLAUDE.md lines, with no skill edit or allow rule and one workflow. S10, S11 and S15 are about
+of 82 proposals were CLAUDE.md lines, with no skill edit or allow rule and one workflow. S11 and S15 are about
 better evidence, S12 to S14 about better changes. Retros have room to cost more: the 17 in the ledger came to $2.95,
 against $3,967 for turns.
 
@@ -19,10 +19,12 @@ app when a week is up, and how many of its tasks lead to a fix.
 S9 (learning from escaped bugs) is [built](../design/automation.md#w6-self-improvement-loop); open for it: a proposal
 from a real retro of one gets accepted, what such a retro costs, turning a case into a
 [benchmark](../design/benchmark.md) task, and whether to run it without a click.
+S10 (learning from your answers) is [built](../design/automation.md#w6-self-improvement-loop); open for it: a
+preference line from a real retro gets accepted, and fewer questions follow with no more corrections (questions are 19
+of 120 recorded turn hours, time away included).
 
 | # | Idea | Evidence | How | Done when |
 |---|---|---|---|---|
-| S10 | **Learn from your answers.** A choice you keep making becomes a preference line, so Claude asks less and guesses better | The recommended option was taken in about 153 of 363 questions (answers with several choices are counted roughly); questions are 19 of 120 recorded turn hours, time away included | Count the questions and answers in history (no tokens), add the repeated ones to the retro's evidence | Fewer questions per turn in a project, with no more corrections |
 | S11 | **Trial period for a rule.** A new rule goes to every other session through ccx's own prompt addition, and joins CLAUDE.md only if those sessions fail less | The before/after figure is [unreliable](../findings/improvement-measure-2026-12-11.md): a baseline is taken at a spike. Two groups over the same days do not have that flaw | Sessions are assigned by their id; the [signature](../design/automation.md#w6-self-improvement-loop) of the failure is counted in both groups. A rare failure gets no verdict and stays the user's call | 5 rules have a verdict from both groups |
 | S12 | **Merge rules that say the same thing** | Three lines in this repository's CLAUDE.md only list files too big to read whole, and every response carries them | A "merge" proposal that replaces several accepted lines with one; for big files, a size note from ccx when the file is read, which cannot go stale | CLAUDE.md gets shorter and the failures behind the merged lines do not return |
 | S13 | **Learned file map.** For a new task, name the files that similar past tasks read and changed | A median of 19 tool calls up to and including the first edit (1,465 sessions, all projects). One fixed list would not do: no file is opened before the first edit in more than 23 % of sessions in the two busiest projects | Replay first, no tokens: predict the files from the prompt of past sessions and compare with what they edited. Build only if that works | Fewer calls before the first edit, in paired runs |

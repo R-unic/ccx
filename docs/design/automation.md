@@ -119,6 +119,11 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    a denied program; huge outputs of one program or file; clashes with other sessions) are added to its evidence as "recurring in N recent sessions" and proposals are told to prefer
    them. These cost no extra tokens beyond the few evidence lines. Not yet measured: whether proposals made from
    recurring evidence get accepted more often than one-off ones.
+   It is also given what the user chose when Claude asked (`answers`; built 2026-12-27): up to 12 answered questions
+   from the folder's newest 100 sessions, once 3 of them asked anything, choices against the recommended option first.
+   Only when 3 answers to different questions show the same choice may it propose a CLAUDE.md line stating the
+   preference. Questions are rarely worded the same twice ([figures](../findings/answers-2026-12-27.md)), so the
+   matching is the retro's, not code. About 800 tokens more in a retro that has them.
    A git worktree counts as its project throughout: proposals are filed under (and applied to) the main checkout, and
    the Improvements card, trend, friction before and after and `auto_retro` include its worktrees' sessions, also
    after a `.claude/worktrees` folder is removed.
@@ -135,8 +140,9 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
 4. **Measure** (`targets`, no tokens): an accepted change is judged by the failure it targets. Each evidence item has a
    signature (a failed call's error message, else the program that failed; the program of a denied call or huge output;
    the file type of a huge Read), and the row says "hit in 10 of 20 sessions before, 1 of 20 after", over up to 30
-   sessions on each side of the accept time, without the session the proposal came from. Corrections, interrupts and
-   clashes with other sessions have no signature; a change built only on those shows friction per session as before. A
+   sessions on each side of the accept time, without the session the proposal came from. A preference taken from
+   answers targets the question's label: a session hits it when it asks one with that label again. Corrections,
+   interrupts and clashes with other sessions have no signature; a change built only on those shows friction per session as before. A
    verdict needs 3 sessions before, 5 after and the failure seen before: **helped** at half the rate or less, **worse**
    at 20 points higher. Signatures lean broad, since one that matched too little would make a working rule look unused.
    Figures on real sessions are in [findings](../findings/targeted-failures-2026-12-12.md).
