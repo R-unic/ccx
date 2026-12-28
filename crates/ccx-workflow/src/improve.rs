@@ -135,17 +135,25 @@ fn retro_signals(sig: SessionSignals, repeated: Vec<signals::Recurring>, folder:
     let mut inbox = Inbox::load(inbox_path);
     let added = inbox.add_from_retro(folder, &sig, &repeated, proposals);
     inbox.save(inbox_path).map_err(|e| format!("could not save the inbox: {e}"))?;
-    let mut filed = 0;
-    if let Some(path) = tasks_path.filter(|_| !for_ccx.is_empty()) {
-        let mut tasks = Tasks::load(path);
-        for d in for_ccx {
-            let quote = |n: &usize| sig.evidence.get(n - 1).map(|e| e.excerpt.clone()).or_else(|| repeated.get(n - 1 - sig.evidence.len()).map(|r| r.as_evidence().excerpt));
-            let evidence = d.evidence.iter().filter_map(quote).collect();
-            filed += usize::from(tasks.file(NewTask { source: Source::Retro, text: d.text, why: d.why, evidence, folder: Some(folder.clone()) }));
-        }
-        tasks.save(path).map_err(|e| format!("could not save the tasks for ccx: {e}"))?;
-    }
+    let filed = file_tasks(tasks_path, folder, for_ccx, |n| {
+        let i = n.checked_sub(1)?;
+        sig.evidence.get(i).map(|e| e.excerpt.clone()).or_else(|| repeated.get(i - sig.evidence.len()).map(|r| r.as_evidence().excerpt))
+    })?;
     Ok(RetroReport { signals: sig, added, tasks: filed, cost_usd: out.cost_usd })
+}
+
+/// File what a retro found for ccx itself as tasks, each with the evidence it cites (`quote` turns a number into its
+/// text). Returns how many were filed.
+pub(crate) fn file_tasks(tasks_path: Option<&Path>, folder: &Path, drafts: Vec<crate::retro::Draft>, quote: impl Fn(usize) -> Option<String>) -> Result<usize, String> {
+    let Some(path) = tasks_path.filter(|_| !drafts.is_empty()) else { return Ok(0) };
+    let mut tasks = Tasks::load(path);
+    let mut filed = 0;
+    for d in drafts {
+        let evidence = d.evidence.iter().filter_map(|n| quote(*n)).collect();
+        filed += usize::from(tasks.file(NewTask { source: Source::Retro, text: d.text, why: d.why, evidence, folder: Some(folder.to_path_buf()) }));
+    }
+    tasks.save(path).map_err(|e| format!("could not save the tasks for ccx: {e}"))?;
+    Ok(filed)
 }
 
 /// The folder a session ran in: the `cwd` of its first line that has one.

@@ -427,6 +427,7 @@ mod tests {
             eval: None,
             removes: None,
             retired_by: None,
+            from_fix: None,
         }
     }
 

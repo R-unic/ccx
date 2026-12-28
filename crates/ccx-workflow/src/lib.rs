@@ -17,12 +17,14 @@
 //! run that proposes small changes) → [`inbox`] (Accept with backup / Reject with reason / Revert), tied together by
 //! [`improve::retro_session`]. [`targets`] measures whether an accepted change stopped what it was made for.
 //! What ccx itself should handle goes to [`ccx_tasks`] instead, also from [`self_audit`], a weekly look at ccx's own records.
+//! [`escaped`] learns from bugs that got through: what a later `fix` commit had to correct.
 
 pub mod audit;
 pub mod builtin;
 pub mod ccx_tasks;
 pub mod check;
 pub mod cron;
+pub mod escaped;
 pub mod improve;
 pub mod inbox;
 pub mod record;

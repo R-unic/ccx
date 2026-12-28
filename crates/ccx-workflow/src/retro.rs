@@ -167,7 +167,8 @@ One more kind, \"ccx_feature\": something ccx (the desktop app this session ran 
         }
     }
     p.push_str("</evidence>\n\n");
-    // A retro is a cheap run: show skills only while they fit this budget (a skill is never shown cut, since an edit must replace it whole).
+    // A retro is a cheap run: show skills only while they fit this budget (a skill is never shown cut, since an edit must
+    // replace it whole).
     let mut skill_room = SKILLS_CHARS;
     for s in i.skills.iter().take_while(|s| {
         let n = s.text.chars().count();
@@ -177,7 +178,14 @@ One more kind, \"ccx_feature\": something ccx (the desktop app this session ran 
     }) {
         p.push_str(&format!("Project skill `{}` (.claude/skills/{}/SKILL.md):\n<skill name=\"{}\">\n{}\n</skill>\n\n", s.name, s.name, s.name, s.text));
     }
-    let shown = i.claude_md.filter(|md| !md.trim().is_empty()).map(md_for_prompt);
+    push_history(&mut p, i.claude_md, i.accepted, i.rejected, i.ccx_tasks);
+    p
+}
+
+/// The end of a retro prompt: what the project's CLAUDE.md says now and what was already decided, so nothing is
+/// proposed twice.
+pub(crate) fn push_history(p: &mut String, claude_md: Option<&str>, accepted: &[String], rejected: &[(String, String)], tasks: Option<&[String]>) {
+    let shown = claude_md.filter(|md| !md.trim().is_empty()).map(md_for_prompt);
     match &shown {
         Some(md) => p.push_str(&format!("Current project CLAUDE.md:\n<claude_md>\n{md}\n</claude_md>\n\n")),
         None => p.push_str("The project has no CLAUDE.md yet.\n\n"),
@@ -185,7 +193,7 @@ One more kind, \"ccx_feature\": something ccx (the desktop app this session ran 
     // Newest first-line summaries only: a rejected workflow or skill edit is a whole file, and the lists only grow.
     let recent = |n: usize| n.saturating_sub(MAX_LISTED);
     // An accepted line that stands in the CLAUDE.md above is not said twice.
-    let accepted: Vec<&String> = i.accepted.iter().filter(|a| !shown.as_ref().is_some_and(|md| a.lines().all(|l| md.contains(l.trim())))).collect();
+    let accepted: Vec<&String> = accepted.iter().filter(|a| !shown.as_ref().is_some_and(|md| a.lines().all(|l| md.contains(l.trim())))).collect();
     if !accepted.is_empty() {
         p.push_str("Already accepted earlier (do not propose again):\n");
         for a in &accepted[recent(accepted.len())..] {
@@ -193,16 +201,16 @@ One more kind, \"ccx_feature\": something ccx (the desktop app this session ran 
         }
         p.push('\n');
     }
-    if let Some(tasks) = i.ccx_tasks.filter(|t| !t.is_empty()) {
+    if let Some(tasks) = tasks.filter(|t| !t.is_empty()) {
         p.push_str("Tasks already filed for ccx (do not file again):\n");
         for t in &tasks[recent(tasks.len())..] {
             p.push_str(&format!("- {}\n", one_line(t)));
         }
         p.push('\n');
     }
-    if !i.rejected.is_empty() {
+    if !rejected.is_empty() {
         p.push_str("Rejected earlier by the user (do not propose these or close variants):\n");
-        for (t, why) in &i.rejected[recent(i.rejected.len())..] {
+        for (t, why) in &rejected[recent(rejected.len())..] {
             if why.is_empty() {
                 p.push_str(&format!("- {}\n", one_line(t)));
             } else {
@@ -211,7 +219,6 @@ One more kind, \"ccx_feature\": something ccx (the desktop app this session ran 
         }
         p.push('\n');
     }
-    p
 }
 
 /// Earlier decisions listed in a prompt, newest only.

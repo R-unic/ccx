@@ -312,6 +312,12 @@ fn acts(rest: &str) -> bool {
     ACTIONS.iter().any(|w| rest.starts_with(w))
 }
 
+/// Whether a saved user message is something the person typed: not an interrupt, a compaction summary or a prompt ccx
+/// sent for them.
+pub(crate) fn is_typed(t: &str) -> bool {
+    !is_interrupt(t) && !is_compaction(t) && !is_ccx_prompt(t)
+}
+
 fn is_interrupt(t: &str) -> bool {
     t.trim_start().starts_with("[Request interrupted by user")
 }

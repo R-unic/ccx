@@ -51,6 +51,9 @@ pub struct Proposal {
     /// The accepted [`ProposalKind::Retire`] that took this proposal's line out again.
     #[serde(default)]
     pub retired_by: Option<u64>,
+    /// The `fix` commit whose escaped bug this was proposed from ([`crate::escaped`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_fix: Option<String>,
 }
 
 impl Proposal {
@@ -90,6 +93,9 @@ pub struct Inbox {
     /// Session id -> its signal counts at its retro. A session listed here is never suggested another one.
     #[serde(default)]
     pub reviewed: HashMap<String, HashMap<Kind, u32>>,
+    /// `fix` commits whose escaped bug has had a retro.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub escaped: Vec<String>,
 }
 
 fn now_ms() -> u64 {
@@ -148,6 +154,26 @@ impl Inbox {
         if !signals.session_id.is_empty() {
             self.reviewed.insert(signals.session_id.clone(), signals.counts.clone());
         }
+        let cite = |i: usize| signals.evidence.get(i).cloned().or_else(|| repeated.get(i - signals.evidence.len()).map(Recurring::as_evidence));
+        self.add(folder, &signals.session_id, None, cite, drafts)
+    }
+
+    /// Whether a retro has already run on the bug that commit `fix` fixed.
+    pub fn escape_reviewed(&self, fix: &str) -> bool {
+        self.escaped.iter().any(|f| f == fix) || self.items.iter().any(|p| p.from_fix.as_deref() == Some(fix))
+    }
+
+    /// Add the proposals of a retro of one escaped bug ([`crate::escaped`]). They belong to no session, so the session
+    /// that wrote the change can still get a retro of its own. Returns how many were added.
+    pub fn add_from_escape(&mut self, folder: &Path, fix: &str, evidence: &[Evidence], drafts: Vec<Draft>) -> usize {
+        if !self.escape_reviewed(fix) {
+            self.escaped.push(fix.to_owned());
+        }
+        self.add(folder, "", Some(fix), |i| evidence.get(i).cloned(), drafts)
+    }
+
+    /// The drafts not already in the inbox, with the evidence they cite (`cite` is 0-based).
+    fn add(&mut self, folder: &Path, session_id: &str, from_fix: Option<&str>, cite: impl Fn(usize) -> Option<Evidence>, drafts: Vec<Draft>) -> usize {
         let folder = project_of(folder);
         // Time-based, and past every id in use: two retros can land in the same millisecond.
         let base = (now_ms() * 100).max(self.items.iter().map(|p| p.id + 1).max().unwrap_or(0));
@@ -158,18 +184,11 @@ impl Inbox {
             if dup {
                 continue;
             }
-            let evidence = d
-                .evidence
-                .iter()
-                .filter(|&&i| i >= 1)
-                .filter_map(|&i| {
-                    signals.evidence.get(i - 1).cloned().or_else(|| repeated.get(i - 1 - signals.evidence.len()).map(Recurring::as_evidence))
-                })
-                .collect();
+            let evidence = d.evidence.iter().filter_map(|&i| cite(i.checked_sub(1)?)).collect();
             self.items.push(Proposal {
                 id: base + n as u64,
                 folder: folder.clone(),
-                session_id: signals.session_id.clone(),
+                session_id: session_id.to_owned(),
                 created_unix_ms: now_ms(),
                 kind: d.kind,
                 text: d.text,
@@ -181,6 +200,7 @@ impl Inbox {
                 eval: None,
                 removes: None,
                 retired_by: None,
+                from_fix: from_fix.map(str::to_owned),
             });
             added += 1;
         }
@@ -235,6 +255,7 @@ impl Inbox {
                 eval: None,
                 removes: Some(*id),
                 retired_by: None,
+                from_fix: None,
             };
             self.items.push(next);
             added += 1;
