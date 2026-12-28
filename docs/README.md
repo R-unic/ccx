@@ -59,6 +59,7 @@ into `target-shot\` the first time. `shots\` is gitignored.
 | [findings/retro-audit-2026-12-26.md](findings/retro-audit-2026-12-26.md) | Successful turns taken as failed, merges given up, rules removed on loose matches |
 | [findings/agent-tools-2026-12-26.md](findings/agent-tools-2026-12-26.md) | Commands an agent could call, tried live: flaky-test note, scoped tests, a check of what a commit claims, a helper that reads code |
 | [findings/self-audit-2026-12-27.md](findings/self-audit-2026-12-27.md) | The weekly check of ccx's own records, replayed on past weeks |
+| [findings/file-map-2026-12-28.md](findings/file-map-2026-12-28.md) | Naming a task's files from earlier sessions: replayed, not worth building |
 
 ## Roadmap (unfinished)
 

@@ -32,9 +32,11 @@ the result, after the whole file is already in context. The one form that acts b
 whole reads were used ([figures](../findings/big-reads-2026-12-10.md)). Three lines in this repository's CLAUDE.md that
 only list such files are still there.
 
+S13 (a learned file map) is not built: replayed, the files named from earlier sessions are barely better than the most
+edited ones, and 15 % of them get edited ([finding](../findings/file-map-2026-12-28.md)).
+
 | # | Idea | Evidence | How | Done when |
 |---|---|---|---|---|
-| S13 | **Learned file map.** For a new task, name the files that similar past tasks read and changed | A median of 19 tool calls up to and including the first edit (1,465 sessions, all projects). One fixed list would not do: no file is opened before the first edit in more than 23 % of sessions in the two busiest projects | Replay first, no tokens: predict the files from the prompt of past sessions and compare with what they edited. Build only if that works | Fewer calls before the first edit, in paired runs |
 | S14 | **Every guard and filter must earn its place.** Each records what it saved and what it cost, and proposes its own removal | In 8 of 19 bulk-output refusals Claude then fetched more than was refused ([2026-12-26](../findings/retro-audit-2026-12-26.md)) | The rule of retiring CLAUDE.md lines, applied to ccx's own features, filed through S1 | One feature is changed or removed because of its own figures |
 | S15 | **A retro per failure, not per session.** Once a failure has hit several sessions, one retro gets every example of it | 2 of 13 rejections say "not enough evidence" | Start from the recurring signatures that are already counted; the session retro stays for corrections and interrupts | More of its proposals are accepted than of session retros |
 | S4 | **Escalate a rule that is ignored** to a check ccx runs itself: a user-approved pattern over a tool call that warns or refuses once, with the rule's text | A retro line was added because an existing read-first rule was still broken (3 failed edits) | Declarative patterns only (tool, regex, message), run by ccx's existing hooks; never a shell command. Count the refused turns against the failures avoided, and drop patterns that do not pay | A repeat offence is stopped before it runs, with an off switch per pattern |
