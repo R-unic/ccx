@@ -136,9 +136,7 @@ fn retro_signals(sig: SessionSignals, repeated: Vec<signals::Recurring>, folder:
     let p = prompt(&RetroInput { folder, signals: &sig, repeated: &repeated, claude_md: claude_md.as_deref(), rejected: &rejected, accepted: &accepted, skills: &skills, product, ccx_tasks: filed.as_deref() });
     let evidence_count = sig.evidence.len() + repeated.len();
     let mut out = run.run_retro(&p, evidence_count)?;
-    if let Some(md) = claude_md.as_deref() {
-        out.proposals.retain(|d| !(d.kind == ProposalKind::ClaudeMd && crate::inbox::already_in_claude_md(md, &d.text)));
-    }
+    crate::inbox::vet(claude_md.as_deref(), &mut out.proposals);
     let (for_ccx, proposals): (Vec<_>, Vec<_>) = out.proposals.into_iter().partition(|d| d.kind == ProposalKind::CcxFeature);
     let mut inbox = Inbox::load(inbox_path);
     let added = inbox.add_from_retro(folder, &sig, &repeated, proposals);

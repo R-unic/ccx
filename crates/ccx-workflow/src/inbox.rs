@@ -59,6 +59,10 @@ pub struct Proposal {
     /// unknown status aside and starts empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trial_since: Option<u64>,
+    /// For a merge ([`crate::merge`]): the `CLAUDE.md` lines, as they stood, that [`Self::text`] takes the place of.
+    /// A field and not a kind, for the same reason as [`Self::trial_since`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaces: Vec<String>,
 }
 
 impl Proposal {
@@ -73,7 +77,17 @@ impl Proposal {
 
     /// Whether it can be tried first: a `CLAUDE.md` line whose failure the signatures can follow ([`crate::targets`]).
     pub fn can_try(&self) -> bool {
-        self.status == Status::Pending && self.trial_since.is_none() && self.kind == ProposalKind::ClaudeMd && self.from_fix.is_none() && !crate::targets::of_evidence(&self.evidence).is_empty()
+        // A merge says what CLAUDE.md says already, so a session without it is not a session without the rule.
+        self.status == Status::Pending && self.trial_since.is_none() && self.kind == ProposalKind::ClaudeMd && !self.is_merge() && self.from_fix.is_none() && !crate::targets::of_evidence(&self.evidence).is_empty()
+    }
+
+    pub fn is_merge(&self) -> bool {
+        !self.replaces.is_empty()
+    }
+
+    /// Whether any line this proposal added is one of `lines`.
+    fn stands_in(&self, lines: &[String]) -> bool {
+        self.text.lines().any(|t| lines.iter().any(|l| crate::merge::bare(l) == crate::merge::bare(t)))
     }
 }
 
@@ -194,11 +208,29 @@ impl Inbox {
         let mut added = 0;
         // A task for ccx is not a change to this project ([`crate::ccx_tasks`]).
         for (n, d) in drafts.into_iter().filter(|d| d.kind != ProposalKind::CcxFeature).enumerate() {
-            let dup = self.items.iter().any(|p| p.folder == folder && p.kind == d.kind && same_idea(d.kind, &p.text, &d.text));
+            // A merge reads like the lines it replaces, so it is compared by them: the same set is never filed twice, nor
+            // a second merge of a line while one waits.
+            let dup = self.items.iter().filter(|p| p.folder == folder && p.kind == d.kind).any(|p| {
+                if d.replaces.is_empty() {
+                    same_idea(d.kind, &p.text, &d.text)
+                } else {
+                    p.replaces == d.replaces || (p.status == Status::Pending && p.replaces.iter().any(|l| d.replaces.contains(l)))
+                }
+            });
             if dup {
                 continue;
             }
-            let evidence = d.evidence.iter().filter_map(|&i| cite(i.checked_sub(1)?)).collect();
+            let mut evidence: Vec<Evidence> = d.evidence.iter().filter_map(|&i| cite(i.checked_sub(1)?)).collect();
+            // A merge stands for the rules it replaces, so it is measured by what they were about.
+            if !d.replaces.is_empty() {
+                for old in self.items.iter().filter(|p| p.folder == folder && p.kind == ProposalKind::ClaudeMd && p.in_use() && p.stands_in(&d.replaces)) {
+                    for e in &old.evidence {
+                        if !evidence.contains(e) {
+                            evidence.push(e.clone());
+                        }
+                    }
+                }
+            }
             self.items.push(Proposal {
                 id: base + n as u64,
                 folder: folder.clone(),
@@ -216,6 +248,7 @@ impl Inbox {
                 retired_by: None,
                 from_fix: from_fix.map(str::to_owned),
                 trial_since: None,
+                replaces: d.replaces,
             });
             added += 1;
         }
@@ -229,6 +262,7 @@ impl Inbox {
             .iter()
             .filter(|p| p.folder == folder && p.kind != ProposalKind::Retire)
             .filter_map(|p| match &p.status {
+                Status::Accepted { .. } if p.retired_by.and_then(|by| self.get(by)).is_some_and(Proposal::is_merge) => Some((p.text.clone(), "accepted, later merged into another line".into())),
                 Status::Accepted { .. } if p.retired_by.is_some() => Some((p.text.clone(), "accepted, later removed from CLAUDE.md".into())),
                 Status::Rejected { reason } => Some((p.text.clone(), reason.clone())),
                 Status::Reverted { .. } => Some((p.text.clone(), "accepted, then reverted".into())),
@@ -273,7 +307,8 @@ impl Inbox {
             if self.items.iter().any(|p| p.removes == Some(*id)) {
                 continue;
             }
-            let Some(p) = self.get(*id).filter(|p| p.kind == ProposalKind::ClaudeMd && p.in_use()) else { continue };
+            // A merged line's "before" had the same rules in force, so no drop is what a good merge looks like.
+            let Some(p) = self.get(*id).filter(|p| p.kind == ProposalKind::ClaudeMd && p.in_use() && !p.is_merge()) else { continue };
             let Status::Accepted { target: Some(t), .. } = &p.status else { continue };
             if !claude_md_has(t, &p.text) {
                 continue;
@@ -295,6 +330,7 @@ impl Inbox {
                 retired_by: None,
                 from_fix: None,
                 trial_since: None,
+                replaces: Vec::new(),
             };
             self.items.push(next);
             added += 1;
@@ -388,7 +424,11 @@ impl Inbox {
             ProposalKind::ClaudeMd => {
                 let target = p.folder.join("CLAUDE.md");
                 let backup = backup_of(&target, backups, p.id)?;
-                append_claude_md(&target, &p.text)?;
+                if p.is_merge() {
+                    crate::merge::apply(&target, &p.replaces, &p.text)?;
+                } else {
+                    append_claude_md(&target, &p.text)?;
+                }
                 (Some(target), backup)
             }
             ProposalKind::Workflow => {
@@ -427,6 +467,11 @@ impl Inbox {
             }
         };
         p.status = Status::Accepted { at_unix_ms: now_ms(), target: target.clone(), backup, baseline };
+        // The proposals whose lines a merge took out are no longer in force.
+        let (folder, replaces) = (p.folder.clone(), p.replaces.clone());
+        for old in self.items.iter_mut().filter(|o| o.id != id && o.folder == folder && o.kind == ProposalKind::ClaudeMd && o.in_use() && o.stands_in(&replaces)) {
+            old.retired_by = Some(id);
+        }
         Ok(target)
     }
 
@@ -454,11 +499,11 @@ impl Inbox {
         let p = self.items.iter_mut().find(|p| p.id == id).ok_or("no such proposal")?;
         let Status::Accepted { target, backup, .. } = &p.status else { return Err("only an accepted proposal can be reverted".into()) };
         if p.retired_by.is_some() {
-            return Err("its line was already removed; revert the removal to bring it back".into());
+            return Err("its line was already removed or merged; revert the removal or the merge to bring it back".into());
         }
-        let removes = p.removes;
-        let hint = || backup.as_ref().map(|b| format!(" The file before the change is at {}.", b.display())).unwrap_or_default();
+        let hint =|| backup.as_ref().map(|b| format!(" The file before the change is at {}.", b.display())).unwrap_or_default();
         match (p.kind, target) {
+            (ProposalKind::ClaudeMd, Some(t)) if !p.replaces.is_empty() => crate::merge::undo(t, &p.text, &p.replaces).map_err(|e| format!("{e}{}", hint()))?,
             (ProposalKind::ClaudeMd, Some(t)) => remove_claude_md(t, &p.text).map_err(|e| format!("{e}{}", hint()))?,
             (ProposalKind::PermissionRule, Some(t)) => {
                 edit_allow(t, &p.text, false).map_err(|e| format!("{e}{}", hint()))?;
@@ -485,7 +530,8 @@ impl Inbox {
             _ => {}
         }
         p.status = Status::Reverted { at_unix_ms: now_ms() };
-        if let Some(old) = self.items.iter_mut().find(|o| Some(o.id) == removes) {
+        // What a removal or a merge took out is back.
+        for old in self.items.iter_mut().filter(|o| o.retired_by == Some(id)) {
             old.retired_by = None;
         }
         Ok(())
@@ -509,7 +555,7 @@ fn backup_of(target: &Path, backups: &Path, id: u64) -> Result<Option<PathBuf>, 
     Ok(Some(b))
 }
 
-fn newline_of(s: &str) -> &'static str {
+pub(crate) fn newline_of(s: &str) -> &'static str {
     if s.contains("\r\n") {
         "\r\n"
     } else {
@@ -518,7 +564,7 @@ fn newline_of(s: &str) -> &'static str {
 }
 
 /// Where `text` first stands as whole lines in `s`.
-fn lines_at(s: &str, text: &str) -> Option<usize> {
+pub(crate) fn lines_at(s: &str, text: &str) -> Option<usize> {
     s.match_indices(text).map(|(at, _)| at).find(|&at| {
         let (before, after) = (&s[..at], &s[at + text.len()..]);
         (before.is_empty() || before == "\u{feff}" || before.ends_with('\n')) && (after.is_empty() || after.starts_with(['\r', '\n']))
@@ -633,6 +679,19 @@ pub fn already_in_claude_md(md: &str, text: &str) -> bool {
     text.lines().map(str::trim).filter(|t| !t.is_empty()).all(|t| md.lines().map(str::trim).any(|l| !l.is_empty() && same_idea(ProposalKind::ClaudeMd, l, t)))
 }
 
+/// Drop what a retro proposed that `md` (the project's CLAUDE.md, if it has one) rules out: a line it has already, and
+/// a merge of lines that are not its learned ones ([`crate::merge::vet`]). A merge left in names its lines as they stand.
+pub(crate) fn vet(md: Option<&str>, proposals: &mut Vec<Draft>) {
+    proposals.retain_mut(|d| {
+        if d.replaces.is_empty() {
+            return !(d.kind == ProposalKind::ClaudeMd && md.is_some_and(|md| already_in_claude_md(md, &d.text)));
+        }
+        let Some((text, old)) = md.and_then(|md| crate::merge::vet(md, &d.text, &d.replaces)) else { return false };
+        (d.text, d.replaces) = (text, old);
+        true
+    });
+}
+
 /// Whether two proposals of one kind say the same thing. Exact text always counts. Rule and note lines also count
 /// when their words overlap a lot (the owner rejected a reworded copy as "duplicate"); workflows and skills are whole
 /// files, so they only match exactly.
@@ -702,7 +761,40 @@ mod tests {
     }
 
     fn draft(kind: ProposalKind, text: &str) -> Draft {
-        Draft { kind, text: text.into(), why: "w".into(), evidence: vec![1, 2], skill: None, eval_task: None }
+        Draft { kind, text: text.into(), why: "w".into(), evidence: vec![1, 2], skill: None, eval_task: None, replaces: vec![] }
+    }
+
+    #[test]
+    fn a_merge_replaces_its_lines_and_revert_brings_them_back() {
+        let d = tempfile::tempdir().unwrap();
+        let md = d.path().join("CLAUDE.md");
+        std::fs::write(&md, "# Repo\n").unwrap();
+        let mut ib = Inbox::default();
+        let (a, b) = ("- `a.rs` is over 20k characters: search before reading it.", "- `b.rs` is over 20k characters: grep first.");
+        assert_eq!(ib.add_from_retro(d.path(), &signals(), &[], vec![draft(ProposalKind::ClaudeMd, a), draft(ProposalKind::ClaudeMd, b)]), 2);
+        let ids: Vec<u64> = ib.pending().map(|p| p.id).collect();
+        for &id in &ids {
+            ib.accept(id, None, &d.path().join("bak"), None).unwrap();
+        }
+        let (text, old) = crate::merge::vet(&std::fs::read_to_string(&md).unwrap(), "`a.rs`, `b.rs` are over 20k: search first.", &[a.into(), b.into()]).unwrap();
+        let mut merge = draft(ProposalKind::ClaudeMd, &text);
+        (merge.replaces, merge.evidence) = (old, vec![]);
+        assert_eq!(ib.add_from_retro(d.path(), &SessionSignals::default(), &[], vec![merge.clone()]), 1);
+        assert_eq!(ib.add_from_retro(d.path(), &SessionSignals::default(), &[], vec![merge.clone()]), 0, "the same set of lines");
+        let p = ib.pending().next().unwrap().clone();
+        assert!(!p.evidence.is_empty() && !p.can_try(), "measured by what the old lines were about, not tried");
+        ib.accept(p.id, None, &d.path().join("bak"), None).unwrap();
+        let now = std::fs::read_to_string(&md).unwrap();
+        assert!(now.contains(&text) && !now.contains(a) && !now.contains(b), "{now}");
+        assert!(ids.iter().all(|&id| !ib.get(id).unwrap().in_use()));
+        assert!(ib.revert(ids[0]).unwrap_err().contains("merged"));
+        assert!(ib.rejected_for(d.path()).iter().all(|(_, why)| why.contains("merged")));
+        assert_eq!(ib.propose_retirements(&[(p.id, "one-off".into())]), 0, "a merged line is not offered for removal");
+        ib.revert(p.id).unwrap();
+        let back = std::fs::read_to_string(&md).unwrap();
+        assert!(back.contains(a) && back.contains(b) && !back.contains(&text), "{back}");
+        assert!(ids.iter().all(|&id| ib.get(id).unwrap().in_use()));
+        assert_eq!(ib.add_from_retro(d.path(), &SessionSignals::default(), &[], vec![merge]), 0, "reverted is an answer");
     }
 
     #[test]

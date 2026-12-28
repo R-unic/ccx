@@ -27,7 +27,7 @@ const CLAUDE_MD_CHARS: usize = 16_000;
 const SKILLS_CHARS: usize = 16_000;
 
 /// JSON Schema passed to `--json-schema`.
-pub const SCHEMA: &str = r#"{"type":"object","properties":{"proposals":{"type":"array","maxItems":5,"items":{"type":"object","properties":{"kind":{"type":"string","enum":["claude_md","permission_rule","workflow","skill_edit","note","ccx_feature"]},"text":{"type":"string"},"skill":{"type":"string"},"eval_task":{"type":"string"},"why":{"type":"string"},"evidence":{"type":"array","items":{"type":"integer"}}},"required":["kind","text","why","evidence"]}}},"required":["proposals"]}"#;
+pub const SCHEMA: &str = r#"{"type":"object","properties":{"proposals":{"type":"array","maxItems":5,"items":{"type":"object","properties":{"kind":{"type":"string","enum":["claude_md","permission_rule","workflow","skill_edit","note","ccx_feature"]},"text":{"type":"string"},"skill":{"type":"string"},"eval_task":{"type":"string"},"why":{"type":"string"},"evidence":{"type":"array","items":{"type":"integer"}},"replaces":{"type":"array","items":{"type":"string"}}},"required":["kind","text","why","evidence"]}}},"required":["proposals"]}"#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,6 +66,9 @@ pub struct Draft {
     /// and the new text against each other.
     #[serde(default)]
     pub eval_task: Option<String>,
+    /// For a merge ([`crate::merge`]): the learned `CLAUDE.md` lines that `text` takes the place of.
+    #[serde(default)]
+    pub replaces: Vec<String>,
 }
 
 /// Everything a retro prompt is built from.
@@ -104,6 +107,9 @@ fn kind_words(k: Kind) -> &'static str {
 
 /// Said only when the evidence holds answers.
 const ANSWERS_RULE: &str = "Evidence marked \"answered when asked\" is what the user chose when a question was put to them, newest sessions of this folder. When at least 3 of those answers, to different questions, show the same choice, propose one `claude_md` line that states the preference, so it is decided without asking, and cite each of them. Fewer are no preference, nor is a choice that only fitted its task.\n\n";
+
+/// Said only when CLAUDE.md has enough learned lines to merge.
+const MERGE_RULE: &str = "The lines under \"## Learned from retros\" in the CLAUDE.md below are sent with every request. When two or more of them say the same thing (one rule in other words, or lists that belong together), you may propose one `claude_md` line that replaces them: `text` is that single line, `replaces` holds each old line copied exactly, and `evidence` may be empty. The new line must keep every name, command and path of the old ones and be shorter than them together. This is the one rewording that is not a duplicate. Leave `replaces` empty or out in every other proposal.\n\n";
 
 /// The prompt (sent on stdin). Evidence is numbered so proposals can cite it.
 pub fn prompt(i: &RetroInput) -> String {
@@ -172,6 +178,9 @@ One more kind, \"ccx_feature\": something ccx (the desktop app this session ran 
     p.push_str("</evidence>\n\n");
     if i.repeated.iter().any(|r| r.source == Source::Answer) {
         p.push_str(ANSWERS_RULE);
+    }
+    if i.claude_md.is_some_and(|md| crate::merge::learned(md).len() >= crate::merge::MIN_LINES) {
+        p.push_str(MERGE_RULE);
     }
     // A retro is a cheap run: show skills only while they fit this budget (a skill is never shown cut, since an edit must
     // replace it whole).
@@ -328,7 +337,11 @@ fn answer(structured: serde_json::Value, evidence_count: usize, cost_usd: f64) -
                 ProposalKind::Retire => false,
                 _ => true,
             };
-            (!d.text.is_empty() && !d.evidence.is_empty() && ok).then_some(d)
+            if d.kind != ProposalKind::ClaudeMd {
+                d.replaces.clear();
+            }
+            // A merge rests on the lines it names, which [`crate::inbox::vet`] holds against the file.
+            (!d.text.is_empty() && (!d.evidence.is_empty() || d.replaces.len() >= 2) && ok).then_some(d)
         })
         .take(MAX_PROPOSALS)
         .collect();
@@ -484,7 +497,7 @@ impl RetroRun {
 
 /// The same retro through `codex exec` (ChatGPT login; no cost figure, no account pinning). Strict output schema: every
 /// key required and `additionalProperties: false`, so `skill` and `eval_task` come back as null when unused.
-pub const CODEX_SCHEMA: &str = r#"{"type":"object","properties":{"proposals":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string","enum":["claude_md","permission_rule","workflow","skill_edit","note","ccx_feature"]},"text":{"type":"string"},"skill":{"type":["string","null"]},"eval_task":{"type":["string","null"]},"why":{"type":"string"},"evidence":{"type":"array","items":{"type":"integer"}}},"required":["kind","text","skill","eval_task","why","evidence"],"additionalProperties":false}}},"required":["proposals"],"additionalProperties":false}"#;
+pub const CODEX_SCHEMA: &str = r#"{"type":"object","properties":{"proposals":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string","enum":["claude_md","permission_rule","workflow","skill_edit","note","ccx_feature"]},"text":{"type":"string"},"skill":{"type":["string","null"]},"eval_task":{"type":["string","null"]},"why":{"type":"string"},"evidence":{"type":"array","items":{"type":"integer"}},"replaces":{"type":"array","items":{"type":"string"}}},"required":["kind","text","skill","eval_task","why","evidence","replaces"],"additionalProperties":false}}},"required":["proposals"],"additionalProperties":false}"#;
 
 #[derive(Debug, Clone)]
 pub struct CodexRetroRun {
@@ -693,6 +706,22 @@ Read the diff first.";
             "Bash(rtk git push:*)", "Bash(git difftool:*)", "Bash(python:*)", "Bash(python -c:*)", "Bash(python -m:*)", "Bash(npx:*)", "Bash(cargo test && rm:*)", "Bash(env:*)"] {
             assert!(!allow_rule_ok(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_merge_needs_two_lines_and_no_evidence_and_the_rule_is_said_only_when_there_is_something_to_merge() {
+        let answer = r#"{"structured_output":{"proposals":[
+            {"kind":"claude_md","text":"- both","why":"w","evidence":[],"replaces":["- a","- b"]},
+            {"kind":"claude_md","text":"- one","why":"w","evidence":[],"replaces":["- a"]},
+            {"kind":"note","text":"n","why":"w","evidence":[],"replaces":["- a","- b"]}]}}"#;
+        let out = parse_output(answer, 0).unwrap();
+        assert_eq!(out.proposals.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["- both"]);
+
+        let signals = SessionSignals::default();
+        let with = |md: &str| prompt(&RetroInput { folder: Path::new("/p"), signals: &signals, repeated: &[], claude_md: Some(md), rejected: &[], accepted: &[], skills: &[], product: None, ccx_tasks: None });
+        assert!(with("## Learned from retros\n\n- a\n- b\n- c\n").contains("`replaces` holds each old line"));
+        assert!(!with("## Learned from retros\n\n- a\n- b\n").contains("`replaces`"));
+        assert!(!with("# Rules\n- a\n- b\n- c\n").contains("`replaces`"), "the owner's own lines are not offered");
     }
 
     #[test]

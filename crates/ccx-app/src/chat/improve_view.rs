@@ -180,6 +180,7 @@ pub(super) fn proposal_detail(p: &Proposal) -> Div {
         .border_color(theme::border())
         .text_xs()
         .child(div().child(p.why.clone()))
+        .children(super::improve::replaced(p))
         .children(p.evidence.iter().take(5).map(|e| div().text_color(theme::dim()).child(format!("“{}”", e.excerpt))))
 }
 
@@ -639,7 +640,7 @@ mod tests {
         view.update(cx, |v, cx| {
             v.settings.context_open = true;
             let folder = v.cwd.clone();
-            let d = |kind, text: &str| Draft { kind, text: text.into(), why: "w".into(), evidence: vec![] , skill: None, eval_task: None };
+            let d = |kind, text: &str| Draft { kind, text: text.into(), why: "w".into(), evidence: vec![] , skill: None, eval_task: None, replaces: vec![] };
             let wf = "name = \"fix-clippy\"
 [[step]]
 prompt = \"fix it\"
@@ -683,7 +684,7 @@ check = \"cargo clippy\"
         let dir = tempfile::tempdir().unwrap();
         let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts()));
         view.update(cx, |v, _| {
-            let d = Draft { kind: ProposalKind::ClaudeMd, text: "Use rtk.".into(), why: "w".into(), evidence: vec![], skill: None, eval_task: None };
+            let d = Draft { kind: ProposalKind::ClaudeMd, text: "Use rtk.".into(), why: "w".into(), evidence: vec![], skill: None, eval_task: None, replaces: vec![] };
             v.improve.inbox.add_from_retro(dir.path(), &SessionSignals::default(), &[], vec![d]);
             let id = v.improve.inbox.items[0].id;
             v.improve.inbox.accept(id, None, &dir.path().join("bk"), None).unwrap();
@@ -721,7 +722,7 @@ check = \"cargo clippy\"
         let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts()));
         let accept = |cx: &mut gpui::VisualTestContext, text: &str| {
             view.update(cx, |v, cx| {
-                let d = Draft { kind: ProposalKind::ClaudeMd, text: text.into(), why: "w".into(), evidence: vec![], skill: None, eval_task: None };
+                let d = Draft { kind: ProposalKind::ClaudeMd, text: text.into(), why: "w".into(), evidence: vec![], skill: None, eval_task: None, replaces: vec![] };
                 v.improve.inbox.add_from_retro(dir.path(), &SessionSignals::default(), &[], vec![d]);
                 let id = v.improve.inbox.pending().next().unwrap().id;
                 v.accept_proposal(id, cx);

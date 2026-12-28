@@ -30,6 +30,7 @@ pub mod cron;
 pub mod escaped;
 pub mod improve;
 pub mod inbox;
+pub mod merge;
 pub mod record;
 mod recovery;
 pub mod retro;

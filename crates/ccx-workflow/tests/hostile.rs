@@ -49,7 +49,7 @@ fn only_whole_lines_that_were_added_are_removed() {
 
 fn accept_rule(d: &Path, rule: &str) -> (Inbox, u64) {
     let mut inbox = Inbox::default();
-    let draft = Draft { kind: ProposalKind::PermissionRule, text: rule.into(), why: "w".into(), evidence: vec![], skill: None, eval_task: None };
+    let draft = Draft { kind: ProposalKind::PermissionRule, text: rule.into(), why: "w".into(), evidence: vec![], skill: None, eval_task: None, replaces: vec![] };
     inbox.add_from_retro(d, &SessionSignals::default(), &[], vec![draft]);
     let id = inbox.items[0].id;
     inbox.accept(id, None, &d.join("bk"), None).unwrap();
@@ -74,7 +74,7 @@ fn proposal_ids_stay_unique_when_retros_land_together() {
     let d = tempfile::tempdir().unwrap();
     let mut inbox = Inbox::default();
     for round in 0..20 {
-        let drafts = (0..150).map(|n| Draft { kind: ProposalKind::Note, text: format!("{round} {n}"), why: String::new(), evidence: vec![0, usize::MAX], skill: None, eval_task: None }).collect();
+        let drafts = (0..150).map(|n| Draft { kind: ProposalKind::Note, text: format!("{round} {n}"), why: String::new(), evidence: vec![0, usize::MAX], skill: None, eval_task: None, replaces: vec![] }).collect();
         inbox.add_from_retro(d.path(), &SessionSignals::default(), &[], drafts);
     }
     let ids: HashSet<u64> = inbox.items.iter().map(|p| p.id).collect();
