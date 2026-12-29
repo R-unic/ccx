@@ -34,6 +34,12 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
   ("Read 4 files, ran 2 searches"), thinking is one collapsed "Thought" row (with its word count and, for blocks watched live, how long it took: "Thought · 1.1s" when the model sent no text), back-to-back edits of one file share one
   card ("4 edits", their changes as hunks of one diff; a failed or unfinished edit keeps its own row), edits end in an
   Edited-files card with Undo, and a Jump to latest pill appears when scrolled up.
+- **Spawned agents:** a call that starts another agent (Claude's `Agent`, Codex's `spawnAgent`) is an accent-tinted
+  "Spawned agent" card, not a collapsed row, and stays on screen inside a collapsed run (whose caption counts
+  "Spawned 2 agents"). It names the agent type, the task and any model other than the session's, and says where the
+  agent stands: Working, Working in background (with how long, while the CLI lists it), Finished, Ended (off that list),
+  Error or Stopped. A Codex card only says Started, as ccx is not told when that agent ends. The agent's own messages
+  and calls are set in behind an accent rail.
 - **Composer:** one card with attach and send, a status row below with model, effort, permission-mode and context
   chips that open popovers, `/` command menu and `@` file mentions. Both menus list every match, best first, in a
   scrolling list of eight rows (wheel, scrollbar or arrow keys). In a sent message a `/command` or `@file` token is
@@ -43,7 +49,8 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
   then their labels shorten with "…", and in a very narrow window they are icons with tooltips (a label of three
   characters or fewer, such as "#1", stays).
 - **Background tasks:** a card above the composer lists the shells and agents still running, each with how long it has
-  run; a row opens its output. **stop** on a row, or in the output view, ends that task (the CLI's `stop_task`
+  run; agents come first and its title counts them apart ("1 agent running  ·  2 background tasks"). A row opens its
+  output. **stop** on a row, or in the output view, ends that task (the CLI's `stop_task`
   request, and Claude is told); it is there only while the session's process is alive, and a refusal shows in the chat.
   A reopened session lists the tasks its file shows as unfinished, and only those whose output file something is still
   writing: a task stopped or lost with its process is not listed, and one that ends later leaves within a second.
