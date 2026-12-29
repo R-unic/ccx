@@ -5,7 +5,7 @@ use ccx_proc::{spawn_hidden, SpawnSpec};
 use ccx_proto::codex::{account_info, out, parse_search, parse_thread_list, rate_limits_result, thread_turns, AccountInfo, SearchHit, ThreadEntry, ThreadSummary, ThreadTurn, Translator};
 use ccx_proto::RateLimit;
 use serde_json::Value;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -14,6 +14,25 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 
 fn other(msg: impl Into<String>) -> std::io::Error {
     std::io::Error::other(msg.into())
+}
+
+/// Why no line came: the deadline passed, or Codex closed its output.
+fn no_answer(e: mpsc::RecvTimeoutError) -> std::io::Error {
+    match e {
+        mpsc::RecvTimeoutError::Timeout => std::io::Error::new(ErrorKind::TimedOut, "codex did not answer in time"),
+        mpsc::RecvTimeoutError::Disconnected => std::io::Error::new(ErrorKind::UnexpectedEof, "codex ended before answering"),
+    }
+}
+
+/// Read what Codex writes to stderr: left unread, a full pipe blocks it and it stops answering.
+fn drain(stderr: Option<std::process::ChildStderr>) {
+    if let Some(s) = stderr {
+        std::thread::spawn(move || {
+            for line in BufReader::new(s).split(b'\n').map_while(Result::ok) {
+                ccx_log::debug!("codex stderr: {}", ccx_log::clip(&String::from_utf8_lossy(&line), 300));
+            }
+        });
+    }
 }
 
 /// Which Codex to ask: its program, and the folder holding its login and threads (`CODEX_HOME`; `None` = `~/.codex`).
@@ -78,6 +97,7 @@ impl Server {
         let mut child = spawn_hidden(&codex.spec().arg("app-server"))?;
         let stdin = child.stdin.take().ok_or_else(|| other("no stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| other("no stdout"))?;
+        drain(child.stderr.take());
         let (tx, rx) = mpsc::channel::<String>();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -99,7 +119,7 @@ impl Server {
     fn wait_for(&mut self, id: u64, deadline: Instant) -> std::io::Result<Result<Value, String>> {
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
-            let line = self.rx.recv_timeout(left).map_err(|_| other("codex did not answer in time"))?;
+            let line = self.rx.recv_timeout(left).map_err(no_answer)?;
             let Ok(Some(inbound)) = self.tr.feed(&line) else { continue };
             if let Some(r) = inbound.response.filter(|r| r.id == id) {
                 return Ok(r.result);
@@ -150,6 +170,7 @@ pub(crate) fn call_spec(spec: &SpawnSpec, request: impl FnOnce(u64) -> String) -
     let result = (|| {
         let mut stdin = child.stdin.take().ok_or_else(|| other("no stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| other("no stdout"))?;
+        drain(child.stderr.take());
         let (tx, rx) = mpsc::channel::<String>();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -163,7 +184,7 @@ pub(crate) fn call_spec(spec: &SpawnSpec, request: impl FnOnce(u64) -> String) -
         let mut wait_for = |id: u64| -> std::io::Result<Value> {
             loop {
                 let left = deadline.saturating_duration_since(Instant::now());
-                let line = rx.recv_timeout(left).map_err(|_| other("codex did not answer in time"))?;
+                let line = rx.recv_timeout(left).map_err(no_answer)?;
                 let Ok(Some(inbound)) = tr.feed(&line) else { continue };
                 if let Some(r) = inbound.response.filter(|r| r.id == id) {
                     return r.result.map_err(|m| other(format!("codex: {m}")));
@@ -192,8 +213,43 @@ pub fn list_threads(codex: &Codex, cwd: Option<&Path>, limit: u32) -> std::io::R
 pub fn list_threads_page(codex: &Codex, cwds: &[&Path], limit: u32, cursor: Option<&str>, search: Option<&str>) -> std::io::Result<(Vec<ThreadSummary>, Option<String>)> {
     let cwds: Vec<_> = cwds.iter().map(|c| c.to_string_lossy()).collect();
     let cwds: Vec<&str> = cwds.iter().map(|c| c.as_ref()).collect();
-    let result = call(codex, |id| out::thread_list_page(id, &cwds, limit, cursor, search))?;
+    let result = twice_if_unanswered(|| call(codex, |id| out::thread_list_page(id, &cwds, limit, cursor, search)))?;
     Ok(parse_thread_list(&result))
+}
+
+/// A listing changes nothing, so one that got no answer (a cold or busy machine) is asked once more, on a fresh server.
+fn twice_if_unanswered<T>(mut ask: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    ask().or_else(|e| {
+        if !matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::UnexpectedEof) {
+            return Err(e);
+        }
+        ccx_log::info!("codex thread list got no answer, asking again: {e}");
+        ask()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_unanswered_listing_is_asked_again() {
+        let tries = |first: ErrorKind| {
+            let mut n = 0;
+            let r = twice_if_unanswered(|| {
+                n += 1;
+                if n == 1 {
+                    Err(std::io::Error::from(first))
+                } else {
+                    Ok(())
+                }
+            });
+            (n, r.is_ok())
+        };
+        assert_eq!(tries(ErrorKind::TimedOut), (2, true));
+        assert_eq!(tries(ErrorKind::UnexpectedEof), (2, true));
+        assert_eq!(tries(ErrorKind::Other), (1, false), "what Codex refused it would refuse again");
+    }
 }
 
 /// The models this Codex login can use, the account's default flagged.

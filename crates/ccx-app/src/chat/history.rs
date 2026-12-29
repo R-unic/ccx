@@ -1,6 +1,6 @@
 //! Saved sessions and environments: titles, rename, pins, search, and opening a saved session.
 
-use super::chatgpt_history::{codex_saved, codex_search, is_codex_thread, merge_codex_threads, OpenAt};
+use super::chatgpt_history::{carried_over, codex_saved, codex_search, is_codex_thread, merge_codex_threads, OpenAt};
 use super::*;
 
 impl ChatView {
@@ -239,7 +239,7 @@ impl ChatView {
         let copies: std::collections::BTreeSet<PathBuf> = self.state.codex_copy_of.values().cloned().collect();
         let limit = self.codex_limit;
         cx.spawn(async move |this, cx| {
-            let (found, more) = cx
+            let (found, more, failed) = cx
                 .background_executor()
                 .spawn(async move {
                     let envs: Vec<_> = folders.iter().map(ccx_history::Environment::from_path).collect();
@@ -247,14 +247,22 @@ impl ChatView {
                     let lists = ccx_history::LocalBackend::default_dir().map(|d| ccx_history::recent_sessions(&d, &envs, 30, |id| archived.contains(id))).unwrap_or_default();
                     let mut found = folders.into_iter().zip(lists).collect::<Vec<_>>();
                     let mut more = Vec::new();
+                    let mut failed = Vec::new();
                     for (login, program) in &codex {
+                        let mut down = false;
                         for (folder, list) in &mut found {
-                            let (rows, has_more) = codex_saved(program, *login, folder, &copies, limit);
+                            // A Codex that just failed is not waited for again, once per folder.
+                            let got = if down { None } else { codex_saved(program, *login, folder, &copies, limit) };
+                            let Some((rows, has_more)) = got else {
+                                down = true;
+                                failed.push((folder.clone(), *login));
+                                continue;
+                            };
                             more.push((folder.clone(), has_more));
                             merge_codex_threads(list, rows, |id| archived.contains(id));
                         }
                     }
-                    (found, more)
+                    (found, more, failed)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -265,9 +273,12 @@ impl ChatView {
                 if changed {
                     this.save_state();
                 }
-                // More on any login shows the link.
-                this.codex_more = more.iter().any(|(f, m)| *f == this.saved_for && *m);
-                for (folder, list) in found {
+                // More on any login shows the link; one that could not be asked leaves it as it was.
+                this.codex_more = more.iter().any(|(f, m)| *f == this.saved_for && *m) || (this.codex_more && failed.iter().any(|(f, _)| *f == this.saved_for));
+                for (folder, mut list) in found {
+                    let old = if folder == this.saved_for { &this.saved[..] } else { this.saved_cache.get(&folder).map_or(&[][..], Vec::as_slice) };
+                    let kept = carried_over(old, |login| failed.iter().any(|(f, n)| *f == folder && *n == login));
+                    merge_codex_threads(&mut list, kept, |id| this.state.archived.contains(id));
                     if folder == this.saved_for {
                         this.saved = list;
                         this.saved_loaded = true;

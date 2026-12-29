@@ -411,7 +411,7 @@ fn a_separate_copy_is_a_worktree_of_its_own(cx: &mut TestAppContext) {
         assert_eq!((v.state.codex_copy_of.get("mock-thread"), v.project_folder()), (Some(&copy), project.clone()));
         (copy, v.codex_bin().unwrap())
     });
-    let (rows, _) = chatgpt_history::codex_saved(&codex, 0, &project, &[copy.clone(), PathBuf::from("C:\\other\\.claude\\worktrees\\w")].into(), 10);
+    let (rows, _) = chatgpt_history::codex_saved(&codex, 0, &project, &[copy.clone(), PathBuf::from("C:\\other\\.claude\\worktrees\\w")].into(), 10).unwrap();
     let env = |id: &str| rows.iter().find(|r| r.id == id).map(|r| r.env.id.clone());
     assert_eq!((env("old-thread"), env("copy-thread")), (Some(project.clone()), Some(copy.clone())), "only this project's copies are asked for");
 

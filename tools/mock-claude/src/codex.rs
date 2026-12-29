@@ -33,7 +33,17 @@ fn log_request(msg: &Value) {
     log("MOCK_CLAUDE_THREADS_LOG", &json!({"method": msg["method"], "params": msg["params"], "home": std::env::var("CODEX_HOME").ok()}));
 }
 
+/// A `mock-stderr` file in `CODEX_HOME` asks for that many bytes of log noise first, as a chatty Codex writes.
+fn noise() {
+    let asked = std::env::var_os("CODEX_HOME").and_then(|h| std::fs::read_to_string(std::path::Path::new(&h).join("mock-stderr")).ok());
+    if let Some(bytes) = asked.and_then(|s| s.trim().parse::<usize>().ok()) {
+        let line = "warning: mock log noise\n";
+        eprint!("{}", line.repeat(bytes / line.len() + 1));
+    }
+}
+
 pub fn run() {
+    noise();
     let mut lines = std::io::stdin().lock().lines().map_while(Result::ok).filter_map(|l| serde_json::from_str::<Value>(l.trim_start_matches('\u{feff}')).ok());
     let mut thread = String::from("mock-thread");
     let mut refusals = 0;

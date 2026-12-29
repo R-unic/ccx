@@ -159,20 +159,22 @@ pub(super) fn thread_lines(turns: &[ThreadTurn]) -> Vec<ccx_history::Line> {
     out
 }
 
-/// The saved Codex threads of login `login` started in `folder` or in one of the worktrees `copies` of it, as sidebar rows.
-/// Empty when `codex` cannot be asked.
-pub(super) fn codex_saved(codex: &Codex, login: u32, folder: &std::path::Path, copies: &BTreeSet<PathBuf>, limit: u32) -> (Vec<ccx_history::SessionInfo>, bool) {
+/// The saved Codex threads of login `login` started in `folder` or in one of the worktrees `copies` of it, as sidebar rows,
+/// and whether there are older ones. `None` when `codex` cannot be asked.
+pub(super) fn codex_saved(codex: &Codex, login: u32, folder: &std::path::Path, copies: &BTreeSet<PathBuf>, limit: u32) -> Option<(Vec<ccx_history::SessionInfo>, bool)> {
     let folders: Vec<&std::path::Path> = std::iter::once(folder).chain(copies.iter().map(PathBuf::as_path).filter(|c| ccx_history::project_of(c) == folder)).collect();
-    let (threads, next) = codex_history::list_threads_page(codex, &folders, limit, None, None).unwrap_or_else(|e| {
-        ccx_log::warn!("codex thread list failed: {e}");
-        (Vec::new(), None)
-    });
+    let (threads, next) = codex_history::list_threads_page(codex, &folders, limit, None, None).inspect_err(|e| ccx_log::warn!("codex thread list failed: {e}")).ok()?;
     let row = |t: ThreadSummary| {
         let own = std::path::Path::new(&t.cwd);
         let env = ccx_history::Environment::from_path(if chips::is_session_worktree(own) { own } else { folder });
         thread_info(t, env, login)
     };
-    (threads.into_iter().map(row).collect(), next.is_some())
+    Some((threads.into_iter().map(row).collect(), next.is_some()))
+}
+
+/// The ChatGPT rows of the list shown before whose login could not be asked, so a slow `codex` removes nothing.
+pub(super) fn carried_over(old: &[ccx_history::SessionInfo], failed: impl Fn(u32) -> bool) -> Vec<ccx_history::SessionInfo> {
+    old.iter().filter(|s| is_codex_thread(&s.path) && failed(path_login(&s.path).unwrap_or(0))).cloned().collect()
 }
 
 /// A saved thread of login `login` as a session row.
@@ -336,6 +338,17 @@ mod tests {
         assert_eq!(list.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["x2", "x1", "c2", "c1"]);
         assert!(is_codex_thread(&list[0].path));
         assert!(!is_codex_thread(std::path::Path::new("C:\\Users\\x\\.claude\\projects\\p\\a.jsonl")));
+    }
+
+    #[test]
+    fn a_login_that_cannot_be_asked_keeps_its_rows() {
+        let mut claude = row("a", 1);
+        claude.path = PathBuf::from("C:\\p\\a.jsonl");
+        let mut other = row("x1", 2);
+        other.path = thread_path_on("x1", 1);
+        let old = [claude, row("x0", 3), other];
+        let ids = |login| carried_over(&old, |n| n == login).into_iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!((ids(0), ids(1), ids(2)), (vec!["x0".to_owned()], vec!["x1".to_owned()], vec![]));
     }
 
     fn turn(id: &str, ask: &str) -> ThreadTurn {

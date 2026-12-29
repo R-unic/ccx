@@ -212,6 +212,16 @@ fn args_are_exactly_the_documented_invocation() {
     std::fs::remove_file(log).ok();
 }
 
+/// An unread stderr pipe fills up and blocks Codex before it answers.
+#[test]
+fn a_chatty_codex_still_answers() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("mock-stderr"), "1000000").unwrap();
+    let codex = codex_history::Codex { program: mock_exe(), home: Some(home.path().to_owned()) };
+    assert!(!codex_history::list_threads(&codex, None, 10).unwrap().is_empty());
+    codex_history::forget(&codex);
+}
+
 /// `mock-cswap`, built next to `mock-claude`.
 fn mock_cswap() -> PathBuf {
     static BUILD: Once = Once::new();
