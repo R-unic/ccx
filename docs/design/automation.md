@@ -218,7 +218,8 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     tool calls, so it cannot see ccx failing. Once a week, while ccx runs, the last 7 days of `ccx.log` and
     `guard\log.jsonl` are compared with the 7 before, off the UI thread. It names no particular fault; it reports a
     warning that is new or 3 times as frequent (3 or more a week; one new error is enough), 3 or more separate copies whose
-    last merge attempt failed, a guard that refuses 3 times as large a share of its calls (10 or more), and a guard whose
+    last merge attempt failed (a copy is told by its folder, so a merge that worked after a restart
+    clears it), a guard that refuses 3 times as large a share of its calls (10 or more), and a guard whose
     slowest twentieth takes 100 ms or more and twice what it did. Trouble of the service, the account or the network, and
     turns the user stopped, are left out, and without a day of the earlier week on record nothing is called new. Each
     finding becomes a task (step 10) with up to 3 log lines: an open one gets the new figures, a dismissed one stays

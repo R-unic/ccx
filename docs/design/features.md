@@ -57,9 +57,10 @@ Claude command. The queue itself is W1.
   conflicts first, so the main checkout is not touched; Claude is then asked, once, to merge the base into its branch
   and resolve them. Skipped with a notice, which names the files, when it would overwrite uncommitted work in the main
   checkout, or when another merge is in progress. A skipped merge is tried again, without another notice, when any
-  session's turn ends or you commit from the Git card, also after its session was closed (a toast says so; not while ccx
-  is closed, and not with **Ask before merging** on, since nobody is there to ask). A session in the middle of a turn is
-  left to the end of that turn, and a turn that fails or is stopped drops the wait.
+  session's turn ends or you commit from the Git card, also after its session was closed (a toast says so; not with
+  **Ask before merging** on, since nobody is there to ask). The waiting copies are kept in `state.json`, so a restart or
+  hot reload of ccx does not forget them. A session in the middle of a turn is left to the end of that turn, and a turn
+  that fails or is stopped drops the wait.
   Workflow runs are never merged this way. **Ask before merging** (`confirm_auto_merge`, on by default) runs those
   checks first and shows a card above the composer ("Merge N commits from X into Y?", Merge or Not now); only Merge
   merges, repeating every check. Not now asks again after the next turn. Conflicts are still sent to Claude as before.
