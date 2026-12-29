@@ -110,6 +110,8 @@ pub(super) struct ImproveUi {
     pub expanded: std::collections::HashSet<u64>,
     /// Bugs that got through, traced from git.
     pub(super) escapes: super::escaped_view::Escapes,
+    /// Failures that keep coming back.
+    pub(super) failures: super::failures_view::Recurrences,
 }
 
 /// Index of the first session written at or after `at_ms`: where a change accepted then starts to count.
@@ -204,6 +206,7 @@ impl ChatView {
             self.ccx_tasks.reload();
             self.improve_load(cx);
             self.escapes_load(cx);
+            self.failures_load(cx);
         }
         cx.notify();
     }
@@ -560,6 +563,7 @@ impl ChatView {
             .child(tiles)
             .child(trend)
             .child(review)
+            .children(self.failures_panel(cx))
             .children(self.escapes_panel(cx))
             .child(div().flex().gap_4().items_start().child(div().flex_1().min_w_0().child(in_use)).child(div().flex_1().min_w_0().child(rejected)))
             .children(self.ccx_tasks_panel(cx))
@@ -667,6 +671,16 @@ check = \"cargo clippy\"
         view.update(cx, |v, cx| {
             v.improve_ui.escapes.found = Some((v.cwd.clone(), Some(ccx_workflow::escaped::Report { escapes: vec![escape.clone()], weeks, fixes: 1 })));
             v.run_escape_retro(escape.clone(), cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert!(v.improve.running.is_empty(), "nothing runs before the second click"));
+        // A recurring failure is drawn the same way, and also only asks on the first click.
+        let example = ccx_workflow::signals::Evidence { kind: ccx_workflow::signals::Kind::ToolError, excerpt: "Exit code 1".into(), context: "Bash cargo nxtest".into() };
+        let failure = ccx_workflow::failures::Failure { key: "fail|cargo nxtest|".into(), kind: example.kind, sessions: 3, scanned: 40, hit_by: Default::default(), examples: vec![example] };
+        view.update(cx, |v, cx| {
+            v.improve_ui.failures.found = Some((v.cwd.clone(), vec![failure.clone()]));
+            v.run_failure_retro(failure.clone(), cx);
             cx.notify();
         });
         cx.run_until_parked();

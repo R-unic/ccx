@@ -54,6 +54,9 @@ pub struct Proposal {
     /// The `fix` commit whose escaped bug this was proposed from ([`crate::escaped`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_fix: Option<String>,
+    /// The recurring failure whose own retro proposed this ([`crate::failures`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_failure: Option<String>,
     /// When the trial of this line began ([`crate::trial`]). Pending with this set is on trial; kept once decided, so
     /// its "before" figure leaves the trial's sessions out. A field and not a status: an older ccx sets an inbox with an
     /// unknown status aside and starts empty.
@@ -124,6 +127,29 @@ pub struct Inbox {
     /// `fix` commits whose escaped bug has had a retro.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub escaped: Vec<String>,
+    /// Recurring failures that have had a retro of their own, per project.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failures: Vec<ReviewedFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReviewedFailure {
+    pub folder: PathBuf,
+    pub key: String,
+}
+
+/// Where a retro's proposals came from.
+enum Origin<'a> {
+    Session(&'a str),
+    Fix(&'a str),
+    Failure(&'a str),
+}
+
+/// Proposals decided, and of those the ones accepted and still so.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Decided {
+    pub accepted: usize,
+    pub decided: usize,
 }
 
 fn now_ms() -> u64 {
@@ -183,7 +209,38 @@ impl Inbox {
             self.reviewed.insert(signals.session_id.clone(), signals.counts.clone());
         }
         let cite = |i: usize| signals.evidence.get(i).cloned().or_else(|| repeated.get(i - signals.evidence.len()).map(Recurring::as_evidence));
-        self.add(folder, &signals.session_id, None, cite, drafts)
+        self.add(folder, Origin::Session(&signals.session_id), cite, drafts)
+    }
+
+    /// Whether the recurring failure `key` of `folder`'s project has had a retro of its own.
+    pub fn failure_reviewed(&self, folder: &Path, key: &str) -> bool {
+        let folder = project_of(folder);
+        self.failures.iter().any(|f| f.key == key && f.folder == folder)
+    }
+
+    /// Add the proposals of a retro of one recurring failure ([`crate::failures`]). Returns how many were added.
+    pub fn add_from_failure(&mut self, folder: &Path, key: &str, evidence: &[Evidence], drafts: Vec<Draft>) -> usize {
+        if !self.failure_reviewed(folder, key) {
+            self.failures.push(ReviewedFailure { folder: project_of(folder), key: key.to_owned() });
+        }
+        self.add(folder, Origin::Failure(key), |i| evidence.get(i).cloned(), drafts)
+    }
+
+    /// How proposals from failure retros and from session retros were decided, in every folder.
+    pub fn decided(&self) -> (Decided, Decided) {
+        let (mut failure, mut session) = (Decided::default(), Decided::default());
+        for p in self.items.iter().filter(|p| p.kind != ProposalKind::Retire && p.status != Status::Pending) {
+            let of = if p.from_failure.is_some() {
+                &mut failure
+            } else if p.from_fix.is_none() {
+                &mut session
+            } else {
+                continue;
+            };
+            of.decided += 1;
+            of.accepted += usize::from(matches!(p.status, Status::Accepted { .. }));
+        }
+        (failure, session)
     }
 
     /// Whether a retro has already run on the bug that commit `fix` fixed.
@@ -197,12 +254,17 @@ impl Inbox {
         if !self.escape_reviewed(fix) {
             self.escaped.push(fix.to_owned());
         }
-        self.add(folder, "", Some(fix), |i| evidence.get(i).cloned(), drafts)
+        self.add(folder, Origin::Fix(fix), |i| evidence.get(i).cloned(), drafts)
     }
 
     /// The drafts not already in the inbox, with the evidence they cite (`cite` is 0-based).
-    fn add(&mut self, folder: &Path, session_id: &str, from_fix: Option<&str>, cite: impl Fn(usize) -> Option<Evidence>, drafts: Vec<Draft>) -> usize {
+    fn add(&mut self, folder: &Path, origin: Origin, cite: impl Fn(usize) -> Option<Evidence>, drafts: Vec<Draft>) -> usize {
         let folder = project_of(folder);
+        let (session_id, from_fix, from_failure) = match origin {
+            Origin::Session(s) => (s, None, None),
+            Origin::Fix(f) => ("", Some(f), None),
+            Origin::Failure(k) => ("", None, Some(k)),
+        };
         // Time-based, and past every id in use: two retros can land in the same millisecond.
         let base = (now_ms() * 100).max(self.items.iter().map(|p| p.id + 1).max().unwrap_or(0));
         let mut added = 0;
@@ -247,6 +309,7 @@ impl Inbox {
                 removes: None,
                 retired_by: None,
                 from_fix: from_fix.map(str::to_owned),
+                from_failure: from_failure.map(str::to_owned),
                 trial_since: None,
                 replaces: d.replaces,
             });
@@ -329,6 +392,7 @@ impl Inbox {
                 removes: Some(*id),
                 retired_by: None,
                 from_fix: None,
+                from_failure: None,
                 trial_since: None,
                 replaces: Vec::new(),
             };

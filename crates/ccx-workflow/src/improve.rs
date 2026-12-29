@@ -118,8 +118,13 @@ pub fn retro_thread(thread_id: &str, entries: &[ccx_proto::codex::ThreadEntry], 
     retro_signals(sig, Vec::new(), folder, inbox_path, tasks_path, run, Some("Codex"))
 }
 
-fn retro_signals(sig: SessionSignals, repeated: Vec<signals::Recurring>, folder: &Path, inbox_path: &Path, tasks_path: Option<&Path>, run: &dyn RetroRunner, product: Option<&str>) -> Result<RetroReport, String> {
+fn retro_signals(mut sig: SessionSignals, mut repeated: Vec<signals::Recurring>, folder: &Path, inbox_path: &Path, tasks_path: Option<&Path>, run: &dyn RetroRunner, product: Option<&str>) -> Result<RetroReport, String> {
     let folder = &ccx_history::project_of(folder);
+    // A failure that had a retro of its own was looked at with every example there was: not again from one session.
+    let before = Inbox::load(inbox_path);
+    let done = |e: &signals::Evidence| crate::failures::key_of(e).is_some_and(|k| before.failure_reviewed(folder, &k));
+    sig.evidence.retain(|e| !done(e));
+    repeated.retain(|r| !done(&r.as_evidence()));
     if sig.evidence.is_empty() {
         // Still a retro of this session: record it so one is not suggested afterwards.
         let mut inbox = Inbox::load(inbox_path);
@@ -128,7 +133,6 @@ fn retro_signals(sig: SessionSignals, repeated: Vec<signals::Recurring>, folder:
         return Ok(RetroReport { signals: sig, added: 0, tasks: 0, cost_usd: 0.0 });
     }
     let claude_md = std::fs::read_to_string(folder.join("CLAUDE.md")).ok();
-    let before = Inbox::load(inbox_path);
     let rejected = before.rejected_for(folder);
     let accepted = before.accepted_for(folder);
     let skills = crate::skills::project_skills(folder);

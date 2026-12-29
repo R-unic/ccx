@@ -7,7 +7,8 @@ use super::*;
 use std::path::Path;
 use ccx_workflow::inbox::{Inbox, Proposal, Status as PStatus};
 use ccx_workflow::retro::{CodexRetroRun, ProposalKind, RetroRun, RetroRunner};
-use ccx_workflow::signals::SessionSignals;
+use ccx_workflow::failures;
+use ccx_workflow::signals::{Kind as Signal, SessionSignals};
 use ccx_workflow::targets::Verdict;
 use ccx_workflow::trial;
 
@@ -467,7 +468,7 @@ impl ChatView {
                 return;
             }
         }
-        self.improve.auto_last.insert(key, now);
+        self.improve.auto_last.insert(key.clone(), now);
         self.improve.running.insert(id.clone());
         let session = id.clone();
         let tasks = super::ccx_tasks_view::retro_target();
@@ -475,26 +476,40 @@ impl ChatView {
             let r = cx
                 .background_executor()
                 .spawn(async move {
-                    if reviewed_on_disk(&session) || !ccx_workflow::signals::from_file(&file).worth_a_retro() {
+                    let signals = ccx_workflow::signals::from_file(&file);
+                    let due = !reviewed_on_disk(&session) && signals.worth_a_retro();
+                    // What the person said or stopped is this session's to explain; a failure that keeps coming back
+                    // is better explained by all its examples at once.
+                    let felt = signals.count(Signal::Correction) + signals.count(Signal::Interrupt) >= 2;
+                    if !(due && felt) {
+                        let inbox = Inbox::load(&inbox_path);
+                        let found = failures::in_folder(&dir, &folder);
+                        if let Some(f) = failures::open(found, &inbox, &folder).into_iter().find(|f| f.hit_by.contains(&session)) {
+                            return failures::retro_failure(&folder, &f, &inbox_path, tasks.as_deref(), &*run).map(|r| Some((r.added, r.tasks, r.cost_usd, Inbox::load(&inbox_path))));
+                        }
+                    }
+                    if !due {
                         return Ok(None);
                     }
-                    ccx_workflow::improve::retro_session(&file, &folder, &inbox_path, tasks.as_deref(), &*run).map(|r| Some((r, Inbox::load(&inbox_path))))
+                    ccx_workflow::improve::retro_session(&file, &folder, &inbox_path, tasks.as_deref(), &*run).map(|r| Some((r.added, r.tasks, r.cost_usd, Inbox::load(&inbox_path))))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.improve.running.remove(&id);
                 match r {
-                    Ok(Some((rep, inbox))) => {
+                    Ok(Some((added, filed, cost, inbox))) => {
                         this.improve.inbox = inbox;
                         this.ccx_tasks.reload();
-                        ccx_log::info!("auto retro for {id}: {} proposals, {} (${:.3})", rep.added, tasks_filed(rep.tasks), rep.cost_usd);
+                        ccx_log::info!("auto retro after {id}: {added} proposals, {} (${cost:.3})", tasks_filed(filed));
                         // A task for ccx alone waits in the view without a toast: it is not about this folder.
-                        if rep.added > 0 {
-                            let n = rep.added;
-                            this.toast(Notice::Info(format!("Automatic retro of a session that just ended: {n} proposal{} waiting in the Self-improvement view (context panel → Improvements → Review).", if n == 1 { "" } else { "s" })));
+                        if added > 0 {
+                            this.toast(Notice::Info(format!("Automatic retro of a session that just ended: {added} proposal{} waiting in the Self-improvement view (context panel → Improvements → Review).", if added == 1 { "" } else { "s" })));
                         }
                     }
-                    Ok(None) => {}
+                    // Nothing was run, so the next session to end need not wait.
+                    Ok(None) => {
+                        this.improve.auto_last.remove(&key);
+                    }
                     Err(e) => ccx_log::warn!("auto retro for {id} failed: {e}"),
                 }
                 cx.notify();
@@ -1060,8 +1075,11 @@ pub(super) fn replaced(p: &Proposal) -> Option<Div> {
     })
 }
 
-/// What a proposal's status line adds when it came from a bug that got through, not from a session's friction.
+/// What a proposal's status line adds when it did not come from one session's friction.
 fn from_escape(p: &Proposal) -> String {
+    if p.from_failure.is_some() {
+        return ", from a failure that keeps coming back".to_owned();
+    }
     p.from_fix.as_deref().map(|f| format!(", from the bug fixed in {}", f.get(..7).unwrap_or(f))).unwrap_or_default()
 }
 
@@ -1099,7 +1117,7 @@ mod tests {
     }
 
     fn proposal(id: u64, folder: &std::path::Path, status: PStatus) -> ccx_workflow::inbox::Proposal {
-        ccx_workflow::inbox::Proposal { id, folder: folder.to_path_buf(), session_id: String::new(), created_unix_ms: 0, kind: ProposalKind::Note, text: String::new(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None, from_fix: None, trial_since: None, replaces: vec![] }
+        ccx_workflow::inbox::Proposal { id, folder: folder.to_path_buf(), session_id: String::new(), created_unix_ms: 0, kind: ProposalKind::Note, text: String::new(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None, from_fix: None, from_failure: None, trial_since: None, replaces: vec![] }
     }
 
     /// The card draws every frame, so its counts are kept; they must still follow the inbox and the folder.

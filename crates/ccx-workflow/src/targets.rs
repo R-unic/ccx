@@ -432,6 +432,7 @@ mod tests {
             removes: None,
             retired_by: None,
             from_fix: None,
+            from_failure: None,
             trial_since: None,
             replaces: vec![],
         }

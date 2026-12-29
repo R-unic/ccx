@@ -293,7 +293,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn prop(id: u64, kind: K, text: &str, status: Status) -> Proposal {
-        Proposal { id, folder: PathBuf::from("/p"), session_id: format!("s{id}"), created_unix_ms: 0, kind, text: text.into(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None, from_fix: None, trial_since: None, replaces: vec![] }
+        Proposal { id, folder: PathBuf::from("/p"), session_id: format!("s{id}"), created_unix_ms: 0, kind, text: text.into(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None, from_fix: None, from_failure: None, trial_since: None, replaces: vec![] }
     }
     fn acc(baseline: Option<f32>) -> Status {
         Status::Accepted { at_unix_ms: 0, target: None, backup: None, baseline }

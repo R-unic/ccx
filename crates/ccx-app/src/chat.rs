@@ -728,6 +728,7 @@ mod search_view;
 mod usage_view;
 mod improve_view;
 mod escaped_view;
+mod failures_view;
 mod ccx_tasks_view;
 mod pages;
 mod sidebar;
