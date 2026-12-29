@@ -134,7 +134,8 @@ fn a_question_is_answered_into_the_running_turn(cx: &mut TestAppContext) {
         });
         wait(&view, cx, "the end of the turn", |v| idle(v) && v.turns == n);
     }
-    let steered: Vec<Value> = logged(&replies).iter().map(|p| p["input"][0]["text"].clone()).collect();
+    // Only the answers: a Claude session warming up beside this one may log its own requests to the same file.
+    let steered: Vec<Value> = logged(&replies).iter().filter(|p| p["input"].is_array()).map(|p| p["input"][0]["text"].clone()).collect();
     assert_eq!(steered.len(), 2);
     assert_eq!(steered[0], "Spaces");
     assert!(steered[1].as_str().unwrap().contains("declined to answer"));
