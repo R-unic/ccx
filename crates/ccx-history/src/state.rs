@@ -64,6 +64,8 @@ pub struct State {
     pub codex_login_default: u32,
     /// The highest login number handed out. Numbers are never reused, so a folder left behind is never taken over.
     pub codex_login_last: u32,
+    /// Session worktrees whose merge into the main checkout was skipped and is still to be tried again.
+    pub merge_waiting: Vec<PathBuf>,
 }
 
 /// One extra ChatGPT login: its folder is named by `id`, never by anything read from a file.

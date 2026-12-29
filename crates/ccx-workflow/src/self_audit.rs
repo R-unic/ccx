@@ -151,8 +151,8 @@ fn warnings(lines: &[Line], w: &Weeks) -> Vec<Finding> {
         .collect()
 }
 
-/// Separate copies whose last merge attempt this week did not work. A session is told apart by its uid within one run of
-/// ccx (uids start over with each).
+/// Separate copies whose last merge attempt this week did not work. A copy is told apart by its folder's name; lines
+/// that name none, from an older ccx, by the session's uid within one run (uids start over with each).
 fn unmerged(lines: &[Line], w: &Weeks) -> Option<Finding> {
     let mut run = 0;
     let mut last: BTreeMap<(usize, &str), (u64, &str)> = BTreeMap::new();
@@ -161,9 +161,10 @@ fn unmerged(lines: &[Line], w: &Weeks) -> Option<Finding> {
             run += 1;
         }
         let Some(rest) = l.text.strip_prefix("auto-merge uid=") else { continue };
-        let (Some(uid), Some((_, outcome))) = (rest.split([' ', ':']).next(), rest.split_once(": ")) else { continue };
+        let (Some(uid), Some((head, outcome))) = (rest.split([' ', ':']).next(), rest.split_once(": ")) else { continue };
         if w.of(l.at) == Some(true) {
-            last.insert((run, uid), (l.at, outcome));
+            let id = head.split_once(" copy=").map_or((run, uid), |(_, copy)| (0, copy));
+            last.insert(id, (l.at, outcome));
         }
     }
     let total = last.len();
@@ -348,6 +349,12 @@ mod tests {
         assert_eq!(f.len(), 1, "{f:#?}");
         assert!(f[0].detail.contains("3 of the 5 separate copies"), "one tried just now may still merge: {}", f[0].detail);
         assert!(f[0].examples[0].contains("README.md"));
+        // A line that names the copy follows it across runs: merged after a restart, it is not left out.
+        let named = |d: f64, uid: u32, copy: &str, what: &str| line(d, "INFO", "ccx::chat::auto_merge_view", &format!("auto-merge uid={uid} again=false copy={copy}: {what}"));
+        let mut log = start(6.0) + &named(5.0, 1, "a", skipped) + &named(4.9, 2, "b", skipped) + &named(4.8, 3, "c", skipped);
+        assert_eq!(audit(&log, "", NOW).len(), 1);
+        log += &(start(3.0) + &named(2.9, 1, "c", merged));
+        assert_eq!(audit(&log, "", NOW), [], "two copies left out is not a pattern");
     }
 
     #[test]

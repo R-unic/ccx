@@ -601,6 +601,8 @@ pub struct ChatView {
     /// Session worktrees whose merge was skipped, to try again when something may have cleared the way; kept when the
     /// session is closed (`auto_merge_view.rs`).
     merge_waiting: Vec<PathBuf>,
+    /// Whether `merge_waiting` is kept in `state.json`: not in a mock or test run, which must not merge real work.
+    merges_kept: bool,
     /// A turn ended since the last look at `merge_waiting`.
     merge_retry: bool,
     /// Index into this session's sent prompts while walking back with Up (`recall_prompt`).
@@ -1459,6 +1461,7 @@ impl ChatView {
             ccx_tasks: ccx_tasks_view::CcxTasks::load(),
             workflows: Default::default(),
             merge_waiting: Vec::new(),
+            merges_kept: !cfg!(test) && !opts.claude.file_stem().is_some_and(|s| s == "mock-claude"),
             merge_retry: false,
             recall: None,
             max_live: settings_pages::max_live_env().unwrap_or(crate::settings::Settings::load().max_live as usize),
@@ -1482,6 +1485,9 @@ impl ChatView {
             this.ultracode = this.settings.ultracode;
             (this.codex_model, this.codex_effort) = (this.settings.codex_model.clone(), this.settings.codex_effort.clone());
             this.codex_login = Some(this.state.codex_login_default).filter(|n| this.state.codex_login(*n).is_some()).unwrap_or(0);
+        }
+        if this.merges_kept {
+            this.merge_waiting = this.state.merge_waiting.clone();
         }
         this.worktree = this.settings.worktree_default();
         this.launch = defaults::LaunchFlags::of(&this.opts, &this.settings);

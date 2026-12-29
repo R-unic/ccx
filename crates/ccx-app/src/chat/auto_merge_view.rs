@@ -56,6 +56,7 @@ impl ChatView {
     pub(super) fn retry_waiting_merges(&mut self, cx: &mut Context<Self>) {
         if !self.settings.auto_merge_worktree {
             self.merge_waiting.clear();
+            self.keep_waiting_merges();
         }
         // A copy that was removed has nothing left to merge.
         self.merge_waiting.retain(|d| d.is_dir());
@@ -89,6 +90,15 @@ impl ChatView {
         }
         if let Some(dir) = self.merge_dir() {
             self.merge_waiting.retain(|d| *d != dir);
+            self.keep_waiting_merges();
+        }
+    }
+
+    /// Copies still waiting outlive ccx: a restart or hot reload must not forget them.
+    fn keep_waiting_merges(&mut self) {
+        if self.merges_kept && self.state.merge_waiting != self.merge_waiting {
+            self.state.merge_waiting = self.merge_waiting.clone();
+            self.save_state();
         }
     }
 
@@ -155,15 +165,18 @@ impl ChatView {
     /// that still has to wait says nothing new.
     fn auto_merge_done(&mut self, uid: u64, dir: PathBuf, r: AutoMerge, again: bool, cx: &mut Context<Self>) {
         self.merge_waiting.retain(|d| *d != dir);
-        if r == AutoMerge::Nothing {
-            return;
+        // The weekly check of the log follows a copy by its folder's name, across restarts.
+        let copy = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        // A retry with nothing left to do was merged some other way, which clears the earlier failure.
+        if r != AutoMerge::Nothing || again {
+            ccx_log::info!("auto-merge uid={uid} again={again} copy={copy}: {r:?}");
         }
-        ccx_log::info!("auto-merge uid={uid} again={again}: {r:?}");
         if matches!(r, AutoMerge::Skipped(_)) {
             self.merge_waiting.push(dir);
-            if again {
-                return;
-            }
+        }
+        self.keep_waiting_merges();
+        if r == AutoMerge::Nothing || (again && matches!(r, AutoMerge::Skipped(_))) {
+            return;
         }
         if uid == self.uid {
             self.auto_merge_report(r, cx);
@@ -402,6 +415,19 @@ mod tests {
         wait_for(&view, cx, "the merge", |v| said(v, "Merged 2 commits from w1 into main"));
         assert_eq!(std::fs::read_to_string(d.path().join("a.txt")).unwrap().trim_end(), "from the worktree");
         view.read_with(cx, |v, _| assert!(v.merge_waiting.is_empty()));
+    }
+
+    #[gpui::test]
+    fn a_waiting_merge_is_recorded_until_it_is_done(cx: &mut TestAppContext) {
+        let (d, view, cx) = blocked(cx);
+        view.update(cx, |v, cx| {
+            v.merges_kept = true; // `save_state` writes nothing in tests
+            v.retry_waiting_merges(cx);
+        });
+        wait_for(&view, cx, "the record", |v| v.state.merge_waiting.len() == 1);
+        std::fs::remove_file(d.path().join("a.txt")).unwrap();
+        view.update(cx, |v, cx| v.retry_waiting_merges(cx));
+        wait_for(&view, cx, "the record to clear", |v| v.state.merge_waiting.is_empty());
     }
 
     #[gpui::test]
