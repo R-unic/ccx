@@ -271,6 +271,20 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     bypass typed up front (`CCX_RAW=1`, `rtk proxy`) cannot be told from rtk's and is not counted. The example
     `self_audit` prints the three tallies ([first figures](../findings/earned-2026-12-28.md)).
 
+16. **A retro per failure** (`failures`, `chat/failures_view.rs`; built 2026-12-28). One session holds one or two
+    examples of a failure, too few to act on. When the view opens, the folder's newest 40 sessions are read (no tokens)
+    and their failed, denied, huge, repeated and refetched calls are grouped by the key that already finds friction that
+    recurs (step 2); corrections, interrupts and clashes are left to session retros. A failure met in 3 or more of them,
+    with no proposal about it waiting or in use and no retro of its own yet, is listed under **Keeps coming back**.
+    **Review all examples** (two clicks) runs one retro (step 2's runner, cap, account and budget) given up to 12
+    examples, one per session first, with how many sessions it hit. It may propose a CLAUDE.md line, an allow rule, a
+    note or a task for ccx. A rejected proposal does not stop it, since "not enough evidence" is what it is for. Its
+    proposals are measured, tried and retired like any other (steps 4, 5 and 13), session retros stop being given that
+    failure, and the panel says how many of each kind of retro's proposals were accepted. With `auto_retro` on, a
+    session that ends without 2 corrections or interrupts of its own, and that hit such a failure, gets the failure's
+    retro instead of its own, at most one retro an hour as before. `cargo run -p ccx-workflow --example failures --
+    <folder> [number]` prints the list or one prompt. [Figures](../findings/failures-2026-12-28.md).
+
 **Guardrails.** Transcripts may contain injected text, so proposals are data and are never executed. Broad or
 destructive allow rules are dropped whatever the model says; proposed workflows are manual-trigger only with narrow
 tools and a single known check program. Credentials, accounts, hooks, `deny` rules and the global CLAUDE.md are never

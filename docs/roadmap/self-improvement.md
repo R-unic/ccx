@@ -39,9 +39,13 @@ S14 (savers must earn their place) is [built](../design/automation.md#w6-self-im
 be judged from sessions; open for it: one is changed or removed because of its own figures (at the
 [first run](../findings/earned-2026-12-28.md) none qualifies), and the token cost of a refusal's extra step.
 
+S15 (a retro per failure) is [built](../design/automation.md#w6-self-improvement-loop); open for it: whether more of its
+proposals are accepted than of session retros (the view counts both; none has run on a real model yet), and whether a
+shell message such as "no such file or directory" is one failure or several
+([figures](../findings/failures-2026-12-28.md)).
+
 | # | Idea | Evidence | How | Done when |
 |---|---|---|---|---|
-| S15 | **A retro per failure, not per session.** Once a failure has hit several sessions, one retro gets every example of it | 2 of 13 rejections say "not enough evidence" | Start from the recurring signatures that are already counted; the session retro stays for corrections and interrupts | More of its proposals are accepted than of session retros |
 | S4 | **Escalate a rule that is ignored** to a check ccx runs itself: a user-approved pattern over a tool call that warns or refuses once, with the rule's text | A retro line was added because an existing read-first rule was still broken (3 failed edits) | Declarative patterns only (tool, regex, message), run by ccx's existing hooks; never a shell command. Count the refused turns against the failures avoided, and drop patterns that do not pay | A repeat offence is stopped before it runs, with an off switch per pattern |
 | S5 | **Give accepted notes something to do:** "Start a session for this" or "Add to backlog" | 5 accepted notes changed no file and started no work | A button on the note; the prompt is the note and its evidence | No accepted note is left without an action or a "done" |
 | S6 | **Promote what several projects learn.** The same proposal in 2 or more projects is offered as a line in ccx's own prompt addition for this user | Lessons stay in one CLAUDE.md, and the global one is never a target | Matched on the [signature](../design/automation.md#w6-self-improvement-loop) of the failure; stored by ccx, shown and removable in Settings | A second project does not have to fail first |
