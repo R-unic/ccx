@@ -57,7 +57,7 @@ pub fn dispatch() -> Option<i32> {
             Some("read-dedup") => Some(crate::read_dedup::run_hook()),
             Some("bulk-output") => Some(crate::bulk_output::run_hook()),
             Some("rule-check") => Some(crate::rule_check::run_hook()),
-            Some("guard") => Some(crate::guard::run_hook()),
+            Some("guard") => Some(crate::guard::run_hook(a.next().as_deref() == Some("--codex"))),
             Some("guard-bash") => Some(crate::guard_bash::run_hook()),
             Some("build-lock") => Some(crate::build_lock::run_hook()),
             Some("test-note") => Some(crate::test_note::run_hook()),
@@ -94,7 +94,7 @@ pub fn codex_hook_groups(s: &crate::settings::Settings) -> Vec<(String, serde_js
         out.push(("PreToolUse".into(), serde_json::json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": command, "async": false, "timeout": 10 }] })));
     }
     if s.conflict_guard {
-        out.extend(crate::guard::codex_hook_groups(&format!("& \"{exe}\" hook guard")));
+        out.extend(crate::guard::codex_hook_groups(&format!("& \"{exe}\" hook guard --codex")));
     }
     out
 }
@@ -299,10 +299,22 @@ fn run_filter(argv: Vec<String>) -> i32 {
     let _ = so.write_all(out.as_bytes());
     let _ = so.flush();
     if let Some(p) = ccx_usage::default_path() {
-        let run = ccx_usage::FilterRun { ts: ccx_usage::now(), filter: id.name().into(), raw_bytes: raw.len() as u64, filtered_bytes: out.len() as u64, exit: code };
+        let (agent, session) = shell_identity(|k| std::env::var(k).ok());
+        let run = ccx_usage::FilterRun { ts: ccx_usage::now(), filter: id.name().into(), raw_bytes: raw.len() as u64, filtered_bytes: out.len() as u64, exit: code, agent, session };
         let _ = ccx_usage::append(&p, &ccx_usage::Entry::Filter(run));
     }
     code
+}
+
+/// The agent shell's session identity. Codex takes precedence because ccx may itself have been started from Claude.
+fn shell_identity(var: impl Fn(&str) -> Option<String>) -> (Option<String>, Option<String>) {
+    let codex = var("CODEX_THREAD_ID").filter(|s| !s.is_empty());
+    let claude = var("CLAUDE_CODE_SESSION_ID").filter(|s| !s.is_empty());
+    match (codex, claude) {
+        (Some(sid), _) => (Some("codex".into()), Some(sid)),
+        (None, Some(sid)) => (Some("claude".into()), Some(sid)),
+        (None, None) => (None, None),
+    }
 }
 
 /// What bash prints for a missing program, with its exit code.
@@ -345,6 +357,14 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn filter_ledger_identity_prefers_codex_in_a_claude_started_app() {
+        let with = |vars: &[(&str, &str)]| shell_identity(|k| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string()));
+        assert_eq!(with(&[("CLAUDE_CODE_SESSION_ID", "claude")]), (Some("claude".into()), Some("claude".into())));
+        assert_eq!(with(&[("CLAUDE_CODE_SESSION_ID", "claude"), ("CODEX_THREAD_ID", "codex")]), (Some("codex".into()), Some("codex".into())));
+        assert_eq!(with(&[("CODEX_THREAD_ID", ""), ("CLAUDE_CODE_SESSION_ID", "")]), (None, None));
+    }
+
+    #[test]
     fn codex_hook_group_is_a_powershell_call_with_a_timeout_key_codex_accepts() {
         let g = codex_hook_groups(&crate::settings::Settings { output_filter: true, conflict_guard: false, ..Default::default() });
         assert_eq!(g.len(), 1);
@@ -354,6 +374,7 @@ mod tests {
         assert!(codex_hook_groups(&crate::settings::Settings { output_filter: false, conflict_guard: false, ..Default::default() }).is_empty());
         let both = codex_hook_groups(&crate::settings::Settings { output_filter: true, conflict_guard: true, ..Default::default() });
         assert!(both.len() == 4 && both[1].1["matcher"] == "apply_patch" && both[3].1["matcher"] == "Bash");
+        assert!(both[1].1["hooks"][0]["command"].as_str().unwrap().ends_with(" hook guard --codex"));
     }
 
     #[test]

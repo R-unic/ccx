@@ -133,9 +133,11 @@ directory"; seen in 10 recent sessions of one project) and takes `--include`, no
 ([token history](features.md#x4-token-history)), `turn` lines from each `result` (input, cache
 write, cache read, output, cost, duration; real sessions only), `filter` lines from each `ccx filter` run,
 `read_dedup` lines, `skill_list` lines and `terse` lines (bytes of reply text a turn wrote under the terse rules;
-subagent text, tool calls and thinking are not counted). The
-Context card shows session tokens, cache hits, session cost and the filter's savings over 24 h. Savings are
-`bytes / 4`, always labelled an estimate. The historical view is X4 in [features.md](features.md).
+subagent text, tool calls and thinking are not counted). New `filter` lines carry the agent and shell session when
+available; older or manual runs remain readable without those fields. The Context card shows session tokens, cache hits,
+session cost and filter savings over 24 h. A ChatGPT session sees only tagged Codex runs; Claude keeps the all-session
+total. Token savings use each filter's bytes-per-token estimate and are labelled estimates. The historical view is X4 in
+[features.md](features.md).
 
 ## 5. Tips
 

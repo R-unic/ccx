@@ -247,7 +247,7 @@ message each other (`ccx_session::broker`, wired in `chat/peers_broker.rs`; tool
 
 With "Conflict guard" on, a Codex process gets two more hooks beside the output filter (`ccx_app::guard::codex_hook_groups`,
 joined in `filter_cmd::codex_hook_groups`): `PreToolUse` and an async `PostToolUse` on the matcher `apply_patch`, both running
-`& "<exe>" hook guard` (PowerShell form, no `if`). `guard::codex_payloads` turns the patch text in `tool_input.command` into one
+`& "<exe>" hook guard --codex` (PowerShell form, no `if`). `guard::codex_payloads` turns the patch text in `tool_input.command` into one
 Claude-shaped `Edit` payload per file (`*** Add/Update/Delete File:` and `*** Move to:` lines; its own `tool_use_id` per file), and
 `decide_all` joins the notes. So a Codex edit lands in the same ledger as Claude's (other sessions are warned, `ccx commit-mine`
 sees it) and a Codex session is warned about a file another session left uncommitted. The commit guard is a third group,
@@ -257,7 +257,9 @@ git commit` of a file another session edited produced a `commit` warning in the 
 ([findings](../findings/codex-commit-guard-2026-12-19.md)). Not covered, and staying Claude-only: shell edits, the
 failed-build note and the build lock (Codex has no failed-tool event, only `postToolUse`), read dedup and the bulk-output
 hook (they act on Claude's `Read` and result shapes; Codex reads files through the shell). Verified live once for
-`apply_patch` ([findings](../findings/codex-live-patch-image-2026-12-19.md)); no gain is measured.
+`apply_patch` ([findings](../findings/codex-live-patch-image-2026-12-19.md)); no gain is measured. New filter-ledger
+entries carry the source agent and shell session, and guard cost-log entries carry the agent, so Codex calls can be
+measured separately. Older filter entries remain unattributed.
 
 **`ccx commit-mine`** works from ChatGPT's shell. It takes the session from `CODEX_THREAD_ID`, and the guard names it in the form
 that shell needs: `& '<ccx.exe>' commit-mine ... | Out-String`, with escalated permissions. Run live, it committed ChatGPT's

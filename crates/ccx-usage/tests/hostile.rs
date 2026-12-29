@@ -3,7 +3,7 @@
 use ccx_usage::{append, filter_summary, read, read_dedup_summary, skill_list_summary, terse_saved_tokens, terse_summary, Entry, FilterRun, SessionLedger, TurnUsage};
 
 fn run(ts: u64, bytes: u64) -> Entry {
-    Entry::Filter(FilterRun { ts, filter: "generic".into(), raw_bytes: bytes, filtered_bytes: 0, exit: 0 })
+    Entry::Filter(FilterRun { ts, filter: "generic".into(), raw_bytes: bytes, filtered_bytes: 0, exit: 0, agent: None, session: None })
 }
 
 #[test]

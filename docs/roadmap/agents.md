@@ -10,8 +10,9 @@ say that it has none.
 
 ## Unmeasured or unseen
 
-1. **The output filter and the guards on Codex.** Both work live, but what they save there was never measured. Codex reads
-   files through its shell, so Claude's numbers do not carry over.
+1. **The output filter and the guards on Codex.** Both work live, but what they save there was never measured. New filter
+   ledger entries and guard cost-log entries now carry the agent source, so Codex calls can be measured separately.
+   Codex reads files through its shell, so Claude's numbers do not carry over.
 2. **The usage meter after a long turn.** It is read at the start and after each turn, but it was not yet seen to move: it
    stayed at 14% through the short turns of 2026-12-21.
 3. **The question card during a running turn, live.** Tested against the mock only. Not seen with a real `codex`: that

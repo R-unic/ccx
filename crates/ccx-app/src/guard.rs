@@ -273,10 +273,18 @@ impl Store {
 
     /// [`Store::log`], naming the tool the hook ran for (`"tool"`).
     pub fn log_tool(&self, sid: &str, hook: &str, outcome: &str, started: Instant, chars: usize, tool: Option<&str>) {
+        self.log_tool_agent(sid, hook, outcome, started, chars, tool, None);
+    }
+
+    /// [`Store::log_tool`], with an agent tag for per-agent measurement.
+    pub fn log_tool_agent(&self, sid: &str, hook: &str, outcome: &str, started: Instant, chars: usize, tool: Option<&str>, agent: Option<&str>) {
         let _ = std::fs::create_dir_all(&self.dir);
         let mut line = json!({ "t": now(), "s": sid, "h": hook, "o": outcome, "us": started.elapsed().as_micros() as u64, "c": chars });
         if let Some(t) = tool {
             line["tool"] = t.into();
+        }
+        if let Some(a) = agent {
+            line["agent"] = a.into();
         }
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(self.log_file()) {
             let _ = f.write_all(format!("{line}\n").as_bytes());
@@ -1167,8 +1175,8 @@ const COMMIT_RULES: [&str; 3] = ["Bash(*git*add*)", "Bash(*git*commit*)", "Bash(
 /// Appended to the hook command when `session_messaging` is on.
 const WAIT_ARG: &str = "--wait-advice";
 
-/// `ccx hook guard`: always exits 0; any failure prints nothing.
-pub fn run_hook() -> i32 {
+/// `ccx hook guard [--codex]`: always exits 0; any failure prints nothing.
+pub fn run_hook(codex: bool) -> i32 {
     let t = Instant::now();
     let mut s = String::new();
     if std::io::stdin().read_to_string(&mut s).is_err() || std::env::var_os("CCX_NO_GUARD").is_some() {
@@ -1187,7 +1195,7 @@ pub fn run_hook() -> i32 {
         let _ = so.flush();
     }
     let (o, chars) = if said && out.is_none() { ("dup", 0) } else { outcome(&out) };
-    store.log_tool(v["session_id"].as_str().unwrap_or(""), hook, o, t, chars, v["tool_name"].as_str());
+    store.log_tool_agent(v["session_id"].as_str().unwrap_or(""), hook, o, t, chars, v["tool_name"].as_str(), Some(if codex { "codex" } else { "claude" }));
     0
 }
 
@@ -1370,13 +1378,27 @@ mod tests {
 
     #[test]
     fn codex_gets_the_guard_on_apply_patch_without_an_if_field() {
-        let g = codex_hook_groups("& \"x\" hook guard");
+        let g = codex_hook_groups("& \"x\" hook guard --codex");
         assert_eq!(g.len(), 3);
         assert!(g.iter().all(|(_, v)| v["hooks"][0].get("if").is_none()));
         assert_eq!(g.iter().map(|(_, v)| v["matcher"].as_str().unwrap()).collect::<Vec<_>>(), ["apply_patch", "apply_patch", "Bash"]);
         assert_eq!(g[1].1["hooks"][0]["async"], true);
         assert_eq!(g[2].0, "PreToolUse");
         assert_eq!(g[2].1["hooks"][0]["async"], false, "the commit guard may refuse, so it cannot be async");
+        assert_eq!(g[2].1["hooks"][0]["command"], "& \"x\" hook guard --codex");
+    }
+
+    #[test]
+    fn guard_cost_log_tags_the_agent_without_storing_call_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path());
+        store.log_tool_agent("thread-1", "commit", "warn", Instant::now(), 12, Some("Bash"), Some("codex"));
+        let line = std::fs::read_to_string(store.log_file()).unwrap();
+        let value: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(value["agent"], "codex");
+        assert_eq!(value["s"], "thread-1");
+        assert_eq!(value["tool"], "Bash");
+        assert!(value.get("command").is_none());
     }
 
     #[test]

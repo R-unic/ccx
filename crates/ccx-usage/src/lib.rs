@@ -90,6 +90,10 @@ pub struct FilterRun {
     pub raw_bytes: u64,
     pub filtered_bytes: u64,
     pub exit: i32,
+    /// `claude` or `codex` when the shell named its session; older/manual runs have no source.
+    pub agent: Option<String>,
+    /// The shell's session id, when it supplied one.
+    pub session: Option<String>,
 }
 
 /// Estimated tokens for a byte count (bytes / 4). An estimate: show it labelled as one.
@@ -217,7 +221,16 @@ pub fn tag_spans(entries: &[Entry]) -> BTreeMap<String, Vec<TagSpan>> {
 impl Entry {
     pub fn to_line(&self) -> String {
         let v = match self {
-            Entry::Filter(f) => json!({ "kind": "filter", "ts": f.ts, "filter": f.filter, "raw": f.raw_bytes, "filtered": f.filtered_bytes, "exit": f.exit }),
+            Entry::Filter(f) => {
+                let mut v = json!({ "kind": "filter", "ts": f.ts, "filter": f.filter, "raw": f.raw_bytes, "filtered": f.filtered_bytes, "exit": f.exit });
+                if let Some(agent) = &f.agent {
+                    v["agent"] = agent.as_str().into();
+                }
+                if let Some(session) = &f.session {
+                    v["session"] = session.as_str().into();
+                }
+                v
+            }
             Entry::ReadDedup { ts, session, path, bytes } => json!({ "kind": "read_dedup", "ts": ts, "session": session, "path": path, "bytes": bytes }),
             Entry::SkillList { ts, session, bytes } => json!({ "kind": "skill_list", "ts": ts, "session": session, "bytes": bytes }),
             Entry::Terse { ts, session, bytes } => json!({ "kind": "terse", "ts": ts, "session": session, "bytes": bytes }),
@@ -254,6 +267,8 @@ impl Entry {
                 raw_bytes: v["raw"].as_u64().unwrap_or(0),
                 filtered_bytes: v["filtered"].as_u64().unwrap_or(0),
                 exit: v["exit"].as_i64().unwrap_or(0) as i32,
+                agent: v["agent"].as_str().map(str::to_owned),
+                session: v["session"].as_str().map(str::to_owned),
             })),
             "turn" => Some(Entry::Turn { ts, session: v["session"].as_str().unwrap_or("").to_owned(), model: v["model"].as_str().unwrap_or("").to_owned(), usage: TurnUsage::from_json(&v) }),
             "background" => Some(Entry::Background { ts, what: v["what"].as_str()?.to_owned(), model: v["model"].as_str().unwrap_or("").to_owned(), runs: v["runs"].as_u64().unwrap_or(0), usage: TurnUsage::from_json(&v) }),
@@ -441,6 +456,19 @@ pub fn filter_summary(entries: &[Entry], since: u64) -> FilterSummary {
     s
 }
 
+/// Output-filter savings for one agent at or after `since`. Unattributed older/manual runs are left out.
+pub fn filter_summary_for_agent(entries: &[Entry], since: u64, agent: &str) -> FilterSummary {
+    let mut s = FilterSummary::default();
+    for e in entries {
+        if let Entry::Filter(f) = e {
+            if f.ts >= since && f.agent.as_deref() == Some(agent) {
+                s.add(f);
+            }
+        }
+    }
+    s
+}
+
 /// Unix seconds now.
 pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
@@ -554,8 +582,8 @@ mod tests {
     #[test]
     fn entries_round_trip() {
         let es = [
-            Entry::Filter(FilterRun { ts: 5, filter: "git-log".into(), raw_bytes: 2725, filtered_bytes: 963, exit: 0 }),
-            Entry::Filter(FilterRun { ts: 6, filter: "cargo-test".into(), raw_bytes: 10, filtered_bytes: 10, exit: -1 }),
+            Entry::Filter(FilterRun { ts: 5, filter: "git-log".into(), raw_bytes: 2725, filtered_bytes: 963, exit: 0, agent: None, session: None }),
+            Entry::Filter(FilterRun { ts: 6, filter: "cargo-test".into(), raw_bytes: 10, filtered_bytes: 10, exit: -1, agent: Some("codex".into()), session: Some("thread-1".into()) }),
             Entry::ReadDedup { ts: 8, session: "s".into(), path: "C:/p/a.rs".into(), bytes: 4096 },
             Entry::Turn { ts: 7, session: "s".into(), model: "claude-haiku-5-5".into(), usage: turn(1, 2, 3, 4, 0.5) },
         ];
@@ -565,6 +593,19 @@ mod tests {
         assert_eq!(Entry::parse(""), None);
         assert_eq!(Entry::parse("{\"kind\":\"later\"}"), None);
         assert_eq!(Entry::parse("not json"), None);
+        let legacy = Entry::parse(r#"{"kind":"filter","ts":1,"filter":"git-log","raw":20,"filtered":10,"exit":0}"#).unwrap();
+        assert!(matches!(legacy, Entry::Filter(FilterRun { agent: None, session: None, .. })), "{legacy:?}");
+    }
+
+    #[test]
+    fn filter_savings_can_be_scoped_to_an_agent() {
+        let run = |ts, agent: Option<&str>, raw, filtered| Entry::Filter(FilterRun { ts, filter: "git-log".into(), raw_bytes: raw, filtered_bytes: filtered, exit: 0, agent: agent.map(str::to_owned), session: agent.map(|_| "session".into()) });
+        let entries = [run(10, Some("codex"), 4000, 1000), run(11, Some("claude"), 2000, 500), run(12, None, 1000, 250)];
+        let codex = filter_summary_for_agent(&entries, 0, "codex");
+        assert_eq!((codex.runs, codex.raw_bytes, codex.filtered_bytes, codex.saved_bytes()), (1, 4000, 1000, 3000));
+        let recent = filter_summary_for_agent(&entries, 11, "codex");
+        assert_eq!((recent.runs, recent.saved_bytes()), (0, 0));
+        assert_eq!(filter_summary(&entries, 0).runs, 3, "the existing all-agent view still includes legacy records");
     }
 
     #[test]
@@ -572,7 +613,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("sub").join("ledger.jsonl");
         assert!(read(&p).is_empty());
-        let run = |ts, f: &str, raw, filtered| Entry::Filter(FilterRun { ts, filter: f.into(), raw_bytes: raw, filtered_bytes: filtered, exit: 0 });
+        let run = |ts, f: &str, raw, filtered| Entry::Filter(FilterRun { ts, filter: f.into(), raw_bytes: raw, filtered_bytes: filtered, exit: 0, agent: None, session: None });
         append(&p, &run(10, "git-log", 4000, 1000)).unwrap();
         append(&p, &Entry::Turn { ts: 11, session: "s".into(), model: "m".into(), usage: turn(1, 0, 0, 1, 0.0) }).unwrap();
         append(&p, &run(20, "git-log", 400, 400)).unwrap();
@@ -594,7 +635,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("ledger.jsonl");
         std::fs::write(&p, vec![b'x'; ROTATE_BYTES as usize + 1]).unwrap();
-        append(&p, &Entry::Filter(FilterRun { ts: 1, filter: "generic".into(), raw_bytes: 1, filtered_bytes: 1, exit: 0 })).unwrap();
+        append(&p, &Entry::Filter(FilterRun { ts: 1, filter: "generic".into(), raw_bytes: 1, filtered_bytes: 1, exit: 0, agent: None, session: None })).unwrap();
         assert_eq!(read(&p).len(), 1);
         assert!(d.path().join("ledger.1.jsonl").is_file());
     }

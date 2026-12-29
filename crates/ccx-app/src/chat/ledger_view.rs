@@ -7,21 +7,25 @@ use super::*;
 const REFRESH: Duration = Duration::from_secs(5);
 
 /// The last 24 hours of filter runs, cached across frames and windows.
-fn filter_summary_24h() -> ccx_usage::FilterSummary {
-    static CACHE: std::sync::Mutex<Option<(Instant, ccx_usage::FilterSummary)>> = std::sync::Mutex::new(None);
+fn filter_summary_24h(codex: bool) -> ccx_usage::FilterSummary {
+    static CACHE: std::sync::Mutex<Option<(Instant, ccx_usage::FilterSummary, ccx_usage::FilterSummary)>> = std::sync::Mutex::new(None);
     let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, s)) = g.as_ref() {
+    if let Some((at, all, codex_only)) = g.as_ref() {
         if at.elapsed() < REFRESH {
-            return s.clone();
+            return if codex { codex_only.clone() } else { all.clone() };
         }
     }
-    let s = if cfg!(test) {
-        ccx_usage::FilterSummary::default() // tests must never read the real %APPDATA%
+    let (all, codex_only) = if cfg!(test) {
+        (ccx_usage::FilterSummary::default(), ccx_usage::FilterSummary::default()) // tests must never read the real %APPDATA%
     } else {
-        ccx_usage::default_path().map(|p| ccx_usage::filter_summary(&ccx_usage::read(&p), ccx_usage::now().saturating_sub(24 * 3600))).unwrap_or_default()
+        ccx_usage::default_path().map(|p| {
+            let entries = ccx_usage::read(&p);
+            let since = ccx_usage::now().saturating_sub(24 * 3600);
+            (ccx_usage::filter_summary(&entries, since), ccx_usage::filter_summary_for_agent(&entries, since, "codex"))
+        }).unwrap_or_default()
     };
-    *g = Some((Instant::now(), s.clone()));
-    s
+    *g = Some((Instant::now(), all.clone(), codex_only.clone()));
+    if codex { codex_only } else { all }
 }
 
 /// Refused reads of the last 24 hours (count, estimated bytes, the latest few), cached like the filter summary.
@@ -80,7 +84,7 @@ impl ChatView {
     pub(super) fn ledger_rows(&self) -> Vec<AnyElement> {
         let row = |k: &str, v: String| div().flex().items_baseline().justify_between().gap_2().child(div().flex_none().text_color(theme::dim()).child(k.to_owned())).child(div().min_w_0().truncate().child(ui::ellipsis(v)));
         let claude = self.agent == ccx_session::Agent::Claude;
-        let lines = ledger_lines(&self.transcript.ledger, claude, crate::filter_cmd::status(&self.settings), &filter_summary_24h());
+        let lines = ledger_lines(&self.transcript.ledger, claude, crate::filter_cmd::status(&self.settings), &filter_summary_24h(!claude));
         let mut rows: Vec<AnyElement> = lines.into_iter().map(|(k, v)| row(k, v).into_any_element()).collect();
         // Read dedup works on Claude's Read tool; Codex reads files through its shell.
         if !claude {
@@ -121,7 +125,7 @@ mod ledger_tests {
         assert_eq!(ledger_lines(&l, true, "on", &none), vec![("Output filter", "on".to_owned())]);
         l.push(ccx_usage::TurnUsage { input: 4, output: 153, cache_write: 17_843, cache_read: 45_120, cost_usd: 0.0041, duration_ms: 1 });
         let mut saved = ccx_usage::FilterSummary::default();
-        saved.add(&ccx_usage::FilterRun { ts: 0, filter: "git-log".into(), raw_bytes: 40_000, filtered_bytes: 8_000, exit: 0 });
+        saved.add(&ccx_usage::FilterRun { ts: 0, filter: "git-log".into(), raw_bytes: 40_000, filtered_bytes: 8_000, exit: 0, agent: None, session: None });
         assert_eq!(ledger_lines(&l, false, "on", &none)[2], ("Turns", "1".to_owned()), "a ChatGPT plan has no price per turn");
         let rows = ledger_lines(&l, true, "on", &saved);
         let get = |k: &str| rows.iter().find(|r| r.0 == k).map(|r| r.1.clone()).unwrap();
