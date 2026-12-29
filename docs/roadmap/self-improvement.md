@@ -35,9 +35,12 @@ only list such files are still there.
 S13 (a learned file map) is not built: replayed, the files named from earlier sessions are barely better than the most
 edited ones, and 15 % of them get edited ([finding](../findings/file-map-2026-12-28.md)).
 
+S14 (savers must earn their place) is [built](../design/automation.md#w6-self-improvement-loop) for the three that can
+be judged from sessions; open for it: one is changed or removed because of its own figures (at the
+[first run](../findings/earned-2026-12-28.md) none qualifies), and the token cost of a refusal's extra step.
+
 | # | Idea | Evidence | How | Done when |
 |---|---|---|---|---|
-| S14 | **Every guard and filter must earn its place.** Each records what it saved and what it cost, and proposes its own removal | In 8 of 19 bulk-output refusals Claude then fetched more than was refused ([2026-12-26](../findings/retro-audit-2026-12-26.md)) | The rule of retiring CLAUDE.md lines, applied to ccx's own features, filed through S1 | One feature is changed or removed because of its own figures |
 | S15 | **A retro per failure, not per session.** Once a failure has hit several sessions, one retro gets every example of it | 2 of 13 rejections say "not enough evidence" | Start from the recurring signatures that are already counted; the session retro stays for corrections and interrupts | More of its proposals are accepted than of session retros |
 | S4 | **Escalate a rule that is ignored** to a check ccx runs itself: a user-approved pattern over a tool call that warns or refuses once, with the rule's text | A retro line was added because an existing read-first rule was still broken (3 failed edits) | Declarative patterns only (tool, regex, message), run by ccx's existing hooks; never a shell command. Count the refused turns against the failures avoided, and drop patterns that do not pay | A repeat offence is stopped before it runs, with an off switch per pattern |
 | S5 | **Give accepted notes something to do:** "Start a session for this" or "Add to backlog" | 5 accepted notes changed no file and started no work | A button on the note; the prompt is the note and its evidence | No accepted note is left without an action or a "done" |

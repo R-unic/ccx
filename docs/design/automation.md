@@ -262,6 +262,14 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     back; it is never offered for removal (step 5), since "no fewer than before" is what a good merge looks like, and
     cannot be tried (step 13). The same set of lines is never filed twice; a different set can be. Costs about 140 more
     prompt tokens in a retro of such a project. Not measured yet: whether real retros propose good merges.
+15. **Savers must pay** (`earned`; built 2026-12-28; no tokens). With step 11, the sessions written in the last 30 days
+    are read for what each saver did: the bulk-output refusal, read-dedup and ccx's output filter. A firing is undone
+    when a later call fetched what was held back: the refused command run again, or as many characters fetched from its
+    files within 6 calls; a refused file read within 3; a saved full output opened. One that fired 10 times or more and
+    was undone 40 % of the time or more becomes a task for ccx with its figures; its removal or change is then a
+    developer's call. Commit and lock guards are not judged: a clash that was prevented leaves nothing to count. A filter
+    bypass typed up front (`CCX_RAW=1`, `rtk proxy`) cannot be told from rtk's and is not counted. The example
+    `self_audit` prints the three tallies ([first figures](../findings/earned-2026-12-28.md)).
 
 **Guardrails.** Transcripts may contain injected text, so proposals are data and are never executed. Broad or
 destructive allow rules are dropped whatever the model says; proposed workflows are manual-trigger only with narrow
