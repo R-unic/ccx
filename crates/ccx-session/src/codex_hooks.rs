@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// `value` as an inline TOML value. Strings use JSON's escapes, which TOML basic strings share.
 pub fn toml_inline(value: &Value) -> String {
@@ -54,25 +55,45 @@ pub fn trust_from_list(result: &Value) -> Option<String> {
     (!entries.is_empty()).then(|| format!("hooks.state={{ {} }}", entries.join(", ")))
 }
 
-static CACHE: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
+/// Each answer and when it was found.
+static CACHE: Mutex<Option<HashMap<String, (Option<String>, Instant)>>> = Mutex::new(None);
 
-/// The `hooks.state` override for a process started with `spec` (which already carries the hook overrides), found with
-/// one hidden no-turn `hooks/list` run in `cwd`. Blocks about a process start; cached per spec, failures too, so a
-/// broken Codex costs one try. `None` means the hooks would not run, so the caller should leave them off.
+/// How long a failed lookup is believed: long enough that a broken Codex is not asked again for every session, short
+/// enough that one slow start does not leave the hooks off until ccx ends.
+const FAILURE_KEPT: Duration = Duration::from_secs(60);
+
+/// What the answer depends on: the program, its hook overrides and the login's folder. Not the working folder, and not
+/// the rest of the environment, which differ between sessions that get the same trust.
+fn key(spec: &SpawnSpec) -> String {
+    let home = spec.env.iter().rev().find(|(k, _)| k == "CODEX_HOME").map(|(_, v)| v);
+    format!("{:?} {:?} {home:?}", spec.program, spec.args)
+}
+
+fn cached(key: &str) -> Option<Option<String>> {
+    let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let (v, at) = cache.as_ref()?.get(key)?;
+    (v.is_some() || at.elapsed() < FAILURE_KEPT).then(|| v.clone())
+}
+
+/// The `hooks.state` override for processes with the hook overrides of `spec`, found with one hidden no-turn
+/// `hooks/list` run in `cwd`. Blocks about a process start (about 8 s on a cold Codex); cached, see [`key`]. `None`
+/// means the hooks would not run, so the caller should leave them off.
 pub fn trust_state(spec: &SpawnSpec, cwd: &std::path::Path) -> Option<String> {
-    let key = format!("{:?}", spec);
-    if let Some(v) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(&key) {
-        return v.clone();
+    let key = key(spec);
+    if let Some(v) = cached(&key) {
+        return v;
     }
+    let began = Instant::now();
     let cwd = cwd.to_string_lossy().into_owned();
     let v = crate::codex_history::call_spec(spec, |id| json!({"id": id, "method": "hooks/list", "params": {"cwds": [cwd]}}).to_string()).ok().and_then(|r| trust_from_list(&r));
-    CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(key, v.clone());
+    ccx_log::info!("codex hook trust looked up in {} ms, found={}", began.elapsed().as_millis(), v.is_some());
+    CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(key, (v.clone(), Instant::now()));
     v
 }
 
 /// Whether [`trust_state`] would answer from its cache, without starting a process.
 pub fn is_cached(spec: &SpawnSpec) -> bool {
-    CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|c| c.contains_key(&format!("{spec:?}")))
+    cached(&key(spec)).is_some()
 }
 
 /// Specs whose lookup is running on a worker (see [`trust_in_background`]).
@@ -86,7 +107,7 @@ pub fn lookups_running() -> bool {
 /// Fill the cache for `spec` on a worker thread so a caller on the UI thread never waits for the process start, then
 /// run `done` (wake the window). Does nothing when cached or already running, and then never calls `done`.
 pub fn trust_in_background(spec: SpawnSpec, cwd: std::path::PathBuf, done: impl FnOnce() + Send + 'static) {
-    let key = format!("{spec:?}");
+    let key = key(&spec);
     {
         let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
         if running.contains(&key) || is_cached(&spec) {
@@ -150,6 +171,14 @@ mod tests {
         assert!(is_cached(&spec));
         assert_eq!(trust_state(&spec, std::path::Path::new(".")), None);
         trust_in_background(spec, ".".into(), || panic!("cached: nothing to wait for"));
+    }
+
+    #[test]
+    fn one_answer_serves_every_folder_and_environment_but_not_another_login() {
+        let spec = SpawnSpec::new(std::path::Path::new("codex")).arg("app-server");
+        assert_eq!(key(&spec), key(&spec.clone().cwd("C:\\elsewhere").env("PATH", "x")));
+        assert_ne!(key(&spec), key(&spec.clone().env("CODEX_HOME", "C:\\login-2")));
+        assert_ne!(key(&spec), key(&spec.clone().arg("-c")));
     }
 
     #[test]

@@ -255,6 +255,28 @@ impl ChatView {
         self.start_session(true);
     }
 
+    /// Look Codex's hook trust up when ccx starts, for each ChatGPT login in use. A cold Codex takes about 8 s to answer,
+    /// and a message sent before the answer is known runs a lookup of its own with the window frozen.
+    pub(super) fn warm_codex_trust(&self) {
+        let env = self.spawn_env();
+        for (login, codex) in self.codex_programs() {
+            if codex.program.file_stem().is_some_and(|s| s == "mock-claude") {
+                continue;
+            }
+            let mut cfg = SessionConfig::new(&codex.program, &self.cwd);
+            cfg.agent = ccx_session::Agent::Codex;
+            cfg.codex_hooks = crate::filter_cmd::codex_hook_groups(&self.settings);
+            cfg.env = env.iter().map(|(k, v)| (k.into(), v.into())).collect();
+            if let Some(home) = self.login_home(login) {
+                cfg.env.push(("CODEX_HOME".into(), home.into_os_string()));
+            }
+            if cfg.needs_codex_trust_lookup() {
+                let w = self.waker.clone();
+                cfg.lookup_codex_trust_in_background(move || w.wake());
+            }
+        }
+    }
+
     /// Send what the user typed. If it is not taken (session cap reached, spawn failed, ...) it goes back into the
     /// message box instead of being lost.
     pub(super) fn send_typed(&mut self, text: String, cx: &mut Context<Self>) {
@@ -286,9 +308,13 @@ impl ChatView {
         self.restart_before_send();
         let began = Instant::now();
         let started = self.ensure_session();
-        // The window is frozen for this long: a process start on the UI thread shows up here.
-        if began.elapsed() > Duration::from_millis(50) {
-            ccx_log::warn!("submit uid={} waited {} ms for the session to start", self.uid, began.elapsed().as_millis());
+        // The window is frozen for this long: a process start on the UI thread shows up here. Windows takes 50-250 ms to
+        // start `claude.exe`, so only a longer wait is a fault for the weekly check of ccx's log to report.
+        let waited = began.elapsed();
+        if waited > Duration::from_millis(250) {
+            ccx_log::warn!("submit uid={} waited {} ms for the session to start", self.uid, waited.as_millis());
+        } else if waited > Duration::from_millis(50) {
+            ccx_log::info!("submit uid={} waited {} ms for the session to start", self.uid, waited.as_millis());
         }
         if !started {
             cx.notify();

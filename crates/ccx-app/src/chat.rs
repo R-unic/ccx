@@ -1486,6 +1486,7 @@ impl ChatView {
         this.worktree = this.settings.worktree_default();
         this.launch = defaults::LaunchFlags::of(&this.opts, &this.settings);
         this.refresh_saved(cx);
+        this.warm_codex_trust();
         this.load_recent_folders(cx);
         this.watch_self_audit(cx);
         if !cfg!(test) && !this.opts.claude.file_stem().is_some_and(|s| s == "mock-claude") {

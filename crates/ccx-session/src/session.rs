@@ -369,12 +369,18 @@ impl SessionConfig {
     /// A Codex start would have to look up its hook trust first (a hidden process run, about 3 s). Nothing to wait for
     /// when no hooks are set, trust is given, or the answer is cached.
     pub fn needs_codex_trust_lookup(&self) -> bool {
-        self.agent == crate::agent::Agent::Codex && !self.codex_hooks.is_empty() && self.codex_trust.is_none() && !crate::codex_hooks::is_cached(&self.spec())
+        self.agent == crate::agent::Agent::Codex && !self.codex_hooks.is_empty() && self.codex_trust.is_none() && !crate::codex_hooks::is_cached(&self.trust_probe())
+    }
+
+    /// What the trust lookup runs: the program with the hook overrides. MCP servers have no part in it, and the peers
+    /// server carries a secret of the session, which would give every session a lookup of its own.
+    fn trust_probe(&self) -> SpawnSpec {
+        SessionConfig { mcp_config: None, codex_trust: None, ..self.clone() }.spec()
     }
 
     /// Start that lookup on a worker and run `done` when it ends, so a caller on the UI thread does not wait for it.
     pub fn lookup_codex_trust_in_background(&self, done: impl FnOnce() + Send + 'static) {
-        crate::codex_hooks::trust_in_background(self.spec(), self.cwd.clone(), done);
+        crate::codex_hooks::trust_in_background(self.trust_probe(), self.cwd.clone(), done);
     }
 
     fn spec(&self) -> SpawnSpec {
@@ -710,8 +716,7 @@ impl Session {
         if config.agent == crate::agent::Agent::Codex && !config.codex_hooks.is_empty() && config.codex_trust.is_none() {
             // A hook Codex has not been told to trust never runs: look its hash up (one hidden no-turn process, cached),
             // and leave the hooks off if that fails.
-            let probe = config.spec();
-            config.codex_trust = crate::codex_hooks::trust_state(&probe, &config.cwd);
+            config.codex_trust = crate::codex_hooks::trust_state(&config.trust_probe(), &config.cwd);
             if config.codex_trust.is_none() {
                 ccx_log::warn!("codex hooks not trusted; starting without them");
                 config.codex_hooks.clear();
