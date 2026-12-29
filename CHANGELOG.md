@@ -2,6 +2,17 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.70.0] - 2026-12-29
+
+### Features
+
+- Make spawned agents stand out in the transcript (`dccf135`)
+- agents: Attribute Codex hook usage (`a96a4b6`)
+
+### Fixes
+
+- Keep image previews when a session is reopened (`0d446b4`)
+
 ## [0.69.0] - 2026-12-29
 
 ### Features
