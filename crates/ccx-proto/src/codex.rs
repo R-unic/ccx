@@ -4,8 +4,9 @@
 //! Mapping: `agentMessage` items stream as text blocks, `reasoning` as thinking, `commandExecution` as a `Bash` tool
 //! (input at start, result at completion), `fileChange` as `Edit`, `mcpToolCall` as `mcp__<server>__<tool>`; approval
 //! server requests become `can_use_tool` control requests; `turn/completed` becomes a `result`. A finished plan and
-//! Codex's non-blocking questions become the same requests as Claude's `ExitPlanMode` and `AskUserQuestion`, raised once
-//! the turn is over ([`OFFER`]); [`Translator::answer`] builds the reply to every request that waits for one.
+//! Codex's non-blocking questions become the same requests as Claude's `ExitPlanMode` and `AskUserQuestion`, which expect
+//! no reply ([`OFFER`]): the plan once the turn is over, a question as soon as it is asked. [`Translator::answer`] builds
+//! the reply to every request that waits for one.
 
 use crate::{BlockStart, ControlKind, ControlRequest, Event, InitInfo, ParseError, Parsed, RateLimit, ToolPermissionRequest, ToolResult, TurnResult, UserMessage};
 use serde_json::{json, Value};
@@ -122,6 +123,11 @@ fn parsed(event: Event) -> Parsed {
 
 fn s(v: &Value) -> String {
     v.as_str().unwrap_or("").to_owned()
+}
+
+/// A request nothing waits for a reply to ([`OFFER`]).
+fn offer(p: ToolPermissionRequest) -> Parsed {
+    parsed(Event::ControlRequest(ControlRequest { request_id: format!("{OFFER}{}", p.tool_use_id), kind: ControlKind::CanUseTool(p) }))
 }
 
 impl Translator {
@@ -361,10 +367,7 @@ impl Translator {
                 // The turn's id is what `thread/fork` takes to go back to here.
                 ev.push(Parsed { uuid: self.turn_id.take().or_else(|| p["turn"]["id"].as_str().map(str::to_owned)), ..parsed(Event::Result(r)) });
                 // After the result, which clears whatever still waited.
-                for o in offers.into_iter().filter(|_| done) {
-                    let request_id = format!("{OFFER}{}", o.tool_use_id);
-                    ev.push(parsed(Event::ControlRequest(ControlRequest { request_id, kind: ControlKind::CanUseTool(o) })));
-                }
+                ev.extend(offers.into_iter().filter(|_| done).map(offer));
                 self.requests.clear();
             }
             "error" => {
@@ -448,7 +451,8 @@ impl Translator {
                     ev.push(parsed(Event::BlockStop { index: o.index }));
                 }
                 if let Some(input) = questions(item) {
-                    self.offers.push(ToolPermissionRequest { tool_name: "AskUserQuestion".into(), tool_use_id: id, input, description: None, decision_reason: None, permission_suggestions: vec![] });
+                    // Raised now, not when the turn ends: Codex goes on working, and picks for itself if no answer comes.
+                    ev.push(offer(ToolPermissionRequest { tool_name: "AskUserQuestion".into(), tool_use_id: id, input, description: None, decision_reason: None, permission_suggestions: vec![] }));
                 }
             }
             // Plan mode's result: reviewed like Claude's `ExitPlanMode`.
@@ -1294,12 +1298,13 @@ mod tests {
     }
 
     #[test]
-    fn a_recorded_plan_and_question_are_offered_once_the_turn_is_over() {
+    fn a_recorded_question_is_offered_at_once_and_the_plan_once_the_turn_is_over() {
         let e = recorded(include_str!("../../../fixtures/codex/plan_mode.jsonl"));
         let end = e.iter().position(|e| matches!(e, Event::Result(_))).unwrap();
         let o = offers(&e);
         assert_eq!(o.iter().map(|o| o.2.tool_name.as_str()).collect::<Vec<_>>(), ["AskUserQuestion", "ExitPlanMode"]);
-        assert!(o.iter().all(|o| o.0 > end), "raised after the result, which clears what waited");
+        assert!(o[0].0 < end, "Codex goes on beside its question, and picks for itself when no answer comes");
+        assert!(o[1].0 > end, "the plan is reviewed when the turn is over");
         assert!(o[1].2.input["plan"].as_str().unwrap().starts_with("# Create `hello.txt`"));
         // The plan has a row of its own, finished.
         let row = e.iter().position(|e| matches!(e, Event::BlockStart { block: BlockStart::ToolUse { name, .. }, .. } if name == "ExitPlanMode")).unwrap();

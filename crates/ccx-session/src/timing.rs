@@ -144,7 +144,11 @@ impl TurnClock {
         run.advance(at);
         // A sub-agent asks through the same request, so those count whoever sent them.
         if let Event::ControlRequest(r) = &p.event {
+            // An offer holds nothing up: the agent goes on, so the time is not spent waiting for the person.
             if let ControlKind::CanUseTool(t) = &r.kind {
+                if r.request_id.starts_with(ccx_proto::codex::OFFER) {
+                    return None;
+                }
                 run.asks.push(Ask { request_id: r.request_id.clone(), tool_use_id: t.tool_use_id.clone(), tool: t.tool_name.clone(), since: at });
             }
             return None;

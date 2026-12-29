@@ -113,6 +113,37 @@ fn a_question_is_answered_by_the_next_message(cx: &mut TestAppContext) {
     let _ = std::fs::remove_file(&turns);
 }
 
+/// Codex goes on working beside its question: the card is up during the turn, and the pick (or the skip) joins it.
+#[gpui::test]
+fn a_question_is_answered_into_the_running_turn(cx: &mut TestAppContext) {
+    let (replies, threads) = (log("ask-running"), log("ask-thread"));
+    let (view, cx) = open_env(cx, vec![("MOCK_CLAUDE_RESPONSES_LOG".into(), replies.clone().into()), ("MOCK_CLAUDE_THREADS_LOG".into(), threads.clone().into())]);
+    for (n, skip) in [(1, false), (2, true)] {
+        send(&view, cx, "a question, then wait");
+        wait(&view, cx, "the question", |v| !v.transcript.permissions.is_empty());
+        view.update_in(cx, |v, w, cx| {
+            assert!(v.busy(), "the turn still runs");
+            v.ask_sync(cx);
+            if skip {
+                v.ask_decline(w, cx);
+            } else {
+                v.ask.as_mut().unwrap().pick(1);
+                v.ask_submit(w, cx);
+            }
+            assert!(v.transcript.permissions.is_empty() && !v.ask_showing());
+        });
+        wait(&view, cx, "the end of the turn", |v| idle(v) && v.turns == n);
+    }
+    let steered: Vec<Value> = logged(&replies).iter().map(|p| p["input"][0]["text"].clone()).collect();
+    assert_eq!(steered.len(), 2);
+    assert_eq!(steered[0], "Spaces");
+    assert!(steered[1].as_str().unwrap().contains("declined to answer"));
+    assert_eq!(view.read_with(cx, |v, _| users(v)), ["a question, then wait", "Spaces", "a question, then wait"]);
+    assert!(logged(&threads)[0]["params"]["developerInstructions"].as_str().unwrap().contains("Never answer your own question"));
+    let _ = std::fs::remove_file(&replies);
+    let _ = std::fs::remove_file(&threads);
+}
+
 /// "Tell ChatGPT what to do instead": a refusal ends a Codex turn, so the words follow as a message.
 #[gpui::test]
 fn a_refusal_with_words_sends_them_next(cx: &mut TestAppContext) {

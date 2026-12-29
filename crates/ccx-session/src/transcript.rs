@@ -720,7 +720,8 @@ impl Transcript {
                 let repeats_reply = !reply.trim().is_empty() && r.result.as_deref().is_some_and(|t| t.trim() == reply.trim());
                 self.close_open_blocks();
                 self.abort_running_tools();
-                self.permissions.clear();
+                // A question asked without waiting outlives a turn that ended well: the next message answers it.
+                self.permissions.retain(|p| p.is_offer() && r.subtype == "success");
                 let interrupted = std::mem::take(&mut self.interrupted);
                 if r.is_error && !interrupted && repeats_reply {
                     let why = r.error_detail.as_ref().map(|d| format!(" ({d})")).unwrap_or_default();

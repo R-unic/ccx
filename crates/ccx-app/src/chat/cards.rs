@@ -157,7 +157,7 @@ impl ChatView {
         let (done, total) = (list.done(), list.items.len());
         // Only the newest list can still be worked on.
         let latest = n + 1 == self.task_lists.len();
-        let waiting = latest && !self.transcript.permissions.is_empty();
+        let waiting = latest && self.agent_waits();
         let running = latest && list.open() && self.tasks_working() && !waiting;
         let collapsed = self.tasks_collapsed.contains(&item_ix);
         let (label, mark, color) = if done == total {
@@ -238,9 +238,15 @@ impl ChatView {
             .into_any_element()
     }
 
+    /// The agent is stopped on the person. Not while it works on beside a question it asked without waiting.
+    fn agent_waits(&self) -> bool {
+        let p = &self.transcript.permissions;
+        !p.is_empty() && !(self.busy() && p.iter().all(|p| p.is_offer()))
+    }
+
     /// What the session is doing right now, for the top bar while busy.
     pub(super) fn activity_label(&self) -> String {
-        if !self.transcript.permissions.is_empty() {
+        if self.agent_waits() {
             return "Waiting for approval".into();
         }
         if self.transcript.status == "compacting" {
@@ -304,7 +310,7 @@ impl ChatView {
                             .items_center()
                             .gap_1()
                             .flex_none()
-                            .children((busy && self.transcript.permissions.is_empty()).then(|| {
+                            .children((busy && !self.agent_waits()).then(|| {
                                 div()
                                     .flex()
                                     .items_center()

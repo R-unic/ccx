@@ -6,12 +6,20 @@
 //! multi-select question are joined with ", ", and free text ("Other") is sent as the label. Declining is a deny.
 //!
 //! Codex's questions come in the same shape (`ccx_proto::codex`). One it asked without waiting is an offer
-//! (`PendingPermission::is_offer`): the answer is sent as the next message.
+//! (`PendingPermission::is_offer`): the answer joins the turn still running, or is sent as the next message.
 
 use super::*;
 use serde_json::Map;
 
 pub(super) const ASK_TOOL: &str = "AskUserQuestion";
+/// Added to every ChatGPT session's instructions: its question tool returns at once, and left alone it waits a few
+/// seconds and picks for the person.
+pub(super) const CODEX_PROMPT: &str = "\
+# Questions to the person (from the ccx app)
+- `request_user_input_async` does not wait: the answer comes later, as a message. Never answer your own question or take \
+silence for a choice, and do not sleep waiting for it. Go on only with work no answer could change; when none is left, \
+end your turn.
+";
 const DECLINED: &str = "The user declined to answer the question(s). Continue without the answers, or ask in plain text.";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -206,8 +214,14 @@ impl ChatView {
         let Some((v, reply)) = self.ask.as_ref().filter(|a| a.request_id == p.request_id).and_then(|a| Some((a.updated_input(&p.input)?, a.reply_text()))) else { return };
         self.ask = None;
         if p.is_offer() {
-            // Nobody waits for this answer: it is the next message.
-            self.send_typed(reply, cx);
+            // Nobody waits for this answer: it joins the turn still running, or is the next message.
+            let id = p.request_id.clone();
+            if !self.steer_offer(&id, &reply) {
+                self.send_typed(reply, cx);
+            } else {
+                self.transcript.push_user(&reply);
+                cx.notify();
+            }
             return w.focus(&self.composer.focus_handle(cx));
         }
         // Show the answer as the user's own message; the CLI already gets it through the tool result.
@@ -218,8 +232,26 @@ impl ChatView {
 
     pub(super) fn ask_decline(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.ask = None;
-        self.answer_permission(Decision::Deny(DECLINED.into()), cx);
+        let offer = self.transcript.permissions.first().filter(|p| p.is_offer()).map(|p| p.request_id.clone());
+        // A turn still running is told, or it goes on waiting for the answer.
+        if offer.is_some_and(|id| self.steer_offer(&id, DECLINED)) {
+            self.transcript.push_notice(Notice::Info("Question skipped".into()));
+            cx.notify();
+        } else {
+            self.answer_permission(Decision::Deny(DECLINED.into()), cx);
+        }
         w.focus(&self.composer.focus_handle(cx));
+    }
+
+    /// Hand `text` to the running turn as the answer to the open question `id`, and put its card away. `false` when no
+    /// turn takes it.
+    fn steer_offer(&mut self, id: &str, text: &str) -> bool {
+        let taken = self.busy() && self.session.as_ref().is_some_and(|s| s.steer_text(text).unwrap_or(false));
+        if taken {
+            ccx_log::info!("question answered into the running turn uid={}", self.uid);
+            self.transcript.close_offers(Some(id));
+        }
+        taken
     }
 
     pub(super) fn ask_modal(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {

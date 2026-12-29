@@ -537,7 +537,14 @@ fn codex_plan_mode_ends_in_a_plan_to_review() {
 #[test]
 fn codex_questions_are_asked_with_the_question_card() {
     let mut h = codex(&[]);
-    // Asked without waiting: the card comes when the turn is over.
+    // Asked without waiting: the card comes at once, while the turn goes on.
+    h.s.send_user_text("a question, then wait").unwrap();
+    h.until("the question", |t| !t.permissions.is_empty());
+    assert!(h.t.permissions[0].is_offer() && h.s.is_busy() && h.t.last_result.is_none());
+    assert!(h.s.steer_text("Spaces").unwrap(), "the answer joins the turn");
+    h.t.close_offers(None);
+    h.until("result", |t| t.last_result.is_some());
+    // Unanswered when the turn ends: the card stays for the next message.
     turn(&mut h, "a question please");
     h.until("the question", |t| !t.permissions.is_empty());
     let p = h.t.permissions[0].clone();

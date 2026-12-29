@@ -2,8 +2,8 @@
 //!
 //! One thread, one turn at a time. A turn's text picks the behaviour: containing `approve`, it asks for approval of a
 //! command and answers with what was decided; `wait`, it streams and waits for `turn/interrupt` (or ends with "steered" on
-//! `turn/steer`); `patch`, it reports one file change; `question`, it asks one without waiting; `form`, it asks one and
-//! waits; `unknown`, it sends a request no client knows; `limit`, it fails on a used-up plan; `checklist`, it writes one.
+//! `turn/steer`); `patch`, it reports one file change; `question`, it asks one without waiting (with `wait` too, the turn
+//! goes on beside it); `form`, it asks one and waits; `unknown`, it sends a request no client knows; `limit`, it fails on a used-up plan; `checklist`, it writes one.
 //! In plan mode any other text gets a plan. Anything else is answered `pong`. `MOCK_CLAUDE_RESPONSES_LOG` receives every
 //! reply the client sends to a request, and `MOCK_CLAUDE_TURNS_LOG` the params of every `turn/start`, one JSON object per
 //! line. `MOCK_CLAUDE_THREADS_LOG` gets `{"method", "params"}` of every request that opens, copies, compacts or reviews one.
@@ -153,7 +153,8 @@ pub fn run() {
                     let q = json!({"id": "q1", "type": "agentMessage", "text": "Tabs or spaces?\n- Tabs\n- Spaces", "delivery": "async", "questions": [{"title": "Tabs or spaces?", "options": ["Tabs", "Spaces"]}]});
                     notify("item/started", json!({"item": q}));
                     notify("item/completed", json!({"item": q}));
-                    "completed"
+                    // "a question, then wait": the turn goes on beside it.
+                    if text.contains("wait") { wait_for_interrupt(&mut lines) } else { "completed" }
                 } else if text.contains("form") {
                     let q = json!([{"id": "style", "header": "Style", "question": "Tabs or spaces?", "options": [{"label": "Tabs", "description": ""}, {"label": "Spaces", "description": ""}]}]);
                     send(json!({"id": 901, "method": "item/tool/requestUserInput", "params": {"itemId": "ask1", "turnId": turn, "questions": q}}));
