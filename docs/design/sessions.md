@@ -332,6 +332,10 @@ These have not been profiled: see [../roadmap/performance.md](../roadmap/perform
 `ccx-history` reads `~/.claude/projects` and never writes to it. Pins, archive, names, the last folder and per-folder
 environment variables are in `state.json`. Renames are ccx's own; CLI `custom-title` lines are read.
 
+A reopened session draws the images the file holds: a tool result's (Read on a picture, screenshots) under its row, and
+those attached to a message with that message. A message of only images keeps its row. The file has no names for
+attached images, so their full-size view has no caption there. A ChatGPT thread gives back attached images only.
+
 ## Accounts (M5)
 
 - `ccx-accounts` wraps `cswap list/status --json`. The Accounts page and composer chip show 5-hour and weekly bars,
