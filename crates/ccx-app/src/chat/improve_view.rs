@@ -2,8 +2,8 @@
 //!
 //! * a trend of friction and wasted context over the folder's recent sessions, with a marker where each accepted
 //!   change landed, so "did it help" is visible rather than a single number;
-//! * the proposals waiting for review (Accept / Edit / Reject), the changes in use (Revert, friction before and
-//!   after), and what was rejected (those are fed to later retros so the same idea is not proposed again);
+//! * the proposals waiting for review (Accept / Edit / Reject), the lines on trial, the changes in use (Revert,
+//!   friction before and after), and what was rejected (fed to later retros so it is not proposed again);
 //! * how each workflow has been doing (runs, completion, turns, cost), with Run.
 //!
 //! The context panel keeps only a one-line summary and a button that opens this. Numbers are computed off the UI
@@ -486,7 +486,7 @@ impl ChatView {
         }
         let items = &self.improve.inbox.items;
         let here = |p: &&Proposal| self.improve.is_here(&p.folder, &self.cwd);
-        let pending: Vec<&Proposal> = items.iter().filter(here).filter(|p| p.status == PStatus::Pending).collect();
+        let (trying, pending): (Vec<&Proposal>, Vec<&Proposal>) = items.iter().filter(here).filter(|p| p.status == PStatus::Pending).partition(|p| p.on_trial());
         let mut accepted: Vec<&Proposal> = items.iter().filter(here).filter(|p| p.in_use()).collect();
         accepted.sort_by_key(|p| std::cmp::Reverse(p.created_unix_ms));
         let mut dropped: Vec<&Proposal> = items.iter().filter(here).filter(|p| matches!(p.status, PStatus::Rejected { .. } | PStatus::Reverted { .. })).collect();
@@ -506,7 +506,7 @@ impl ChatView {
                 let w = data.audit.as_ref().map(|a| a.warnings());
                 tile("Audit warnings", w.map_or("n/a".to_owned(), |w| w.to_string()), Some("the loop checking itself".into()), w.filter(|w| *w > 0).map(|_| theme::warn()))
             },
-        ]).children(self.escapes_tile());
+        ]).children((!trying.is_empty()).then(|| tile("On trial", trying.len().to_string(), Some("not in CLAUDE.md yet".into()), None))).children(self.escapes_tile());
 
         let trend: Div = if self.improve_ui.loading && data.sessions.is_empty() {
             let bars = (0..30).map(|i| div().flex_1().child(ui::skeleton(i).w_full().h(px(18. + ((i * 29) % 19) as f32 * 4.))));
@@ -587,6 +587,11 @@ impl ChatView {
             })),
         ));
 
+        let trials = (!trying.is_empty()).then(|| {
+            let p = panel("On trial").child(empty("Given to every other new Claude session in this folder. Each stays out of CLAUDE.md until you add it."));
+            trying.iter().fold(p, |d, t| d.child(self.proposal_card(t, cx)))
+        });
+
         let mut in_use = panel("In use");
         if accepted.is_empty() {
             in_use = in_use.child(empty("Accepted proposals appear here with the friction before and after, and a Revert."));
@@ -632,6 +637,7 @@ impl ChatView {
             .child(tiles)
             .child(trend)
             .child(review)
+            .children(trials)
             .children(self.failures_panel(cx))
             .children(self.promotions_panel(&data.promotions, cx))
             .children(self.escapes_panel(cx))
@@ -762,6 +768,15 @@ check = \"cargo clippy\"
             let id = p.id;
             v.set_check_warn(id, true, cx);
             assert!(v.improve.inbox.get(id).unwrap().check.as_ref().unwrap().warn);
+        });
+        cx.run_until_parked();
+        // A line on trial is drawn in its own panel, and the card counts it apart from those waiting.
+        view.update(cx, |v, cx| {
+            let p = v.improve.inbox.items.iter_mut().find(|p| p.status == PStatus::Pending).unwrap();
+            p.trial_since = Some(1);
+            let counts = v.improve.counts(&v.cwd);
+            assert_eq!((counts.pending, counts.on_trial), (0, 1));
+            cx.notify();
         });
         cx.run_until_parked();
         view.update(cx, |v, cx| v.toggle_improve(cx));

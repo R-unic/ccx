@@ -63,17 +63,20 @@ pub(super) struct Improve {
     arms: HashMap<u64, (trial::Arms, String)>,
 }
 
-/// How many proposals wait or were accepted in one folder, and how many wait in other folders.
+/// How many proposals wait, are on trial or were accepted in one folder, and how many wait in other folders.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Counts {
+    /// Waiting for review; a line on trial is counted in `on_trial` instead.
     pub(super) pending: usize,
+    pub(super) on_trial: usize,
     pub(super) accepted: usize,
     pub(super) elsewhere: usize,
 }
 
 struct CountsCache {
     cwd: PathBuf,
-    /// Hash of what the counts depend on in the inbox: each proposal's folder and whether it is pending or accepted.
+    /// Hash of what the counts depend on in the inbox: each proposal's folder and whether it is pending, on trial or
+    /// accepted.
     sig: u64,
     at: Instant,
     counts: Counts,
@@ -187,7 +190,7 @@ impl Improve {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for p in &self.inbox.items {
             p.folder.hash(&mut h);
-            (p.status == PStatus::Pending, p.in_use()).hash(&mut h);
+            (p.status == PStatus::Pending, p.on_trial(), p.in_use()).hash(&mut h);
         }
         let sig = h.finish();
         if let Some(c) = self.counts.borrow().as_ref().filter(|c| c.sig == sig && c.cwd == cwd && c.at.elapsed() < COUNTS_TTL) {
@@ -198,6 +201,7 @@ impl Improve {
         for p in &self.inbox.items {
             let mine = ccx_history::project_of(&p.folder) == here;
             match (&p.status, mine) {
+                (PStatus::Pending, true) if p.on_trial() => counts.on_trial += 1,
                 (PStatus::Pending, true) => counts.pending += 1,
                 (PStatus::Pending, false) => counts.elsewhere += 1,
                 (PStatus::Accepted { .. }, true) if p.in_use() => counts.accepted += 1,
@@ -1093,23 +1097,18 @@ impl ChatView {
     /// Improvements card in the context panel: a short summary and the way into the Self-improvement view, where
     /// proposals are reviewed. Hidden until there is something to say.
     pub(super) fn improvements_section(&self, head: &dyn Fn(&str) -> Div, cx: &mut Context<Self>) -> Option<Div> {
-        let Counts { pending, accepted, elsewhere } = self.improve.counts(&self.cwd);
+        let counts = self.improve.counts(&self.cwd);
+        let Counts { pending, on_trial, accepted, elsewhere } = counts;
         let running = !self.improve.running.is_empty();
         let for_ccx = self.ccx_tasks.waiting();
-        if pending == 0 && accepted == 0 && elsewhere == 0 && for_ccx == 0 && !running {
+        if pending == 0 && on_trial == 0 && accepted == 0 && elsewhere == 0 && for_ccx == 0 && !running {
             return None;
         }
         let mut card = head("Improvements");
         if running {
             card = card.child(div().text_color(theme::dim()).child("A retro is running…"));
         }
-        let line = match (pending, accepted) {
-            (0, 0) => "Nothing to review here.".to_owned(),
-            (0, a) => format!("{a} accepted so far."),
-            (p, 0) => format!("{p} waiting for review."),
-            (p, a) => format!("{p} waiting for review · {a} accepted."),
-        };
-        card = card.child(div().text_color(if pending > 0 { theme::warn() } else { theme::dim() }).child(line));
+        card = card.child(div().text_color(if pending > 0 { theme::warn() } else { theme::dim() }).child(card_line(counts)));
         if elsewhere > 0 {
             card = card.child(div().text_color(theme::dim()).child(format!("{elsewhere} more waiting in other folders.")));
         }
@@ -1117,6 +1116,19 @@ impl ChatView {
             card = card.child(div().text_color(theme::dim()).child(format!("{}.", tasks_filed(for_ccx))));
         }
         Some(card.child(div().flex().child(ui::button("imp-open", if pending > 0 { "Review" } else { "Open Self-improvement" }, if pending > 0 { Kind::Secondary } else { Kind::Ghost }).on_click(cx.listener(|this, _, _, cx| this.toggle_improve(cx))))))
+    }
+}
+
+/// The Improvements card's line for this folder.
+fn card_line(c: Counts) -> String {
+    match c {
+        Counts { pending: 0, on_trial: 0, accepted: 0, .. } => "Nothing to review here.".to_owned(),
+        Counts { pending: 0, on_trial: 0, accepted: a, .. } => format!("{a} accepted so far."),
+        Counts { pending, on_trial, accepted, .. } => {
+            let parts = [(pending, "waiting for review"), (on_trial, "on trial"), (accepted, "accepted")];
+            let said: Vec<String> = parts.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
+            format!("{}.", said.join(" · "))
+        }
     }
 }
 
@@ -1230,6 +1242,21 @@ mod tests {
         assert_eq!((c.pending, c.accepted, c.elsewhere), (1, 0, 0), "an accepted proposal no longer waits");
         let c = imp.counts(&a);
         assert_eq!((c.pending, c.accepted, c.elsewhere), (0, 2, 1));
+        imp.inbox.items.push(proposal(5, &a, PStatus::Pending));
+        let c = imp.counts(&a);
+        assert_eq!((c.pending, c.on_trial), (1, 0));
+        imp.inbox.items[4].trial_since = Some(1);
+        let c = imp.counts(&a);
+        assert_eq!((c.pending, c.on_trial), (0, 1), "a trial is not waiting for review");
+    }
+
+    #[test]
+    fn the_card_line_names_trials_apart() {
+        let line = |pending, on_trial, accepted| super::card_line(super::Counts { pending, on_trial, accepted, elsewhere: 0 });
+        assert_eq!(line(0, 0, 0), "Nothing to review here.");
+        assert_eq!(line(0, 0, 2), "2 accepted so far.");
+        assert_eq!(line(0, 1, 0), "1 on trial.");
+        assert_eq!(line(1, 1, 2), "1 waiting for review · 1 on trial · 2 accepted.");
     }
 
     #[test]
