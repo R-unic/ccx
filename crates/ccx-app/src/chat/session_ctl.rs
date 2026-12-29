@@ -117,6 +117,10 @@ impl ChatView {
         cfg.hooks.extend(test_note.map(|c| crate::test_note::hook_groups(&c)).unwrap_or_default());
         // Refuses once a Bash call that would print a big file bundle or a transcript whole.
         cfg.hooks.extend(crate::bulk_output::hook_command(&self.settings).map(|c| crate::bulk_output::hook_groups(&c)).unwrap_or_default());
+        // Rules written down and still broken: refused by ccx, only in a project with such a check in use.
+        if self.agent == ccx_session::Agent::Claude {
+            cfg.hooks.extend(crate::rule_check::hook_groups(&self.improve.inbox, &self.cwd));
+        }
         // Edits made through Bash or PowerShell: async hooks on every call, so none of them waits.
         cfg.hooks.extend(crate::guard_bash::hook_command(&self.settings).map(|c| crate::guard_bash::hook_groups(&c)).unwrap_or_default());
         // Only where a phone prompt can arrive: the hook starts a process (about 90 ms) before every prompt reaches the

@@ -26,6 +26,7 @@ mod filter_cmd;
 mod handoff;
 mod read_dedup;
 mod bulk_output;
+mod rule_check;
 mod guard;
 mod guard_bash;
 mod guard_snap;

@@ -856,6 +856,33 @@ impl ChatView {
         super::improve_view::friction_after_points(&d.sessions, since_ms)
     }
 
+    /// What a check does and, once the view has read the sessions, what it would have done to them.
+    fn check_line(&self, p: &Proposal) -> Option<String> {
+        let c = p.check.as_ref()?;
+        let does = if c.warn { "Says this beside" } else { "Refuses once a session" };
+        let past = self.improve_ui.data.as_ref().and_then(|d| d.checks.get(&p.id)).filter(|(r, _)| r.calls > 0).map(|(r, _)| format!(" In recent sessions it matches {} of {} {} calls, {} of which failed.", r.matched, r.calls, c.tool, r.failed));
+        Some(format!("{does} a {} call matching `{}`. Sessions started after you turn it on.{}", c.tool, c.pattern, past.unwrap_or_default()))
+    }
+
+    /// What a check in use has done, for its row.
+    fn check_tally(&self, p: &Proposal) -> String {
+        let Some((_, t)) = self.improve_ui.data.as_ref().and_then(|d| d.checks.get(&p.id)) else { return String::new() };
+        match (t.refused, t.warned) {
+            (0, 0) => " · has not matched a call yet".to_owned(),
+            (0, w) => format!(" · warned {w} times"),
+            (r, _) => format!(" · refused {r} times, run anyway {} times", t.again),
+        }
+    }
+
+    pub(super) fn set_check_warn(&mut self, id: u64, warn: bool, cx: &mut Context<Self>) {
+        self.reload_inbox();
+        match self.improve.inbox.set_warn(id, warn) {
+            Ok(()) => self.save_inbox(),
+            Err(e) => self.toast(Notice::Error(e)),
+        }
+        cx.notify();
+    }
+
     /// One pending proposal: kind, text (or its editor), why, a few evidence quotes, and Accept / Edit / Reject.
     pub(super) fn proposal_card(&self, p: &Proposal, cx: &mut Context<Self>) -> Div {
         let id = p.id;
@@ -879,13 +906,14 @@ impl ChatView {
         let verdict = tally.filter(|_| on_trial).and_then(trial::Tally::verdict);
         let trial_line = on_trial.then(|| trial_line(tally));
         let accept_label = match p.kind {
+            _ if p.check.is_some() => "Turn on",
             ProposalKind::ClaudeMd if p.is_merge() => "Merge the lines",
             ProposalKind::ClaudeMd => "Add to CLAUDE.md",
             ProposalKind::PermissionRule if confirm => "Click again to allow",
             ProposalKind::PermissionRule => "Allow",
             ProposalKind::Workflow => "Add workflow",
             ProposalKind::SkillEdit => "Replace skill",
-            ProposalKind::Note | ProposalKind::CcxFeature => "Got it",
+            ProposalKind::Note | ProposalKind::CcxFeature | ProposalKind::Check => "Got it",
             ProposalKind::Retire => "Remove line",
         };
         let evaluating = self.improve.evaluating.contains(&id);
@@ -905,10 +933,11 @@ impl ChatView {
             .border_1()
             .border_color(theme::border())
             .bg(theme::panel())
-            .child(div().text_color(theme::dim()).child(format!("{}{}{}", kind_label(p.kind), merging(p), from_escape(p))))
+            .child(div().text_color(theme::dim()).child(format!("{}{}{}", label_of(p), merging(p), from_escape(p))))
             .child(text)
             .child(div().child(p.why.clone()))
             .children(replaced(p))
+            .children(self.check_line(p).map(|l| div().text_color(theme::dim()).whitespace_normal().child(l)))
             .children(evidence)
             .children(eval_line.map(|l| div().text_color(if p.eval.as_ref().is_some_and(|e| e.verdict == ccx_workflow::skill_eval::Verdict::Worse) { theme::warn() } else { theme::dim() }).child(l)))
             .children(trial_line.map(|l| div().text_color(match verdict {
@@ -944,6 +973,11 @@ impl ChatView {
                             d.child(ui::button(("imp-edit", id as usize), "Edit", Kind::Ghost).tooltip(ui::tip("Change the text before accepting it")).on_click(cx.listener(move |this, _, w, cx| this.start_edit_proposal(id, w, cx))))
                         }
                     })
+                    .children(p.check.as_ref().map(|c| {
+                        let warn = c.warn;
+                        let (label, tip) = if warn { ("Warns only", "A matching call runs, with the rule said beside it. Click to refuse it instead.") } else { ("Refuses once", "A matching call is refused once a session. Click to only say the rule and let it run.") };
+                        ui::button(("imp-warn", id as usize), label, Kind::Ghost).tooltip(ui::tip(tip)).on_click(cx.listener(move |this, _, _, cx| this.set_check_warn(id, !warn, cx)))
+                    }))
                     .children(((p.can_try() || on_trial) && !editing).then(|| {
                         let (label, tip) = if on_trial {
                             ("Stop trial", "Sessions started from now on are not given this line")
@@ -999,9 +1033,10 @@ impl ChatView {
                     .gap_1()
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_proposal_expanded(id, cx)))
                     .child(div().flex_none().h(rems(1.25)).flex().items_center().child(ui::glyph(if open { "▾" } else { "▸" }, 10., theme::dim())))
-                    .child(div().min_w_0().flex_1().flex().flex_col().child(proposal_title(p, open)).child(proposal_meta(format!("{}{}, accepted{}{baseline}", kind_label(p.kind), merging(p), from_escape(p)), open)).children(show_more(is_cut(&p.text) || is_cut(&baseline), open))),
+                    .child(div().min_w_0().flex_1().flex().flex_col().child(proposal_title(p, open)).child(proposal_meta(format!("{}{}, accepted{}{baseline}{}", label_of(p), merging(p), from_escape(p), self.check_tally(p)), open)).children(show_more(is_cut(&p.text) || is_cut(&baseline), open))),
             )
-            .when(p.kind != ProposalKind::Note, |d| {
+            // A check is a note that is in force, so it can be switched off.
+            .when(p.kind != ProposalKind::Note || p.check.is_some(), |d| {
                 d.child(ui::button(("imp-revert", id as usize), "Revert", Kind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.revert_proposal(id, cx))))
             });
         div().flex().flex_col().gap_1().child(head).when(open, |d| d.child(proposal_detail(p)))
@@ -1083,6 +1118,15 @@ fn from_escape(p: &Proposal) -> String {
     p.from_fix.as_deref().map(|f| format!(", from the bug fixed in {}", f.get(..7).unwrap_or(f))).unwrap_or_default()
 }
 
+/// What a proposal is called: its kind, except that a check is kept as a note.
+pub(super) fn label_of(p: &Proposal) -> &'static str {
+    if p.check.is_some() {
+        "Check"
+    } else {
+        kind_label(p.kind)
+    }
+}
+
 pub(super) fn kind_label(k: ProposalKind) -> &'static str {
     match k {
         ProposalKind::ClaudeMd => "CLAUDE.md",
@@ -1092,6 +1136,7 @@ pub(super) fn kind_label(k: ProposalKind) -> &'static str {
         ProposalKind::Note => "Note",
         ProposalKind::Retire => "Remove from CLAUDE.md",
         ProposalKind::CcxFeature => "Task for ccx",
+        ProposalKind::Check => "Check",
     }
 }
 
@@ -1117,7 +1162,7 @@ mod tests {
     }
 
     fn proposal(id: u64, folder: &std::path::Path, status: PStatus) -> ccx_workflow::inbox::Proposal {
-        ccx_workflow::inbox::Proposal { id, folder: folder.to_path_buf(), session_id: String::new(), created_unix_ms: 0, kind: ProposalKind::Note, text: String::new(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None, from_fix: None, from_failure: None, trial_since: None, replaces: vec![] }
+        ccx_workflow::inbox::Proposal { id, folder: folder.to_path_buf(), session_id: String::new(), created_unix_ms: 0, kind: ProposalKind::Note, text: String::new(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None, from_fix: None, from_failure: None, check: None, trial_since: None, replaces: vec![] }
     }
 
     /// The card draws every frame, so its counts are kept; they must still follow the inbox and the folder.
@@ -1184,7 +1229,7 @@ mod tests {
         let id = view.update(cx, |v, _| {
             v.improve_ui.open = true;
             let folder = v.cwd.clone();
-            let d = Draft { kind: ProposalKind::ClaudeMd, text: "Use rtk.".into(), why: "w".into(), evidence: vec![] , skill: None, eval_task: None, replaces: vec![] };
+            let d = Draft { kind: ProposalKind::ClaudeMd, text: "Use rtk.".into(), why: "w".into(), evidence: vec![] , skill: None, eval_task: None, replaces: vec![], tool: None, pattern: None };
             v.improve.inbox.add_from_retro(&folder, &SessionSignals::default(), &[], vec![d]);
             v.improve.inbox.items[0].id
         });
@@ -1211,7 +1256,7 @@ mod tests {
             v.improve.trial_log = Some(path.clone());
             assert_eq!(v.trial_prompt(None), None, "nothing on trial");
             let signals = SessionSignals { evidence: vec![ccx_workflow::signals::Evidence { kind: ccx_workflow::signals::Kind::Denial, excerpt: "denied".into(), context: "Bash rm x".into() }], ..Default::default() };
-            let draft = Draft { kind: ProposalKind::ClaudeMd, text: "Never delete with rm.".into(), why: "w".into(), evidence: vec![1], skill: None, eval_task: None, replaces: vec![] };
+            let draft = Draft { kind: ProposalKind::ClaudeMd, text: "Never delete with rm.".into(), why: "w".into(), evidence: vec![1], skill: None, eval_task: None, replaces: vec![], tool: None, pattern: None };
             v.improve.inbox.add_from_retro(&v.cwd.clone(), &signals, &[], vec![draft]);
             let id = v.improve.inbox.items[0].id;
             v.set_trial(id, true, cx);
@@ -1245,7 +1290,7 @@ mod tests {
             // The editor is drawn by the Self-improvement view.
             v.improve_ui.open = true;
             let folder = v.cwd.clone();
-            let d = |kind, text: &str| Draft { kind, text: text.into(), why: "w".into(), evidence: vec![] , skill: None, eval_task: None, replaces: vec![] };
+            let d = |kind, text: &str| Draft { kind, text: text.into(), why: "w".into(), evidence: vec![] , skill: None, eval_task: None, replaces: vec![], tool: None, pattern: None };
             v.improve.inbox.add_from_retro(&folder, &SessionSignals::default(), &[], vec![d(ProposalKind::ClaudeMd, "Use rtk."), d(ProposalKind::PermissionRule, "Bash(cargo test:*)")]);
             (v.improve.inbox.items[0].id, v.improve.inbox.items[1].id)
         });

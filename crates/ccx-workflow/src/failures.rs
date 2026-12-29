@@ -29,6 +29,20 @@ pub struct Failure {
     pub hit_by: HashSet<String>,
     /// One per session first, newest session first, then further ones, [`MAX_EXAMPLES`] at most.
     pub examples: Vec<Evidence>,
+    /// When each session of `hit_by` was last written.
+    pub hit_ms: Vec<u64>,
+    /// The CLAUDE.md line in use against this failure that sessions since still hit (set by [`open`]).
+    pub broken_rule: Option<String>,
+}
+
+impl Failure {
+    /// What a retro of it is recorded under: a broken rule is a new question about a failure already looked at.
+    fn record(&self) -> String {
+        match self.broken_rule {
+            Some(_) => format!("rule:{}", self.key),
+            None => self.key.clone(),
+        }
+    }
 }
 
 /// The failure an item of evidence is an example of. `None` for what the person or another session did, which has no
@@ -47,6 +61,7 @@ pub fn find(sessions: &[SessionSignals]) -> Vec<Failure> {
     struct Group {
         kind: Kind,
         hit_by: HashSet<String>,
+        hit_ms: Vec<u64>,
         first: Vec<Evidence>,
         more: Vec<Evidence>,
     }
@@ -54,8 +69,9 @@ pub fn find(sessions: &[SessionSignals]) -> Vec<Failure> {
     for s in sessions {
         for e in &s.evidence {
             let Some(key) = key_of(e) else { continue };
-            let g = groups.entry(key).or_insert_with(|| Group { kind: e.kind, hit_by: HashSet::new(), first: Vec::new(), more: Vec::new() });
+            let g = groups.entry(key).or_insert_with(|| Group { kind: e.kind, hit_by: HashSet::new(), hit_ms: Vec::new(), first: Vec::new(), more: Vec::new() });
             if g.hit_by.insert(s.session_id.clone()) {
+                g.hit_ms.push(s.modified_ms);
                 g.first.push(e.clone());
             } else {
                 g.more.push(e.clone());
@@ -67,7 +83,7 @@ pub fn find(sessions: &[SessionSignals]) -> Vec<Failure> {
         .filter(|(_, g)| g.hit_by.len() >= RIPE)
         .map(|(key, g)| {
             let examples = g.first.into_iter().chain(g.more).take(MAX_EXAMPLES).collect();
-            Failure { key, kind: g.kind, sessions: g.hit_by.len(), scanned: sessions.len(), hit_by: g.hit_by, examples }
+            Failure { key, kind: g.kind, sessions: g.hit_by.len(), scanned: sessions.len(), hit_by: g.hit_by, hit_ms: g.hit_ms, examples, broken_rule: None }
         })
         .collect();
     out.sort_by(|a, b| b.sessions.cmp(&a.sessions).then_with(|| a.key.cmp(&b.key)));
@@ -78,16 +94,32 @@ pub fn find(sessions: &[SessionSignals]) -> Vec<Failure> {
 pub fn in_folder(history: &Path, folder: &Path) -> Vec<Failure> {
     let mut files = crate::escaped::project_sessions(history, folder);
     files.sort_by_key(|(_, modified)| std::cmp::Reverse(*modified));
-    let sessions: Vec<SessionSignals> = files.iter().take(SCANNED).map(|(p, _)| signals::from_file(p)).collect();
+    let sessions: Vec<SessionSignals> = files.iter().take(SCANNED).map(|(p, modified)| SessionSignals { modified_ms: modified * 1000, ..signals::from_file(p) }).collect();
     find(&sessions)
 }
 
 /// Those of `found` still to be looked at: no retro of its own yet, and no proposal about it waiting or in use. A
-/// rejected one does not count: "not enough evidence" is what this retro is for, and it is told what was rejected.
+/// rejected one does not count: "not enough evidence" is what this retro is for, and it is told what was rejected. A
+/// CLAUDE.md line in use that [`RIPE`] sessions since have broken does not count either: it is offered again, with the
+/// line, so that a check can be made of it.
 pub fn open(found: Vec<Failure>, inbox: &Inbox, folder: &Path) -> Vec<Failure> {
     let folder = ccx_history::project_of(folder);
-    let covered: HashSet<String> = inbox.items.iter().filter(|p| p.folder == folder && (p.status == Status::Pending || p.in_use())).flat_map(|p| &p.evidence).filter_map(key_of).collect();
-    found.into_iter().filter(|f| !covered.contains(&f.key) && !inbox.failure_reviewed(&folder, &f.key)).collect()
+    let about = |key: &str| inbox.items.iter().filter(|p| p.folder == folder && (p.status == Status::Pending || p.in_use())).filter(|p| p.evidence.iter().any(|e| key_of(e).as_deref() == Some(key))).collect::<Vec<_>>();
+    found
+        .into_iter()
+        .filter_map(|mut f| {
+            let covering = about(&f.key);
+            if !covering.is_empty() {
+                // Only lines that are only said can be broken; a check enforces itself, and a pending one is not tried.
+                let broken = covering.iter().map(|p| match p.status {
+                    Status::Accepted { at_unix_ms, .. } if p.kind == ProposalKind::ClaudeMd && f.hit_ms.iter().filter(|ms| **ms > at_unix_ms).count() >= RIPE => Some(p.text.clone()),
+                    _ => None,
+                });
+                f.broken_rule = Some(broken.collect::<Option<Vec<_>>>()?.join("\n"));
+            }
+            (!inbox.failure_reviewed(&folder, &f.record())).then_some(f)
+        })
+        .collect()
 }
 
 /// How the prompt and the view word a kind of failure.
@@ -120,6 +152,10 @@ pub fn prompt(folder: &Path, f: &Failure, claude_md: Option<&str>, accepted: &[S
     );
     if tasks.is_some() {
         p.push_str("- kind \"ccx_feature\": something ccx (the desktop app the sessions ran in) should do or fix itself to stop this in every project; use it instead of a `note` in such a case. It becomes a task for ccx's developer.\n");
+    }
+    p.push_str("- kind \"check\": only when a CLAUDE.md rule is shown by the examples being broken, or would be, and a breaking call can be told from a right one by its text. `tool` is Bash, PowerShell, Read, Edit, Write or Grep; `pattern` is a regular expression over the command or file path that matches the wrong call and not the right one; `text` is the rule in one sentence. ccx then refuses such a call once a session and shows that sentence.\n");
+    if let Some(rule) = &f.broken_rule {
+        p.push_str(&format!("\nThis rule is in CLAUDE.md already, and sessions since it was added still hit the failure:\n<rule>\n{rule}\n</rule>\nSaying it again has not worked: propose a `check` that stops the breaking call, else a `note`, else nothing. No `claude_md` line.\n"));
     }
     p.push_str(&format!("\nFolder: {}\n\n{}, in {} sessions:\n<evidence>\n", folder.display(), kind_words(f.kind), f.sessions));
     for (n, e) in f.examples.iter().enumerate() {
@@ -160,7 +196,7 @@ pub fn retro_failure(folder: &Path, failure: &Failure, inbox_path: &Path, tasks_
     // Read again, so a long retro does not overwrite decisions made meanwhile.
     let mut inbox = Inbox::load(inbox_path);
     let evidence = as_evidence(failure);
-    let added = inbox.add_from_failure(folder, &failure.key, &evidence, proposals);
+    let added = inbox.add_from_failure(folder, &failure.record(), &evidence, proposals);
     inbox.save(inbox_path).map_err(|e| format!("could not save the inbox: {e}"))?;
     let tasks = crate::improve::file_tasks(tasks_path, folder, for_ccx, |n| evidence.get(n.wrapping_sub(1)).map(|e| e.excerpt.clone()))?;
     Ok(FailureReport { added, tasks, cost_usd: out.cost_usd })
@@ -186,7 +222,39 @@ mod tests {
     }
 
     fn line(text: &str) -> Draft {
-        Draft { kind: ProposalKind::ClaudeMd, text: text.into(), why: "w".into(), evidence: vec![1, 2], skill: None, eval_task: None, replaces: vec![] }
+        Draft { kind: ProposalKind::ClaudeMd, text: text.into(), why: "w".into(), evidence: vec![1, 2], skill: None, eval_task: None, replaces: vec![], tool: None, pattern: None }
+    }
+
+    #[test]
+    fn a_rule_that_sessions_since_still_break_is_offered_again_and_a_check_made_of_it() {
+        let d = tempfile::tempdir().unwrap();
+        let inbox_path = d.path().join("improvements.json");
+        let at = |ms: u64, id: &str| SessionSignals { modified_ms: ms, ..session(id, &["cargo nxtest"]) };
+        let old = find(&[at(1, "a"), at(2, "b"), at(3, "c")]);
+        let run = Fixed(vec![line("Use nextest.")], Mutex::new(String::new()));
+        retro_failure(d.path(), &old[0], &inbox_path, None, &run).unwrap();
+        let mut inbox = Inbox::load(&inbox_path);
+        let id = inbox.items[0].id;
+        inbox.accept(id, None, &d.path().join("bk"), None).unwrap();
+        assert!(open(old, &inbox, d.path()).is_empty(), "nothing since the rule");
+        let far = u64::MAX / 2;
+        let broken = open(find(&[at(far, "d"), at(far, "e"), at(far, "f")]), &inbox, d.path());
+        assert_eq!(broken[0].broken_rule.as_deref(), Some("Use nextest."));
+        inbox.save(&inbox_path).unwrap();
+        let mut check = Draft { kind: ProposalKind::Check, text: "Use `cargo nextest`.".into(), tool: Some("Bash".into()), pattern: Some("nxtest".into()), ..line("") };
+        check.evidence = vec![1];
+        let run = Fixed(vec![check], Mutex::new(String::new()));
+        assert_eq!(retro_failure(d.path(), &broken[0], &inbox_path, None, &run).unwrap().added, 1);
+        assert!(run.1.lock().unwrap().contains("<rule>\nUse nextest."));
+        let mut inbox = Inbox::load(&inbox_path);
+        let p = inbox.items[1].clone();
+        assert_eq!((p.kind, p.check.as_ref().unwrap().pattern.as_str()), (ProposalKind::Note, "nxtest"));
+        assert!(crate::checks::active(&inbox, d.path()).is_empty(), "nothing before it is accepted");
+        inbox.accept(p.id, None, &d.path().join("bk"), None).unwrap();
+        assert_eq!(crate::checks::active(&inbox, d.path()).len(), 1);
+        inbox.revert(p.id).unwrap();
+        assert!(crate::checks::active(&inbox, d.path()).is_empty(), "Revert switches it off");
+        assert!(open(broken, &inbox, d.path()).is_empty(), "asked once");
     }
 
     #[test]

@@ -27,7 +27,7 @@ const CLAUDE_MD_CHARS: usize = 16_000;
 const SKILLS_CHARS: usize = 16_000;
 
 /// JSON Schema passed to `--json-schema`.
-pub const SCHEMA: &str = r#"{"type":"object","properties":{"proposals":{"type":"array","maxItems":5,"items":{"type":"object","properties":{"kind":{"type":"string","enum":["claude_md","permission_rule","workflow","skill_edit","note","ccx_feature"]},"text":{"type":"string"},"skill":{"type":"string"},"eval_task":{"type":"string"},"why":{"type":"string"},"evidence":{"type":"array","items":{"type":"integer"}},"replaces":{"type":"array","items":{"type":"string"}}},"required":["kind","text","why","evidence"]}}},"required":["proposals"]}"#;
+pub const SCHEMA: &str = r#"{"type":"object","properties":{"proposals":{"type":"array","maxItems":5,"items":{"type":"object","properties":{"kind":{"type":"string","enum":["claude_md","permission_rule","workflow","skill_edit","note","ccx_feature","check"]},"text":{"type":"string"},"tool":{"type":"string"},"pattern":{"type":"string"},"skill":{"type":"string"},"eval_task":{"type":"string"},"why":{"type":"string"},"evidence":{"type":"array","items":{"type":"integer"}},"replaces":{"type":"array","items":{"type":"string"}}},"required":["kind","text","why","evidence"]}}},"required":["proposals"]}"#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -48,6 +48,9 @@ pub enum ProposalKind {
     Retire,
     /// Something ccx itself should handle. Never in the inbox: it becomes a task ([`crate::ccx_tasks`]).
     CcxFeature,
+    /// A rule ccx enforces itself ([`crate::checks`]). Filed as a [`ProposalKind::Note`] that holds the check, so an
+    /// older ccx still reads the inbox.
+    Check,
 }
 
 /// One proposal as the retro returns it.
@@ -69,6 +72,11 @@ pub struct Draft {
     /// For a merge ([`crate::merge`]): the learned `CLAUDE.md` lines that `text` takes the place of.
     #[serde(default)]
     pub replaces: Vec<String>,
+    /// For [`ProposalKind::Check`]: the tool watched and the pattern over what it is given.
+    #[serde(default)]
+    pub tool: Option<String>,
+    #[serde(default)]
+    pub pattern: Option<String>,
 }
 
 /// Everything a retro prompt is built from.
@@ -125,6 +133,7 @@ Below is evidence of friction, extracted automatically. Propose at most 5 small,
 - kind \"workflow\": `text` is one complete workflow file in TOML, only when the evidence shows the same multi-step routine being done by hand again and again (typed in several sessions, or one failing command retried many times). Keys: name (letters, digits, - and _), description, env = \".\", trigger = { manual = true }, budget = { max_turns, max_minutes }, optional allowed_tools (narrow `Bash(cmd:*)` rules only, never Edit or Write), and one or more [[step]] with prompt, and optionally check (a plain build, test or lint command: cargo, npm, dotnet, go, pytest, make, ...; no pipes, no `&&`), max_iterations and on_fail (a prompt sent once if the check never passes). A prompt may use {{project}}, {{past_runs}} and {{check_output}}.\n\
 - kind \"skill_edit\": only when the evidence shows one of the project skills listed below being followed and still causing the friction (or missing a step the user kept asking for). `skill` is that skill's folder name, `text` is its COMPLETE new SKILL.md (front matter with the same `name:` and a `description:`, then the body; change as little as the evidence needs), and `eval_task` is one short read-only task (a question to answer or a file to review, no edits) that shows whether the new text is better. Never invent a skill that is not listed.\n\
 - kind \"note\": advice for the user that is not a file change (for example a habit, a missing tool, a workflow).\n\
+- kind \"check\": only when a CLAUDE.md rule below is shown by the evidence being broken and a breaking call can be told from a right one by its text. `tool` is Bash, PowerShell, Read, Edit, Write or Grep; `pattern` is a regular expression over the command or file path that matches the wrong call and not the right one; `text` is the rule in one sentence. ccx then refuses such a call once a session and shows that sentence.\n\
 - `why` is one sentence a busy person can check against the evidence.\n\
 - Prefer proposals that prevent whole wasted turns (wrong command, misleading exit code, retrying the same failing call, doing something the user keeps correcting).\n\
 - Evidence marked \"huge output\" or \"read again\" is wasted context, not friction: propose a short CLAUDE.md line that avoids it (filter or limit that command's output, read a file once) or a narrow allow rule for the filtered form. Do not propose anything for waste unless it clearly repeats.\n\
@@ -140,7 +149,7 @@ Below is evidence of friction, extracted automatically. Propose at most 5 small,
     );
     if let Some(product) = i.product.filter(|p| *p != "Claude Code") {
         p.push_str(&format!(
-            "This session ran on {product}, not Claude Code: never use kind \"permission_rule\" (it has no allow rules in that form) and never name Claude-only tools (ListAgents, SendMessage, Read, Grep). `claude_md` lines still go to the project's CLAUDE.md.\n\n"
+            "This session ran on {product}, not Claude Code: never use kind \"permission_rule\" or \"check\" (neither applies there) and never name Claude-only tools (ListAgents, SendMessage, Read, Grep). `claude_md` lines still go to the project's CLAUDE.md.\n\n"
         ));
     }
     if i.ccx_tasks.is_some() {
@@ -335,6 +344,7 @@ fn answer(structured: serde_json::Value, evidence_count: usize, cost_usd: f64) -
                     d.eval_task.is_some() && d.skill.as_deref().is_some_and(|s| crate::skills::valid_skill_text(s, &d.text).is_ok())
                 }
                 ProposalKind::Retire => false,
+                ProposalKind::Check => d.tool.is_some() && d.pattern.is_some(),
                 _ => true,
             };
             if d.kind != ProposalKind::ClaudeMd {
@@ -497,7 +507,7 @@ impl RetroRun {
 
 /// The same retro through `codex exec` (ChatGPT login; no cost figure, no account pinning). Strict output schema: every
 /// key required and `additionalProperties: false`, so `skill` and `eval_task` come back as null when unused.
-pub const CODEX_SCHEMA: &str = r#"{"type":"object","properties":{"proposals":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string","enum":["claude_md","permission_rule","workflow","skill_edit","note","ccx_feature"]},"text":{"type":"string"},"skill":{"type":["string","null"]},"eval_task":{"type":["string","null"]},"why":{"type":"string"},"evidence":{"type":"array","items":{"type":"integer"}},"replaces":{"type":"array","items":{"type":"string"}}},"required":["kind","text","skill","eval_task","why","evidence","replaces"],"additionalProperties":false}}},"required":["proposals"],"additionalProperties":false}"#;
+pub const CODEX_SCHEMA: &str = r#"{"type":"object","properties":{"proposals":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string","enum":["claude_md","permission_rule","workflow","skill_edit","note","ccx_feature","check"]},"text":{"type":"string"},"tool":{"type":["string","null"]},"pattern":{"type":["string","null"]},"skill":{"type":["string","null"]},"eval_task":{"type":["string","null"]},"why":{"type":"string"},"evidence":{"type":"array","items":{"type":"integer"}},"replaces":{"type":"array","items":{"type":"string"}}},"required":["kind","text","tool","pattern","skill","eval_task","why","evidence","replaces"],"additionalProperties":false}}},"required":["proposals"],"additionalProperties":false}"#;
 
 #[derive(Debug, Clone)]
 pub struct CodexRetroRun {

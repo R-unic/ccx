@@ -433,6 +433,7 @@ mod tests {
             retired_by: None,
             from_fix: None,
             from_failure: None,
+            check: None,
             trial_since: None,
             replaces: vec![],
         }

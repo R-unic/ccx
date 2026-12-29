@@ -108,7 +108,12 @@ pub struct AuditInput<'a> {
     pub hits: &'a dyn Fn(&Proposal) -> Option<Hits>,
     /// Look at the files accepted proposals changed. Off in tests that do not set files up.
     pub check_files: bool,
+    /// What checks did ([`crate::checks`]).
+    pub check_log: &'a [crate::checks::Event],
 }
+
+/// Refusals a check needs before it is called out, and it is once half of them or more were run past.
+const MIN_REFUSED: usize = 5;
 
 fn kind_name(k: ProposalKind) -> &'static str {
     match k {
@@ -119,6 +124,7 @@ fn kind_name(k: ProposalKind) -> &'static str {
         ProposalKind::Note => "note",
         ProposalKind::Retire => "removal",
         ProposalKind::CcxFeature => "ccx task",
+        ProposalKind::Check => "check",
     }
 }
 
@@ -134,7 +140,7 @@ fn short(s: &str) -> String {
 /// Is what an accepted proposal added still in its file? `Ok(None)` = yes or nothing to check; `Ok(Some(why))` = no.
 fn drift(p: &Proposal, target: &Path) -> Option<String> {
     match p.kind {
-        ProposalKind::Note | ProposalKind::CcxFeature => None,
+        ProposalKind::Note | ProposalKind::CcxFeature | ProposalKind::Check => None,
         ProposalKind::Retire => std::fs::read_to_string(target).is_ok_and(|s| s.contains(p.text.trim())).then(|| "the removed line is back in CLAUDE.md".into()),
         ProposalKind::ClaudeMd => match std::fs::read_to_string(target) {
             Ok(s) if s.contains(p.text.trim()) => None,
@@ -193,6 +199,10 @@ pub fn audit(i: &AuditInput) -> Audit {
                     continue;
                 }
                 let title = short(&p.text);
+                let t = crate::checks::tally(i.check_log, p.id);
+                if p.check.is_some() && t.refused >= MIN_REFUSED && t.again * 2 >= t.refused {
+                    add(Severity::Warn, Some(p.id), format!("The check “{title}” was run past {} of the {} times it refused: it costs a turn more often than it stops a mistake. Revert switches it off.", t.again, t.refused));
+                }
                 let hits = (i.hits)(p).filter(|_| p.kind != ProposalKind::Retire).and_then(|h| Some((h, h.verdict()?)));
                 if let Some((h, v)) = hits {
                     let (severity, said) = match v {
@@ -293,7 +303,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn prop(id: u64, kind: K, text: &str, status: Status) -> Proposal {
-        Proposal { id, folder: PathBuf::from("/p"), session_id: format!("s{id}"), created_unix_ms: 0, kind, text: text.into(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None, from_fix: None, from_failure: None, trial_since: None, replaces: vec![] }
+        Proposal { id, folder: PathBuf::from("/p"), session_id: format!("s{id}"), created_unix_ms: 0, kind, text: text.into(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None, from_fix: None, from_failure: None, check: None, trial_since: None, replaces: vec![] }
     }
     fn acc(baseline: Option<f32>) -> Status {
         Status::Accepted { at_unix_ms: 0, target: None, backup: None, baseline }
@@ -302,7 +312,7 @@ mod tests {
         let inbox = Inbox { items, ..Inbox::default() };
         let spend = SpendLog::default();
         let f = move |_: &Proposal| after;
-        audit(&AuditInput { inbox: &inbox, folder: None, spend: &spend, now_ms: now, after: &f, hits: &|_| None, check_files: false })
+        audit(&AuditInput { inbox: &inbox, folder: None, spend: &spend, now_ms: now, after: &f, hits: &|_| None, check_files: false, check_log: &[] })
     }
     fn has(a: &Audit, sev: Severity, needle: &str) -> bool {
         a.findings.iter().any(|f| f.severity == sev && f.text.contains(needle))
@@ -330,7 +340,7 @@ mod tests {
     fn what_a_change_targets_outranks_friction() {
         let inbox = Inbox { items: vec![prop(1, K::ClaudeMd, "A", acc(Some(1.0)))], ..Inbox::default() };
         let spend = SpendLog::default();
-        let a = audit(&AuditInput { inbox: &inbox, folder: None, spend: &spend, now_ms: 0, after: &|_| Some((3.0, 4)), hits: &|_| Some(Hits { before: 10, before_n: 20, after: 1, after_n: 20, ..Hits::default() }), check_files: false });
+        let a = audit(&AuditInput { inbox: &inbox, folder: None, spend: &spend, now_ms: 0, after: &|_| Some((3.0, 4)), hits: &|_| Some(Hits { before: 10, before_n: 20, after: 1, after_n: 20, ..Hits::default() }), check_files: false, check_log: &[] });
         assert_eq!((a.stats.helped, a.stats.hurt), (1, 0));
         assert!(has(&a, Severity::Good, "hit in 10 of 20 sessions before, 1 of 20 after"));
     }
@@ -386,7 +396,7 @@ mod tests {
         let mut spend = SpendLog::default();
         spend.record(100, 0.6, "retro");
         let f = |_: &Proposal| None;
-        let a = audit(&AuditInput { inbox: &inbox, folder: None, spend: &spend, now_ms: 200, after: &f, hits: &|_| None, check_files: false });
+        let a = audit(&AuditInput { inbox: &inbox, folder: None, spend: &spend, now_ms: 200, after: &f, hits: &|_| None, check_files: false, check_log: &[] });
         assert!(has(&a, Severity::Warn, "3 retros and $0.60 spent"));
         assert!(has(&a, Severity::Info, "All 3 decided note proposals"));
     }
@@ -410,7 +420,7 @@ mod tests {
             ..Inbox::default()
         };
         let f = |_: &Proposal| None;
-        let a = audit(&AuditInput { inbox: &inbox, folder: None, spend: &SpendLog::default(), now_ms: 0, after: &f, hits: &|_| None, check_files: true });
+        let a = audit(&AuditInput { inbox: &inbox, folder: None, spend: &SpendLog::default(), now_ms: 0, after: &f, hits: &|_| None, check_files: true, check_log: &[] });
         let flagged: Vec<u64> = a.findings.iter().filter(|f| f.text.contains("no longer matches")).filter_map(|f| f.proposal).collect();
         assert_eq!(flagged, [2, 4, 5]);
     }
@@ -421,7 +431,7 @@ mod tests {
         other.folder = PathBuf::from("/q");
         let inbox = Inbox { items: vec![prop(1, K::Note, "here", Status::Pending), other], ..Inbox::default() };
         let f = |_: &Proposal| None;
-        let a = audit(&AuditInput { inbox: &inbox, folder: Some(Path::new("/p")), spend: &SpendLog::default(), now_ms: 0, after: &f, hits: &|_| None, check_files: false });
+        let a = audit(&AuditInput { inbox: &inbox, folder: Some(Path::new("/p")), spend: &SpendLog::default(), now_ms: 0, after: &f, hits: &|_| None, check_files: false, check_log: &[] });
         assert_eq!(a.stats.proposals, 1);
     }
 

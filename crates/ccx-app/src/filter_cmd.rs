@@ -56,12 +56,13 @@ pub fn dispatch() -> Option<i32> {
             Some("new-session") => Some(crate::new_session::run_hook()),
             Some("read-dedup") => Some(crate::read_dedup::run_hook()),
             Some("bulk-output") => Some(crate::bulk_output::run_hook()),
+            Some("rule-check") => Some(crate::rule_check::run_hook()),
             Some("guard") => Some(crate::guard::run_hook()),
             Some("guard-bash") => Some(crate::guard_bash::run_hook()),
             Some("build-lock") => Some(crate::build_lock::run_hook()),
             Some("test-note") => Some(crate::test_note::run_hook()),
             _ => {
-                eprintln!("ccx hook: expected `pre-tool`, `read-dedup`, `bulk-output`, `guard`, `guard-bash`, `build-lock`, `test-note` or `new-session`");
+                eprintln!("ccx hook: expected `pre-tool`, `read-dedup`, `bulk-output`, `rule-check`, `guard`, `guard-bash`, `build-lock`, `test-note` or `new-session`");
                 Some(2)
             }
         },

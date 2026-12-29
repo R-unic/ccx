@@ -314,7 +314,7 @@ mod tests {
             let folder = v.cwd.clone();
             let mut s = SessionSignals { session_id: "s1".into(), ..Default::default() };
             s.evidence.push(Evidence { kind: Signal::ToolError, excerpt: "grep: src: Is a directory".into(), context: "Bash rtk grep x src".into() });
-            let d = Draft { kind: ProposalKind::ClaudeMd, text: "`rtk grep` over a folder needs `-r`.".into(), why: "It failed twice.".into(), evidence: vec![1], skill: None, eval_task: None, replaces: vec![] };
+            let d = Draft { kind: ProposalKind::ClaudeMd, text: "`rtk grep` over a folder needs `-r`.".into(), why: "It failed twice.".into(), evidence: vec![1], skill: None, eval_task: None, replaces: vec![], tool: None, pattern: None };
             v.improve.inbox.add_from_retro(&folder, &s, &[], vec![d]);
             let id = v.improve.inbox.items[0].id;
             v.improve_ui.open = true;

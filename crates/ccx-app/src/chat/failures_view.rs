@@ -129,8 +129,11 @@ impl ChatView {
             p = p.child(empty("No failure is waiting for a retro of its own."));
         }
         for (i, f) in open.into_iter().take(SHOWN).enumerate() {
-            let example = f.examples.first().cloned();
-            let what = format!("{}, in {} of the last {} sessions", kind_words(f.kind), f.sessions, f.scanned);
+            let (example, rule) = (f.examples.first().cloned(), f.broken_rule.clone());
+            let what = match f.broken_rule {
+                Some(_) => format!("{} in {} sessions, though CLAUDE.md has a rule against it", kind_words(f.kind), f.sessions),
+                None => format!("{}, in {} of the last {} sessions", kind_words(f.kind), f.sessions, f.scanned),
+            };
             let action: AnyElement = if self.improve.running.contains(&running_key(&f.key)) {
                 empty("Reviewing…").into_any_element()
             } else {
@@ -138,6 +141,7 @@ impl ChatView {
                 let label = match (asking, self.settings.retro_agent) {
                     (true, ccx_session::Agent::Claude) => format!("Run (≤${RETRO_BUDGET_USD:.2})"),
                     (true, _) => "Run".to_owned(),
+                    (false, _) if f.broken_rule.is_some() => "Make it a check".to_owned(),
                     (false, _) => "Review all examples".to_owned(),
                 };
                 ui::button(("imp-failure", i), label, if asking { Kind::Primary } else { Kind::Ghost })
@@ -158,6 +162,7 @@ impl ChatView {
                             .flex()
                             .flex_col()
                             .child(div().w_full().min_w_0().child(what))
+                            .children(rule.map(|r| div().w_full().min_w_0().line_clamp(2).text_xs().child(r)))
                             .children(example.map(|e| div().w_full().min_w_0().line_clamp(2).text_xs().text_color(theme::dim()).child(format!("{} → {}", e.context, e.excerpt)))),
                     )
                     .child(div().flex_none().child(action)),

@@ -176,7 +176,7 @@ mod tests {
     fn inbox(folder: &Path, text: &str) -> (Inbox, u64) {
         let mut inbox = Inbox::default();
         let signals = SessionSignals { session_id: "source".into(), evidence: vec![Evidence { kind: Kind::BigOutput, excerpt: "30000 characters of output".into(), context: "Bash cat a b".into() }], ..Default::default() };
-        inbox.add_from_retro(folder, &signals, &[], vec![Draft { kind: ProposalKind::ClaudeMd, text: text.into(), why: "w".into(), evidence: vec![1], skill: None, eval_task: None, replaces: vec![] }]);
+        inbox.add_from_retro(folder, &signals, &[], vec![Draft { kind: ProposalKind::ClaudeMd, text: text.into(), why: "w".into(), evidence: vec![1], skill: None, eval_task: None, replaces: vec![], tool: None, pattern: None }]);
         let id = inbox.items[0].id;
         (inbox, id)
     }

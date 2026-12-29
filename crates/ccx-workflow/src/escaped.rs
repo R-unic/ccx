@@ -621,7 +621,7 @@ mod tests {
         let sessions = [(session(tmp.path(), &bad, "ok {}"), NOW)];
         let inbox_path = tmp.path().join("improvements.json");
         let escape = scan(dir.path(), NOW, None).unwrap().escapes.into_iter().find(|e| e.fix.hash == fix).unwrap();
-        let draft = |kind, text: &str| Draft { kind, text: text.into(), why: "w".into(), evidence: vec![1, 5], skill: None, eval_task: None, replaces: vec![] };
+        let draft = |kind, text: &str| Draft { kind, text: text.into(), why: "w".into(), evidence: vec![1, 5], skill: None, eval_task: None, replaces: vec![], tool: None, pattern: None };
         let run = Fixed(vec![draft(ProposalKind::ClaudeMd, "Test totals with unequal numbers.")], Mutex::default());
         let rep = retro_escape(dir.path(), &escape, &sessions, &inbox_path, None, &run).unwrap();
         assert_eq!(rep, CaseReport { added: 1, tasks: 0, cost_usd: 0.02, session_found: true });

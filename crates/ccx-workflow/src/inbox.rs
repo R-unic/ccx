@@ -54,6 +54,9 @@ pub struct Proposal {
     /// The `fix` commit whose escaped bug this was proposed from ([`crate::escaped`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_fix: Option<String>,
+    /// A rule ccx enforces while this is in use ([`crate::checks`]); [`Self::text`] is what it says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<crate::checks::Check>,
     /// The recurring failure whose own retro proposed this ([`crate::failures`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_failure: Option<String>,
@@ -272,8 +275,16 @@ impl Inbox {
         for (n, d) in drafts.into_iter().filter(|d| d.kind != ProposalKind::CcxFeature).enumerate() {
             // A merge reads like the lines it replaces, so it is compared by them: the same set is never filed twice, nor
             // a second merge of a line while one waits.
-            let dup = self.items.iter().filter(|p| p.folder == folder && p.kind == d.kind).any(|p| {
-                if d.replaces.is_empty() {
+            let check = match (d.kind, d.tool, d.pattern) {
+                (ProposalKind::Check, Some(tool), Some(pattern)) => Some(crate::checks::Check { tool, pattern, warn: false }),
+                _ => None,
+            };
+            // A check is kept as a note that holds it.
+            let kind = if check.is_some() { ProposalKind::Note } else { d.kind };
+            let dup = self.items.iter().filter(|p| p.folder == folder && p.kind == kind).any(|p| {
+                if check.is_some() || p.check.is_some() {
+                    p.check.as_ref().zip(check.as_ref()).is_some_and(|(a, b)| a.tool == b.tool && a.pattern == b.pattern)
+                } else if d.replaces.is_empty() {
                     same_idea(d.kind, &p.text, &d.text)
                 } else {
                     p.replaces == d.replaces || (p.status == Status::Pending && p.replaces.iter().any(|l| d.replaces.contains(l)))
@@ -283,6 +294,9 @@ impl Inbox {
                 continue;
             }
             let mut evidence: Vec<Evidence> = d.evidence.iter().filter_map(|&i| cite(i.checked_sub(1)?)).collect();
+            if check.as_ref().is_some_and(|c| crate::checks::valid(c, &d.text, &evidence).is_err()) {
+                continue;
+            }
             // A merge stands for the rules it replaces, so it is measured by what they were about.
             if !d.replaces.is_empty() {
                 for old in self.items.iter().filter(|p| p.folder == folder && p.kind == ProposalKind::ClaudeMd && p.in_use() && p.stands_in(&d.replaces)) {
@@ -298,7 +312,7 @@ impl Inbox {
                 folder: folder.clone(),
                 session_id: session_id.to_owned(),
                 created_unix_ms: now_ms(),
-                kind: d.kind,
+                kind,
                 text: d.text,
                 why: d.why,
                 evidence,
@@ -312,6 +326,7 @@ impl Inbox {
                 from_failure: from_failure.map(str::to_owned),
                 trial_since: None,
                 replaces: d.replaces,
+                check,
             });
             added += 1;
         }
@@ -393,6 +408,7 @@ impl Inbox {
                 retired_by: None,
                 from_fix: None,
                 from_failure: None,
+                check: None,
                 trial_since: None,
                 replaces: Vec::new(),
             };
@@ -444,6 +460,13 @@ impl Inbox {
         Ok(())
     }
 
+    /// Have a pending check only say its rule and let the call run, or refuse it (the default).
+    pub fn set_warn(&mut self, id: u64, warn: bool) -> Result<(), String> {
+        let p = self.items.iter_mut().find(|p| p.id == id && p.status == Status::Pending).ok_or("only a pending proposal can be changed")?;
+        p.check.as_mut().ok_or("this proposal is not a check")?.warn = warn;
+        Ok(())
+    }
+
     pub fn reject(&mut self, id: u64, reason: &str) -> Result<(), String> {
         let p = self.items.iter_mut().find(|p| p.id == id).ok_or("no such proposal")?;
         if p.status != Status::Pending {
@@ -484,7 +507,7 @@ impl Inbox {
         }
         let (target, backup) = match p.kind {
             // Handled above.
-            ProposalKind::Note | ProposalKind::Retire | ProposalKind::CcxFeature => (None, None),
+            ProposalKind::Note | ProposalKind::Retire | ProposalKind::CcxFeature | ProposalKind::Check => (None, None),
             ProposalKind::ClaudeMd => {
                 let target = p.folder.join("CLAUDE.md");
                 let backup = backup_of(&target, backups, p.id)?;
@@ -825,7 +848,7 @@ mod tests {
     }
 
     fn draft(kind: ProposalKind, text: &str) -> Draft {
-        Draft { kind, text: text.into(), why: "w".into(), evidence: vec![1, 2], skill: None, eval_task: None, replaces: vec![] }
+        Draft { kind, text: text.into(), why: "w".into(), evidence: vec![1, 2], skill: None, eval_task: None, replaces: vec![], tool: None, pattern: None }
     }
 
     #[test]

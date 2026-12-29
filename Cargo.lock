@@ -1071,6 +1071,7 @@ dependencies = [
  "ccx-proc",
  "ccx-proto",
  "ccx-usage",
+ "regex",
  "serde",
  "serde_json",
  "tempfile",

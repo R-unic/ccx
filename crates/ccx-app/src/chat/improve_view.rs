@@ -10,9 +10,10 @@
 //! thread from the saved history and run records (nothing is sent anywhere).
 
 use super::dropdown::DropOpt;
-use super::improve::{dollars, kind_label};
+use super::improve::{dollars, label_of};
 use super::search_view::fmt_n;
 use super::*;
+use ccx_workflow::checks::{Replay, Tally};
 use ccx_workflow::inbox::{Proposal, Status as PStatus};
 use ccx_workflow::record::{RunRecord, RunStats};
 use ccx_workflow::signals;
@@ -83,6 +84,8 @@ pub(super) struct ImproveData {
     pub hits: HashMap<u64, Hits>,
     /// Lines on trial (by proposal id) with how the sessions given them and the others have gone.
     pub trials: HashMap<u64, trial::Tally>,
+    /// Checks pending or in use (by proposal id): what they would have done to past calls, and what they have done.
+    pub checks: HashMap<u64, (Replay, Tally)>,
 }
 
 /// Mean friction over the newest [`AVERAGED`] sessions written after `since_ms` (`sessions` oldest first), with how
@@ -271,12 +274,22 @@ impl ChatView {
                         })
                         .collect();
                     let spend = ccx_workflow::spend::SpendLog::default_path().map(|p| ccx_workflow::spend::SpendLog::load(&p)).unwrap_or_default();
+                    // What each check of this folder did, and what it would have done to the trend's sessions.
+                    let check_log = ccx_workflow::checks::default_log().map(|p| ccx_workflow::checks::load_log(&p)).unwrap_or_default();
+                    let checked: Vec<&Proposal> = inbox.items.iter().filter(|p| ccx_history::project_of(&p.folder) == want && p.check.is_some() && (p.status == PStatus::Pending || p.in_use())).collect();
+                    let replayed = if checked.is_empty() {
+                        Vec::new()
+                    } else {
+                        let paths: Vec<PathBuf> = all.iter().take(TREND_SESSIONS).map(|s| s.path.clone()).collect();
+                        ccx_workflow::checks::replay(&checked.iter().filter_map(|p| p.check.as_ref()).collect::<Vec<_>>(), &paths)
+                    };
+                    let checks: HashMap<u64, (Replay, Tally)> = checked.iter().zip(replayed).map(|(p, r)| (p.id, (r, ccx_workflow::checks::tally(&check_log, p.id)))).collect();
                     let after = |p: &Proposal| match &p.status {
                         PStatus::Accepted { at_unix_ms, .. } => friction_after_points(&sessions, *at_unix_ms),
                         _ => None,
                     };
-                    let audit = ccx_workflow::audit::audit(&ccx_workflow::audit::AuditInput { inbox: &inbox, folder: Some(&want), spend: &spend, now_ms: ccx_workflow::spend::now_ms(), after: &after, hits: &|p| hits.get(&p.id).copied(), check_files: true });
-                    ImproveData { sessions, runs, audit: Some(audit), hits, trials }
+                    let audit = ccx_workflow::audit::audit(&ccx_workflow::audit::AuditInput { inbox: &inbox, folder: Some(&want), spend: &spend, now_ms: ccx_workflow::spend::now_ms(), after: &after, hits: &|p| hits.get(&p.id).copied(), check_files: true, check_log: &check_log });
+                    ImproveData { sessions, runs, audit: Some(audit), hits, trials, checks }
                 })
                 .await;
             let _ = this.update(cx, |t, cx| {
@@ -547,7 +560,7 @@ impl ChatView {
                 .gap_1()
                 .on_click(cx.listener(move |t, _, _, cx| t.toggle_proposal_expanded(id, cx)))
                 .child(div().flex_none().h(rems(1.25)).flex().items_center().child(ui::glyph(if open { "▾" } else { "▸" }, 10., theme::dim())))
-                .child(div().min_w_0().flex_1().flex().flex_col().child(proposal_title(p, open)).child(proposal_meta(format!("{}, {how}", kind_label(p.kind)), open)).children(show_more(is_cut(&p.text) || is_cut(&how), open)));
+                .child(div().min_w_0().flex_1().flex().flex_col().child(proposal_title(p, open)).child(proposal_meta(format!("{}, {how}", label_of(p)), open)).children(show_more(is_cut(&p.text) || is_cut(&how), open)));
             rejected = rejected.child(div().flex().flex_col().gap_1().child(head).when(open, |d| d.child(proposal_detail(p)).child(div().flex().ml_4().children(self.ccx_task_button(id, cx)))));
         }
         if dropped.len() > SHOWN_REJECTED {
@@ -644,7 +657,7 @@ mod tests {
         view.update(cx, |v, cx| {
             v.settings.context_open = true;
             let folder = v.cwd.clone();
-            let d = |kind, text: &str| Draft { kind, text: text.into(), why: "w".into(), evidence: vec![] , skill: None, eval_task: None, replaces: vec![] };
+            let d = |kind, text: &str| Draft { kind, text: text.into(), why: "w".into(), evidence: vec![] , skill: None, eval_task: None, replaces: vec![], tool: None, pattern: None };
             let wf = "name = \"fix-clippy\"
 [[step]]
 prompt = \"fix it\"
@@ -677,7 +690,7 @@ check = \"cargo clippy\"
         view.read_with(cx, |v, _| assert!(v.improve.running.is_empty(), "nothing runs before the second click"));
         // A recurring failure is drawn the same way, and also only asks on the first click.
         let example = ccx_workflow::signals::Evidence { kind: ccx_workflow::signals::Kind::ToolError, excerpt: "Exit code 1".into(), context: "Bash cargo nxtest".into() };
-        let failure = ccx_workflow::failures::Failure { key: "fail|cargo nxtest|".into(), kind: example.kind, sessions: 3, scanned: 40, hit_by: Default::default(), examples: vec![example] };
+        let failure = ccx_workflow::failures::Failure { key: "fail|cargo nxtest|".into(), kind: example.kind, sessions: 3, scanned: 40, hit_by: Default::default(), hit_ms: vec![], broken_rule: Some("Use nextest.".into()), examples: vec![example] };
         view.update(cx, |v, cx| {
             v.improve_ui.failures.found = Some((v.cwd.clone(), vec![failure.clone()]));
             v.run_failure_retro(failure.clone(), cx);
@@ -685,6 +698,15 @@ check = \"cargo clippy\"
         });
         cx.run_until_parked();
         view.read_with(cx, |v, _| assert!(v.improve.running.is_empty(), "nothing runs before the second click"));
+        // A check's card draws with what it does, and can be made to only warn before it is turned on.
+        view.update(cx, |v, cx| {
+            let p = v.improve.inbox.items.iter_mut().find(|p| p.status == PStatus::Pending).unwrap();
+            p.check = Some(ccx_workflow::checks::Check { tool: "Bash".into(), pattern: "nxtest".into(), warn: false });
+            let id = p.id;
+            v.set_check_warn(id, true, cx);
+            assert!(v.improve.inbox.get(id).unwrap().check.as_ref().unwrap().warn);
+        });
+        cx.run_until_parked();
         view.update(cx, |v, cx| v.toggle_improve(cx));
         view.read_with(cx, |v, _| assert!(!v.improve_ui.open));
     }
@@ -698,7 +720,7 @@ check = \"cargo clippy\"
         let dir = tempfile::tempdir().unwrap();
         let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts()));
         view.update(cx, |v, _| {
-            let d = Draft { kind: ProposalKind::ClaudeMd, text: "Use rtk.".into(), why: "w".into(), evidence: vec![], skill: None, eval_task: None, replaces: vec![] };
+            let d = Draft { kind: ProposalKind::ClaudeMd, text: "Use rtk.".into(), why: "w".into(), evidence: vec![], skill: None, eval_task: None, replaces: vec![], tool: None, pattern: None };
             v.improve.inbox.add_from_retro(dir.path(), &SessionSignals::default(), &[], vec![d]);
             let id = v.improve.inbox.items[0].id;
             v.improve.inbox.accept(id, None, &dir.path().join("bk"), None).unwrap();
@@ -736,7 +758,7 @@ check = \"cargo clippy\"
         let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts()));
         let accept = |cx: &mut gpui::VisualTestContext, text: &str| {
             view.update(cx, |v, cx| {
-                let d = Draft { kind: ProposalKind::ClaudeMd, text: text.into(), why: "w".into(), evidence: vec![], skill: None, eval_task: None, replaces: vec![] };
+                let d = Draft { kind: ProposalKind::ClaudeMd, text: text.into(), why: "w".into(), evidence: vec![], skill: None, eval_task: None, replaces: vec![], tool: None, pattern: None };
                 v.improve.inbox.add_from_retro(dir.path(), &SessionSignals::default(), &[], vec![d]);
                 let id = v.improve.inbox.pending().next().unwrap().id;
                 v.accept_proposal(id, cx);

@@ -72,6 +72,9 @@ pub struct SessionSignals {
     /// Characters of tool output beyond [`BIG_OUTPUT_CHARS`]-sized results, summed (a rough measure of wasted context).
     #[serde(default)]
     pub big_output_chars: u64,
+    /// When the session file was last written, where the reader needs it ([`crate::failures`]); else 0.
+    #[serde(default)]
+    pub modified_ms: u64,
     /// What went wrong, as [`crate::targets`] signatures. Unlike `evidence`, never capped.
     #[serde(default)]
     pub signatures: HashSet<String>,
@@ -235,6 +238,10 @@ pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignal
                 let recovered = recoveries.observe(name, input, r, &call);
                 if let Some(filtered) = &recovered {
                     s.add(Kind::FilterRecovery, &call, filtered);
+                }
+                // A check refusing is it doing its job, not a failed call.
+                if *is_error && r.contains(crate::checks::MARKER) {
+                    continue;
                 }
                 // A refused re-read is the filter working (or counted above when worked around), not a failed call.
                 if *is_error && recovery::is_refusal(r) {
@@ -417,7 +424,7 @@ pub fn is_correction(t: &str) -> bool {
         .any(|p| first.starts_with(p))
 }
 
-fn one_line_input(v: &serde_json::Value) -> String {
+pub(crate) fn one_line_input(v: &serde_json::Value) -> String {
     // The field that says what the call did, when there is one; else the whole input.
     for k in ["command", "file_path", "path", "pattern", "url", "query"] {
         if let Some(s) = v.get(k).and_then(|x| x.as_str()) {

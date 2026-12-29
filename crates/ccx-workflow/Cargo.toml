@@ -8,6 +8,7 @@ publish.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml = "0.8"
+regex = "1"
 ccx-proc.workspace = true
 ccx-git.workspace = true
 ccx-history.workspace = true
