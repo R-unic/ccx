@@ -2,6 +2,14 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.68.0] - 2026-12-29
+
+### Features
+
+- improve: Start a session for an accepted note, and keep it open until done (`172279d`)
+- improve: Check a broken rule yourself: ccx refuses a matching call once a session (`effb87f`)
+- improve: Give a failure that keeps coming back one retro with all its examples (`4b21c33`)
+
 ## [0.67.0] - 2026-12-29
 
 ### Features
