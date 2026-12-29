@@ -2,6 +2,18 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.67.0] - 2026-12-29
+
+### Features
+
+- improve: Check monthly figures of ccx's savers weekly, and file a task when one is undone too often to pay (`7e6d195`)
+- improve: Merge learned CLAUDE.md lines that say the same thing into one, revertible (`b753b3d`)
+- improve: Try a proposed CLAUDE.md line in every other new session, and count its failure with and without it (`485e193`)
+
+### Fixes
+
+- chat: Show a hovered reply's token count in the margin, faded in after a short rest, so no text moves (`864d16c`)
+
 ## [0.66.0] - 2026-12-28
 
 ### Features
