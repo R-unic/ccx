@@ -160,7 +160,9 @@ kept for these calls, so only the first pays the start. All of it runs on worker
 agent or a session has used it, so a Claude-only user never starts `codex`.
 
 - **List.** `thread/list` for the project's folder and its separate copies, merged with the Claude sessions by recency. **Show
-  older ChatGPT sessions** at the end of the list loads 30 more. Pins, rename, archive and order work as for any row.
+  older ChatGPT sessions** at the end of the list loads 30 more. Pins, rename, archive and order work as for any row. A
+  listing that gets no answer in 20 s is asked once more on a fresh server (it takes under 0.2 s when Codex is healthy);
+  one that still fails keeps the rows already shown. Codex's stderr is read all the time, or a full pipe would block it.
 - **Open.** `thread/read` fills the transcript with rows, plans and tool cards, each with its turn's time, and messages from other sessions read back as
   such. The session is a ChatGPT one whatever new sessions use, and the next message resumes the thread. Opening a saved Claude
   session likewise forces Claude.
@@ -268,10 +270,12 @@ hunk and left the other session's line.
 **Commit message drafts** in the Git card come from the session's own agent (`ccx_git::draft`): `claude -p` on haiku, or
 `codex exec --ephemeral --ignore-user-config` on the session's model at low effort.
 
-The hooks need a trust hash from a hidden no-turn `hooks/list` run (about 3 s, cached per hook set). A warm-up never waits for
-it on the window thread: `prewarm` hands the lookup to a worker (`codex_hooks::trust_in_background`), which wakes the window
-when done, and the warm process starts on that frame. Only a message sent before the lookup finished still waits. A `submit`
-that waited over 50 ms for the process start logs a warning, to find any other freeze there.
+The hooks need a trust hash from a hidden no-turn `hooks/list` run (about 8 s on a cold Codex, under 3 s after), cached
+per program, hook set and login folder, so one lookup serves every session. ccx starts it at launch when ChatGPT is in use,
+and a warm-up never waits for it on the window thread: `prewarm` hands the lookup to a worker
+(`codex_hooks::trust_in_background`), which wakes the window when done, and the warm process starts on that frame. Only a
+message sent before the first lookup finished still waits. A failed lookup is believed for 60 s. A `submit` that waited
+over 250 ms for the process start logs a warning (over 50 ms: an info line), to find any other freeze there.
 
 ## Rules for later work
 
