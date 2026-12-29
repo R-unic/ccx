@@ -300,6 +300,11 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     row; a check refused 5 times or more and run past half of them is an audit warning (step 9). A refusal is not
     counted as a failed call. Not measured yet: whether real retros propose good patterns.
 
+18. **Accepted notes get work** (built 2026-12-28). A note changes no file, so an accepted one stays marked "nothing
+    done yet" in **In use** until **Done**. **Start a session** (also **Start a session for this** on a pending one,
+    which accepts it) opens a new session in the note's folder with the note, its reason and its quotes (marked as data)
+    in the message box; ccx never sends it. One left 14 days is an audit note (step 9).
+
 **Guardrails.** Transcripts may contain injected text, so proposals are data and are never executed. Broad or
 destructive allow rules are dropped whatever the model says; proposed workflows are manual-trigger only with narrow
 tools and a single known check program. Credentials, accounts, hooks, `deny` rules and the global CLAUDE.md are never
