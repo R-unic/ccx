@@ -2,6 +2,18 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.66.0] - 2026-12-28
+
+### Features
+
+- retro: Learn from how you answer questions, to propose a preference instead of asking again (`2b81c40`)
+- improve: Learn from bugs that got through, traced from each fix to the change that caused it (`efbc307`)
+
+### Fixes
+
+- improve: An unused weekly retro budget no longer reads "$-0.00" (`0bc83c0`)
+- chat: Move rows down for a hovered reply's token count instead of covering the next one (`0e20053`)
+
 ## [0.65.0] - 2026-12-28
 
 ### Features
