@@ -107,6 +107,11 @@ the bulk-output hook (they act on Claude's `Read`), and edits made through shell
 - **More kinds.** Plans and Codex's questions become the plan panel and question cards, compaction and sub-agents become their
   rows, and a model that Codex swapped is named. A server request nobody can answer is refused, so the turn does not hang.
   Fixtures: `fixtures/codex/` (`plan_mode`, `question` and `compact` recorded by `tools/spike_codex_features.py`).
+- **Questions Codex does not wait for.** `request_user_input_async` returns at once and the turn goes on, so the card is
+  raised when the question arrives, not when the turn ends ([findings](../findings/codex-async-question-2026-12-28.md)).
+  A pick made while the turn runs joins it (`turn/steer`), a skip says so the same way, and a card still open when the turn
+  ends well is answered by the next message. ChatGPT sessions are also told never to answer their own question
+  (`ask::CODEX_PROMPT`, sent whether or not the efficiency rules are on).
 
 ## Codex driver in `Session` (built 2026-12-18)
 

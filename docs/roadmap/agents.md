@@ -14,6 +14,8 @@ say that it has none.
    files through its shell, so Claude's numbers do not carry over.
 2. **The usage meter after a long turn.** It is read at the start and after each turn, but it was not yet seen to move: it
    stayed at 14% through the short turns of 2026-12-21.
+3. **The question card during a running turn, live.** Tested against the mock only. Not seen with a real `codex`: that
+   the card comes up while Codex works, and whether Codex now ends its turn and waits instead of choosing.
 
 ## Local models through Ollama (built, blocked by the models' chat templates)
 
