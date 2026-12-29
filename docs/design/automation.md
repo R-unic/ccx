@@ -245,7 +245,9 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     session is put in the smaller group of each running trial (a random one when they are level, so two trials do not
     split the sessions alike), and its group is written to `%APPDATA%\ccx\trials.jsonl` once it has an id. A resumed
     session keeps its group. Sessions already running, older ones resumed, and sessions run outside ccx are in neither
-    group and never get the line. The proposal shows the failure it targets (step 4's signatures) in both groups,
+    group and never get the line. A line on trial is not counted as waiting for review: the Improvements card says
+    "1 on trial" and the Self-improvement view lists it under **On trial**, with a tile of its own. The proposal shows
+    the failure it targets (step 4's signatures) in both groups,
     "hit in 1 of 6 sessions with it, 4 of 7 without", with a verdict once each group has 5 sessions and one of them hit
     it 3 times: **helps** at half the rate or less, **fails more** at 20 points higher. A rarer failure gets none. The
     line joins CLAUDE.md only by **Add to CLAUDE.md**, whatever the figures say; **Stop trial** and **Reject** end it,
