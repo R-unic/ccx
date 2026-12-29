@@ -83,21 +83,25 @@ const RECURRING_MIN_SESSIONS: usize = 3;
 const MAX_TYPED: usize = 10;
 const MAX_FRICTION: usize = 6;
 const MAX_ANSWERS: usize = 12;
-/// Sessions looked through for answered questions: most ask none.
+/// Routines offered to one retro, at most.
+const MAX_ROUTINES: usize = 2;
+/// Sessions looked through for answered questions (most ask none) and for routines.
 const ASKING_SIBLINGS: usize = 100;
 
 /// What recurs across the folder's newest [`SIBLINGS`] sessions (worktrees included): sentences typed in several
-/// of them, then friction met in several of them; then what the user recently chose when asked. This is what a single
-/// session's retro cannot see.
+/// of them, then friction met in several of them; then what the user recently chose when asked, and the commands run
+/// one after another again and again. This is what a single session's retro cannot see.
 pub fn recurring_in_folder(session_file: &Path) -> Vec<signals::Recurring> {
     let files = sibling_sessions(session_file, SIBLINGS);
     let turns: Vec<Vec<String>> = files.iter().map(|p| signals::user_turns(p)).collect();
     let sigs: Vec<SessionSignals> = files.iter().map(|p| signals::from_file(p)).collect();
     let typed = signals::repeated_instructions(&turns, RECURRING_MIN_SESSIONS).into_iter().take(MAX_TYPED).map(|(s, n)| signals::Recurring::typed(s, n));
-    let asked: Vec<_> = sibling_sessions(session_file, ASKING_SIBLINGS).iter().map(|p| crate::answers::of_file(p)).collect();
+    let wider = sibling_sessions(session_file, ASKING_SIBLINGS);
+    let asked: Vec<_> = wider.iter().map(|p| crate::answers::of_file(p)).collect();
     typed
         .chain(signals::recurring_friction(&sigs, RECURRING_MIN_SESSIONS).into_iter().take(MAX_FRICTION))
         .chain(crate::answers::for_retro(&asked, RECURRING_MIN_SESSIONS, MAX_ANSWERS))
+        .chain(crate::routines::in_files(&wider).iter().take(MAX_ROUTINES).map(crate::routines::Routine::as_recurring))
         .collect()
 }
 
@@ -125,6 +129,10 @@ fn retro_signals(mut sig: SessionSignals, mut repeated: Vec<signals::Recurring>,
     let done = |e: &signals::Evidence| crate::failures::key_of(e).is_some_and(|k| before.failure_reviewed(folder, &k));
     sig.evidence.retain(|e| !done(e));
     repeated.retain(|r| !done(&r.as_evidence()));
+    // Nor a routine something was already proposed for, however it was decided: it would be offered for as long as it
+    // is in the history.
+    let proposed = crate::targets::of_evidence(&before.items.iter().filter(|p| p.folder == *folder).flat_map(|p| p.evidence.clone()).collect::<Vec<_>>());
+    repeated.retain(|r| r.source != signals::Source::Routine || crate::targets::of_evidence(&[r.as_evidence()]).is_disjoint(&proposed));
     if sig.evidence.is_empty() {
         // Still a retro of this session: record it so one is not suggested afterwards.
         let mut inbox = Inbox::load(inbox_path);
@@ -225,6 +233,32 @@ mod tests {
         let want = crate::targets::of_evidence(&[got[0].as_evidence()]);
         assert_eq!(want.iter().collect::<Vec<_>>(), ["asked|scope"]);
         assert!(signals::from_file(&first).signatures.contains("asked|scope"));
+    }
+
+    #[test]
+    fn a_routine_reaches_the_retro_once_and_a_change_for_it_is_measurable() {
+        let d = tempfile::tempdir().unwrap();
+        let ran = |name: &str| {
+            let call = |id: &str, cmd: &str| {
+                [
+                    serde_json::json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":id,"name":"Bash","input":{"command":cmd}}]}}),
+                    serde_json::json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":id,"content":"ok"}]}}),
+                ]
+            };
+            let l = [call("1", "dotnet build"), call("2", "dotnet test"), call("3", "git add x")].concat();
+            let f = d.path().join(name);
+            std::fs::write(&f, l.iter().map(|l| l.to_string() + "\n").collect::<String>()).unwrap();
+            f
+        };
+        let first = ran("a.jsonl");
+        ran("b.jsonl");
+        ran("c.jsonl");
+        let got: Vec<_> = recurring_in_folder(&first).into_iter().filter(|r| r.source == signals::Source::Routine).collect();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].excerpt.starts_with("dotnet build → dotnet test → git add (3 separate calls"), "{}", got[0].excerpt);
+        let want = crate::targets::of_evidence(&[got[0].as_evidence()]);
+        assert_eq!(want.len(), 1);
+        assert!(signals::from_file(&first).signatures.is_superset(&want.into_iter().collect()), "a session that goes through it hits it");
     }
 
     #[test]

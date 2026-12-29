@@ -116,6 +116,9 @@ fn kind_words(k: Kind) -> &'static str {
 /// Said only when the evidence holds answers.
 const ANSWERS_RULE: &str = "Evidence marked \"answered when asked\" is what the user chose when a question was put to them, newest sessions of this folder. When at least 3 of those answers, to different questions, show the same choice, propose one `claude_md` line that states the preference, so it is decided without asking, and cite each of them. Fewer are no preference, nor is a choice that only fitted its task.\n\n";
 
+/// Said only when the evidence holds routines.
+const ROUTINE_RULE: &str = "Evidence marked \"run one call at a time\" is a run of commands that works and is made again in session after session, one request each. When nothing has to be decided between its steps, propose one `claude_md` line that gives the single command (chained with `&&`, or a script the project has) to run instead, or a `workflow`, and cite it. When a step depends on reading the one before, propose nothing for it.\n\n";
+
 /// Said only when CLAUDE.md has enough learned lines to merge.
 const MERGE_RULE: &str = "The lines under \"## Learned from retros\" in the CLAUDE.md below are sent with every request. When two or more of them say the same thing (one rule in other words, or lists that belong together), you may propose one `claude_md` line that replaces them: `text` is that single line, `replaces` holds each old line copied exactly, and `evidence` may be empty. The new line must keep every name, command and path of the old ones and be shorter than them together. This is the one rewording that is not a duplicate. Leave `replaces` empty or out in every other proposal.\n\n";
 
@@ -182,11 +185,15 @@ One more kind, \"ccx_feature\": something ccx (the desktop app this session ran 
             Source::Typed => p.push_str(&format!("{n}. [typed in {} sessions] {}\n", r.sessions, r.excerpt)),
             Source::Friction => p.push_str(&format!("{n}. [recurring in {} recent sessions: {}] {}\n   before: {}\n", r.sessions, kind_words(r.kind), r.excerpt, r.context)),
             Source::Answer => p.push_str(&format!("{n}. [answered when asked] {}\n", r.excerpt)),
+            Source::Routine => p.push_str(&format!("{n}. [run one call at a time in {} recent sessions] {}\n   one run: {}\n", r.sessions, r.excerpt, r.context)),
         }
     }
     p.push_str("</evidence>\n\n");
     if i.repeated.iter().any(|r| r.source == Source::Answer) {
         p.push_str(ANSWERS_RULE);
+    }
+    if i.repeated.iter().any(|r| r.source == Source::Routine) {
+        p.push_str(ROUTINE_RULE);
     }
     if i.claude_md.is_some_and(|md| crate::merge::learned(md).len() >= crate::merge::MIN_LINES) {
         p.push_str(MERGE_RULE);

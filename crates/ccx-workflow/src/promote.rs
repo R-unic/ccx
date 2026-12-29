@@ -23,7 +23,8 @@ pub struct Candidate {
 
 /// Which of two lines about one failure to offer: the one in force, else the newer.
 fn rank(p: &Proposal) -> (bool, u64) {
-    (p.in_use(), p.created_unix_ms)
+    // Ids grow with time, also between two filed in the same millisecond.
+    (p.in_use(), p.id)
 }
 
 /// The lines worth offering, from proposals that wait or are in use. Failures already decided on are left out.

@@ -40,6 +40,7 @@ pub mod promote;
 pub mod record;
 mod recovery;
 pub mod retro;
+pub mod routines;
 pub mod runner;
 pub mod self_audit;
 pub mod signals;

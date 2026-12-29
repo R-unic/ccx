@@ -342,6 +342,7 @@ Workflows (W5 in `docs/design/automation.md`): repeatable `claude` jobs that sen
 | `record` | Run records: one JSON file per run, `%APPDATA%\ccx\runs\<workflow>\<started ms>.json`. They are the evidence the self-improvement loop (W6) reads: turns, cost, how many rounds a goal loop needed, and why a run paused or stopped. |
 | `recovery` | Spots output that a filter (ccx's, rtk's, or ccx's read-dedup) held back and a later call had to fetch again: the filter then cost a step instead of saving context. |
 | `retro` | The retro (W6.P1): one short, tool-less `claude -p` run that turns a session's friction signals into a few small, reviewable proposals. It never edits anything; proposals go to the [`crate::inbox`] and wait for the user. |
+| `routines` | Routines that work and still take several turns (W6, S7; no tokens): the same run of shell commands, one call after another, in several sessions of a folder. A retro is given them, so it can propose one script or workflow instead. |
 | `runner` | The workflow state machine. Pure: no processes, no clock reads except the record's wall-clock stamps. |
 | `self_audit` | The weekly self-audit: ccx's own log and guard records of the last 7 days against the 7 before, for faults a retro cannot see because it reads one session's tool calls. No tokens and nothing sent; findings become tasks ([`crate::ccx_tasks`]). |
 | `signals` | Friction signals (W6.P0): what went wrong in a session, computed locally from its saved history. No tokens. |

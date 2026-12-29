@@ -288,6 +288,7 @@ pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignal
             }
         }
     }
+    s.signatures.extend(crate::routines::signatures(entries));
     s
 }
 
@@ -475,6 +476,8 @@ pub enum Source {
     Friction,
     /// A choice made when asked ([`crate::answers`]; `context` is the question's header).
     Answer,
+    /// Commands run one after another in several sessions ([`crate::routines`]; `context` is one such run).
+    Routine,
 }
 
 /// Something from several sessions of one folder: a sentence the user typed, the same friction (failed command, denied
@@ -501,6 +504,8 @@ impl Recurring {
             Source::Typed => format!("typed in {} sessions", self.sessions),
             Source::Friction => format!("in {} sessions; before: {}", self.sessions, self.context),
             Source::Answer => format!("{} {}", crate::answers::ASK_TOOL, self.context),
+            // The steps, which [`crate::targets`] measures the change by.
+            Source::Routine => format!("{} {}", crate::routines::MARK, self.excerpt.split_once(" (").map_or(self.excerpt.as_str(), |x| x.0)),
         };
         Evidence { kind: self.kind, excerpt: self.excerpt.clone(), context }
     }

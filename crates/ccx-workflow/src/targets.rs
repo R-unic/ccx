@@ -44,6 +44,8 @@ pub fn signature(kind: Kind, excerpt: &str, context: &str) -> Option<String> {
         return None;
     }
     Some(match kind {
+        // A routine a script replaces: a session hits it when it goes through the calls one by one.
+        Kind::Correction if tool == crate::routines::MARK => format!("{tool}|{cmd}"),
         // A preference taken from answers targets the question: a session hits it when it asks one of that header again.
         Kind::Correction if tool == crate::answers::ASK_TOOL => format!("asked|{}", cmd.to_lowercase()),
         Kind::Correction | Kind::Interrupt | Kind::OtherSession => return None,
@@ -76,6 +78,8 @@ fn exact(signature: &str) -> bool {
     match signature.split('|').collect::<Vec<_>>()[..] {
         ["fail", _, words] => !words.is_empty() && !SHELL_ERRORS.contains(&words),
         ["denied", _] => true,
+        // The very same calls, still made one by one, is the change not working.
+        ["routine", _] => true,
         _ => false,
     }
 }
@@ -122,7 +126,7 @@ const SUBCOMMANDS: [&str; 7] = ["cargo", "git", "dotnet", "npm", "pnpm", "gh", "
 
 /// For a shell call, the first program it really runs (past `cd`, `rtk` and the like), with the subcommand of tools
 /// that have one; else the tool's name.
-fn program(tool: &str, cmd: &str) -> String {
+pub(crate) fn program(tool: &str, cmd: &str) -> String {
     if !matches!(tool, "Bash" | "PowerShell") {
         return tool.to_owned();
     }
