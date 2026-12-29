@@ -2,6 +2,17 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.69.0] - 2026-12-29
+
+### Features
+
+- retro: Learn from commands that work but are run one at a time in session after session (`82ab679`)
+- improve: Offer a line two projects learnt to every project (`4dd447c`)
+
+### Fixes
+
+- chatgpt: Show a question while Codex is still working, and send the answer into that turn (`5693b53`)
+
 ## [0.68.0] - 2026-12-29
 
 ### Features
