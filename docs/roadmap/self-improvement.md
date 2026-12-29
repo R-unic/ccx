@@ -44,9 +44,12 @@ proposals are accepted than of session retros (the view counts both; none has ru
 shell message such as "no such file or directory" is one failure or several
 ([figures](../findings/failures-2026-12-28.md)).
 
+S4 (checks for a rule that is ignored) is [built](../design/automation.md#w6-self-improvement-loop); open for it: a real
+retro proposes a check that gets turned on, it stops a repeat (refusals against calls run anyway are counted per check),
+and whether one refusal a session is enough.
+
 | # | Idea | Evidence | How | Done when |
 |---|---|---|---|---|
-| S4 | **Escalate a rule that is ignored** to a check ccx runs itself: a user-approved pattern over a tool call that warns or refuses once, with the rule's text | A retro line was added because an existing read-first rule was still broken (3 failed edits) | Declarative patterns only (tool, regex, message), run by ccx's existing hooks; never a shell command. Count the refused turns against the failures avoided, and drop patterns that do not pay | A repeat offence is stopped before it runs, with an off switch per pattern |
 | S5 | **Give accepted notes something to do:** "Start a session for this" or "Add to backlog" | 5 accepted notes changed no file and started no work | A button on the note; the prompt is the note and its evidence | No accepted note is left without an action or a "done" |
 | S6 | **Promote what several projects learn.** The same proposal in 2 or more projects is offered as a line in ccx's own prompt addition for this user | Lessons stay in one CLAUDE.md, and the global one is never a target | Matched on the [signature](../design/automation.md#w6-self-improvement-loop) of the failure; stored by ccx, shown and removable in Settings | A second project does not have to fail first |
 | S7 | **Mine long successful routines, not only failures.** A run of the same calls repeated across sessions is proposed as one script or workflow | Signals only record friction, huge outputs and repeated instructions, so a routine that always works and takes 6 turns is never seen | Count repeated command-shape sequences in history (no tokens), add the top ones to the retro's evidence | A proposal removes whole turns, shown by turn counts before and after |

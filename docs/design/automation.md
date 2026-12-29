@@ -285,6 +285,21 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     retro instead of its own, at most one retro an hour as before. `cargo run -p ccx-workflow --example failures --
     <folder> [number]` prints the list or one prompt. [Figures](../findings/failures-2026-12-28.md).
 
+17. **Checks** (`checks`, `rule_check.rs`; built 2026-12-28). A rule that was written down and still broken can be
+    enforced instead of repeated. A check is a tool (Bash, PowerShell, Read, Edit, Write or Grep) and a regular
+    expression over the command or file path; it is data, never a command. A retro may propose one (kind `check`), and a
+    CLAUDE.md line in use that 3 or more sessions since have still broken is offered under **Keeps coming back** as
+    **Make it a check**, a failure retro (step 16) told which rule is ignored. Code refuses to file a pattern that is
+    broken, matches the empty string or ordinary calls, has fewer than 3 literal characters, or matches none of the
+    calls it cites. The card shows how many of the calls in recent sessions it would have matched and how many of those
+    failed, and **Refuses once** can be switched to **Warns only**. It is kept as a note that holds the check, so an
+    older ccx still reads the inbox. **Turn on** puts it in force for Claude sessions started afterwards in the project:
+    a `PreToolUse` hook (`ccx hook rule-check`, installed only where a check is in use) refuses the first matching call
+    of a session with the rule's text and lets later ones run; `CCX_NO_CHECKS=1` bypasses it. **Revert** switches it
+    off, in running sessions too. Refusals, calls run anyway and warnings are kept in `checks.jsonl` and shown on the
+    row; a check refused 5 times or more and run past half of them is an audit warning (step 9). A refusal is not
+    counted as a failed call. Not measured yet: whether real retros propose good patterns.
+
 **Guardrails.** Transcripts may contain injected text, so proposals are data and are never executed. Broad or
 destructive allow rules are dropped whatever the model says; proposed workflows are manual-trigger only with narrow
 tools and a single known check program. Credentials, accounts, hooks, `deny` rules and the global CLAUDE.md are never

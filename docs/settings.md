@@ -19,6 +19,7 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `ledger.jsonl` | Token ledger: turn usage, the usage of retro and skill eval runs, and what ccx kept out of the context ([token saving](design/token-saving.md)), and session tags (`terse`, `rc`, `retro-suggested`, each with start and end times; list them with `ccx tags [tag]`; Usage shows a "Sessions by tag" panel comparing turns, output tokens and cost per turn with and without each tag) | the app |
 | `tee\` | Raw output saved when the filter trims a command (pruned) | `ccx filter` |
 | `improvements.json`, `backups\`, `runs\` | Retro inbox, backups of files it edits, workflow run records ([automation](design/automation.md)) | the app |
+| `checks.jsonl` | What checks did: each refusal, warning and call run after a refusal ([W6](design/automation.md#w6-self-improvement-loop), step 17); safe to delete, which lets each session be refused again | the hook |
 | `escaped.json` | Which commit each recent `fix` corrected, per repository, so a fix is traced with `git blame` only once ([W6](design/automation.md#w6-self-improvement-loop)); safe to delete | the app |
 | `trials.jsonl` | One line per session in the trial of a CLAUDE.md line: which lines it was given and which it was counted against ([W6](design/automation.md#w6-self-improvement-loop)) | the app |
 | `ccx_tasks.json` | Tasks for ccx itself, from retros, rejected proposals and the weekly check of ccx's own records ([W6](design/automation.md#w6-self-improvement-loop)) | the app |
@@ -303,7 +304,7 @@ the inline `--mcp-config`, and does nothing useful without a running ccx).
 | `CCX_DISCORD_APP_ID` | Discord application id, used only when none is set in Settings > Window |
 | `CCX_NEW_PREFIX` | Overrides the Remote Control new-session prefix |
 | `CCX_RAW` | Set to make `ccx filter` pass output through unfiltered |
-| `CCX_NO_GUARD`, `CCX_NO_BUILD_LOCK`, `CCX_NO_TEST_NOTE` | Set (in a session's environment) to make the conflict guard, build lock or test note hook do nothing |
+| `CCX_NO_GUARD`, `CCX_NO_BUILD_LOCK`, `CCX_NO_TEST_NOTE`, `CCX_NO_CHECKS` | Set (in a session's environment) to make the conflict guard, build lock, test note or check hook do nothing |
 | `CCX_STATS`, `CCX_BENCH_SESSIONS` | Benchmark and measurement output |
 
 ## Logging
