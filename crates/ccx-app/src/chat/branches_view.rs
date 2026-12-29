@@ -254,7 +254,7 @@ impl ChatView {
     pub(super) fn open_branch_at(&mut self, session: &str, reply: &str, label: &str, path: &std::path::Path, cx: &mut Context<Self>) {
         let cwd = self.cwd.clone();
         self.new_session(cwd, cx);
-        load_history_into(&mut self.transcript, path);
+        load_history_into(&mut self.transcript, &mut self.user_images, path);
         self.live_from = self.transcript.items.len();
         self.history_seen.insert(session.to_owned(), std::fs::metadata(path).map(|m| m.len()).unwrap_or(0));
         self.resume = Some(session.to_owned());

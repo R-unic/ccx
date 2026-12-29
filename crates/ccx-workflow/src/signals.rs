@@ -173,12 +173,13 @@ pub fn from_thread(thread_id: &str, entries: &[ccx_proto::codex::ThreadEntry]) -
     use ccx_proto::codex::ThreadEntry;
     let h: Vec<HistoryEntry> = entries
         .iter()
-        .map(|e| match e {
+        .filter_map(|e| Some(match e {
+            ThreadEntry::Pictures(_) => return None,
             ThreadEntry::User(t) => HistoryEntry::Message(Role::User, t.clone()),
             ThreadEntry::Assistant(t) => HistoryEntry::Message(Role::Assistant, t.clone()),
             ThreadEntry::Thinking(t) => HistoryEntry::Thinking(t.clone()),
             ThreadEntry::Tool { id, name, input, result, is_error } => HistoryEntry::Tool { id: id.clone(), name: name.clone(), input: input.clone(), result: result.clone(), is_error: *is_error },
-        })
+        }))
         .collect();
     from_history(thread_id, &h)
 }

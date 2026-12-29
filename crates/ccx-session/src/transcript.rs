@@ -427,6 +427,13 @@ impl Transcript {
         }
     }
 
+    /// The images of the tool call just loaded with [`Self::push_history_tool`].
+    pub fn set_history_images(&mut self, images: Vec<ResultImage>) {
+        if let Some(Item::Tool(t)) = self.items.last_mut() {
+            t.images = images;
+        }
+    }
+
     pub fn apply(&mut self, ev: &SessionEvent) {
         match ev {
             SessionEvent::Proto(p) => {

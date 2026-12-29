@@ -109,7 +109,7 @@ impl ChatView {
         if let Some(i) = at.turn.as_ref().and_then(|(id, _)| turns.iter().position(|t| t.id == *id)) {
             turns.truncate(i + 1);
         }
-        self.turn_end.extend(push_turns(&mut self.transcript, turns).map(|id| (0, id)));
+        self.turn_end.extend(push_turns(&mut self.transcript, &mut self.user_images, turns).map(|id| (0, id)));
         if let Some((_, label)) = at.turn {
             self.transcript.push_notice(Notice::Info(format!("Your next message continues from “{label}” in a new forked session. Files on disk are unchanged.")));
         }
@@ -119,16 +119,22 @@ impl ChatView {
 }
 
 /// Add saved turns to a transcript; the id of the last one, which a copy up to here ends with.
-pub(super) fn push_turns(t: &mut Transcript, turns: Vec<ThreadTurn>) -> Option<String> {
+pub(super) fn push_turns(t: &mut Transcript, user_images: &mut super::images::UserImages, turns: Vec<ThreadTurn>) -> Option<String> {
     let last = turns.last().map(|t| t.id.clone()).filter(|id| !id.is_empty());
     // Codex saves a time per turn, not per item: what was asked gets its start, the rest its end.
     let time = |secs: Option<u64>| secs.map(|s| std::time::UNIX_EPOCH + Duration::from_secs(s));
+    // The row of the latest user message, which its images follow.
+    let mut said = 0;
     for turn in turns {
         let (asked, answered) = (time(turn.started), time(turn.ended.or(turn.started)));
         for e in turn.entries {
             t.saved_at = if matches!(e, ThreadEntry::User(_)) { asked } else { answered };
             match e {
-                ThreadEntry::User(text) => push_saved_user(t, &text),
+                ThreadEntry::User(text) => {
+                    said = t.items.len();
+                    push_saved_user(t, &text);
+                }
+                ThreadEntry::Pictures(images) => super::images::attach_saved(user_images, said, &images),
                 ThreadEntry::Assistant(text) => t.push_history_text(&text),
                 ThreadEntry::Thinking(text) => t.push_history_thinking(text),
                 ThreadEntry::Tool { id, name, input, result, is_error } => t.push_history_tool(&id, &name, input, result, is_error),
@@ -339,12 +345,12 @@ mod tests {
     #[test]
     fn saved_turns_become_rows_and_name_the_turn_a_copy_ends_with() {
         let mut t = Transcript::new(None);
-        assert_eq!(push_turns(&mut t, vec![turn("t1", "q"), turn("t2", "[from audit (Claude)] look")]).as_deref(), Some("t2"));
+        assert_eq!(push_turns(&mut t, &mut Default::default(), vec![turn("t1", "q"), turn("t2", "[from audit (Claude)] look")]).as_deref(), Some("t2"));
         assert_eq!(t.items.len(), 4);
         assert!(matches!(&t.items[2], Item::Peer { name, text } if name == "audit" && text == "look"), "another session's words are not the person's");
         let secs: Vec<u64> = t.times.iter().map(|t| t.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()).collect();
         assert_eq!(secs, [60, 65, 60, 65], "reopened rows keep the time they were written");
-        assert_eq!(push_turns(&mut t, vec![]), None);
+        assert_eq!(push_turns(&mut t, &mut Default::default(), vec![]), None);
         t.push_user("new");
         assert!(t.times[4].elapsed().unwrap() < Duration::from_secs(60), "a new row is stamped now");
     }

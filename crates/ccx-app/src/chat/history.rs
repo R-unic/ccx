@@ -91,7 +91,8 @@ impl ChatView {
                 }
                 this.history_seen.insert(id, len);
                 this.transcript = Transcript::new(Some(this.waker.highlighter(this.uid)));
-                this.turn_end.extend(load_history_into(&mut this.transcript, &path).map(|u| (0, u)));
+                this.user_images.clear();
+                this.turn_end.extend(load_history_into(&mut this.transcript, &mut this.user_images, &path).map(|u| (0, u)));
                 this.live_from = this.transcript.items.len();
                 this.snap.clear();
                 this.starts = vec![0];
@@ -303,7 +304,7 @@ impl ChatView {
             self.session = None;
             self.agent = ccx_session::Agent::Claude;
         }
-        self.turn_end.extend(load_history_into(&mut self.transcript, &info.path).map(|u| (0, u)));
+        self.turn_end.extend(load_history_into(&mut self.transcript, &mut self.user_images, &info.path).map(|u| (0, u)));
         self.live_from = self.transcript.items.len();
         self.history_seen.insert(info.id.clone(), std::fs::metadata(&info.path).map(|m| m.len()).unwrap_or(0));
         self.resume = Some(info.id);

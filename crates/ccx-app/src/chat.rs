@@ -466,7 +466,7 @@ pub struct ChatView {
     /// Item index of each user message sent from here -> its checkpoint anchor.
     user_anchors: HashMap<usize, String>,
     /// Item index of a user message -> the images attached to it (thumbnails under the text).
-    user_images: HashMap<usize, Rc<Vec<images::Shown>>>,
+    user_images: images::UserImages,
     rewind: Option<RewindMenu>,
     /// Last assistant uuid seen in each turn (turn number -> uuid): the points `--resume-session-at` can continue from.
     turn_end: HashMap<u64, String>,
@@ -657,7 +657,7 @@ struct LiveSession {
     preparing: bool,
     edited: HashMap<String, EditedCard>,
     user_anchors: HashMap<usize, String>,
-    user_images: HashMap<usize, Rc<Vec<images::Shown>>>,
+    user_images: images::UserImages,
     rewind: Option<RewindMenu>,
     turn_end: HashMap<u64, String>,
     resume_at: Option<String>,
@@ -874,8 +874,8 @@ fn title_from(t: &Transcript) -> String {
 
 /// Fill a transcript from a saved session file: messages and tool calls, in order. Returns its last reply, where going
 /// back to before the first new message continues from.
-fn load_history_into(t: &mut Transcript, path: &std::path::Path) -> Option<String> {
-    load_history_into_max(t, path, 800);
+fn load_history_into(t: &mut Transcript, user_images: &mut images::UserImages, path: &std::path::Path) -> Option<String> {
+    load_history_into_max(t, user_images, path, 800);
     ccx_history::last_reply(path)
 }
 
@@ -890,15 +890,21 @@ fn push_saved_user(t: &mut Transcript, text: &str) {
 /// How many entries "load everything" means (a search jump to a message older than the usual window).
 const FULL_HISTORY: usize = 200_000;
 
-fn load_history_into_max(t: &mut Transcript, path: &std::path::Path, max: usize) {
-    for (at, e) in ccx_history::load_history_timed(path, max) {
+fn load_history_into_max(t: &mut Transcript, user_images: &mut images::UserImages, path: &std::path::Path, max: usize) {
+    for (at, e, shown) in ccx_history::load_history_with_images(path, max) {
         t.saved_at = at.map(|ms| std::time::UNIX_EPOCH + Duration::from_millis(ms));
         match e {
-            ccx_history::HistoryEntry::Message(ccx_history::Role::User, text) => push_saved_user(t, &text),
+            ccx_history::HistoryEntry::Message(ccx_history::Role::User, text) => {
+                images::attach_saved(user_images, t.items.len(), &shown);
+                push_saved_user(t, &text);
+            }
             ccx_history::HistoryEntry::Message(ccx_history::Role::Assistant, text) => t.push_history_text(&text),
             ccx_history::HistoryEntry::Thinking(text) => t.push_history_thinking(text),
             ccx_history::HistoryEntry::Peer(m) => t.push_peer(&m),
-            ccx_history::HistoryEntry::Tool { id, name, input, result, is_error } => t.push_history_tool(&id, &name, input, result, is_error),
+            ccx_history::HistoryEntry::Tool { id, name, input, result, is_error } => {
+                t.push_history_tool(&id, &name, input, result, is_error);
+                t.set_history_images(shown);
+            }
         }
     }
     t.saved_at = None;

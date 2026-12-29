@@ -956,6 +956,34 @@ fn opts_with(scenario: &str, auto: &str, extra: &[(&str, String)]) -> Arc<Option
     Arc::new(o)
 }
 
+/// A session opened again from its file draws the same images: a tool's, and those sent with a message.
+#[gpui::test]
+fn reopened_sessions_show_their_images(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    let png = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/red.png")).unwrap();
+    let image = serde_json::json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": ccx_proto::base64_encode(&png)}});
+    let lines = [
+        serde_json::json!({"type": "user", "message": {"role": "user", "content": [image, {"type": "text", "text": "look"}]}}),
+        serde_json::json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "a.png"}}]}}),
+        serde_json::json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [image]}]}}),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.jsonl");
+    std::fs::write(&path, lines.map(|l| l.to_string()).join("\n")).unwrap();
+    view.update(cx, |v, cx| {
+        load_history_into(&mut v.transcript, &mut v.user_images, &path);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        let said = v.transcript.items.iter().position(|i| matches!(i, Item::User { .. })).unwrap();
+        assert_eq!(v.user_images.get(&said).map(|s| s.len()), Some(1), "the image sent with the message");
+        let read = v.transcript.items.iter().find_map(|i| if let Item::Tool(t) = i { Some(t) } else { None }).unwrap();
+        assert_eq!(v.images.get(&read.id, &read.images, None).len(), 1, "the image the tool returned");
+    });
+}
+
 /// Read on a PNG: the tool row carries the decoded image, the cache turns it into a drawable one with its real
 /// size, and the lightbox opens and closes with Esc.
 #[gpui::test]

@@ -145,9 +145,9 @@ impl ChatView {
                 // Asked here and now (about a second, only after a rebuild): what the process says next follows these rows.
                 (Some(id), ccx_session::Agent::Codex) => self.codex_for(state.codex_login).and_then(|c| {
                     let turns = ccx_session::codex_history::read_turns(&c, &id).inspect_err(|e| ccx_log::warn!("could not read a running ChatGPT session's history: {e}")).ok()?;
-                    chatgpt_history::push_turns(&mut live.transcript, turns)
+                    chatgpt_history::push_turns(&mut live.transcript, &mut live.user_images, turns)
                 }),
-                (id, _) => id.zip(root.as_deref()).and_then(|(id, root)| ccx_history::session_path(root, &id)).and_then(|path| load_history_into(&mut live.transcript, &path)),
+                (id, _) => id.zip(root.as_deref()).and_then(|(id, root)| ccx_history::session_path(root, &id)).and_then(|path| load_history_into(&mut live.transcript, &mut live.user_images, &path)),
             };
             live.turn_end.extend(last.map(|u| (0, u)));
             live.transcript.restore(state.transcript);

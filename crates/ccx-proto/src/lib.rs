@@ -473,7 +473,7 @@ fn parse_user(m: &Value, replay: bool) -> Event {
                         tool_use_id: s(&b["tool_use_id"]),
                         is_error: b["is_error"].as_bool().unwrap_or(false),
                         text: flatten_result_content(&b["content"]),
-                        images: result_images(&b["content"]),
+                        images: image_blocks(&b["content"], MAX_RESULT_IMAGES),
                     }),
                     _ => {}
                 }
@@ -489,23 +489,31 @@ fn parse_user(m: &Value, replay: bool) -> Event {
     Event::User(u)
 }
 
-/// `{"type":"image","source":{"type":"base64","media_type":…,"data":…}}` blocks of a tool result, decoded.
-fn result_images(c: &Value) -> Vec<ResultImage> {
+/// The first `max` `{"type":"image","source":{"type":"base64","media_type":…,"data":…}}` blocks of a tool result's or
+/// a message's content, decoded.
+pub fn image_blocks(c: &Value, max: usize) -> Vec<ResultImage> {
     let Value::Array(items) = c else { return Vec::new() };
     items
         .iter()
         .filter(|b| b["type"] == "image" && b["source"]["type"] == "base64")
-        .filter(|b| matches!(b["source"]["media_type"].as_str(), Some("image/png" | "image/jpeg" | "image/gif" | "image/webp")))
-        .filter_map(|b| {
-            let data = b["source"]["data"].as_str()?;
-            // Base64 is 4/3 of the raw size: skip oversized images before decoding them.
-            if data.len() / 4 * 3 > MAX_IMAGE_BYTES {
-                return None;
-            }
-            Some(ResultImage { media_type: s(&b["source"]["media_type"]), data: base64_decode(data)?.into() })
-        })
-        .take(MAX_RESULT_IMAGES)
+        .filter_map(|b| image(b["source"]["media_type"].as_str()?, b["source"]["data"].as_str()?))
+        .take(max)
         .collect()
+}
+
+/// One base64 image; `None` for a type that cannot be drawn, broken data or one over [`MAX_IMAGE_BYTES`].
+fn image(media_type: &str, data: &str) -> Option<ResultImage> {
+    // Base64 is 4/3 of the raw size: skip oversized images before decoding them.
+    if !matches!(media_type, "image/png" | "image/jpeg" | "image/gif" | "image/webp") || data.len() / 4 * 3 > MAX_IMAGE_BYTES {
+        return None;
+    }
+    Some(ResultImage { media_type: media_type.to_owned(), data: base64_decode(data)?.into() })
+}
+
+/// The image in a `data:<type>;base64,<data>` URL, which is how Codex keeps what was attached to a message.
+fn data_url_image(url: &str) -> Option<ResultImage> {
+    let (media_type, data) = url.strip_prefix("data:")?.split_once(";base64,")?;
+    image(media_type, data)
 }
 
 fn flatten_result_content(c: &Value) -> String {

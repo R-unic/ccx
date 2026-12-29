@@ -1,5 +1,6 @@
 use crate::Environment;
 use ccx_proto::peer::{self, Inbound};
+use ccx_proto::ResultImage;
 use serde_json::Value;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
@@ -567,15 +568,27 @@ pub fn load_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
 
 /// [`load_history`] with the time each entry was written, in milliseconds since the Unix epoch.
 pub fn load_history_timed(path: &Path, max: usize) -> Vec<(Option<u64>, HistoryEntry)> {
-    type Timed = (Option<u64>, HistoryEntry);
-    let mut out: std::collections::VecDeque<Timed> = std::collections::VecDeque::new();
+    rows(path, max, false).into_iter().map(|(at, e, _)| (at, e)).collect()
+}
+
+/// A saved entry with the time it was written and its images: a tool result's, or those attached to a user message.
+pub type SavedRow = (Option<u64>, HistoryEntry, Vec<ResultImage>);
+
+/// [`load_history_timed`] with the images, for drawing the session again. A user message that is only images is kept,
+/// with empty text. Decoding costs memory, so readers of text alone use the others.
+pub fn load_history_with_images(path: &Path, max: usize) -> Vec<SavedRow> {
+    rows(path, max, true)
+}
+
+fn rows(path: &Path, max: usize, images: bool) -> Vec<SavedRow> {
+    let mut out: std::collections::VecDeque<SavedRow> = std::collections::VecDeque::new();
     let Ok(f) = File::open(path) else { return Vec::new() };
     let cap = max.max(1);
-    let push = |out: &mut std::collections::VecDeque<Timed>, at: Option<u64>, e: HistoryEntry| {
+    let push = |out: &mut std::collections::VecDeque<SavedRow>, at: Option<u64>, e: HistoryEntry| {
         if out.len() == cap {
             out.pop_front();
         }
-        out.push_back((at, e));
+        out.push_back((at, e, Vec::new()));
     };
     for line in lines_lossy(BufReader::new(f)) {
         let is_user = line.contains("\"type\":\"user\"");
@@ -603,13 +616,22 @@ pub fn load_history_timed(path: &Path, max: usize) -> Vec<(Option<u64>, HistoryE
                     _ => String::new(),
                 };
                 let bad = b.get("is_error").and_then(Value::as_bool) == Some(true);
-                if let Some((_, HistoryEntry::Tool { result, is_error, .. })) = out.iter_mut().rev().find(|(_, e)| matches!(e, HistoryEntry::Tool { id: i, .. } if i == id)) {
+                if let Some((_, HistoryEntry::Tool { result, is_error, .. }, shown)) = out.iter_mut().rev().find(|(_, e, _)| matches!(e, HistoryEntry::Tool { id: i, .. } if i == id)) {
                     *result = Some(text);
                     *is_error = bad;
+                    if images {
+                        *shown = b.get("content").map(|c| ccx_proto::image_blocks(c, ccx_proto::MAX_RESULT_IMAGES)).unwrap_or_default();
+                    }
                 }
             }
-            if let Some(t) = user_text(&v).filter(|t| !t.trim().is_empty() && !is_injected(&v)) {
-                push(&mut out, at, HistoryEntry::Message(Role::User, t));
+            // Only a real user line: a replayed request blob repeats the images of earlier turns.
+            let attached = if images && v["type"] == "user" { ccx_proto::image_blocks(&v["message"]["content"], usize::MAX) } else { Vec::new() };
+            let text = user_text(&v).filter(|t| !t.trim().is_empty());
+            if (text.is_some() || !attached.is_empty()) && !is_injected(&v) {
+                push(&mut out, at, HistoryEntry::Message(Role::User, text.unwrap_or_default()));
+                if let Some(row) = out.back_mut() {
+                    row.2 = attached;
+                }
             }
         } else {
             match v.get("message").and_then(|m| m.get("content")) {
@@ -926,5 +948,28 @@ mod perf_tests {
         // A notice before the call answers an earlier subscription.
         let notice_uuid = &found[0].0;
         assert!(idle_notices_after(&path, notice_uuid).is_empty());
+    }
+
+    #[test]
+    fn reopening_keeps_the_images_of_tool_results_and_messages() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.jsonl");
+        let image = r#"{"type":"image","source":{"type":"base64","media_type":"image/png","data":"Zm9v"}}"#;
+        let lines = [
+            format!(r#"{{"type":"user","message":{{"role":"user","content":[{image},{{"type":"text","text":"look"}}]}}}}"#),
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}]}}"#.to_owned(),
+            format!(r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"t1","content":[{image}]}}]}}}}"#),
+            format!(r#"{{"type":"user","message":{{"role":"user","content":[{image},{image}]}}}}"#),
+        ];
+        std::fs::write(&p, lines.join("\n")).unwrap();
+        let rows = load_history_with_images(&p, 100);
+        let shown: Vec<usize> = rows.iter().map(|(_, _, images)| images.len()).collect();
+        assert_eq!(shown, [1, 1, 2]);
+        assert!(matches!(&rows[0].1, HistoryEntry::Message(Role::User, t) if t == "look"));
+        assert!(matches!(&rows[1].1, HistoryEntry::Tool { name, .. } if name == "Read"));
+        assert!(matches!(&rows[2].1, HistoryEntry::Message(Role::User, t) if t.is_empty()), "a message of only images has a row");
+        assert_eq!(&*rows[1].2[0].data, b"foo");
+        // Readers of text alone see what they saw before.
+        assert_eq!(load_history(&p, 100).len(), 2);
     }
 }

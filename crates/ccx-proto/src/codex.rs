@@ -1065,6 +1065,8 @@ pub fn parse_model_list(result: &Value) -> Vec<CodexModel> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ThreadEntry {
     User(String),
+    /// The images attached to the `User` entry just before.
+    Pictures(Vec<crate::ResultImage>),
     Assistant(String),
     Thinking(String),
     Tool { id: String, name: String, input: Value, result: Option<String>, is_error: bool },
@@ -1099,7 +1101,7 @@ pub fn thread_turns(result: &Value) -> Vec<ThreadTurn> {
         id: s(&t["id"]),
         started: t["startedAt"].as_u64(),
         ended: t["completedAt"].as_u64(),
-        entries: t["items"].as_array().into_iter().flatten().filter_map(thread_entry).collect(),
+        entries: t["items"].as_array().into_iter().flatten().flat_map(thread_item).collect(),
     };
     turns.map(turn).collect()
 }
@@ -1107,6 +1109,14 @@ pub fn thread_turns(result: &Value) -> Vec<ThreadTurn> {
 /// [`thread_turns`] as one flat list.
 pub fn thread_entries(result: &Value) -> Vec<ThreadEntry> {
     thread_turns(result).into_iter().flat_map(|t| t.entries).collect()
+}
+
+/// An item's entries: a message with images gives its text (which may be empty) and then the images.
+fn thread_item(item: &Value) -> impl Iterator<Item = ThreadEntry> {
+    let content = item["content"].as_array().filter(|_| item["type"] == "userMessage").into_iter().flatten();
+    let pictures: Vec<_> = content.filter_map(|c| crate::data_url_image(c["url"].as_str()?)).collect();
+    let entry = thread_entry(item).or_else(|| (!pictures.is_empty()).then(|| ThreadEntry::User(String::new())));
+    entry.into_iter().chain((!pictures.is_empty()).then_some(ThreadEntry::Pictures(pictures)))
 }
 
 fn thread_entry(item: &Value) -> Option<ThreadEntry> {
@@ -1644,5 +1654,16 @@ mod tests {
         assert!(t.feed("not json").is_err());
         assert!(t.feed("[1]").is_err());
         assert!(t.feed("{}").is_err());
+    }
+
+    #[test]
+    fn a_saved_message_keeps_the_images_attached_to_it() {
+        let image = json!({"type": "image", "url": "data:image/png;base64,Zm9v"});
+        let result = json!({"thread": {"turns": [{"items": [
+            {"type": "userMessage", "content": [image, {"type": "text", "text": "look"}]},
+            {"type": "userMessage", "content": [image]},
+        ]}]}});
+        let e = thread_entries(&result);
+        assert!(matches!(&e[..], [ThreadEntry::User(a), ThreadEntry::Pictures(p), ThreadEntry::User(b), ThreadEntry::Pictures(q)] if a == "look" && b.is_empty() && p.len() == 1 && &*q[0].data == b"foo"), "{e:?}");
     }
 }

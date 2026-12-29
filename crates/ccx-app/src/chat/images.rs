@@ -131,6 +131,9 @@ fn xy(p: Point<Pixels>) -> (f32, f32) {
     (f32::from(p.x), f32::from(p.y))
 }
 
+/// Transcript row of a user message -> the images attached to it.
+pub(super) type UserImages = HashMap<usize, Rc<Vec<Shown>>>;
+
 /// Tool id -> its images. Bounded: dropped wholesale past [`CACHE_CAP`] tool calls (rebuilt on demand).
 #[derive(Default)]
 pub(super) struct ImageCache(RefCell<HashMap<String, Rc<Vec<Shown>>>>);
@@ -165,6 +168,14 @@ fn shown(r: &ResultImage, label: Option<String>) -> Option<Shown> {
 /// An image the user attached, ready to draw in their message. `label` is its path or pasted name.
 pub(super) fn attached(mime: &str, bytes: Vec<u8>, label: Option<String>) -> Option<Shown> {
     shown(&ResultImage { media_type: mime.to_owned(), data: bytes.into() }, label)
+}
+
+/// The images attached to the user message at row `ix` of a saved session, drawn like those of one just sent.
+pub(super) fn attach_saved(user_images: &mut UserImages, ix: usize, images: &[ResultImage]) {
+    let thumbs: Vec<_> = images.iter().filter_map(|r| attached(&r.media_type, r.data.to_vec(), None)).collect();
+    if !thumbs.is_empty() {
+        user_images.insert(ix, Rc::new(thumbs));
+    }
 }
 
 /// Thumbnail size for a `w`×`h` image: never upscaled, fits [`THUMB_W`]×[`THUMB_H`], aspect kept.

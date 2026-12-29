@@ -377,7 +377,8 @@ impl ChatView {
                 if found.is_none() {
                     if let Some(path) = session_path.filter(|_| t.session.is_none() && t.turns == 0) {
                         t.transcript = Transcript::new(Some(t.waker.highlighter(t.uid)));
-                        load_history_into_max(&mut t.transcript, &path, FULL_HISTORY);
+                        t.user_images.clear();
+                        load_history_into_max(&mut t.transcript, &mut t.user_images, &path, FULL_HISTORY);
                         t.live_from = t.transcript.items.len();
                         t.snap.clear();
                         t.starts = vec![0];
