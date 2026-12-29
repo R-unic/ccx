@@ -178,6 +178,8 @@ impl ChatView {
         let waiting = latest && self.agent_waits();
         let running = latest && list.open() && self.tasks_working() && !waiting;
         let collapsed = self.tasks_collapsed.contains(&item_ix);
+        let folded = list.foldable();
+        let unfolded = self.tasks_unfolded.contains(&item_ix);
         let (label, mark, color) = if done == total {
             ("Tasks".to_owned(), "✓", theme::ok())
         } else if running {
@@ -208,25 +210,40 @@ impl ChatView {
                 if !this.tasks_collapsed.remove(&item_ix) {
                     this.tasks_collapsed.insert(item_ix);
                 }
-                if pinned {
-                    // The card's height changes the chat's: stay at the bottom if we were there.
-                    if this.at_bottom() {
-                        this.list.scroll_to(ListOffset { item_ix: usize::MAX, offset_in_item: px(0.) });
-                    }
-                } else {
-                    // Re-measure this row.
-                    let r = this.starts[item_ix];
-                    rows::splice_keeping_top(&this.list, r..r + 1, 1);
-                }
+                this.task_card_resized(item_ix, pinned);
                 cx.notify();
             }));
+        // The line that stands for the finished tasks folded away, and opens or closes them.
+        let fold = (folded > 0).then(|| {
+            div()
+                .id(("task-fold", item_ix))
+                .debug_selector(|| "task-fold".into())
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .text_sm()
+                .text_color(theme::dim())
+                .cursor_pointer()
+                .child(div().w(px(14.)).flex_none().child(ui::glyph(if unfolded { "▾" } else { "▸" }, 10., theme::dim())))
+                .child(if unfolded { "Hide earlier done".to_owned() } else { format!("{folded} earlier done") })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.tasks_unfolded.remove(&item_ix) {
+                        this.tasks_unfolded.insert(item_ix);
+                    }
+                    this.task_card_resized(item_ix, pinned);
+                    cx.notify();
+                }))
+        });
         let body = (!collapsed).then(|| {
             // Pinned, a long list scrolls instead of squeezing the chat.
-            div().id(("task-body", item_ix)).when(pinned, |d| d.max_h(px(200.)).overflow_y_scroll()).flex().flex_col().gap(px(5.)).px_3().pt_1().pb_2p5().border_t_1().border_color(theme::card_border()).children(list.items.iter().enumerate().map(|(i, (st, text))| {
+            div().id(("task-body", item_ix)).when(pinned, |d| d.max_h(px(200.)).overflow_y_scroll()).flex().flex_col().gap(px(5.)).px_3().pt_1().pb_2p5().border_t_1().border_color(theme::card_border()).children(fold).children(list.items.iter().enumerate().skip(if unfolded { 0 } else { folded }).map(|(i, (st, text))| {
                 let (mark, text_el): (AnyElement, Div) = match st.as_str() {
                     "completed" => (div().w(px(14.)).flex_none().child(ui::glyph("✓", 13., theme::ok())).into_any_element(), div().text_color(theme::dim()).line_through().child(text.clone())),
                     "in_progress" if running => (div().w(px(14.)).flex_none().child(ui::spinner(("task-item-spin", item_ix * 1000 + i), theme::accent())).into_any_element(), div().font_weight(FontWeight::MEDIUM).child(text.clone())),
                     "in_progress" => (div().w(px(14.)).flex_none().child(ui::glyph("◐", 13., theme::accent())).into_any_element(), div().font_weight(FontWeight::MEDIUM).child(text.clone())),
+                    // Started, then left for another task.
+                    "set_aside" => (div().w(px(14.)).flex_none().child(ui::glyph("◐", 13., theme::dim())).into_any_element(), div().text_color(theme::text()).child(text.clone())),
                     _ => (div().w(px(14.)).flex_none().child(ui::glyph("○", 13., theme::dim())).into_any_element(), div().text_color(theme::text()).child(text.clone())),
                 };
                 // The mark's box is one text line tall and centres the mark, so it lines up with the first line when the text wraps.
@@ -254,6 +271,19 @@ impl ChatView {
             .child(head)
             .children(body)
             .into_any_element()
+    }
+
+    /// A task card's height changed: a pinned one takes room from the chat, one in the chat is a row of it.
+    fn task_card_resized(&self, item_ix: usize, pinned: bool) {
+        if pinned {
+            // Stay at the bottom if we were there.
+            if self.at_bottom() {
+                self.list.scroll_to(ListOffset { item_ix: usize::MAX, offset_in_item: px(0.) });
+            }
+        } else {
+            let r = self.starts[item_ix];
+            rows::splice_keeping_top(&self.list, r..r + 1, 1);
+        }
     }
 
     /// The agent is stopped on the person. Not while it works on beside a question it asked without waiting.

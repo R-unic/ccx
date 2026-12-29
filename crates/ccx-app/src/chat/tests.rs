@@ -1579,6 +1579,27 @@ fn a_task_list_keeps_working_while_a_background_task_runs(cx: &mut TestAppContex
     });
 }
 
+/// A long list folds its older finished tasks into one line above the composer, and a click opens them.
+#[gpui::test]
+fn older_finished_tasks_fold_and_open_on_a_click(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    view.update(cx, |v, cx| {
+        let todos: Vec<_> = (0..10).map(|n| serde_json::json!({ "content": format!("task {n}"), "status": if n < 6 { "completed" } else { "in_progress" }, "activeForm": "a" })).collect();
+        v.transcript.push_history_tool("t1", "TodoWrite", serde_json::json!({ "todos": todos }), Some("ok".into()), false);
+        v.splice_list();
+        v.sync_task_lists();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let folded = cx.debug_bounds("task-fold").expect("the fold line shows");
+    cx.simulate_click(folded.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |v, _| v.tasks_unfolded.len()), 1);
+    let open = cx.debug_bounds("task-fold").expect("it stays, to close them again");
+    assert!(open.top() < folded.top(), "the card grew upwards: {folded:?} {open:?}");
+}
+
 /// A settings change that needs a restart leaves a process with a background task running, and restarts it once the
 /// task (and the settle time after it) is over.
 #[gpui::test]

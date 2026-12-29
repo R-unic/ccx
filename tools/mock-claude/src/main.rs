@@ -333,6 +333,15 @@ impl Mock {
             self.emit(&msg.to_string());
             return self.run_stream(n.parse().unwrap_or(200));
         }
+        if let Some(n) = name.strip_prefix("steered:") {
+            // A long list as steering leaves it: much finished, several tasks still marked in progress.
+            let done = ["Study the film set", "Rebuild the truck", "Restyle the train", "Put life in the set", "Pen the animals in", "Give the driver a seat"];
+            let started = ["Run the film set and judge the stills", "Make the people move like players", "Give every job a point"];
+            let todos: Vec<_> = done.iter().map(|t| (t, "completed")).chain(started.iter().map(|t| (t, "in_progress"))).chain([(&"Update docs, run tests and commit", "pending")]).map(|(t, s)| json!({"content":t,"status":s,"activeForm":t})).collect();
+            let msg = json!({"type":"assistant","message":{"id":"msg_todo","model":self.model,"role":"assistant","content":[{"type":"tool_use","id":"toolu_todo","name":"TodoWrite","input":{"todos":todos}}]},"parent_tool_use_id":null,"session_id":self.session_id});
+            self.emit(&msg.to_string());
+            return self.run_stream(n.parse().unwrap_or(200));
+        }
         match name.as_str() {
             "perm_allow" | "perm_deny" => self.run_permission(&name),
             "perm_edit" => self.run_perm_edit(),

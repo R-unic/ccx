@@ -55,7 +55,10 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
   A reopened session lists the tasks its file shows as unfinished, and only those whose output file something is still
   writing: a task stopped or lost with its process is not listed, and one that ends later leaves within a second.
 - **Task list:** Claude's checklist sits above the composer while it is current. With open tasks it reads "Paused" only
-  when nothing is working on it: between turns, a running background task keeps it shown as in progress.
+  when nothing is working on it: between turns, a running background task keeps it shown as in progress. Steering often
+  leaves several tasks marked in progress, so only the one started last spins and titles the card; the others show a
+  dim mark as set aside. While work is left, all but the last two finished tasks fold into an "N earlier done" line that
+  a click opens.
 - **Dialogs:** Settings, Accounts, Git, Workflows, Prompts, Branches, Improvements, Token history, search and the quick
   switcher cover the window, one at a time: opening one closes the one before (`only_dialog` in `chat/pages.rs`). Esc
   closes an open list inside the dialog, then the dialog, and only with none open does it reach a card or the turn.

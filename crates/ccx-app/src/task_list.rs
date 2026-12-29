@@ -10,7 +10,7 @@ use serde_json::Value;
 const TOOLS: [&str; 4] = ["TaskCreate", "TaskGet", "TaskList", "TaskUpdate"];
 
 const PROMPT: &str = "# Task list (from the ccx app)
-For work with three or more steps, keep a task list with TaskCreate and TaskUpdate (load them first if deferred): the user follows progress from it. Create tasks in the order you will do them, with no umbrella task, one in_progress at a time. Mark each in_progress when you start it and completed the moment it is done, never batched. Your last tool call before the final reply must leave no task pending or in_progress: complete it, or delete it if skipped.
+For work with three or more steps, keep a task list with TaskCreate and TaskUpdate (load them first if deferred): the user follows progress from it. Create tasks in the order you will do them, with no umbrella task, one in_progress at a time (set one you leave unfinished back to pending). Mark each in_progress when you start it and completed the moment it is done, never batched. Your last tool call before the final reply must leave no task pending or in_progress: complete it, or delete it if skipped.
 ";
 
 /// Adds the task list to a Claude session about to start, keeping what it already allows and appends. Codex has a
@@ -30,8 +30,8 @@ pub struct Checklist {
     /// Item index of the call that started the list: its card sits there once it is no longer pinned.
     pub at: usize,
     /// (status, text shown), in the order the work happened: completed tasks in the order they finished, then the
-    /// in-progress ones in the order they started, then the pending ones as created. In-progress items show their
-    /// `activeForm`.
+    /// started ones in the order they started, then the pending ones as created. Only the one started last is
+    /// `in_progress` (and shows its `activeForm`); any started before it and still unfinished is `set_aside`.
     pub items: Vec<(String, String)>,
     /// The turn was stopped and Claude has not touched the list since.
     pub cancelled: bool,
@@ -154,9 +154,27 @@ impl Checklist {
                     "in_progress" => (1, e.4),
                     _ => (2, 0),
                 });
-                Self { at: l.at, cancelled: l.cancelled, answered: l.answered, settled: false, items: l.tasks.into_iter().map(|(_, st, sub, af, _)| if st == "in_progress" { (st, af.unwrap_or(sub)) } else { (st, sub) }).collect() }
+                // Steering leaves tasks marked in progress behind: only the one started last is being worked on.
+                let current = l.tasks.iter().rposition(|e| e.1 == "in_progress");
+                let items = l.tasks.into_iter().enumerate().map(|(i, (_, st, sub, af, _))| match st.as_str() {
+                    "in_progress" if current == Some(i) => (st, af.unwrap_or(sub)),
+                    "in_progress" => ("set_aside".to_owned(), sub),
+                    _ => (st, sub),
+                });
+                Self { at: l.at, cancelled: l.cancelled, answered: l.answered, settled: false, items: items.collect() }
             })
             .collect()
+    }
+
+    /// Leading finished tasks a card may fold into one line: all but the last two, while the list has work left. A
+    /// single one is not folded (the line replacing it is as tall).
+    pub fn foldable(&self) -> usize {
+        let done = self.done();
+        if done < self.items.len() && done > 3 {
+            done - 2
+        } else {
+            0
+        }
     }
 
     pub fn done(&self) -> usize {
@@ -200,7 +218,7 @@ mod tests {
         enable(&mut c);
         assert!(c.allowed_tools.is_empty() && c.append_system_prompt.is_none(), "Codex has no such tools");
         // It rides along with every API call (cached).
-        assert!(PROMPT.len() < 500 && !PROMPT.contains('\r'));
+        assert!(PROMPT.len() < 560 && !PROMPT.contains('\r'));
     }
 
     fn call(t: &mut Transcript, name: &str, input: Value, failed: bool) {
@@ -309,9 +327,25 @@ mod tests {
         // Re-sending the same status does not move a task.
         set(&mut t, "5", "in_progress");
         let order = |t: &Transcript| Checklist::read(&t.items).items.into_iter().map(|(s, n)| format!("{n}:{s}")).collect::<Vec<_>>();
-        assert_eq!(order(&t), ["a:completed", "d:completed", "e:in_progress", "b:in_progress", "c:pending"]);
+        assert_eq!(order(&t), ["a:completed", "d:completed", "e:set_aside", "b:in_progress", "c:pending"]);
         set(&mut t, "2", "completed");
         assert_eq!(order(&t), ["a:completed", "d:completed", "b:completed", "e:in_progress", "c:pending"]);
+    }
+
+    #[test]
+    fn older_finished_tasks_fold_while_work_is_left() {
+        let mut t = Transcript::new(None);
+        for s in ["a", "b", "c", "d", "e"] {
+            create(&mut t, s);
+        }
+        for id in ["1", "2", "3"] {
+            set(&mut t, id, "completed");
+        }
+        assert_eq!(Checklist::read(&t.items).foldable(), 0, "three still fit");
+        set(&mut t, "4", "completed");
+        assert_eq!(Checklist::read(&t.items).foldable(), 2);
+        set(&mut t, "5", "completed");
+        assert_eq!(Checklist::read(&t.items).foldable(), 0, "a finished list shows whole");
     }
 
     #[test]

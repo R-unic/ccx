@@ -79,6 +79,7 @@ impl ChatView {
             runs_open: HashSet::new(),
             task_lists: Vec::new(),
             tasks_collapsed: HashSet::new(),
+            tasks_unfolded: HashSet::new(),
             keep_list_pinned: false,
             live_from: 0,
             copied: None,
