@@ -1,0 +1,334 @@
+//! Does each of ccx's savers earn its place (W6, no tokens)? The bulk-output refusal, read-dedup and the output filter
+//! each hold text back from the model; when a later call fetches it after all, the feature cost a step and saved
+//! nothing. The last 30 days of saved sessions are read for both, and one that is undone too often becomes a task for
+//! ccx ([`crate::ccx_tasks`]) with its own figures. The guards against clashing sessions are not judged here: a clash
+//! that was prevented leaves nothing to count.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use serde_json::Value;
+
+use crate::self_audit::Finding;
+
+/// How far back sessions are read: refusals are a few a week.
+pub const WINDOW_MS: u64 = 30 * 24 * 3600 * 1000;
+/// Fewest firings before a feature is judged.
+const MIN_FIRED: u32 = 10;
+/// Undone this often (percent of firings), it does not pay: the step it costs is not repaid by the rest. A guess; the
+/// audit of 2026-12-26 found 8 of 19 bulk-output refusals undone, and they were changed for it.
+const UNDONE_PERCENT: u32 = 40;
+/// Times undone, for a task marked done to be filed again.
+const MIN_UNDONE: usize = 4;
+/// Calls after a bulk-output refusal in which fetching the same files counts against it.
+const BULK_CALLS: usize = 6;
+/// The same for a refused read.
+const READ_CALLS: usize = 3;
+/// How the bulk-output refusal reads (`ccx-app`, `bulk_output::reply`, after [`GUARD`]).
+const BULK: &str = "Not run: this would print about ";
+const GUARD: &str = "[ccx guard]";
+
+/// What one feature did in the sessions read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Tally {
+    pub name: &'static str,
+    /// Times it held something back.
+    pub fired: u32,
+    /// Times that was fetched after all.
+    pub undone: u32,
+    /// Characters held back and characters then fetched, where the refusal says how big it was (bulk output).
+    pub held: u64,
+    pub fetched: u64,
+    /// When each undoing happened (unix ms).
+    pub undone_at: Vec<u64>,
+}
+
+/// The three savers, tallied over any number of transcripts.
+pub struct Tallies {
+    pub bulk: Tally,
+    pub dedup: Tally,
+    pub filter: Tally,
+    /// Calls already counted: a forked or resumed session file repeats its source's.
+    seen: HashSet<String>,
+}
+
+impl Default for Tallies {
+    fn default() -> Self {
+        let named = |name| Tally { name, ..Tally::default() };
+        Tallies { bulk: named("bulk-output refusal"), dedup: named("read-dedup"), filter: named("output filter"), seen: HashSet::new() }
+    }
+}
+
+struct Call {
+    id: String,
+    name: String,
+    input: Value,
+    result: String,
+    error: bool,
+    at: u64,
+}
+
+struct Bulk {
+    call: usize,
+    command: String,
+    files: Vec<String>,
+    held: u64,
+    fetched: u64,
+    again: bool,
+    at: u64,
+}
+
+impl Tallies {
+    /// Take one session's transcript.
+    pub fn read(&mut self, transcript: &str) {
+        let calls = calls(transcript);
+        let mut bulk: Vec<Bulk> = Vec::new();
+        let mut refused: Vec<(usize, String, u64)> = Vec::new();
+        let mut saved: Vec<String> = Vec::new();
+        for (n, c) in calls.iter().enumerate() {
+            let command = c.input["command"].as_str();
+            let target = command.or_else(|| c.input["file_path"].as_str()).unwrap_or_default().replace('\\', "/");
+            let label = c.result.trim_start();
+            let dedup = c.error && crate::recovery::is_refusal(&c.result);
+            let held = c.error.then(|| label.find(GUARD)).flatten().filter(|i| *i < 40).and_then(|i| label[i..].split_once(BULK)).map(|x| x.1);
+
+            while let Some(i) = bulk.iter().position(|b| n - b.call > BULK_CALLS) {
+                self.close(bulk.remove(i));
+            }
+            // A call that failed or was refused fetched nothing.
+            for b in bulk.iter_mut().filter(|_| !c.error) {
+                let same = command == Some(b.command.as_str());
+                b.again |= same;
+                if (same || b.files.iter().any(|f| target.contains(f.as_str()))) && matches!(c.name.as_str(), "Read" | "Bash" | "PowerShell") {
+                    b.fetched += c.result.chars().count() as u64;
+                }
+            }
+            refused.retain(|r| n - r.0 <= READ_CALLS);
+            if !dedup && matches!(c.name.as_str(), "Read" | "Bash" | "PowerShell") {
+                while let Some(i) = refused.iter().position(|r| target.contains(r.1.as_str())) {
+                    let at = refused.remove(i).2;
+                    undo(&mut self.dedup, at);
+                }
+            }
+            while let Some(i) = saved.iter().position(|f| target.contains(f.as_str())) {
+                saved.remove(i);
+                undo(&mut self.filter, c.at);
+            }
+
+            if !self.seen.insert(c.id.clone()) {
+                continue;
+            }
+            if let Some(rest) = held {
+                // "21k characters into the context (a.md, b.rs). Search first…"
+                let k: u64 = rest.split('k').next().and_then(|k| k.parse().ok()).unwrap_or(0);
+                let files = rest.split_once('(').and_then(|x| x.1.split_once("). ")).map(|x| x.0).unwrap_or_default();
+                let files = files.split(", ").map(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).trim_start_matches('*').to_owned()).filter(|f| !f.is_empty()).collect();
+                self.bulk.fired += 1;
+                bulk.push(Bulk { call: n, command: command.unwrap_or_default().to_owned(), files, held: k * 1000, fetched: 0, again: false, at: c.at });
+            } else if dedup {
+                self.dedup.fired += 1;
+                refused.push((n, target.rsplit('/').next().unwrap_or(&target).to_owned(), c.at));
+            } else if let Some(file) = ccx_saved(&c.result) {
+                self.filter.fired += 1;
+                saved.push(file.to_owned());
+            }
+        }
+        for b in bulk {
+            self.close(b);
+        }
+    }
+
+    /// A refusal is undone when the same command was run again, or as much was fetched from its files.
+    fn close(&mut self, b: Bulk) {
+        self.bulk.held += b.held;
+        self.bulk.fetched += b.fetched;
+        if b.again || (b.held > 0 && b.fetched >= b.held) {
+            undo(&mut self.bulk, b.at);
+        }
+    }
+
+    pub fn all(&self) -> [&Tally; 3] {
+        [&self.bulk, &self.dedup, &self.filter]
+    }
+
+    /// A task for each feature that is undone too often to pay.
+    pub fn findings(&self) -> Vec<Finding> {
+        self.all()
+            .into_iter()
+            .filter(|t| t.fired >= MIN_FIRED && t.undone * 100 >= t.fired * UNDONE_PERCENT)
+            .map(|t| {
+                let size = if t.held > 0 { format!(" It held back about {}k characters and {}k were then fetched.", t.held / 1000, t.fetched / 1000) } else { String::new() };
+                Finding {
+                    key: format!("earned:{}", t.name),
+                    title: format!("The {} does not earn its place", t.name),
+                    detail: format!("In the last 30 days it held output back {} times, and {} of those were fetched after all.{size} Each of those cost a step: narrow it, or remove it.", t.fired, t.undone),
+                    examples: Vec::new(),
+                    times: t.undone_at.clone(),
+                    min: MIN_UNDONE,
+                }
+            })
+            .collect()
+    }
+}
+
+fn undo(t: &mut Tally, at: u64) {
+    t.undone += 1;
+    t.undone_at.push(at);
+}
+
+/// The name of the file ccx's own filter saved the whole output to (not rtk's, which is not ccx's to change).
+fn ccx_saved(result: &str) -> Option<&str> {
+    let rest = &result[result.rfind("[full output: ")? + "[full output: ".len()..];
+    let path = &rest[..rest.find(']')?];
+    (path.contains("/ccx/tee/") || path.contains("\\ccx\\tee\\")).then(|| path.rsplit(['/', '\\']).next().unwrap_or(path))
+}
+
+/// The main conversation's finished tool calls, in the order their results came.
+fn calls(transcript: &str) -> Vec<Call> {
+    let mut pending: HashMap<String, (String, Value)> = HashMap::new();
+    let mut out = Vec::new();
+    for line in transcript.lines().filter(|l| l.contains("\"tool_use\"") || l.contains("\"tool_result\"")) {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        if v["isSidechain"] == true {
+            continue;
+        }
+        let at = v["timestamp"].as_str().and_then(ccx_history::speed::parse_ts).unwrap_or(0);
+        for b in v["message"]["content"].as_array().into_iter().flatten() {
+            match b["type"].as_str() {
+                Some("tool_use") => {
+                    let id = b["id"].as_str().unwrap_or_default().to_owned();
+                    pending.insert(id, (b["name"].as_str().unwrap_or_default().to_owned(), b["input"].clone()));
+                }
+                Some("tool_result") => {
+                    let id = b["tool_use_id"].as_str().unwrap_or_default();
+                    let Some((name, input)) = pending.remove(id) else { continue };
+                    let result = match &b["content"] {
+                        Value::String(s) => s.clone(),
+                        Value::Array(a) => a.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n"),
+                        _ => String::new(),
+                    };
+                    out.push(Call { id: id.to_owned(), name, input, result, error: b["is_error"] == true, at });
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// Tally the sessions under `projects` (the CLI's history folder) written in the last [`WINDOW_MS`]. Only files that
+/// show a feature at work are read line by line.
+pub fn tally_files(projects: &Path, now_ms: u64) -> Tallies {
+    let mut tallies = Tallies::default();
+    let since = now_ms.saturating_sub(WINDOW_MS);
+    let entries = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten();
+    for project in entries(projects) {
+        for file in entries(&project.path()) {
+            let path = file.path();
+            let written = file.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+            if path.extension().is_none_or(|x| x != "jsonl") || written.is_none_or(|w| (w.as_millis() as u64) < since) {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            let text = String::from_utf8_lossy(&bytes);
+            if [BULK, crate::recovery::REFUSED, "ccx/tee/", "ccx\\\\tee\\\\"].iter().any(|m| text.contains(m)) {
+                tallies.read(&text);
+            }
+        }
+    }
+    tallies
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// One call and its result, as two transcript lines.
+    fn call(id: &str, name: &str, input: Value, result: &str, error: bool) -> String {
+        let at = "2026-12-20T10:00:00Z";
+        format!(
+            "{}\n{}\n",
+            json!({ "type": "assistant", "timestamp": at, "message": { "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } }),
+            json!({ "type": "user", "timestamp": at, "message": { "content": [{ "type": "tool_result", "tool_use_id": id, "content": result, "is_error": error }] } }),
+        )
+    }
+    fn bash(id: &str, command: &str, result: &str) -> String {
+        call(id, "Bash", json!({ "command": command }), result, false)
+    }
+    fn refusal(id: &str, command: &str, files: &str) -> String {
+        let text = format!("PreToolUse:Bash hook error: {GUARD} {BULK}21k characters into the context ({files}). Search first");
+        call(id, "Bash", json!({ "command": command }), &text, true)
+    }
+
+    #[test]
+    fn a_bulk_refusal_is_undone_when_as_much_is_fetched_or_the_command_is_run_again() {
+        let mut t = Tallies::default();
+        // Searched and read a little: it paid.
+        t.read(&(refusal("1", "cat docs/a.md", "docs/a.md") + &bash("2", "grep -n x docs/a.md", "3: x")));
+        // Fetched in two halves.
+        let half = "y".repeat(11_000);
+        t.read(&(refusal("3", "cat docs/a.md", "docs/a.md") + &bash("4", "sed -n 1,200p docs/a.md", &half) + &bash("5", "sed -n 201,400p docs/a.md", &half)));
+        // Run again as it was (the CLI may show only a preview of it).
+        t.read(&(refusal("6", "cat big.log", "big.log") + &bash("7", "cat big.log", "preview")));
+        // Another file, and the same one too late.
+        let late: String = (0..BULK_CALLS).map(|i| bash(&format!("l{i}"), "ls", "a")).collect();
+        t.read(&(refusal("8", "cat a.rs", "a.rs") + &bash("9", "cat b.rs", &half.repeat(2)) + &late + &bash("10", "cat a.rs", &half)));
+        assert_eq!((t.bulk.fired, t.bulk.undone, t.bulk.held), (4, 2, 84_000));
+        assert_eq!(t.bulk.fetched, 4 + 22_000 + 7);
+        // A fork repeats its source's calls.
+        t.read(&refusal("1", "cat docs/a.md", "docs/a.md"));
+        assert_eq!(t.bulk.fired, 4);
+        // Asking again and being turned away fetches nothing.
+        t.read(&(refusal("11", "cat c.rs", "c.rs") + &call("12", "Bash", json!({ "command": "cat c.rs" }), &half.repeat(2), true)));
+        assert_eq!((t.bulk.fired, t.bulk.undone), (5, 2));
+    }
+
+    #[test]
+    fn refused_reads_and_cut_outputs_that_are_fetched_count_against_them() {
+        let read = json!({ "file_path": "C:\\w\\src\\a.rs" });
+        let note = "PreToolUse:Read hook error: [ccx read-dedup] unchanged";
+        let mut t = Tallies::default();
+        t.read(&(call("1", "Read", read.clone(), note, true) + &call("2", "Edit", read.clone(), "ok", false) + &call("3", "Read", read.clone(), "1\tfn a() {}", false)));
+        t.read(&(call("4", "Read", read.clone(), note, true) + &bash("5", "cargo test", "ok")));
+        assert_eq!((t.dedup.fired, t.dedup.undone), (2, 1));
+        let cut = "2 errors\n[full output: C:/Users/x/AppData/Roaming/ccx/tee/17-4.txt]";
+        t.read(&(bash("6", "cargo build", cut) + &call("7", "Read", json!({ "file_path": "C:\\Users\\x\\AppData\\Roaming\\ccx\\tee\\17-4.txt" }), "all", false)));
+        t.read(&bash("8", "cargo test", "[full output: ~/AppData/Local/rtk/tee/1_cargo_test.log]"));
+        assert_eq!((t.filter.fired, t.filter.undone), (1, 1), "rtk's saved outputs are not ccx's");
+    }
+
+    #[test]
+    fn a_feature_undone_often_enough_becomes_a_finding() {
+        let mut t = Tallies::default();
+        let one = |t: &mut Tallies, i: usize, again: bool| {
+            let next = if again { "cat a.md" } else { "grep x a.md" };
+            t.read(&(refusal(&format!("r{i}"), "cat a.md", "a.md") + &bash(&format!("n{i}"), next, "x")));
+        };
+        for i in 0..MIN_FIRED as usize - 1 {
+            one(&mut t, i, true);
+        }
+        assert_eq!(t.findings(), [], "too few to judge");
+        for i in 100..111 {
+            one(&mut t, i, false);
+        }
+        assert!(t.findings().len() == 1, "9 of 20 is 45 %: {:?}", t.bulk);
+        let f = &t.findings()[0];
+        assert!(f.title.contains("bulk-output") && f.detail.contains("20 times, and 9 of those"), "{}", f.detail);
+        assert_eq!(f.times.len(), 9);
+        for i in 200..210 {
+            one(&mut t, i, false);
+        }
+        assert_eq!(t.findings(), [], "9 of 30 pays");
+    }
+
+    #[test]
+    fn only_recent_sessions_that_show_a_feature_are_read() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("p")).unwrap();
+        std::fs::write(d.path().join("p").join("s.jsonl"), refusal("1", "cat a.md", "a.md")).unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        assert_eq!(tally_files(d.path(), now).bulk.fired, 1);
+        assert_eq!(tally_files(d.path(), now + 2 * WINDOW_MS).bulk.fired, 0);
+    }
+}

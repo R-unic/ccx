@@ -27,6 +27,7 @@ pub mod builtin;
 pub mod ccx_tasks;
 pub mod check;
 pub mod cron;
+pub mod earned;
 pub mod escaped;
 pub mod improve;
 pub mod inbox;

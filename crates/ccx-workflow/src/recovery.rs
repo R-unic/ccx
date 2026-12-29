@@ -15,7 +15,7 @@ const RERUN_WINDOW: usize = 5;
 /// Calls after a refused read in which reading the file counts as getting around it.
 const REFUSAL_WINDOW: usize = 3;
 /// How ccx's read-dedup hook starts a refusal (`ccx-app`, `read_dedup::MARKER`).
-const REFUSED: &str = "[ccx read-dedup]";
+pub(crate) const REFUSED: &str = "[ccx read-dedup]";
 /// Programs whose output a filter shortens; re-running anything else with the filter off recovers nothing.
 const FILTERED: [&str; 23] = [
     "git", "cargo", "gradlew", "npm", "pnpm", "yarn", "dotnet", "go", "pytest", "tsc", "eslint", "ruff", "make", "gh",

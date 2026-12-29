@@ -121,9 +121,21 @@ impl ChatView {
         let (Some(logs), Some(guard)) = (ccx_log::default_dir(), crate::guard::Store::default_dir()) else { return };
         self.ccx_tasks.auditing = true;
         cx.notify();
+        let sessions = ccx_history::LocalBackend::default_dir();
         cx.spawn(async move |this, cx| {
             let now = ccx_workflow::spend::now_ms();
-            let found = cx.background_executor().spawn(async move { if cfg!(test) { Vec::new() } else { self_audit::audit_files(&logs, &guard, now) } }).await;
+            let found = cx
+                .background_executor()
+                .spawn(async move {
+                    if cfg!(test) {
+                        return Vec::new();
+                    }
+                    let mut found = self_audit::audit_files(&logs, &guard, now);
+                    // And whether each saver still pays, from the sessions themselves.
+                    found.extend(sessions.map(|d| ccx_workflow::earned::tally_files(&d, now).findings()).unwrap_or_default());
+                    found
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.ccx_tasks.auditing = false;
                 let added = this.ccx_tasks.change(|t| t.file_findings(found, now));
