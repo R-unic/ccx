@@ -434,6 +434,7 @@ mod tests {
             from_fix: None,
             from_failure: None,
             check: None,
+            follow_up: None,
             trial_since: None,
             replaces: vec![],
         }

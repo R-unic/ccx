@@ -5,7 +5,7 @@
 use super::improve_view::{is_cut, proposal_detail, proposal_meta, proposal_title, show_more};
 use super::*;
 use std::path::Path;
-use ccx_workflow::inbox::{Inbox, Proposal, Status as PStatus};
+use ccx_workflow::inbox::{FollowUp, Inbox, Proposal, Status as PStatus};
 use ccx_workflow::retro::{CodexRetroRun, ProposalKind, RetroRun, RetroRunner};
 use ccx_workflow::failures;
 use ccx_workflow::signals::{Kind as Signal, SessionSignals};
@@ -864,6 +864,16 @@ impl ChatView {
         Some(format!("{does} a {} call matching `{}`. Sessions started after you turn it on.{}", c.tool, c.pattern, past.unwrap_or_default()))
     }
 
+    /// What was done about an accepted note, for its row.
+    fn note_state(p: &Proposal) -> &'static str {
+        match p.follow_up {
+            _ if !p.is_advice() => "",
+            Some(FollowUp::Done) => " · done",
+            Some(FollowUp::Started) => " · a session was opened for it",
+            None => " · nothing done yet",
+        }
+    }
+
     /// What a check in use has done, for its row.
     fn check_tally(&self, p: &Proposal) -> String {
         let Some((_, t)) = self.improve_ui.data.as_ref().and_then(|d| d.checks.get(&p.id)) else { return String::new() };
@@ -881,6 +891,30 @@ impl ChatView {
             Err(e) => self.toast(Notice::Error(e)),
         }
         cx.notify();
+    }
+
+    fn set_note_follow_up(&mut self, id: u64, what: FollowUp, cx: &mut Context<Self>) {
+        self.reload_inbox();
+        match self.improve.inbox.follow_up(id, what) {
+            Ok(()) => self.save_inbox(),
+            Err(e) => self.toast(Notice::Error(e)),
+        }
+        cx.notify();
+    }
+
+    /// Open a new session in the note's folder with the note in the message box. Nothing is sent.
+    pub(super) fn start_note(&mut self, id: u64, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = self.improve.inbox.get(id).filter(|p| p.is_advice() && p.in_use()).cloned() else { return };
+        if !p.folder.is_dir() {
+            return self.toast(Notice::Error(format!("{} is not there any more.", p.folder.display())));
+        }
+        if self.improve_ui.open {
+            self.toggle_improve(cx);
+        }
+        self.new_session(p.folder.clone(), cx);
+        self.composer.update(cx, |c, cx| c.set_text(&p.follow_up_prompt(), cx));
+        w.focus(&self.composer.focus_handle(cx));
+        self.set_note_follow_up(id, FollowUp::Started, cx);
     }
 
     /// One pending proposal: kind, text (or its editor), why, a few evidence quotes, and Accept / Edit / Reject.
@@ -978,6 +1012,14 @@ impl ChatView {
                         let (label, tip) = if warn { ("Warns only", "A matching call runs, with the rule said beside it. Click to refuse it instead.") } else { ("Refuses once", "A matching call is refused once a session. Click to only say the rule and let it run.") };
                         ui::button(("imp-warn", id as usize), label, Kind::Ghost).tooltip(ui::tip(tip)).on_click(cx.listener(move |this, _, _, cx| this.set_check_warn(id, !warn, cx)))
                     }))
+                    .children((p.is_advice() && !editing).then(|| {
+                        ui::button(("imp-start", id as usize), "Start a session for this", Kind::Ghost)
+                            .tooltip(ui::tip("Accept it and open a new session in its folder with the note in the message box. Nothing is sent."))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.accept_proposal(id, cx);
+                                this.start_note(id, w, cx);
+                            }))
+                    }))
                     .children(((p.can_try() || on_trial) && !editing).then(|| {
                         let (label, tip) = if on_trial {
                             ("Stop trial", "Sessions started from now on are not given this line")
@@ -1033,8 +1075,14 @@ impl ChatView {
                     .gap_1()
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_proposal_expanded(id, cx)))
                     .child(div().flex_none().h(rems(1.25)).flex().items_center().child(ui::glyph(if open { "▾" } else { "▸" }, 10., theme::dim())))
-                    .child(div().min_w_0().flex_1().flex().flex_col().child(proposal_title(p, open)).child(proposal_meta(format!("{}{}, accepted{}{baseline}{}", label_of(p), merging(p), from_escape(p), self.check_tally(p)), open)).children(show_more(is_cut(&p.text) || is_cut(&baseline), open))),
+                    .child(div().min_w_0().flex_1().flex().flex_col().child(proposal_title(p, open)).child(proposal_meta(format!("{}{}, accepted{}{baseline}{}", label_of(p), merging(p), from_escape(p), self.check_tally(p) + Self::note_state(p)), open)).children(show_more(is_cut(&p.text) || is_cut(&baseline), open))),
             )
+            .when(p.needs_follow_up(), |d| {
+                d.child(ui::button(("imp-start", id as usize), "Start a session", Kind::Ghost).tooltip(ui::tip("A new session in its folder with the note in the message box. Nothing is sent.")).on_click(cx.listener(move |this, _, w, cx| this.start_note(id, w, cx))))
+                    .child(ui::button(("imp-done", id as usize), "Done", Kind::Ghost).on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_note_follow_up(id, FollowUp::Done, cx);
+                    })))
+            })
             // A check is a note that is in force, so it can be switched off.
             .when(p.kind != ProposalKind::Note || p.check.is_some(), |d| {
                 d.child(ui::button(("imp-revert", id as usize), "Revert", Kind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.revert_proposal(id, cx))))
@@ -1162,7 +1210,7 @@ mod tests {
     }
 
     fn proposal(id: u64, folder: &std::path::Path, status: PStatus) -> ccx_workflow::inbox::Proposal {
-        ccx_workflow::inbox::Proposal { id, folder: folder.to_path_buf(), session_id: String::new(), created_unix_ms: 0, kind: ProposalKind::Note, text: String::new(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None, from_fix: None, from_failure: None, check: None, trial_since: None, replaces: vec![] }
+        ccx_workflow::inbox::Proposal { id, folder: folder.to_path_buf(), session_id: String::new(), created_unix_ms: 0, kind: ProposalKind::Note, text: String::new(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None, from_fix: None, from_failure: None, check: None, follow_up: None, trial_since: None, replaces: vec![] }
     }
 
     /// The card draws every frame, so its counts are kept; they must still follow the inbox and the folder.

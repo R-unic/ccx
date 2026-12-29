@@ -199,6 +199,10 @@ pub fn audit(i: &AuditInput) -> Audit {
                     continue;
                 }
                 let title = short(&p.text);
+                let waited = i.now_ms.saturating_sub(*at_unix_ms) / DAY_MS;
+                if p.needs_follow_up() && waited >= STALE_DAYS {
+                    add(Severity::Info, Some(p.id), format!("Accepted note “{title}” has waited {waited} days: start a session for it or mark it done."));
+                }
                 let t = crate::checks::tally(i.check_log, p.id);
                 if p.check.is_some() && t.refused >= MIN_REFUSED && t.again * 2 >= t.refused {
                     add(Severity::Warn, Some(p.id), format!("The check “{title}” was run past {} of the {} times it refused: it costs a turn more often than it stops a mistake. Revert switches it off.", t.again, t.refused));
@@ -303,7 +307,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn prop(id: u64, kind: K, text: &str, status: Status) -> Proposal {
-        Proposal { id, folder: PathBuf::from("/p"), session_id: format!("s{id}"), created_unix_ms: 0, kind, text: text.into(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None, from_fix: None, from_failure: None, check: None, trial_since: None, replaces: vec![] }
+        Proposal { id, folder: PathBuf::from("/p"), session_id: format!("s{id}"), created_unix_ms: 0, kind, text: text.into(), why: String::new(), evidence: vec![], status, skill: None, eval_task: None, eval: None, removes: None, retired_by: None, from_fix: None, from_failure: None, check: None, follow_up: None, trial_since: None, replaces: vec![] }
     }
     fn acc(baseline: Option<f32>) -> Status {
         Status::Accepted { at_unix_ms: 0, target: None, backup: None, baseline }

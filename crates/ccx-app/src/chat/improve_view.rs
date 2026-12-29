@@ -712,6 +712,29 @@ check = \"cargo clippy\"
     }
 
 
+    /// An accepted note's session opens with the note in the message box, unsent, and the note waits until marked done.
+    #[gpui::test]
+    fn a_note_can_be_worked_on(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts()));
+        let id = view.update(cx, |v, _| {
+            let d = Draft { kind: ProposalKind::Note, text: "Add a test harness.".into(), why: "w".into(), evidence: vec![], skill: None, eval_task: None, replaces: vec![], tool: None, pattern: None };
+            let folder = v.cwd.clone();
+            v.improve.inbox.add_from_retro(&folder, &SessionSignals::default(), &[], vec![d]);
+            let id = v.improve.inbox.items[0].id;
+            v.improve.inbox.accept(id, None, &std::env::temp_dir(), None).unwrap();
+            id
+        });
+        view.update_in(cx, |v, w, cx| v.start_note(id, w, cx));
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| {
+            assert!(v.composer.read(cx).text().contains("Add a test harness."));
+            let p = v.improve.inbox.get(id).unwrap();
+            assert_eq!(p.follow_up, Some(ccx_workflow::inbox::FollowUp::Started));
+            assert!(p.needs_follow_up());
+        });
+    }
+
     /// A rule for something that never happened again, before or after is offered for removal; accepting it shortens the
     /// CLAUDE.md and takes the rule out of the list in use. With the setting off nothing is filed.
     #[gpui::test]
