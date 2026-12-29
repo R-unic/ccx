@@ -25,7 +25,12 @@ pub fn plain_action(name: &str, input: Option<&Value>, phase: Phase) -> Option<(
         "WebFetch" => ("open", "a web page".into(), false),
         "WebSearch" => ("search", "the web".into(), false),
         "Bash" | "PowerShell" => ("run", "a command".into(), false),
-        "Task" | "Agent" => ("start", "a helper task".into(), false),
+        "Task" | "Agent" => ("start", "another agent".into(), false),
+        // Codex's other calls on agents it started (see `ccx_proto::codex`).
+        "SendAgentInput" => ("send", "input to an agent".into(), false),
+        "WaitForAgent" => ("wait", "for an agent".into(), false),
+        "ResumeAgent" => ("resume", "an agent".into(), false),
+        "CloseAgent" => ("close", "an agent".into(), false),
         // Claude's own messaging tools, and the ones ccx gives sessions of either agent.
         "SendMessage" | "mcp__ccx-peers__send_message" => ("send", "a message".into(), false),
         "ListAgents" | "mcp__ccx-peers__list_sessions" => ("list", "the open sessions".into(), false),
@@ -49,6 +54,9 @@ pub fn plain_action(name: &str, input: Option<&Value>, phase: Phase) -> Option<(
         (Phase::Running, "propose") => format!("Proposing {rest}"),
         (Phase::Running, "look up") => format!("Looking up {rest}"),
         (Phase::Running, "use") => format!("Using {rest}"),
+        (Phase::Running, "wait") => format!("Waiting {rest}"),
+        (Phase::Running, "resume") => format!("Resuming {rest}"),
+        (Phase::Running, "close") => format!("Closing {rest}"),
         (Phase::Running, _) => format!("Starting {rest}"),
         (Phase::Done, "read") => format!("Read {rest}"),
         (Phase::Done, "save") => format!("Saved {rest}"),
@@ -62,6 +70,9 @@ pub fn plain_action(name: &str, input: Option<&Value>, phase: Phase) -> Option<(
         (Phase::Done, "propose") => format!("Proposed {rest}"),
         (Phase::Done, "look up") => format!("Looked up {rest}"),
         (Phase::Done, "use") => format!("Used {rest}"),
+        (Phase::Done, "wait") => format!("Waited {rest}"),
+        (Phase::Done, "resume") => format!("Resumed {rest}"),
+        (Phase::Done, "close") => format!("Closed {rest}"),
         (Phase::Done, _) => format!("Started {rest}"),
     };
     Some((text, names_target))

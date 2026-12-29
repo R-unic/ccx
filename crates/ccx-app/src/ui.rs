@@ -237,6 +237,7 @@ pub fn icon_path(g: &str) -> Option<&'static str> {
         ">_" => "icons/terminal.svg",
         "⇄" => "icons/swap.svg",
         "✉" => "icons/mail.svg",
+        "⚇" => "icons/agents.svg",
         "?" => "icons/help.svg",
         _ => return None,
     })

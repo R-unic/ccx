@@ -12,6 +12,16 @@ pub(super) fn format_elapsed(d: Duration) -> String {
     }
 }
 
+/// The background card's title: agents are counted apart from other tasks.
+fn background_title(agents: usize, others: usize) -> String {
+    let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    match (agents, others) {
+        (0, o) => count(o, "background task"),
+        (a, 0) => format!("{} running", count(a, "agent")),
+        (a, o) => format!("{} running  ·  {}", count(a, "agent"), count(o, "background task")),
+    }
+}
+
 /// What "always" means for a ChatGPT session.
 const CODEX_RULE_TIP: &str = "\"Always allow\" is Codex's own rule: it holds in every project, for commands that start this way.";
 
@@ -41,16 +51,20 @@ impl ChatView {
             return None;
         }
         let n = tasks.len();
+        // Agents first, so one is never hidden behind "and N more".
+        let mut tasks: Vec<_> = tasks.iter().collect();
+        tasks.sort_by_key(|t| bg_output::kind_label(&t.task_type) != "agent");
+        let agents = tasks.iter().filter(|t| bg_output::kind_label(&t.task_type) == "agent").count();
         let head = div()
             .flex()
             .items_center()
             .gap_2()
             .text_xs()
             .text_color(theme::dim())
-            .child(div().w(px(12.)).flex_none().child(ui::glyph("◉", 12., theme::accent())))
-            .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(format!("{n} background task{}", if n == 1 { "" } else { "s" })))
+            .child(div().w(px(12.)).flex_none().child(ui::glyph(if agents > 0 { "⚇" } else { "◉" }, 12., theme::accent())))
+            .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(if agents > 0 { theme::accent() } else { theme::text() }).child(background_title(agents, n - agents)))
             .child(div().flex_1().min_w_0().truncate().child(ui::ellipsis(if self.busy() { "" } else { "running after the turn ended" })));
-        let rows = tasks.iter().take(SHOWN).map(|t| {
+        let rows = tasks.into_iter().take(SHOWN).map(|t| {
             let id = t.task_id.clone();
             let stop = self.stop_task_button(format!("bg-stop-{id}"), &t.task_id, cx);
             div()
@@ -65,7 +79,11 @@ impl ChatView {
                 .tooltip(ui::tip_owned(if t.description.trim().is_empty() { "View output".to_string() } else { format!("View output\n{}", t.description.trim()) }))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_bg_output(&id, cx)))
                 .child(div().w(px(12.)).flex_none())
-                .child(div().flex_none().text_xs().text_color(theme::dim()).font_family(ui::MONO).child(bg_output::kind_label(&t.task_type)))
+                .child({
+                    let kind = bg_output::kind_label(&t.task_type);
+                    let color = if kind == "agent" { theme::accent() } else { theme::dim() };
+                    div().flex_none().text_xs().text_color(color).font_family(ui::MONO).child(kind)
+                })
                 .child(div().flex_1().min_w_0().truncate().child(ui::ellipsis({
                     // First line only: a multi-line command would otherwise stretch the row past one line.
                     let first = t.description.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");

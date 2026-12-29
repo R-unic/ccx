@@ -304,13 +304,14 @@ impl ChatView {
                 match self.run_header(item_ix, cx) {
                     Some(h) => {
                         let collapsed = !self.runs_open.contains(&item_ix);
+                        let shown = !collapsed || super::agent_row::stays_visible(t);
                         // A collapsed run still shows what its tools looked at, like the official app.
                         let strip = collapsed.then(|| {
                             let (a, b) = self.run_bounds(item_ix);
                             let tools = self.transcript.items[a..=b].iter().filter_map(|i| if let Item::Tool(t) = i { Some(t) } else { None });
                             self.image_strip(item_ix, tools, 24., cx)
                         }).flatten();
-                        div().w_full().flex().flex_col().gap_1().child(h).children((!collapsed).then_some(row)).children(strip).into_any_element()
+                        div().w_full().flex().flex_col().gap_1().child(h).children(shown.then_some(row)).children(strip).into_any_element()
                     }
                     None => row,
                 }
@@ -378,7 +379,8 @@ impl ChatView {
         let row = div()
             .w_full()
             .max_w(px(self.settings.width.px()))
-            .when(nested, |d| d.pl_6().border_l_2().border_color(theme::border()))
+            // What a spawned agent does is set in from the conversation, with an accent rail.
+            .when(nested, |d| d.pl_6().border_l_2().border_color(theme::accent().opacity(0.45)))
             .when(byline, |d| d.pt_2().child(speaker(self.agent.name(), avatar_glyph(self.agent), when, false).pb_1()))
             .child(inner);
         // Times sit in a gutter at the far left of the transcript, level with the row's first line, so they never push
@@ -428,9 +430,9 @@ impl ChatView {
         if !matches!(self.transcript.items.get(ix), Some(Item::Tool(_) | Item::Thinking { .. })) {
             return false;
         }
-        // Memory saves stay visible inside a collapsed run.
+        // Spawned agents and memory saves stay visible inside a collapsed run.
         if let Some(Item::Tool(t)) = self.transcript.items.get(ix) {
-            if ccx_session::memory_op(&t.name, t.input.as_ref()).is_some() {
+            if super::agent_row::stays_visible(t) {
                 return false;
             }
         }
@@ -462,6 +464,7 @@ impl ChatView {
         }
         // Per kind: (present verb, past verb, noun, plural noun, count, a call of this kind still running).
         let mut kinds = [
+            ("spawning", "spawned", "agent", "agents", 0, false),
             ("reading", "read", "file", "files", 0, false),
             ("running", "ran", "search", "searches", 0, false),
             ("running", "ran", "command", "commands", 0, false),
@@ -477,18 +480,20 @@ impl ChatView {
             let running = t.status == ToolStatus::Running && in_flight;
             live |= running;
             failed += usize::from(t.status == ToolStatus::Error);
-            let k = if ccx_session::memory_op(&t.name, t.input.as_ref()).is_some() {
-                4
+            let k = if ccx_session::transcript::spawn(&t.name, t.input.as_ref()).is_some() {
+                0
+            } else if ccx_session::memory_op(&t.name, t.input.as_ref()).is_some() {
+                5
             } else if super::shell_edit::writes_files(&t.name, t.input.as_ref()) {
-                3
+                4
             } else {
                 match t.name.as_str() {
-                    "Read" => 0,
-                    "Grep" | "Glob" | "WebSearch" | "ToolSearch" => 1,
-                    "Bash" | "PowerShell" => 2,
-                    "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => 3,
-                    "SendMessage" | "mcp__ccx-peers__send_message" => 6,
-                    _ => 5,
+                    "Read" => 1,
+                    "Grep" | "Glob" | "WebSearch" | "ToolSearch" => 2,
+                    "Bash" | "PowerShell" => 3,
+                    "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => 4,
+                    "SendMessage" | "mcp__ccx-peers__send_message" => 7,
+                    _ => 6,
                 }
             };
             kinds[k].4 += 1;
@@ -774,8 +779,9 @@ impl ChatView {
         };
         let detail = t.result.as_deref().filter(|_| t.status == ToolStatus::Error && !t.expanded).and_then(|r| r.lines().next()).map(str::to_owned);
         // Collapsed calls are one slim line, like the "Thought" and run-summary rows; the card frame only appears when
-        // the call is open or waiting for a decision.
-        let framed = t.expanded || t.status == ToolStatus::AwaitingPermission;
+        // the call is open or waiting for a decision. A spawned agent always gets one, tinted.
+        let spawned = ccx_session::transcript::spawn(&t.name, t.input.as_ref());
+        let framed = t.expanded || t.status == ToolStatus::AwaitingPermission || spawned.is_some();
         let edits = edit_count(&self.transcript.items, item_ix);
         // The file the call is about is a link on its name in the sentence: a click there opens the file and leaves the
         // card as it is.
@@ -789,19 +795,27 @@ impl ChatView {
             Some((verb, name, f)) => div().flex().gap_1().child(verb).child(crate::file_links::whole_link(("tool-file", item_ix), f, name)).into_any_element(),
             None => sentence.into_any_element(),
         };
+        let parts = match &spawned {
+            Some(s) => self.agent_header(item_ix, t, s),
+            None => vec![
+                div().w(px(if framed { 22. } else { 16. })).flex_none().flex().justify_center().child(ui::glyph(glyph, 14., gcolor)).into_any_element(),
+                div().flex_none().font_weight(FontWeight::SEMIBOLD).when(!framed, |d| d.text_color(if memory.is_some() { theme::accent() } else { theme::text() })).child(title).into_any_element(),
+                div().flex_1().min_w_0().truncate().text_xs().text_color(theme::dim()).font_family(ui::MONO).child(ui::ellipsis(memory.as_ref().map_or_else(|| if plain.as_ref().is_some_and(|p| p.1) { String::new() } else { t.summary.clone() }, |m| m.1.clone()))).into_any_element(),
+            ]
+            .into_iter()
+            .chain((edits > 1).then(|| div().flex_none().text_xs().text_color(theme::dim()).child(format!("{edits} edits")).into_any_element()))
+            .chain(preview.map(|p| tool_card::counts(&p.diff).into_any_element()))
+            .chain([status])
+            .collect(),
+        };
         let header = div()
             .id(("tool", item_ix))
             .flex()
             .items_center()
             .gap_2()
             .cursor_pointer()
-            .child(div().w(px(if framed { 22. } else { 16. })).flex_none().flex().justify_center().child(ui::glyph(glyph, 14., gcolor)))
             .tooltip(ui::tip_owned(format!("{} {}", t.name, t.summary).trim().to_owned()))
-            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).when(!framed, |d| d.text_color(if memory.is_some() { theme::accent() } else { theme::text() })).child(title))
-            .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme::dim()).font_family(ui::MONO).child(ui::ellipsis(memory.as_ref().map_or_else(|| if plain.as_ref().is_some_and(|p| p.1) { String::new() } else { t.summary.clone() }, |m| m.1.clone()))))
-            .children((edits > 1).then(|| div().flex_none().text_xs().text_color(theme::dim()).child(format!("{edits} edits"))))
-            .children(preview.map(|p| tool_card::counts(&p.diff)))
-            .child(status)
+            .children(parts)
             .child(div().flex_none().w(px(10.)).child(ui::glyph(if t.expanded { "▾" } else { "▸" }, 10., theme::dim())))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.transcript.toggle_tool(item_ix);
@@ -819,11 +833,17 @@ impl ChatView {
                 .pt_1()
                 .pl(px(30.))
                 .child(tool_card::input_body(&format!("tool-{}-{item_ix}", self.uid), &t.name, t.input.as_ref(), preview))
-                // A merged card leaves out the results: each only says its edit applied.
-                .children(t.result.as_deref().filter(|_| edits == 1).map(|r| tool_card::result_body(&format!("tool-{}-{item_ix}", self.uid), r, t.status == ToolStatus::Error, tool_card::result_lang(&t.name, t.input.as_ref()))))
+                // A merged card leaves out the results: each only says its edit applied. A background agent's result is
+                // only the CLI's internal launch notice.
+                .children(t.result.as_deref().filter(|r| edits == 1 && !(spawned.is_some() && ccx_session::transcript::background_agent_id(r).is_some())).map(|r| tool_card::result_body(&format!("tool-{}-{item_ix}", self.uid), r, t.status == ToolStatus::Error, tool_card::result_lang(&t.name, t.input.as_ref()))))
         });
         let card = div().id(("tool-card", item_ix)).w_full().flex().flex_col();
         let card = if framed {
+            let (bg, edge, hover_bg, hover_edge) = if spawned.is_some() {
+                (theme::accent().opacity(0.08), theme::accent().opacity(0.5), theme::accent().opacity(0.13), theme::accent())
+            } else {
+                (theme::panel(), theme::border(), theme::hover_bg(), theme::dim().opacity(0.35))
+            };
             card.gap_1()
                 .pl_1p5()
                 .pr_3()
@@ -831,9 +851,9 @@ impl ChatView {
                 .rounded(ui::radius(12.))
                 .border_1()
                 .text_sm()
-                .bg(theme::panel())
-                .border_color(if t.status == ToolStatus::AwaitingPermission { theme::warn().opacity(0.5) } else { theme::border() })
-                .hover(|s| s.bg(theme::hover_bg()).border_color(theme::dim().opacity(0.35)))
+                .bg(bg)
+                .border_color(if t.status == ToolStatus::AwaitingPermission { theme::warn().opacity(0.5) } else { edge })
+                .hover(move |s| s.bg(hover_bg).border_color(hover_edge))
         } else {
             card.px_2().py(px(2.)).rounded(ui::radius(8.)).text_xs().text_color(theme::dim()).hover(|s| s.bg(theme::hover_bg()))
         };

@@ -577,7 +577,19 @@ fn tool_call(kind: &str, item: &Value) -> (String, Value) {
         "collabAgentToolCall" => {
             let prompt = s(&item["prompt"]);
             let first = prompt.lines().next().unwrap_or("").to_owned();
-            ("Task".into(), json!({"description": if first.is_empty() { s(&item["tool"]) } else { first }, "prompt": prompt}))
+            // Only a spawn may look like one: the other calls act on an agent that is already there.
+            let name = match item["tool"].as_str() {
+                Some("sendInput") => "SendAgentInput",
+                Some("wait") => "WaitForAgent",
+                Some("resumeAgent") => "ResumeAgent",
+                Some("closeAgent") => "CloseAgent",
+                _ => "Task",
+            };
+            let mut input = json!({"description": if first.is_empty() { s(&item["tool"]) } else { first }, "prompt": prompt});
+            if let Some(model) = item["model"].as_str() {
+                input["model"] = model.into();
+            }
+            (name.into(), input)
         }
         _ => ("WebSearch".into(), json!({"query": s(&item["query"])})),
     }

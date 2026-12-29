@@ -710,6 +710,7 @@ mod dictation;
 mod rewind;
 mod mention_tip;
 mod rows;
+mod agent_row;
 mod shell_edit;
 mod slash_menu;
 mod prompt_lib;
@@ -1535,7 +1536,7 @@ fn tool_glyph(name: &str) -> (&'static str, Hsla) {
         "Bash" | "PowerShell" => "❯",
         "Grep" | "Glob" | "ToolSearch" => "⌕",
         "WebSearch" | "WebFetch" => "◎",
-        "Task" | "Agent" => "✦",
+        "Task" | "Agent" | "SendAgentInput" | "WaitForAgent" | "ResumeAgent" | "CloseAgent" => "⚇",
         "TodoWrite" | "ListAgents" => "☰",
         "SendMessage" => "✉",
         _ => "◆",

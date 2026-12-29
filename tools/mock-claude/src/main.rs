@@ -344,6 +344,7 @@ impl Mock {
                 self.emit_tasks();
                 self.reply_and_finish("Both are running in the background.", false);
             }
+            "agents" => self.run_agents(),
             "image" => self.run_image(),
             "ask" => self.run_ask(),
             "plan" => self.run_plan(),
@@ -561,6 +562,27 @@ impl Mock {
         }
         let subtype = if is_error { "error_during_execution" } else { "success" };
         self.emit(&json!({"type":"result","subtype":subtype,"is_error":is_error,"session_id":sid,"total_cost_usd":0.0,"duration_ms":1,"num_turns":1,"result":text,"usage":{"input_tokens":1,"output_tokens":1}}).to_string());
+    }
+
+    /// Two spawned agents between ordinary calls: one that reports back inside the turn and one left working in the
+    /// background after it.
+    fn run_agents(&mut self) {
+        let result = |m: &mut Mock, id: &str, text: &str, parent: Value| {
+            m.emit(&json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":id,"content":text}]},"parent_tool_use_id":parent,"session_id":m.session_id}).to_string());
+        };
+        self.tool_call("msg_read", "toolu_read", "Read", &json!({"file_path":"src/lib.rs"}));
+        result(self, "toolu_read", "fn main() {}", Value::Null);
+        let search = json!({"description":"Find every parser entry point","subagent_type":"Explore","model":"haiku","prompt":"List the parser entry points."});
+        self.tool_call("msg_agent_a", "toolu_agent_a", "Agent", &search);
+        let nested = json!({"type":"assistant","message":{"id":"msg_sub","model":self.model,"role":"assistant","content":[{"type":"tool_use","id":"toolu_sub","name":"Grep","input":{"pattern":"fn parse"}}]},"parent_tool_use_id":"toolu_agent_a","session_id":self.session_id});
+        self.emit(&nested.to_string());
+        result(self, "toolu_sub", "src/lib.rs:1", json!("toolu_agent_a"));
+        result(self, "toolu_agent_a", "There are three entry points.", Value::Null);
+        let review = json!({"description":"Review the parser changes","subagent_type":"general-purpose","prompt":"Review the diff."});
+        self.tool_call("msg_agent_b", "toolu_agent_b", "Agent", &review);
+        result(self, "toolu_agent_b", "Async agent launched successfully.\nagentId: mockagent1 (internal ID)\nThe agent is working in the background.", Value::Null);
+        self.emit(&json!({"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"mockagent1","task_type":"local_agent","description":"Review the parser changes"}],"session_id":self.session_id}).to_string());
+        self.reply_and_finish("One agent has reported; the reviewer is still working in the background.", false);
     }
 
     /// Read on an image file: the tool result carries a base64 PNG block, as the real Read tool's does.

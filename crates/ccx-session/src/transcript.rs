@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::time::SystemTime;
 
+mod agents;
 mod carry;
 mod labels;
 mod limits;
@@ -21,6 +22,7 @@ mod plain;
 mod remote;
 mod usage;
 
+pub use agents::{background_agent_id, spawn, Spawn};
 pub use carry::Carried;
 pub use labels::{memory_op, memory_title, MemoryOp};
 pub use labels::{background_output, codex_choice, suggestion_mode, suggestions_label, summarize, usable_suggestions};

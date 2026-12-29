@@ -70,6 +70,7 @@ const ICONS: &[(&str, &str)] = &[
     ("icons/minus.svg", include_str!("../assets/icons/minus.svg")),
     ("icons/swap.svg", include_str!("../assets/icons/swap.svg")),
     ("icons/mail.svg", include_str!("../assets/icons/mail.svg")),
+    ("icons/agents.svg", include_str!("../assets/icons/agents.svg")),
     ("icons/help.svg", include_str!("../assets/icons/help.svg")),
 ];
 
