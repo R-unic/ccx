@@ -1,7 +1,8 @@
 # Self-improvement: next steps (planned)
 
-Gaps in [the loop as built](../design/automation.md#w6-self-improvement-loop), from the inbox of one user (46 proposals
-read 2026-12-12, 82 on 2026-12-27). What is listed here is not built. In suggested order.
+What is left of the S-series: gaps in [the loop as built](../design/automation.md#w6-self-improvement-loop), from the inbox of one user (46 proposals
+read 2026-12-12, 82 on 2026-12-27). Every idea is built or was replayed and dropped (S13); what each still has to show
+is below.
 
 On 2026-12-27 most of what the loop learned from was tool trouble, and most of what it produced was one kind of change:
 187 of 218 evidence items were failed calls, big outputs or refetched outputs (3 were corrections or interrupts), and 64
@@ -54,9 +55,9 @@ S5 (work for accepted notes) is [built](../design/automation.md#w6-self-improvem
 S6 (promoting what several projects learn) is [built](../design/automation.md#w6-self-improvement-loop); open for it:
 a line actually offered and taken, and whether a third project then avoids the failure.
 
-| # | Idea | Evidence | How | Done when |
-|---|---|---|---|---|
-| S7 | **Mine long successful routines, not only failures.** A run of the same calls repeated across sessions is proposed as one script or workflow | Signals only record friction, huge outputs and repeated instructions, so a routine that always works and takes 6 turns is never seen | Count repeated command-shape sequences in history (no tokens), add the top ones to the retro's evidence | A proposal removes whole turns, shown by turn counts before and after |
+S7 (mining successful routines) is [built](../design/automation.md#w6-self-improvement-loop); open for it: a retro
+proposes a single command for one, it is accepted, and the calls of those sessions go down. The measure counts sessions
+that still go through the routine, not turns ([figures](../findings/routines-2026-12-28.md)).
 
 Unmeasured, from the [2026-12-25 audit](../findings/retro-audit-2026-12-25.md):
 

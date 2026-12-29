@@ -314,6 +314,14 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     for those failures. The setting is gated like `system_prompt`, so a session cannot add lines to it. Not measured
     yet: whether a line written for one project helps in another.
 
+20. **Routines that work** (`routines`; built 2026-12-28; no tokens). The other signals only see trouble. A retro is
+    also given up to 2 runs of 3 to 6 shell calls that succeeded one after another in 3 or more of the folder's newest
+    100 sessions: calls that only look are passed over, and a failure, an inline script, any other tool or a message
+    ends a run. It may propose one `claude_md` line with the single command to run instead, or a workflow, when nothing
+    is decided between the steps. A routine something was already proposed for is not offered again. A change made for
+    one is measured (step 4) by the sessions that still make those calls one by one, and can be retired if they do.
+    `cargo run -p ccx-workflow --example routines -- <folder>` prints them. [Figures](../findings/routines-2026-12-28.md).
+
 **Guardrails.** Transcripts may contain injected text, so proposals are data and are never executed. Broad or
 destructive allow rules are dropped whatever the model says; proposed workflows are manual-trigger only with narrow
 tools and a single known check program. Credentials, accounts, hooks, `deny` rules and the global CLAUDE.md are never

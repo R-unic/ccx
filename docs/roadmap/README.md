@@ -15,7 +15,7 @@
 | [agents.md](agents.md) | M15: ChatGPT beside Claude is built; what is left: a working local model, a measured gain, a few checks |
 | [agent-accounts-and-messaging.md](agent-accounts-and-messaging.md) | M15: what is left for ChatGPT logins (moving a conversation, auto-switch) and for messages between sessions |
 | [plain-language.md](plain-language.md) | M14: permissions, tool cards, start screen and errors rewritten in plain words for non-developers, no toggle, planned |
-| [self-improvement.md](self-improvement.md) | S-series: what the self-improvement loop still cannot do, planned |
+| [self-improvement.md](self-improvement.md) | S-series: all built or dropped; what each still has to show |
 | [agent-tools.md](agent-tools.md) | A-series: tools for any agent at any effort level. The test note and `ccx check` are [built](../design/agent-tools.md), not measured; `ccx check --behind`, `ccx claims` and `ccx ask` planned |
 | [accounts.md](accounts.md) | X8: sessions on different accounts at once, built; real two-account check open |
 | [multi-session.md](multi-session.md) | Shared checkouts: messaging, conflict guard, build lock, separate copies, committing only your changes, waiting for another session and a build lock for PowerShell built and measured (some not yet run with a real `claude`); across accounts and a server registry planned |

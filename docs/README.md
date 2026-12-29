@@ -60,6 +60,7 @@ into `target-shot\` the first time. `shots\` is gitignored.
 | [findings/agent-tools-2026-12-26.md](findings/agent-tools-2026-12-26.md) | Commands an agent could call, tried live: flaky-test note, scoped tests, a check of what a commit claims, a helper that reads code |
 | [findings/self-audit-2026-12-27.md](findings/self-audit-2026-12-27.md) | The weekly check of ccx's own records, replayed on past weeks |
 | [findings/file-map-2026-12-28.md](findings/file-map-2026-12-28.md) | Naming a task's files from earlier sessions: replayed, not worth building |
+| [findings/routines-2026-12-28.md](findings/routines-2026-12-28.md) | Runs of commands repeated across sessions, in four projects |
 | [findings/earned-2026-12-28.md](findings/earned-2026-12-28.md) | Whether the bulk-output refusal, read-dedup and the output filter pay, on 30 days of sessions |
 | [findings/failures-2026-12-28.md](findings/failures-2026-12-28.md) | Which failures of this repository come back often enough for a retro of their own |
 
