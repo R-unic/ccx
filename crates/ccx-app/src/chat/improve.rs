@@ -650,7 +650,7 @@ impl ChatView {
 
     /// Read the inbox again before changing it: a retro or another ccx window may have added to it or decided something,
     /// and saving the copy in memory would drop that.
-    fn reload_inbox(&mut self) {
+    pub(super) fn reload_inbox(&mut self) {
         if let Some(path) = Inbox::default_path().filter(|_| !cfg!(test)) {
             self.improve.inbox = Inbox::load(&path);
         }

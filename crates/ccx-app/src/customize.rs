@@ -48,6 +48,18 @@ pub const CODEX_SHELL: &str = "# Shell
 ";
 
 /// The text appended to the agent's system prompt, or `None` when every part is off. `rtk`: the global rtk hook is on.
+/// Lines the user took from what several of their projects learnt, as a prompt addition. Ones `claude_md` (the
+/// session's project) already says are not sent twice.
+pub fn learned(lines: &[String], claude_md: Option<&str>) -> Option<String> {
+    let new: String = lines
+        .iter()
+        .map(|l| l.trim().trim_start_matches("- "))
+        .filter(|l| !l.is_empty() && !claude_md.is_some_and(|md| ccx_workflow::inbox::already_in_claude_md(md, l)))
+        .map(|l| format!("- {l}\n"))
+        .collect();
+    (!new.is_empty()).then(|| format!("Lessons from this user's other projects. They apply unless this project says otherwise:\n{new}"))
+}
+
 pub fn system_prompt(agent: Agent, efficiency: bool, terse: bool, customize: bool, rtk: bool, custom: &str) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if rtk {
@@ -90,6 +102,16 @@ fn render(theme: &Path, root: &Path, reload: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn learnt_lines_are_sent_unless_the_project_says_them() {
+        let lines = vec!["- Read a file before editing it.".to_owned(), "Pass test flags after `--`.".to_owned()];
+        let all = learned(&lines, None).unwrap();
+        assert!(all.ends_with("- Read a file before editing it.\n- Pass test flags after `--`.\n"), "{all}");
+        let some = learned(&lines, Some("## Rules\n- Read a file before editing it.\n")).unwrap();
+        assert!(!some.contains("Read a file") && some.contains("test flags"), "{some}");
+        assert_eq!(learned(&[], None), None);
+    }
 
     #[test]
     fn stays_small_and_names_the_files() {

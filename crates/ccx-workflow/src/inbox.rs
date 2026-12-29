@@ -171,6 +171,9 @@ pub struct Inbox {
     /// `fix` commits whose escaped bug has had a retro.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub escaped: Vec<String>,
+    /// Failures whose line has been offered for every project and decided on ([`crate::promote`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub promoted: Vec<String>,
     /// Recurring failures that have had a retro of their own, per project.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failures: Vec<ReviewedFailure>,

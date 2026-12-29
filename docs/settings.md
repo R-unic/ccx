@@ -120,6 +120,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `confirm_auto_merge` | bool | true | Code | Ask (Merge or Not now) before `auto_merge_worktree` merges. An edit to the file while ccx runs is refused |
 | `index_tool_results` | bool | true | Usage | Also index tool results in the search index (`ccx-index`) |
 | `route_rules` | list of rule objects | empty | settings.json only | Account-routing rules over folder, model, effort and tag; first match wins, only ever asks (X10) |
+| `learned_lines` | list of strings (at most 10) | empty | Self-improvement view, "Use everywhere"; Settings > Code, "Remove" | Lines several projects learnt, added to every new Claude session's prompt unless its CLAUDE.md says them ([W6](design/automation.md#w6-self-improvement-loop), step 19). Gated like `system_prompt` |
 | `auto_retro` | list of folder paths | empty | Self-improvement view (per folder toggle) | Folders where a retro runs automatically when a session ends: of that session, or of a failure it hit that keeps coming back ([W6](design/automation.md#w6-self-improvement-loop)) |
 | `retire_proposals` | boolean | true | `settings.json` only | Offer to remove accepted CLAUDE.md lines that do nothing ([W6](design/automation.md#w6-self-improvement-loop)); no tokens, nothing removed without Accept |
 | `commit_retro_changes` | boolean | true | `settings.json` only | Commit the CLAUDE.md or skill change that accepting or reverting a proposal makes, that file alone, when it is tracked and had nothing uncommitted ([W6](design/automation.md#w6-self-improvement-loop)) |

@@ -507,6 +507,22 @@ impl ChatView {
             ("Thinking summaries", "Show what {agent} thought in the Thought rows (otherwise the API sends no thinking text). New sessions.", think),
             ("Environment variables", "For every session, from \"env\" in settings.json (values not shown). Per-folder variables are in the context panel.", env.into_any_element()),
         ]);
+        if !s.learned_lines.is_empty() {
+            let lines = s.learned_lines.iter().enumerate().map(|(i, line)| {
+                let gone = line.clone();
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .child(div().min_w_0().flex_1().line_clamp(3).text_xs().child(line.clone()))
+                    .child(div().flex_none().child(ui::button(("set-learned-remove", i), "Remove", ui::Kind::Ghost).text_xs().on_click(cx.listener(move |t: &mut Self, _, _, cx| {
+                        t.settings.learned_lines.retain(|l| *l != gone);
+                        t.settings.save();
+                        cx.notify();
+                    }))))
+            });
+            rows.push(("Lines for every project", "What several of your projects learnt, taken in the Self-improvement view and added to {agent}'s system prompt in every folder. Costs tokens on every request (cached). New sessions.", div().w(px(360.)).flex().flex_col().gap_2().children(lines).into_any_element()));
+        }
         rows
     }
 

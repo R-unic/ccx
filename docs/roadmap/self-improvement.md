@@ -51,9 +51,11 @@ and whether one refusal a session is enough.
 S5 (work for accepted notes) is [built](../design/automation.md#w6-self-improvement-loop) as **Start a session** and
 **Done**; open for it: **Add to backlog**, once the [backlog runner](backlog.md) has a board to add to (M12.1).
 
+S6 (promoting what several projects learn) is [built](../design/automation.md#w6-self-improvement-loop); open for it:
+a line actually offered and taken, and whether a third project then avoids the failure.
+
 | # | Idea | Evidence | How | Done when |
 |---|---|---|---|---|
-| S6 | **Promote what several projects learn.** The same proposal in 2 or more projects is offered as a line in ccx's own prompt addition for this user | Lessons stay in one CLAUDE.md, and the global one is never a target | Matched on the [signature](../design/automation.md#w6-self-improvement-loop) of the failure; stored by ccx, shown and removable in Settings | A second project does not have to fail first |
 | S7 | **Mine long successful routines, not only failures.** A run of the same calls repeated across sessions is proposed as one script or workflow | Signals only record friction, huge outputs and repeated instructions, so a routine that always works and takes 6 turns is never seen | Count repeated command-shape sequences in history (no tokens), add the top ones to the retro's evidence | A proposal removes whole turns, shown by turn counts before and after |
 
 Unmeasured, from the [2026-12-25 audit](../findings/retro-audit-2026-12-25.md):

@@ -305,6 +305,15 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     which accepts it) opens a new session in the note's folder with the note, its reason and its quotes (marked as data)
     in the message box; ccx never sends it. One left 14 days is an audit note (step 9).
 
+19. **What several projects learn** (`promote`; built 2026-12-28; no tokens). Once CLAUDE.md lines that wait or are in
+    use in 2 or more projects target the same failure (step 4's signatures, leaving out a bare program failure and shell
+    messages any command prints), the view offers one of them under **Learnt in several projects**: the one in use, else
+    the newest. **Use everywhere** stores it in `learned_lines` in settings.json, listed and removable in Settings, and
+    ccx adds those lines to every new Claude session's prompt, leaving out any the project's CLAUDE.md already says; no
+    CLAUDE.md is written, the global one least of all. At most 10 lines of 600 characters. Either answer stops the offer
+    for those failures. The setting is gated like `system_prompt`, so a session cannot add lines to it. Not measured
+    yet: whether a line written for one project helps in another.
+
 **Guardrails.** Transcripts may contain injected text, so proposals are data and are never executed. Broad or
 destructive allow rules are dropped whatever the model says; proposed workflows are manual-trigger only with narrow
 tools and a single known check program. Credentials, accounts, hooks, `deny` rules and the global CLAUDE.md are never

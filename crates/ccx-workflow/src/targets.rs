@@ -80,6 +80,12 @@ fn exact(signature: &str) -> bool {
     }
 }
 
+/// Whether a signature says what went wrong closely enough to mean the same thing in another project: not a bare
+/// program failure, nor a shell message any command prints.
+pub(crate) fn names_a_cause(signature: &str) -> bool {
+    !signature.ends_with('|') && !signature.strip_prefix("fail|").and_then(|s| s.split_once('|')).is_some_and(|(_, words)| SHELL_ERRORS.contains(&words))
+}
+
 /// The signatures a proposal's evidence targets.
 pub fn of_evidence(evidence: &[Evidence]) -> BTreeSet<String> {
     evidence.iter().filter_map(|e| signature(e.kind, &e.excerpt, &e.context)).collect()

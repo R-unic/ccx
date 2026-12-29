@@ -20,7 +20,8 @@
 //! [`escaped`] learns from bugs that got through: what a later `fix` commit had to correct. [`answers`] reads what the
 //! user chose when asked, so a repeated choice can become a preference. [`trial`] tries a proposed line in every other
 //! session before it is written. [`failures`] gives a failure that keeps coming back a retro of its own.
-//! [`checks`] enforces a rule that was written down and still broken.
+//! [`checks`] enforces a rule that was written down and still broken. [`promote`] offers a
+//! line several projects learnt for all of them.
 
 pub mod answers;
 pub mod audit;
@@ -35,6 +36,7 @@ pub mod failures;
 pub mod improve;
 pub mod inbox;
 pub mod merge;
+pub mod promote;
 pub mod record;
 mod recovery;
 pub mod retro;

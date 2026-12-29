@@ -15,6 +15,7 @@ use super::search_view::fmt_n;
 use super::*;
 use ccx_workflow::checks::{Replay, Tally};
 use ccx_workflow::inbox::{Proposal, Status as PStatus};
+use ccx_workflow::promote::Candidate;
 use ccx_workflow::record::{RunRecord, RunStats};
 use ccx_workflow::signals;
 use ccx_workflow::targets::{self, Hits, Seen};
@@ -25,6 +26,8 @@ const TREND_SESSIONS: usize = 24;
 const AVERAGED: usize = ccx_workflow::inbox::METRIC_SESSIONS;
 /// Rejected or reverted ideas listed.
 const SHOWN_REJECTED: usize = 5;
+/// Lines learnt in several projects offered at once.
+const SHOWN_PROMOTIONS: usize = 3;
 /// Audit findings listed (warnings come first).
 const SHOWN_FINDINGS: usize = 8;
 /// Runs per workflow that feed its stats.
@@ -84,6 +87,8 @@ pub(super) struct ImproveData {
     pub hits: HashMap<u64, Hits>,
     /// Lines on trial (by proposal id) with how the sessions given them and the others have gone.
     pub trials: HashMap<u64, trial::Tally>,
+    /// Lines two or more projects learnt, to offer for all of them.
+    pub promotions: Vec<Candidate>,
     /// Checks pending or in use (by proposal id): what they would have done to past calls, and what they have done.
     pub checks: HashMap<u64, (Replay, Tally)>,
 }
@@ -289,7 +294,7 @@ impl ChatView {
                         _ => None,
                     };
                     let audit = ccx_workflow::audit::audit(&ccx_workflow::audit::AuditInput { inbox: &inbox, folder: Some(&want), spend: &spend, now_ms: ccx_workflow::spend::now_ms(), after: &after, hits: &|p| hits.get(&p.id).copied(), check_files: true, check_log: &check_log });
-                    ImproveData { sessions, runs, audit: Some(audit), hits, trials, checks }
+                    ImproveData { sessions, runs, audit: Some(audit), hits, trials, checks, promotions: ccx_workflow::promote::candidates(&inbox) }
                 })
                 .await;
             let _ = this.update(cx, |t, cx| {
@@ -320,6 +325,57 @@ impl ChatView {
         if self.improve.inbox.propose_retirements(&candidates) > 0 {
             self.save_inbox();
         }
+    }
+
+    /// "Learnt in several projects": lines to take for every one of them.
+    fn promotions_panel(&self, found: &[Candidate], cx: &mut Context<Self>) -> Option<Div> {
+        let open: Vec<&Candidate> = found.iter().filter(|c| !c.signatures.iter().any(|s| self.improve.inbox.promoted.contains(s))).collect();
+        if open.is_empty() {
+            return None;
+        }
+        let full = self.settings.learned_lines.len() >= crate::settings::LEARNED_MAX;
+        let mut p = panel("Learnt in several projects");
+        for (i, c) in open.into_iter().take(SHOWN_PROMOTIONS).enumerate() {
+            let from = c.folders.iter().filter_map(|f| Some(f.file_name()?.to_string_lossy().into_owned())).collect::<Vec<_>>().join(", ");
+            let (take, leave) = (c.clone(), c.clone());
+            p = p.child(
+                div()
+                    .flex()
+                    .items_start()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().min_w_0().flex_1().flex().flex_col().child(div().w_full().min_w_0().line_clamp(3).child(c.text.clone())).child(div().text_xs().text_color(theme::dim()).child(format!("Proposed in {from}"))))
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .gap_1()
+                            .children((!full).then(|| {
+                                ui::button(("imp-promote", i), "Use everywhere", Kind::Secondary)
+                                    .tooltip(ui::tip("Add this line to the prompt of every new Claude session, in any folder. Listed and removable in Settings. CLAUDE.md files are not changed."))
+                                    .on_click(cx.listener(move |t, _, _, cx| t.decide_promotion(&take, true, cx)))
+                            }))
+                            .child(ui::button(("imp-promote-no", i), "Dismiss", Kind::Ghost).on_click(cx.listener(move |t, _, _, cx| t.decide_promotion(&leave, false, cx)))),
+                    ),
+            );
+        }
+        let note = if full { "There are as many such lines as ccx sends; remove one in Settings to add another." } else { "Each line is sent with every request of every new session, so take the ones that are true anywhere." };
+        Some(p.child(empty(note)))
+    }
+
+    /// Take a line for every project, or turn the offer down; either way it is not offered again.
+    pub(super) fn decide_promotion(&mut self, c: &Candidate, take: bool, cx: &mut Context<Self>) {
+        if take && self.settings.learned_lines.len() < crate::settings::LEARNED_MAX {
+            let line = c.text.trim().chars().take(crate::settings::LEARNED_CHARS).collect::<String>();
+            if !self.settings.learned_lines.contains(&line) {
+                self.settings.learned_lines.push(line);
+                self.settings.save();
+            }
+        }
+        self.reload_inbox();
+        self.improve.inbox.promoted.extend(c.signatures.iter().cloned());
+        self.save_inbox();
+        cx.notify();
     }
 
     fn improve_trend(&self, d: &ImproveData, accepted: &[&Proposal]) -> Div {
@@ -577,6 +633,7 @@ impl ChatView {
             .child(trend)
             .child(review)
             .children(self.failures_panel(cx))
+            .children(self.promotions_panel(&data.promotions, cx))
             .children(self.escapes_panel(cx))
             .child(div().flex().gap_4().items_start().child(div().flex_1().min_w_0().child(in_use)).child(div().flex_1().min_w_0().child(rejected)))
             .children(self.ccx_tasks_panel(cx))
@@ -732,6 +789,27 @@ check = \"cargo clippy\"
             let p = v.improve.inbox.get(id).unwrap();
             assert_eq!(p.follow_up, Some(ccx_workflow::inbox::FollowUp::Started));
             assert!(p.needs_follow_up());
+        });
+    }
+
+    /// Taking a line learnt in two projects adds it to the settings once; either answer stops the offer.
+    #[gpui::test]
+    fn a_line_two_projects_learnt_can_be_taken(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts()));
+        let found = ccx_workflow::promote::Candidate { text: "Pass test flags after `--`.".into(), signatures: vec!["fail|Bash|unexpected argument".into()], folders: vec!["/a".into(), "/b".into()] };
+        view.update(cx, |v, cx| {
+            v.settings.learned_lines.clear();
+            v.improve_ui.open = true;
+            v.improve_ui.data = Some(ImproveData { promotions: vec![found.clone()], ..Default::default() });
+            cx.notify();
+        });
+        cx.run_until_parked();
+        view.update(cx, |v, cx| {
+            v.decide_promotion(&found, true, cx);
+            v.decide_promotion(&found, true, cx);
+            assert_eq!(v.settings.learned_lines, ["Pass test flags after `--`."]);
+            assert!(v.improve.inbox.promoted.contains(&found.signatures[0]));
         });
     }
 

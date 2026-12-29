@@ -91,6 +91,14 @@ impl ChatView {
             let rest = cfg.append_system_prompt.take().unwrap_or_default();
             cfg.append_system_prompt = Some(format!("{}\n{rest}", crate::customize::AUTO_MERGE));
         }
+        // Lines several projects learnt, which this one has not had to.
+        if self.agent == ccx_session::Agent::Claude && !self.settings.learned_lines.is_empty() {
+            let md = std::fs::read_to_string(ccx_history::project_of(&self.cwd).join("CLAUDE.md")).ok();
+            if let Some(lines) = crate::customize::learned(&self.settings.learned_lines, md.as_deref()) {
+                let rest = cfg.append_system_prompt.take().unwrap_or_default();
+                cfg.append_system_prompt = Some(format!("{lines}\n{rest}"));
+            }
+        }
         // Lines of CLAUDE.md being tried in every other session before they are written there.
         if let Some(lines) = self.trial_prompt(resume.as_deref()) {
             let rest = cfg.append_system_prompt.take().unwrap_or_default();
