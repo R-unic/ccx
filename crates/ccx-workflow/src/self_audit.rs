@@ -119,6 +119,17 @@ fn times_word(n: usize) -> String {
     if n == 1 { "once".into() } else { format!("{n} times") }
 }
 
+fn log_key(target: &str, shape: &str) -> String {
+    format!("log:{target}:{shape}")
+}
+
+const MERGE_KEY: &str = "merge:left-out";
+
+/// Whether an auto-merge outcome left the copy's work behind.
+fn left_out(outcome: &str) -> bool {
+    outcome.starts_with("Skipped") || outcome.starts_with("Conflict")
+}
+
 /// Warnings and errors that are new this week or at least [`GROWN`] times as frequent as the week before.
 fn warnings(lines: &[Line], w: &Weeks) -> Vec<Finding> {
     #[derive(Default)]
@@ -141,7 +152,7 @@ fn warnings(lines: &[Line], w: &Weeks) -> Vec<Finding> {
             s.now.len() >= min && w.comparable() && grown(s)
         })
         .map(|((target, shape), s)| Finding {
-            key: format!("log:{target}:{shape}"),
+            key: log_key(target, &shape),
             title: format!("{} in ccx's log: {shape}", if s.before == 0 { if s.error { "New error" } else { "New warning" } } else { "More frequent warning" }),
             detail: format!("Logged by `{target}` {} in the last 7 days, {} in the 7 before.", times_word(s.now.len()), if s.before == 0 { "never".into() } else { times_word(s.before) }),
             examples: s.now.iter().rev().take(EXAMPLES).map(|l| clip(l.text)).collect(),
@@ -168,9 +179,9 @@ fn unmerged(lines: &[Line], w: &Weeks) -> Option<Finding> {
         }
     }
     let total = last.len();
-    let left: Vec<(u64, &str)> = last.into_values().filter(|(at, o)| (o.starts_with("Skipped") || o.starts_with("Conflict")) && w.now - at > MERGE_SETTLES_MS).collect();
+    let left: Vec<(u64, &str)> = last.into_values().filter(|(at, o)| left_out(o) && w.now - at > MERGE_SETTLES_MS).collect();
     (left.len() >= MIN_UNMERGED).then(|| Finding {
-        key: "merge:left-out".into(),
+        key: MERGE_KEY.into(),
         title: "Finished work in separate copies did not reach the main checkout".into(),
         detail: format!("The last merge attempt failed for {} of the {total} separate copies ccx tried to merge in the last 7 days.", left.len()),
         examples: left.iter().rev().take(EXAMPLES).map(|(_, o)| clip(o)).collect(),
@@ -268,11 +279,49 @@ pub fn audit(log: &str, guard: &str, now_ms: u64) -> Vec<Finding> {
     out
 }
 
-/// [`audit`] on the files: `ccx.log.1` and `ccx.log` in `log_dir`, `log.jsonl` in `guard_dir`. Missing ones count as empty.
+/// When the thing each of `keys` names was last in ccx's log, whatever the thresholds say: a fault that stays as
+/// frequent as it was is no longer a finding, yet is not gone. Only warnings and merges left out are told by the log, so
+/// other keys are absent, as is every key when the log does not reach back a week. 0 = not in it.
+pub fn last_logged<'a>(log: &str, keys: impl IntoIterator<Item = &'a str>, now_ms: u64) -> BTreeMap<String, u64> {
+    let lines: Vec<Line> = log.lines().filter_map(parse).filter(|l| l.at <= now_ms).collect();
+    if lines.first().is_none_or(|l| now_ms - l.at < EVERY_MS) {
+        return BTreeMap::new();
+    }
+    let mut out: BTreeMap<String, u64> = keys.into_iter().filter(|k| k.starts_with("log:") || *k == MERGE_KEY).map(|k| (k.to_owned(), 0)).collect();
+    for l in &lines {
+        let key = if l.text.starts_with("auto-merge uid=") && l.text.split_once(": ").is_some_and(|(_, o)| left_out(o)) {
+            MERGE_KEY.to_owned()
+        } else if matches!(l.level, "WARN" | "ERROR") && !not_ours(l.text) {
+            log_key(l.target, &shape(l.text))
+        } else {
+            continue;
+        };
+        if let Some(at) = out.get_mut(&key) {
+            *at = l.at.max(*at);
+        }
+    }
+    out
+}
+
+/// [`audit_files`], and [`last_logged`] for `keys` from the same reading.
+pub fn check_files(log_dir: &Path, guard_dir: &Path, keys: &[String], now_ms: u64) -> (Vec<Finding>, BTreeMap<String, u64>) {
+    let log = read_log(log_dir);
+    let found = audit(&log, &read(guard_dir.join("log.jsonl")), now_ms);
+    (found, last_logged(&log, keys.iter().map(String::as_str), now_ms))
+}
+
+/// `ccx.log.1` and `ccx.log` in `log_dir`, oldest line first. Missing ones count as empty.
+fn read_log(log_dir: &Path) -> String {
+    read(log_dir.join("ccx.log.1")) + &read(log_dir.join("ccx.log"))
+}
+
+fn read(p: std::path::PathBuf) -> String {
+    std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+}
+
+/// [`audit`] on the files: the logs in `log_dir`, `log.jsonl` in `guard_dir`. Missing ones count as empty.
 pub fn audit_files(log_dir: &Path, guard_dir: &Path, now_ms: u64) -> Vec<Finding> {
-    let read = |p: std::path::PathBuf| std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-    let log = read(log_dir.join("ccx.log.1")) + &read(log_dir.join("ccx.log"));
-    audit(&log, &read(guard_dir.join("log.jsonl")), now_ms)
+    audit(&read_log(log_dir), &read(guard_dir.join("log.jsonl")), now_ms)
 }
 
 #[cfg(test)]
@@ -370,6 +419,18 @@ mod tests {
         let first = hook(13.9, "lock", "pass", 1);
         let keys: Vec<String> = audit("", &(first + &g), NOW).into_iter().map(|f| f.key).collect();
         assert_eq!(keys, ["guard:bulk-output:refusals", "guard:commit:slow"]);
+    }
+
+    #[test]
+    fn a_fault_is_last_logged_when_it_last_happened_finding_or_not() {
+        let log = line(13.0, "INFO", "ccx", "x")
+            + &line(12.0, "WARN", "ccx::stall", "UI thread stalled; last step: pump")
+            + &line(9.0, "INFO", "ccx::chat::auto_merge_view", "auto-merge uid=1 again=false: Skipped(\"busy\")")
+            + &line(1.0, "INFO", "ccx::chat::auto_merge_view", "auto-merge uid=2 again=false: Merged { commits: 1 }");
+        let stall = log_key("ccx::stall", &shape("UI thread stalled; last step: pump"));
+        let seen = last_logged(&log, [stall.as_str(), MERGE_KEY, "log:ccx:gone", "guard:commit:slow"], NOW);
+        assert_eq!(seen, BTreeMap::from([(stall.clone(), at(12.0)), (MERGE_KEY.to_owned(), at(9.0)), ("log:ccx:gone".to_owned(), 0)]));
+        assert_eq!(last_logged(&line(6.0, "INFO", "ccx", "x"), [stall.as_str()], NOW), BTreeMap::new(), "too short to say");
     }
 
     #[test]

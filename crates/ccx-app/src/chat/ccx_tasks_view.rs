@@ -122,23 +122,29 @@ impl ChatView {
         self.ccx_tasks.auditing = true;
         cx.notify();
         let sessions = ccx_history::LocalBackend::default_dir();
+        self.ccx_tasks.reload();
+        let keys: Vec<String> = self.ccx_tasks.tasks.open().filter(|t| t.source == Source::Audit).map(|t| t.key.clone()).collect();
         cx.spawn(async move |this, cx| {
             let now = ccx_workflow::spend::now_ms();
-            let found = cx
+            let (found, logged) = cx
                 .background_executor()
                 .spawn(async move {
                     if cfg!(test) {
-                        return Vec::new();
+                        return Default::default();
                     }
-                    let mut found = self_audit::audit_files(&logs, &guard, now);
+                    let (mut found, logged) = self_audit::check_files(&logs, &guard, &keys, now);
                     // And whether each saver still pays, from the sessions themselves.
                     found.extend(sessions.map(|d| ccx_workflow::earned::tally_files(&d, now).findings()).unwrap_or_default());
-                    found
+                    (found, logged)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.ccx_tasks.auditing = false;
-                let added = this.ccx_tasks.change(|t| t.file_findings(found, now));
+                let added = this.ccx_tasks.change(|t| {
+                    let added = t.file_findings(found, now);
+                    t.saw(&logged);
+                    added
+                });
                 ccx_log::info!("self-audit: {added} new task(s) for ccx");
                 match added {
                     0 if asked => this.toast(Notice::Info("Nothing new in ccx's own records.".into())),
@@ -201,6 +207,7 @@ impl ChatView {
         let open = self.ccx_tasks.expanded.contains(&id);
         let started = t.state == State::Started;
         let meta = format!("{}, {}{}", source_label(t.source), days_ago(t.created_unix_ms), if started { ", session opened" } else { "" });
+        let quiet = t.quiet_days(self.ccx_tasks.tasks.audited_unix_ms);
         let title = div().w_full().min_w_0();
         let head = div()
             .id(("ccx-task", id as usize))
@@ -224,6 +231,7 @@ impl ChatView {
                     .flex_col()
                     .child(if open { title.child(t.text.clone()) } else { title.line_clamp(2).child(t.text.clone()) })
                     .child(div().text_xs().text_color(theme::dim()).child(meta))
+                    .children(quiet.map(|n| div().text_xs().text_color(theme::accent()).child(format!("Not logged for {n} days at the last check: it may be fixed."))))
                     .children(show_more(is_cut(&t.text), open)),
             );
         let detail = || {

@@ -5,6 +5,7 @@
 //! it. The evidence is quoted from transcripts and logs, so [`Task::prompt`] marks it as such. Kept apart from
 //! `improvements.json`: tasks belong to no project, and an older ccx drops an inbox with a kind it does not know.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -13,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::inbox::{same_idea, Proposal};
 use crate::retro::ProposalKind;
-use crate::self_audit::Finding;
+use crate::self_audit::{Finding, EVERY_MS};
 use crate::spend::now_ms;
 
 /// Quotes kept with a task, and characters of each.
@@ -63,12 +64,21 @@ pub struct Task {
     /// When `state` last changed.
     #[serde(default)]
     pub state_unix_ms: u64,
+    /// For an audit task whose fault the log tells: when a check last knew it to happen. 0 = unknown.
+    #[serde(default)]
+    pub seen_unix_ms: u64,
 }
 
 impl Task {
     /// Waiting for someone to finish it.
     pub fn is_open(&self) -> bool {
         matches!(self.state, State::Open | State::Started)
+    }
+
+    /// Days without the fault in ccx's log as of the check at `checked`, once that is a week: it may be fixed.
+    pub fn quiet_days(&self, checked: u64) -> Option<u64> {
+        let quiet = checked.saturating_sub(self.seen_unix_ms);
+        (self.seen_unix_ms > 0 && quiet >= EVERY_MS).then_some(quiet / (EVERY_MS / 7))
     }
 
     /// What a session on this task starts from. Put in the message box, never sent by ccx.
@@ -177,7 +187,7 @@ impl Tasks {
     fn push(&mut self, key: String, n: NewTask, now: u64) {
         let id = (now * 100).max(self.items.iter().map(|t| t.id + 1).max().unwrap_or(0));
         let (text, why) = (n.text.trim().to_owned(), n.why.trim().to_owned());
-        self.items.push(Task { id, created_unix_ms: now, source: n.source, key, text, why, evidence: quotes(n.evidence), folder: n.folder, state: State::Open, state_unix_ms: now });
+        self.items.push(Task { id, created_unix_ms: now, source: n.source, key, text, why, evidence: quotes(n.evidence), folder: n.folder, state: State::Open, state_unix_ms: now, seen_unix_ms: 0 });
     }
 
     /// File a task unless one that says the same is open or was dismissed. Returns whether it was added.
@@ -212,6 +222,16 @@ impl Tasks {
         }
         self.audited_unix_ms = now;
         added
+    }
+
+    /// Note what [`crate::self_audit::last_logged`] found. A fault the log no longer holds was still there when the
+    /// task was filed.
+    pub fn saw(&mut self, logged: &BTreeMap<String, u64>) {
+        for t in self.items.iter_mut().filter(|t| t.source == Source::Audit) {
+            if let Some(at) = logged.get(&t.key) {
+                t.seen_unix_ms = t.seen_unix_ms.max(t.created_unix_ms).max(*at);
+            }
+        }
     }
 
     pub fn set_state(&mut self, id: u64, state: State) {
@@ -271,6 +291,20 @@ mod tests {
         assert_eq!(t.file_findings(vec![finding(vec![1, 2, 3, 5_001])], 6_000), 0, "once since it was done is not enough");
         assert_eq!(t.file_findings(vec![finding(vec![5_001, 5_002])], 7_000), 1);
         assert!(t.items[1].why.ends_with("It came back after it was marked done."));
+    }
+
+    #[test]
+    fn an_audit_task_whose_fault_stopped_says_how_long_ago() {
+        const DAY: u64 = EVERY_MS / 7;
+        let mut t = Tasks::default();
+        t.file_findings(vec![finding(vec![1, 2])], 100 * DAY);
+        assert_eq!(t.items[0].quiet_days(130 * DAY), None, "nothing known yet");
+        t.saw(&BTreeMap::from([("warn:x".to_owned(), 103 * DAY)]));
+        assert_eq!(t.items[0].quiet_days(109 * DAY), None);
+        assert_eq!(t.items[0].quiet_days(112 * DAY), Some(9));
+        // Rotated out of the log since: what was seen before stands.
+        t.saw(&BTreeMap::from([("warn:x".to_owned(), 0)]));
+        assert_eq!(t.items[0].seen_unix_ms, 103 * DAY);
     }
 
     #[test]
