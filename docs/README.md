@@ -64,6 +64,7 @@ into `target-shot\` the first time. `shots\` is gitignored.
 | [findings/routines-2026-12-28.md](findings/routines-2026-12-28.md) | Runs of commands repeated across sessions, in four projects |
 | [findings/earned-2026-12-28.md](findings/earned-2026-12-28.md) | Whether the bulk-output refusal, read-dedup and the output filter pay, on 30 days of sessions |
 | [findings/failures-2026-12-28.md](findings/failures-2026-12-28.md) | Which failures of this repository come back often enough for a retro of their own |
+| [findings/memory-prompt-2026-12-29.md](findings/memory-prompt-2026-12-29.md) | Why pinned sessions stopped on a prompt for every memory write, and how the CLI names memory folders |
 
 ## Roadmap (unfinished)
 

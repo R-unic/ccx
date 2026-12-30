@@ -43,6 +43,8 @@ against a real long command, so its time saved is unmeasured), and a pre-warmed 
 
 ### 4. Human wait
 
+- **Memory prompts in pinned sessions** are [fixed](../design/features.md#x8-account-aware-routing); open: one live
+  pinned session writes its memory unasked, and `safetyCheck` prompts on memory stay at zero in later transcripts.
 - **V1.1 check:** louder alerts are built (taskbar flash and tray badge, Settings > Notifications); compare permission wait
   with it on and off, from the live turn figures.
 - **V1.2 (allow-rule suggestions) and V1.3 (batch review) were dropped:** approval waits are 0.1 % of live turn time

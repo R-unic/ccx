@@ -126,6 +126,13 @@ pinned sessions and their prompt caches alone. ccx reads no credential. The beha
 account ([findings](../findings/cli-protocol.md#sessions-on-another-account-through-cswap-run-spike-2026-12-08)); the
 wrapper adds about 1.2 s to a launch and 28 MB.
 
+- A pinned session writes Claude's memory without asking, as an unpinned one does (`memory_dir.rs`). Its profile
+  reaches the shared history through a link, which made the CLI's safety check ask for every memory write, auto mode
+  included. ccx names the real folder under `~/.claude\projects` (`autoMemoryDirectory` in `--settings`); the CLI still
+  decides, and ccx answers no prompt itself. Nothing is set when `autoMemoryDirectory` is already set, a settings file
+  does not parse, `CLAUDE_CONFIG_DIR` is set, the CLI has no project folder of that name yet, or the name would pass
+  200 characters; such a session asks as before. Sessions had waited 11.3 h on these prompts in four weeks, 10.9 h of it
+  on two of them ([findings](../findings/memory-prompt-2026-12-29.md)). Not yet seen on a live pinned session.
 - Nothing pins without a click; an unpinned setup behaves as before. The pin is saved per session id in `state.json`
   (number only) and applies on resume. The sidebar marks pinned sessions `◉n`.
 - Each live process records what it runs on (account, and whether through `cswap run`). A restart is due when that
