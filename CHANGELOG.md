@@ -2,6 +2,21 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.72.0] - 2026-12-30
+
+### Features
+
+- improve: Show how each model has done in this folder (`e1065bb`)
+- retro: Choose a better model to review your sessions (`c054e4b`)
+- improve: Show what the commit check has been worth (`f3b6d6f`)
+- retro: Learn from work that a commit left out (`a3f64c1`)
+- quality: Check a turn's commits against what you asked (`7189ca4`)
+
+### Fixes
+
+- accounts: Let pinned sessions write Claude's memory without stopping on a permission prompt (`4440455`)
+- retro: A retro through Codex no longer starts the MCP servers of your Codex config (`f7c2044`)
+
 ## [0.71.1] - 2026-12-30
 
 ### Fixes
