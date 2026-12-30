@@ -12,9 +12,16 @@ use ccx_workflow::signals::{Kind as Signal, SessionSignals};
 use ccx_workflow::targets::Verdict;
 use ccx_workflow::trial;
 
-/// Model and cap for a retro: a short structured answer, so a mid-size model and a small cap are enough.
-const RETRO_MODEL: &str = "sonnet";
-pub(super) const RETRO_BUDGET_USD: f64 = 0.25;
+/// Caps of a retro (`--max-budget-usd`): a short structured answer. A mid-size model needs little; a larger one, chosen
+/// in the view (`retro_model`), would be cut off by the same cap.
+const RETRO_BUDGET_USD: f64 = 0.25;
+const RETRO_BUDGET_LARGE_USD: f64 = 1.0;
+/// The models the view offers for retros, by the CLI's aliases.
+pub(super) const RETRO_MODELS: [(&str, &str); 3] = [("sonnet", "Sonnet"), ("opus", "Opus"), ("fable", "Fable")];
+
+fn budget_for(model: &str) -> f64 {
+    if model.contains("sonnet") || model.contains("haiku") { RETRO_BUDGET_USD } else { RETRO_BUDGET_LARGE_USD }
+}
 const RETRO_TIMEOUT: Duration = Duration::from_secs(180);
 /// Accepted proposals listed (newest first) with a Revert button.
 /// Least time between automatic retros in one folder.
@@ -236,6 +243,11 @@ impl ChatView {
         ccx_workflow::spend::check_path(ccx_workflow::spend::SpendLog::default_path().as_deref(), self.settings.retro_weekly_cap_usd, next)
     }
 
+    /// The most one Claude retro may cost with the chosen model.
+    pub(super) fn retro_budget(&self) -> f64 {
+        budget_for(&self.settings.retro_model)
+    }
+
     /// Dollars spent on retros and skill evals in the last 7 days.
     pub(super) fn retro_week_spent(&self) -> f64 {
         if cfg!(test) {
@@ -262,8 +274,8 @@ impl ChatView {
         }
         let run = RetroRun {
             program: self.opts.claude.clone(),
-            model: RETRO_MODEL.into(),
-            max_budget_usd: RETRO_BUDGET_USD,
+            model: self.settings.retro_model.clone(),
+            max_budget_usd: self.retro_budget(),
             timeout: RETRO_TIMEOUT,
             cwd: std::env::temp_dir().join("ccx-retro"),
             account: self.accounts.one_shot_pin(self.settings.retro_account),
@@ -289,7 +301,7 @@ impl ChatView {
         let Some(inbox_path) = Inbox::default_path() else { return };
         let (run, agent) = self.retro_runner();
         if agent == ccx_session::Agent::Claude {
-            if let Err(e) = self.spend_gate(RETRO_BUDGET_USD) {
+            if let Err(e) = self.spend_gate(self.retro_budget()) {
                 self.transcript.push_notice(Notice::Error(format!("Retro not started: {e}")));
                 return cx.notify();
             }
@@ -384,7 +396,7 @@ impl ChatView {
         let tip = match &hint {
             _ if running => "A retro of this session is running".to_owned(),
             Some(h) if busy => format!("Friction in this session: {h}. Run a retro once this turn ends."),
-            Some(h) => format!("Friction in this session: {h}. Click to run a retro; it asks first (one short {}); proposals wait for your review.", if self.settings.retro_agent == ccx_session::Agent::Codex { "ChatGPT run".to_owned() } else { format!("Claude run, capped at ${RETRO_BUDGET_USD:.2}") }),
+            Some(h) => format!("Friction in this session: {h}. Click to run a retro; it asks first (one short {}); proposals wait for your review.", if self.settings.retro_agent == ccx_session::Agent::Codex { "ChatGPT run".to_owned() } else { format!("Claude run, capped at ${:.2}", self.retro_budget()) }),
             None => String::new(),
         };
         let armed = !running && !busy && self.improve.retro_confirm.as_deref() == Some(id.as_str());
@@ -407,7 +419,7 @@ impl ChatView {
             };
             let ask = if self.chips_compact.get() { "Retro?" } else { "Run a retro?" };
             return Some(
-                chip.child(format!("{ask} (≤${RETRO_BUDGET_USD:.2})"))
+                chip.child(format!("{ask} (≤${:.2})", self.retro_budget()))
                     .child(action("Run", "chip-retro-yes").font_weight(FontWeight::SEMIBOLD).on_click(cx.listener(move |this, _, _, cx| {
                         this.improve.retro_confirm = None;
                         this.run_retro(run_id.clone(), cx);
@@ -467,7 +479,7 @@ impl ChatView {
         let Some(inbox_path) = Inbox::default_path() else { return };
         let (run, agent) = self.retro_runner();
         if agent == ccx_session::Agent::Claude {
-            if let Err(e) = self.spend_gate(RETRO_BUDGET_USD) {
+            if let Err(e) = self.spend_gate(self.retro_budget()) {
                 ccx_log::info!("auto retro for {id} skipped: {e}");
                 return;
             }
@@ -1228,6 +1240,12 @@ mod tests {
     }
     use ccx_workflow::retro::Draft;
     use ccx_workflow::signals::SessionSignals;
+
+    #[test]
+    fn a_larger_retro_model_gets_a_larger_cap() {
+        assert_eq!((super::budget_for("sonnet"), super::budget_for("claude-haiku-5-5")), (0.25, 0.25));
+        assert_eq!((super::budget_for("opus"), super::budget_for("claude-fable-5-2")), (1.0, 1.0));
+    }
 
     #[test]
     fn a_run_without_a_cost_shows_no_figure() {

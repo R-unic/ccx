@@ -1,7 +1,7 @@
 //! "Keeps coming back" in the Self-improvement view: failures met in several sessions of this folder, found locally
 //! (`ccx_workflow::failures`), and one retro of one of them given every example.
 
-use super::improve::{dollars, RETRO_BUDGET_USD};
+use super::improve::dollars;
 use super::improve_view::{empty, panel};
 use super::*;
 use ccx_workflow::failures::{self, kind_words, Failure};
@@ -74,7 +74,7 @@ impl ChatView {
         let Some(inbox_path) = Inbox::default_path() else { return };
         let (run, agent) = self.retro_runner();
         if agent == ccx_session::Agent::Claude {
-            if let Err(e) = self.spend_gate(RETRO_BUDGET_USD) {
+            if let Err(e) = self.spend_gate(self.retro_budget()) {
                 self.toast(Notice::Error(format!("Retro not started: {e}")));
                 return cx.notify();
             }
@@ -139,7 +139,7 @@ impl ChatView {
             } else {
                 let asking = state.confirm.as_deref() == Some(f.key.as_str());
                 let label = match (asking, self.settings.retro_agent) {
-                    (true, ccx_session::Agent::Claude) => format!("Run (≤${RETRO_BUDGET_USD:.2})"),
+                    (true, ccx_session::Agent::Claude) => format!("Run (≤${:.2})", self.retro_budget()),
                     (true, _) => "Run".to_owned(),
                     (false, _) if f.broken_rule.is_some() => "Make it a check".to_owned(),
                     (false, _) => "Review all examples".to_owned(),

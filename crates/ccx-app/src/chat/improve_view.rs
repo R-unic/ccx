@@ -585,6 +585,21 @@ impl ChatView {
         review = review.child(div().flex().items_start().gap_2().child(
             div().id("imp-agent-label").py_1().text_color(theme::dim()).child("Run retros with").tooltip(ui::tip("The agent that reviews a session's friction. ChatGPT runs `codex exec` read-only on your ChatGPT login: no weekly cap applies and no cost is shown. Set `retro_codex_model` in settings.json if Codex's default model is rejected by your plan.")),
         ).child(agent_drop));
+        if self.settings.retro_agent == ccx_session::Agent::Claude {
+            let chosen = self.settings.retro_model.clone();
+            let label = super::improve::RETRO_MODELS.iter().find(|m| m.0 == chosen).map_or_else(|| chosen.clone(), |m| m.1.to_owned());
+            let opts = super::improve::RETRO_MODELS.iter().map(|m| DropOpt::new(m.1.to_owned(), None, m.0 == chosen)).collect();
+            let model_drop = self.dropdown("imp-model", label, opts, cx, |t, i, cx| {
+                if let Some(m) = super::improve::RETRO_MODELS.get(i) {
+                    t.settings.retro_model = m.0.to_owned();
+                    t.settings.save();
+                }
+                cx.notify();
+            });
+            review = review.child(div().flex().items_start().gap_2().child(
+                div().id("imp-model-label").py_1().text_color(theme::dim()).child("Retro model").tooltip(ui::tip("The model that reviews your sessions and writes the proposals. A better model finds better changes than the one that did the work. Sonnet costs about $0.10 a retro; larger models cost more, capped at $1.00.")),
+            ).child(model_drop).child(div().text_xs().text_color(theme::dim()).child(format!("≤${:.2} a run", self.retro_budget()))));
+        }
         let accts = self.accounts.choices();
         if accts.len() > 1 && self.settings.retro_agent == ccx_session::Agent::Claude {
             let chosen = self.settings.retro_account.filter(|n| accts.iter().any(|a| a.0 == *n));

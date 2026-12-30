@@ -1,7 +1,7 @@
 //! "Fixed within days" in the Self-improvement view: bugs that got past the work in this folder, traced from git
 //! (`ccx_workflow::escaped`), the weekly share of changes that needed a fix, and a retro of one case.
 
-use super::improve::{dollars, RETRO_BUDGET_USD};
+use super::improve::dollars;
 use super::improve_view::{empty, panel, tile};
 use super::*;
 use ccx_workflow::escaped::{self, Escape, Report, DAYS, WEEKS};
@@ -90,7 +90,7 @@ impl ChatView {
         let (Some(inbox_path), Some(history)) = (Inbox::default_path(), ccx_history::LocalBackend::default_dir()) else { return };
         let (run, agent) = self.retro_runner();
         if agent == ccx_session::Agent::Claude {
-            if let Err(e) = self.spend_gate(RETRO_BUDGET_USD) {
+            if let Err(e) = self.spend_gate(self.retro_budget()) {
                 self.toast(Notice::Error(format!("Retro not started: {e}")));
                 return cx.notify();
             }
@@ -179,7 +179,7 @@ impl ChatView {
                 let asking = self.improve_ui.escapes.confirm.as_deref() == Some(e.fix.hash.as_str());
                 let claude = self.settings.retro_agent == ccx_session::Agent::Claude;
                 let label = match (asking, claude) {
-                    (true, true) => format!("Run (≤${RETRO_BUDGET_USD:.2})"),
+                    (true, true) => format!("Run (≤${:.2})", self.retro_budget()),
                     (true, false) => "Run".to_owned(),
                     (false, _) => "What would have caught it?".to_owned(),
                 };
