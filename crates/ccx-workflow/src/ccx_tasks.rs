@@ -64,7 +64,7 @@ pub struct Task {
     /// When `state` last changed.
     #[serde(default)]
     pub state_unix_ms: u64,
-    /// For an audit task whose fault the log tells: when a check last knew it to happen. 0 = unknown.
+    /// For an audit task: when a check last knew its fault to happen. 0 = unknown.
     #[serde(default)]
     pub seen_unix_ms: u64,
 }
@@ -75,7 +75,7 @@ impl Task {
         matches!(self.state, State::Open | State::Started)
     }
 
-    /// Days without the fault in ccx's log as of the check at `checked`, once that is a week: it may be fixed.
+    /// Days without the fault in ccx's records as of the check at `checked`, once that is a week: it may be fixed.
     pub fn quiet_days(&self, checked: u64) -> Option<u64> {
         let quiet = checked.saturating_sub(self.seen_unix_ms);
         (self.seen_unix_ms > 0 && quiet >= EVERY_MS).then_some(quiet / (EVERY_MS / 7))
@@ -224,7 +224,7 @@ impl Tasks {
         added
     }
 
-    /// Note what [`crate::self_audit::last_logged`] found. A fault the log no longer holds was still there when the
+    /// Note what [`crate::self_audit::check_files`] and [`crate::earned::Tallies::last_undone`] found. A fault the records no longer hold was still there when the
     /// task was filed.
     pub fn saw(&mut self, logged: &BTreeMap<String, u64>) {
         for t in self.items.iter_mut().filter(|t| t.source == Source::Audit) {

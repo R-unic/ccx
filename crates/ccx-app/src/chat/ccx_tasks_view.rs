@@ -132,9 +132,12 @@ impl ChatView {
                     if cfg!(test) {
                         return Default::default();
                     }
-                    let (mut found, logged) = self_audit::check_files(&logs, &guard, &keys, now);
+                    let (mut found, mut logged) = self_audit::check_files(&logs, &guard, &keys, now);
                     // And whether each saver still pays, from the sessions themselves.
-                    found.extend(sessions.map(|d| ccx_workflow::earned::tally_files(&d, now).findings()).unwrap_or_default());
+                    if let Some(tallies) = sessions.map(|d| ccx_workflow::earned::tally_files(&d, now)) {
+                        found.extend(tallies.findings());
+                        logged.extend(tallies.last_undone(&keys));
+                    }
                     (found, logged)
                 })
                 .await;
@@ -231,7 +234,7 @@ impl ChatView {
                     .flex_col()
                     .child(if open { title.child(t.text.clone()) } else { title.line_clamp(2).child(t.text.clone()) })
                     .child(div().text_xs().text_color(theme::dim()).child(meta))
-                    .children(quiet.map(|n| div().text_xs().text_color(theme::accent()).child(format!("Not logged for {n} days at the last check: it may be fixed."))))
+                    .children(quiet.map(|n| div().text_xs().text_color(theme::accent()).child(format!("Not seen for {n} days at the last check: it may be fixed."))))
                     .children(show_more(is_cut(&t.text), open)),
             );
         let detail = || {

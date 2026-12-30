@@ -177,6 +177,13 @@ impl Tallies {
         [&self.bulk, &self.dedup, &self.filter]
     }
 
+    /// For the saver tasks among `keys`, when one of its firings was last undone (0 = not in the sessions read), as
+    /// [`crate::self_audit::last_logged`] tells of the other faults.
+    pub fn last_undone(&self, keys: &[String]) -> std::collections::BTreeMap<String, u64> {
+        let of = |t: &Tally| (format!("earned:{}", t.name), t.undone_at.iter().copied().max().unwrap_or(0));
+        self.all().into_iter().map(of).filter(|(k, _)| keys.contains(k)).collect()
+    }
+
     /// A task for each feature that is undone too often to pay, or whose extra steps cost more than it saved.
     pub fn findings(&self) -> Vec<Finding> {
         self.all()
@@ -378,6 +385,10 @@ mod tests {
             one(&mut t, i, false);
         }
         assert!(t.findings().len() == 1, "9 of 20 is 45 %: {:?}", t.bulk);
+        let keys = ["earned:bulk-output refusal".to_owned(), "earned:read-dedup".to_owned()];
+        let at = ccx_history::speed::parse_ts("2026-12-20T10:00:00Z").unwrap();
+        assert_eq!(t.last_undone(&keys), [(keys[0].clone(), at), (keys[1].clone(), 0)].into());
+        assert!(t.last_undone(&[]).is_empty());
         let f = &t.findings()[0];
         assert!(f.title.contains("bulk-output") && f.detail.contains("20 times, and 9 of those"), "{}", f.detail);
         assert_eq!(f.times.len(), 9);

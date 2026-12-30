@@ -303,11 +303,39 @@ pub fn last_logged<'a>(log: &str, keys: impl IntoIterator<Item = &'a str>, now_m
     out
 }
 
-/// [`audit_files`], and [`last_logged`] for `keys` from the same reading.
+/// [`last_logged`] for the guard tasks among `keys`: when the guard last refused [`MIN_REFUSALS`] times within a week,
+/// or `now_ms` while it is still slow. A key is absent when the records do not reach back a week, and a slow one also
+/// when too few calls were timed this week to tell. 0 = not in them.
+fn guards_last<'a>(log: &str, keys: impl IntoIterator<Item = &'a str>, now_ms: u64) -> BTreeMap<String, u64> {
+    let hooks: Vec<Hook> = log.lines().filter_map(|l| serde_json::from_str(l).ok()).filter(|h: &Hook| h.t * 1000 <= now_ms).collect();
+    if hooks.first().is_none_or(|h| now_ms - h.t * 1000 < EVERY_MS) {
+        return BTreeMap::new();
+    }
+    let mut out = BTreeMap::new();
+    for key in keys {
+        let Some((name, fault)) = key.strip_prefix("guard:").and_then(|k| k.rsplit_once(':')) else { continue };
+        let of = hooks.iter().filter(|h| h.h == name);
+        if fault == "refusals" {
+            let at: Vec<u64> = of.filter(|h| matches!(&*h.o, "deny" | "refused")).map(|h| h.t * 1000).collect();
+            let last = at.windows(MIN_REFUSALS).rev().find(|w| w[MIN_REFUSALS - 1] - w[0] < EVERY_MS);
+            out.insert(key.to_owned(), last.map_or(0, |w| w[MIN_REFUSALS - 1]));
+        } else if fault == "slow" {
+            let mut us: Vec<u64> = of.filter(|h| h.o == "pass" && now_ms - h.t * 1000 < EVERY_MS).map(|h| h.us).collect();
+            if us.len() >= MIN_TIMED {
+                out.insert(key.to_owned(), if p95(&mut us) >= SLOW_US { now_ms } else { 0 });
+            }
+        }
+    }
+    out
+}
+
+/// [`audit_files`], and [`last_logged`] and [`guards_last`] for `keys` from the same reading.
 pub fn check_files(log_dir: &Path, guard_dir: &Path, keys: &[String], now_ms: u64) -> (Vec<Finding>, BTreeMap<String, u64>) {
-    let log = read_log(log_dir);
-    let found = audit(&log, &read(guard_dir.join("log.jsonl")), now_ms);
-    (found, last_logged(&log, keys.iter().map(String::as_str), now_ms))
+    let (log, guard) = (read_log(log_dir), read(guard_dir.join("log.jsonl")));
+    let found = audit(&log, &guard, now_ms);
+    let mut logged = last_logged(&log, keys.iter().map(String::as_str), now_ms);
+    logged.extend(guards_last(&guard, keys.iter().map(String::as_str), now_ms));
+    (found, logged)
 }
 
 /// `ccx.log.1` and `ccx.log` in `log_dir`, oldest line first. Missing ones count as empty.
@@ -431,6 +459,25 @@ mod tests {
         let seen = last_logged(&log, [stall.as_str(), MERGE_KEY, "log:ccx:gone", "guard:commit:slow"], NOW);
         assert_eq!(seen, BTreeMap::from([(stall.clone(), at(12.0)), (MERGE_KEY.to_owned(), at(9.0)), ("log:ccx:gone".to_owned(), 0)]));
         assert_eq!(last_logged(&line(6.0, "INFO", "ccx", "x"), [stall.as_str()], NOW), BTreeMap::new(), "too short to say");
+    }
+
+    #[test]
+    fn a_guard_fault_is_last_seen_while_it_still_holds() {
+        let mut g = hook(20.0, "lock", "pass", 1);
+        // Ten refusals in two days, then one a week; a hook that was slow and no longer is.
+        for i in 0..10 {
+            g += &hook(12.0 - i as f64 / 5.0, "bulk-output", "deny", 400);
+        }
+        g += &hook(3.0, "bulk-output", "deny", 400);
+        for i in 0..MIN_TIMED {
+            g += &hook(1.0, "commit", "pass", 400);
+            g += &hook(1.0, "lock", "pass", if i < 20 { 250_000 } else { 400 });
+        }
+        let keys = ["guard:bulk-output:refusals", "guard:commit:slow", "guard:lock:slow", "guard:other:slow", "log:ccx:x"];
+        let seen = guards_last(&g, keys, NOW);
+        let expected = [(keys[0], at(12.0 - 9.0 / 5.0) / 1000 * 1000), (keys[1], 0), (keys[2], NOW)];
+        assert_eq!(seen, expected.into_iter().map(|(k, t)| (k.to_owned(), t)).collect());
+        assert_eq!(guards_last(&hook(2.0, "lock", "pass", 1), keys, NOW), BTreeMap::new(), "too short to say");
     }
 
     #[test]

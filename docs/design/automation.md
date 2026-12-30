@@ -231,9 +231,10 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     slowest twentieth takes 100 ms or more and twice what it did. Trouble of the service, the account or the network, and
     turns the user stopped, are left out, and without a day of the earlier week on record nothing is called new. Each
     finding becomes a task (step 10) with up to 3 log lines: an open one gets the new figures, a dismissed one stays
-    dismissed, and a done one is filed again only if it happened often enough since. An open one about a warning or about
-    merges left out also says when it was not logged for a week or more: "it may be fixed" (the guard and saver findings
-    are not told by the log, and nothing is closed for you). **Check now** in the panel runs it at
+    dismissed, and a done one is filed again only if it happened often enough since. An open one also says when its fault
+    was not seen for a week or more: "it may be fixed" (nothing is closed for you). A warning or a merge left out is seen
+    when logged; a refusing guard while it still refused 10 times within 7 days; a slow one while its slowest twentieth
+    still takes 100 ms or more; a saver (step 15) while a firing of it was undone. **Check now** in the panel runs it at
     once; `cargo run -p ccx-workflow --example self_audit` prints the findings and files nothing. On past records it finds
     both faults of the 2026-12-26 hand audit ([findings](../findings/self-audit-2026-12-27.md)). Not run with the mock.
 12. **Escaped bugs** (`escaped`, `chat/escaped_view.rs`; built 2026-12-27). Friction signals say nothing about work that
