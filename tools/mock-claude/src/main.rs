@@ -360,6 +360,7 @@ impl Mock {
                 self.reply_and_finish("Both are running in the background.", false);
             }
             "agents" => self.run_agents(),
+            "commit" => self.run_commit(),
             "image" => self.run_image(),
             "ask" => self.run_ask(),
             "plan" => self.run_plan(),
@@ -598,6 +599,17 @@ impl Mock {
         result(self, "toolu_agent_b", "Async agent launched successfully.\nagentId: mockagent1 (internal ID)\nThe agent is working in the background.", Value::Null);
         self.emit(&json!({"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"mockagent1","task_type":"local_agent","description":"Review the parser changes"}],"session_id":self.session_id}).to_string());
         self.reply_and_finish("One agent has reported; the reviewer is still working in the background.", false);
+    }
+
+    /// A turn that says it committed: a `git commit` call answered with the folder's real `HEAD`, so what reads the
+    /// commit finds it. Nothing is committed. For the commit check's card.
+    fn run_commit(&mut self) {
+        let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&self.cwd).args(args).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
+        let (hash, subject) = (git(&["rev-parse", "--short", "HEAD"]), git(&["log", "-1", "--format=%s"]));
+        let tool_id = format!("toolu_commit_{}", self.turn);
+        self.tool_call("msg_commit", &tool_id, "Bash", &json!({"command": "git commit -m \"...\""}));
+        self.emit(&json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":tool_id,"content":format!("[master {hash}] {subject}")}]},"parent_tool_use_id":null,"session_id":self.session_id}).to_string());
+        self.reply_and_finish("Committed.", false);
     }
 
     /// Read on an image file: the tool result carries a base64 PNG block, as the real Read tool's does.
