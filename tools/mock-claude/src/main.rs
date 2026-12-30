@@ -82,6 +82,12 @@ fn main() {
     if args.iter().any(|a| a == "--json-schema") && flag("--output-format").as_deref() == Some("json") {
         let mut prompt = String::new();
         let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut prompt);
+        // The commit check (`ccx_workflow::claims`): one thing missing, unless the request names nothing to add.
+        if flag("--json-schema").is_some_and(|s| s.contains("\"missing\"")) {
+            let missing = if prompt.contains("nothing else") { json!([]) } else { json!(["Mock: something asked for is not in the diff."]) };
+            println!("{}", json!({"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.001,"structured_output":{"missing":missing}}));
+            return;
+        }
         if flag("--json-schema").is_some_and(|s| s.contains("\"winner\"")) {
             let answer = json!({"winner":"a","reason":"Mock judge: answer A."});
             println!("{}", json!({"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.001,"result":answer.to_string(),"structured_output":answer}));

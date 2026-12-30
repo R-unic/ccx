@@ -273,7 +273,7 @@ impl ChatView {
     }
 
     /// Run `f` with session `uid` swapped in (it may be parked). `None` when there is no such session.
-    fn with_live<R>(&mut self, uid: u64, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
+    pub(super) fn with_live<R>(&mut self, uid: u64, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
         if uid == self.uid {
             return Some(f(self));
         }

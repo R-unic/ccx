@@ -239,6 +239,7 @@ impl ChatView {
         if ok == Some(true) {
             self.auto_merge_after_turn(cx);
         }
+        self.check_after_turn(ok == Some(true), cx);
         if self.offer_turn_ended(ok, cx) || self.outbox.items.is_empty() || self.outbox.paused.is_some() || self.busy() {
             return;
         }

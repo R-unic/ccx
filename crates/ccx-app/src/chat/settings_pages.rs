@@ -420,6 +420,15 @@ impl ChatView {
             .gap_1()
             .child(checks)
             .child(ui::button("set-ccx-check-rule", "Copy rule", ui::Kind::Ghost).text_xs().on_click(cx.listener(|_, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(crate::check_cmd::RULE.to_owned())))));
+        let check_opts = ["set-commit-check-off", "set-commit-check-show", "set-commit-check-send"].into_iter().zip(["Off", "Show", "Send back"]).zip(crate::settings::COMMIT_CHECKS).map(|((id, label), v)| (id, label, self.settings.commit_check == v)).collect();
+        let commit_check = ui::segmented(check_opts, false, |i| {
+            let v = crate::settings::COMMIT_CHECKS[i];
+            Box::new(cx.listener(move |t: &mut Self, _: &ClickEvent, _, cx| {
+                t.settings.commit_check = v.into();
+                t.settings.save();
+                cx.notify();
+            }))
+        });
         let out_filter = switch("set-output-filter", self.settings.output_filter, |s| s.output_filter = !s.output_filter, cx);
         let filter_rtk = switch("set-filter-over-rtk", self.settings.filter_over_rtk, |s| s.filter_over_rtk = !s.filter_over_rtk, cx);
         let dedup = switch("set-read-dedup", self.settings.read_dedup, |s| s.read_dedup = !s.read_dedup, cx);
@@ -501,6 +510,7 @@ impl ChatView {
             ("One build at a time", "A build or test (cargo, gradlew, dotnet, npm, ...) waits while another session's runs in the same checkout, up to 10 minutes, and {agent} is told how long it waited. New sessions.", lock),
             ("Check failed tests again", "After a failed cargo test run, ccx runs the failed tests again, each alone (up to 15, 3 minutes), and tells {agent} which are flaky and which are real. Ignored tests are never run again. Claude sessions; new sessions.", test_note),
             ("ccx check", "A command that tests what your uncommitted files can affect and prints only real failures (cargo projects). {agent} uses it when the project's CLAUDE.md or AGENTS.md says so: Copy rule gives you the line. Off: it runs every test.", checks.into_any_element()),
+            ("Check commits against the request", "After a turn that committed, one short extra run compares what you asked and what the commit messages claim with the diff, and speaks up only if something is missing. Show: a card offers to send it back to {agent}. Send back: it is sent by itself, once. About a tenth of a cent a turn with the default model.", commit_check.into_any_element()),
             ("Output filter", "Runs simple git, cargo and test-runner commands through ccx filter, which trims their output before {agent} reads it. The raw output is kept on disk. New sessions.", out_filter),
             ("Filter even with rtk", "Filter Bash output even when the global rtk hook is installed. Off: Bash is left to rtk, since two rewriting hooks would race. New sessions.", filter_rtk),
             ("Read dedup", "Refuses a repeat Read of lines {agent} already has and that have not changed. Its hook adds about 80 ms to every Read, so it is off by default. New sessions.", dedup),

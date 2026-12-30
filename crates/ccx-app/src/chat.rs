@@ -572,6 +572,10 @@ pub struct ChatView {
     outbox: outbox::Outbox,
     /// See `LiveSession::offer`.
     offer: crate::handoff::Offer,
+    /// See `LiveSession::check`.
+    check: commit_check::CheckState,
+    /// Where commit checks are recorded; none in tests unless one sets it.
+    check_log: Option<PathBuf>,
     /// This session's shell (per session, swapped by `swap_live!`; `terminal.rs`).
     term: Option<terminal::TermSlot>,
     /// The terminal panel is shown (for the session on screen).
@@ -687,6 +691,8 @@ struct LiveSession {
     outbox: outbox::Outbox,
     /// M10.1: the handoff offered at the end of a task, per session.
     offer: crate::handoff::Offer,
+    /// The commit check's state: what it found and what it has looked at (`commit_check.rs`).
+    check: commit_check::CheckState,
     /// The session's shell; it lives and dies with the session, not with the panel.
     term: Option<terminal::TermSlot>,
     /// X6: see the field of the same name on `ChatView`.
@@ -697,7 +703,7 @@ struct LiveSession {
 /// Exchange every per-session field of `$a` and `$b` (same names on both).
 macro_rules! swap_live {
     ($a:expr, $b:expr) => {
-        swap_live!(@ $a, $b; uid, transcript, list, session, queue, agent, model, effort, codex_model, codex_effort, codex_login, ultracode, fast, mode, worktree, copy_picked, copy_for_busy, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, tasks_unfolded, keep_list_pinned, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer, term, mcp_off, mcp_off_sent)
+        swap_live!(@ $a, $b; uid, transcript, list, session, queue, agent, model, effort, codex_model, codex_effort, codex_login, ultracode, fast, mode, worktree, copy_picked, copy_for_busy, turn_started, resume, snap, starts, checkpoints, turns, open_edits, tracked, scan_from, turn_active, preparing, edited, user_anchors, user_images, rewind, turn_end, resume_at, pending_fork, editing, thinking_open, runs_open, task_lists, tasks_collapsed, tasks_unfolded, keep_list_pinned, live_from, copied, previews, attachments, deny_open, cwd, last_active, unread, limit, outbox, offer, check, term, mcp_off, mcp_off_sent)
     };
     (@ $a:expr, $b:expr; $($f:ident),*) => { $( std::mem::swap(&mut $a.$f, &mut $b.$f); )* };
 }
@@ -749,6 +755,7 @@ mod render;
 mod transcript_view;
 mod outbox;
 mod handoff_view;
+mod commit_check;
 mod rc_spawn;
 mod shell;
 mod improve;
@@ -1446,6 +1453,8 @@ impl ChatView {
             limit: None,
             outbox: Default::default(),
             offer: Default::default(),
+            check: Default::default(),
+            check_log: commit_check::default_log(),
             term: None,
             terminal_open: false,
             rc_new: Default::default(),

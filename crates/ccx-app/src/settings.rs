@@ -181,6 +181,11 @@ pub struct Settings {
     pub retro_agent: ccx_session::Agent,
     /// Model `codex exec` uses for retros; empty = Codex's own default (which can be one the plan rejects).
     pub retro_codex_model: String,
+    /// After a turn that committed, check the diff against what was asked (`ccx_workflow::claims`): `"off"`, `"show"`
+    /// (a card) or `"send"` (the gaps go back to the session, once). Gated like `auto_retro`.
+    pub commit_check: String,
+    /// The Claude model that does the check. ChatGPT sessions use `retro_codex_model`.
+    pub commit_check_model: String,
     /// The agent workflow runs use unless the workflow names its own (`agent = "codex"`). Gated like `agent`.
     pub workflow_agent: ccx_session::Agent,
     /// Offer to remove accepted CLAUDE.md lines that do nothing (W6; no tokens).
@@ -208,6 +213,14 @@ pub const SYSTEM_PROMPT_MAX: usize = 4000;
 /// Most lines learnt from several projects, and the longest one: each is sent with every request.
 pub const LEARNED_MAX: usize = 10;
 pub const LEARNED_CHARS: usize = 600;
+
+/// What `commit_check` may be.
+pub const COMMIT_CHECKS: [&str; 3] = ["off", "show", "send"];
+
+/// A model name from the file: one short word on a command line.
+fn model_name(s: &str) -> String {
+    s.trim().chars().filter(|c| !c.is_control() && !c.is_whitespace()).take(64).collect()
+}
 
 /// A trailer must be a single line; anything else is dropped rather than half-kept.
 pub fn clean_trailer(s: &str) -> String {
@@ -340,7 +353,7 @@ mod fit_tests {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { onboarded: false, agents_used: vec![], agent: ccx_session::Agent::Claude, theme: Mode::Dark,sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, ui_font: 14, code_font: 14, density: 1, corner_radius: 100, animations: true, link_previews: true, editor: String::new(), fps: 60, efficiency: true, terse_output: true, fast_chip: true, bg_hint: true, turn_timing: true, session_messaging: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, start_hidden: false, notify_done: false, loud_alerts: true, auto_update: true, output_filter: true, read_dedup: false, conflict_guard: true, partial_commits: true, build_lock: true, test_note: true, ccx_check: true, prewarm: true, worktree: false, remember_worktree: true, auto_merge_worktree: false, confirm_auto_merge: true, auto_separate_copy: true, short_skill_list: true, paste_clean: true, terminal: true, terminal_shell: "powershell".into(), terminal_tools: false, terminal_w: TERMINAL_W.1, paste_mask_secrets: true, twelve_hour: false, claude_connectors: true, filter_over_rtk: false, discord_rpc: true, discord_details: false, discord_app_id: String::new(), discord_line1: String::new(), discord_line2: String::new(), claude_customize: true, model: None, effort: None, codex_model: None, codex_effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, idle_exit_mins: IDLE_EXIT_DEFAULT, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true, commit_trailer: String::new(), system_prompt: String::new(), learned_lines: vec![], auto_retro: vec![], retro_weekly_cap_usd: 2.0, retro_account: None, retro_agent: ccx_session::Agent::Claude, retro_codex_model: String::new(), workflow_agent: ccx_session::Agent::Claude, retire_proposals: true, commit_retro_changes: true, self_audit: true }
+        Settings { onboarded: false, agents_used: vec![], agent: ccx_session::Agent::Claude, theme: Mode::Dark,sidebar_open: true, context_open: false, width: Width::Medium, sidebar_w: SIDEBAR_W.1, context_w: CONTEXT_W.1, env: vec![], auto: AutoOptions::default(), route_rules: vec![], zoom: 100, ui_font: 14, code_font: 14, density: 1, corner_radius: 100, animations: true, link_previews: true, editor: String::new(), fps: 60, efficiency: true, terse_output: true, fast_chip: true, bg_hint: true, turn_timing: true, session_messaging: true, thinking_summaries: true, close_to_tray: true, minimize_to_tray: false, start_hidden: false, notify_done: false, loud_alerts: true, auto_update: true, output_filter: true, read_dedup: false, conflict_guard: true, partial_commits: true, build_lock: true, test_note: true, ccx_check: true, prewarm: true, worktree: false, remember_worktree: true, auto_merge_worktree: false, confirm_auto_merge: true, auto_separate_copy: true, short_skill_list: true, paste_clean: true, terminal: true, terminal_shell: "powershell".into(), terminal_tools: false, terminal_w: TERMINAL_W.1, paste_mask_secrets: true, twelve_hour: false, claude_connectors: true, filter_over_rtk: false, discord_rpc: true, discord_details: false, discord_app_id: String::new(), discord_line1: String::new(), discord_line2: String::new(), claude_customize: true, model: None, effort: None, codex_model: None, codex_effort: None, ultracode: false, mode: PermissionMode::Default, max_live: MAX_LIVE.1, idle_exit_mins: IDLE_EXIT_DEFAULT, context_limit: None, rc_new_session: false, rc_prefix: crate::new_session::DEFAULT_PREFIX.to_owned(), index_tool_results: true, commit_trailer: String::new(), system_prompt: String::new(), learned_lines: vec![], auto_retro: vec![], retro_weekly_cap_usd: 2.0, retro_account: None, retro_agent: ccx_session::Agent::Claude, retro_codex_model: String::new(), commit_check: "off".into(), commit_check_model: "haiku".into(), workflow_agent: ccx_session::Agent::Claude, retire_proposals: true, commit_retro_changes: true, self_audit: true }
     }
 }
 
@@ -469,6 +482,8 @@ impl Settings {
             retro_account: v.get("retro_account").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0),
             retro_agent: v.get("retro_agent").and_then(Value::as_str).and_then(ccx_session::Agent::from_key).unwrap_or(d.retro_agent),
             retro_codex_model: v.get("retro_codex_model").and_then(Value::as_str).map(|m| m.trim().chars().filter(|c| !c.is_control()).take(64).collect()).unwrap_or_default(),
+            commit_check: v.get("commit_check").and_then(Value::as_str).filter(|s| COMMIT_CHECKS.contains(s)).map_or(d.commit_check, str::to_owned),
+            commit_check_model: v.get("commit_check_model").and_then(Value::as_str).map(model_name).filter(|m| !m.is_empty()).unwrap_or(d.commit_check_model),
             workflow_agent: v.get("workflow_agent").and_then(Value::as_str).and_then(ccx_session::Agent::from_key).unwrap_or(d.workflow_agent),
             retire_proposals: v.get("retire_proposals").and_then(Value::as_bool).unwrap_or(d.retire_proposals),
             commit_retro_changes: v.get("commit_retro_changes").and_then(Value::as_bool).unwrap_or(d.commit_retro_changes),
@@ -528,6 +543,8 @@ impl Settings {
         v["codex_model"] = self.codex_model.clone().into();
         v["codex_effort"] = self.codex_effort.clone().into();
         v["retro_codex_model"] = self.retro_codex_model.clone().into();
+        v["commit_check"] = self.commit_check.clone().into();
+        v["commit_check_model"] = self.commit_check_model.clone().into();
         match self.retro_account {
             Some(n) => v["retro_account"] = json!(n),
             None => {
@@ -618,7 +635,7 @@ pub fn refuse_gated(new: &mut Settings, old: &Settings) -> Vec<&'static str> {
             }
         )*};
     }
-    gate!(env, agent, mode, auto, auto_retro, retro_weekly_cap_usd, retro_account, retro_agent, retro_codex_model, workflow_agent, rc_new_session, rc_prefix, commit_trailer, system_prompt, learned_lines, discord_app_id, discord_line1, discord_line2, auto_merge_worktree, confirm_auto_merge);
+    gate!(env, agent, mode, auto, auto_retro, retro_weekly_cap_usd, retro_account, retro_agent, retro_codex_model, commit_check, commit_check_model, workflow_agent, rc_new_session, rc_prefix, commit_trailer, system_prompt, learned_lines, discord_app_id, discord_line1, discord_line2, auto_merge_worktree, confirm_auto_merge);
     refused
 }
 
@@ -664,7 +681,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_tolerates_junk() {
-        let s = Settings { onboarded: false, agents_used: vec![], agent: ccx_session::Agent::Claude, short_skill_list: false, terminal: false, terminal_shell: "bash".into(), terminal_tools: true, terminal_w: 400.0, paste_clean: false, paste_mask_secrets: false, twelve_hour: true, claude_connectors: false, theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, route_rules: vec![ccx_accounts::Rule { model: "opus".into(), pick: Some(ccx_accounts::Pick::MostWeeklyHeadroom), ..Default::default() }], zoom: 130, ui_font: 16, code_font: 12, density: 2, corner_radius: 50, animations: false, link_previews: false, editor: "rider64".into(), fps: 120, efficiency: false, terse_output: true, fast_chip: false, bg_hint: false, turn_timing: false, session_messaging: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, start_hidden: true, notify_done: true, loud_alerts: false, auto_update: false, output_filter: false, read_dedup: false, conflict_guard: false, partial_commits: false, build_lock: false, test_note: false, ccx_check: false, prewarm: false, worktree: true, remember_worktree: false, auto_merge_worktree: true, confirm_auto_merge: false, auto_separate_copy: false, filter_over_rtk: true, discord_rpc: true, discord_details: true, discord_app_id: "123456789012345678".into(), discord_line1: "{title}".into(), discord_line2: "{working} busy".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), codex_model: Some("gpt-6-luna".into()), codex_effort: Some("xhigh".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, idle_exit_mins: 0, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false, commit_trailer: "Co-Authored-By: X <x@example.com>".into(), system_prompt: "Answer in French.".into(), learned_lines: vec!["Read before editing.".into()], auto_retro: vec!["proj".into()], retro_weekly_cap_usd: 5.0, retro_account: Some(2), retro_agent: ccx_session::Agent::Codex, retro_codex_model: "gpt-6-luna".into(), workflow_agent: ccx_session::Agent::Codex, retire_proposals: false, commit_retro_changes: false, self_audit: false };
+        let s = Settings { onboarded: false, agents_used: vec![], agent: ccx_session::Agent::Claude, short_skill_list: false, terminal: false, terminal_shell: "bash".into(), terminal_tools: true, terminal_w: 400.0, paste_clean: false, paste_mask_secrets: false, twelve_hour: true, claude_connectors: false, theme: Mode::Light, sidebar_open: false, context_open: true, width: Width::Wide, sidebar_w: 300.0, context_w: 350.0, env: vec![("FOO".into(), "bar".into())], auto: AutoOptions { interval: Some(30), threshold: Some(85.0), weekly_threshold: Some(95.0), cooldown: Some(120), strategy: Some(Strategy::ConsumeFirst), dry_run: false }, route_rules: vec![ccx_accounts::Rule { model: "opus".into(), pick: Some(ccx_accounts::Pick::MostWeeklyHeadroom), ..Default::default() }], zoom: 130, ui_font: 16, code_font: 12, density: 2, corner_radius: 50, animations: false, link_previews: false, editor: "rider64".into(), fps: 120, efficiency: false, terse_output: true, fast_chip: false, bg_hint: false, turn_timing: false, session_messaging: false, thinking_summaries: false, close_to_tray: false, minimize_to_tray: true, start_hidden: true, notify_done: true, loud_alerts: false, auto_update: false, output_filter: false, read_dedup: false, conflict_guard: false, partial_commits: false, build_lock: false, test_note: false, ccx_check: false, prewarm: false, worktree: true, remember_worktree: false, auto_merge_worktree: true, confirm_auto_merge: false, auto_separate_copy: false, filter_over_rtk: true, discord_rpc: true, discord_details: true, discord_app_id: "123456789012345678".into(), discord_line1: "{title}".into(), discord_line2: "{working} busy".into(), claude_customize: false, model: Some("claude-opus-5-5".into()), effort: Some("high".into()), codex_model: Some("gpt-6-luna".into()), codex_effort: Some("xhigh".into()), ultracode: true, mode: PermissionMode::Plan, max_live: 6, idle_exit_mins: 0, context_limit: Some(200_000), rc_new_session: true, rc_prefix: "go ".into(), index_tool_results: false, commit_trailer: "Co-Authored-By: X <x@example.com>".into(), system_prompt: "Answer in French.".into(), learned_lines: vec!["Read before editing.".into()], auto_retro: vec!["proj".into()], retro_weekly_cap_usd: 5.0, retro_account: Some(2), retro_agent: ccx_session::Agent::Codex, retro_codex_model: "gpt-6-luna".into(), commit_check: "send".into(), commit_check_model: "sonnet".into(), workflow_agent: ccx_session::Agent::Codex, retire_proposals: false, commit_retro_changes: false, self_audit: false };
         assert_eq!(Settings::from_bytes(&s.to_bytes()), s);
         assert_eq!(Settings::from_bytes(b"{ nope"), Settings::default());
         assert_eq!(Settings::from_bytes(br#"{"theme":"neon"}"#), Settings::default());

@@ -92,6 +92,7 @@ impl ChatView {
             limit: None,
             outbox: Default::default(),
             offer: Default::default(),
+            check: Default::default(),
             term: None,
             mcp_off: Default::default(),
             mcp_off_sent: Default::default(),
