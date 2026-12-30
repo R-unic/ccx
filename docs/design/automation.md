@@ -145,6 +145,9 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    interrupts and clashes with other sessions have no signature; a change built only on those shows friction per session as before. A
    verdict needs 3 sessions before, 5 after and the failure seen before: **helped** at half the rate or less, **worse**
    at 20 points higher. Signatures lean broad, since one that matched too little would make a working rule look unused.
+   Broad counts alone can show **helped** but not **worse**: "any `python` failure" or "any big `.rs` read" rises with
+   the work done, so **worse** takes a rise of the very same failure (its own message, or a denied call). The row says
+   when a rise has none of it.
    Figures on real sessions are in [findings](../findings/targeted-failures-2026-12-12.md).
 5. **Retiring rules** (`retire_proposals`, on): when the view loads, an accepted CLAUDE.md line that is still in its
    file gets a **Remove line** proposal if its failure still recurs (at least 3 hits each side, at three quarters of the
