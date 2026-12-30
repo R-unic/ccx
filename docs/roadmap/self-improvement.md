@@ -19,7 +19,8 @@ a verdict from both groups, how often a failure is too rare for one, and whether
 S1 (tasks for ccx) is [built](../design/automation.md#w6-self-improvement-loop); open for it: whether real retros file
 good ones (none has yet), and whether tasks get started rather than pile up.
 S8 (a weekly check of ccx's own records) is [built](../findings/self-audit-2026-12-27.md) and has filed 3 tasks in
-the app, each fixed since; open for it: whether later weeks' tasks are as good, and noticing that one is fixed.
+the app, each fixed since. A task whose fault is no longer logged now says so; open for it: whether later weeks' tasks
+are as good, and telling that a guard or saver task is fixed.
 
 S9 (learning from escaped bugs) is [built](../design/automation.md#w6-self-improvement-loop); open for it: a proposal
 from a real retro of one gets accepted, what such a retro costs, turning a case into a
