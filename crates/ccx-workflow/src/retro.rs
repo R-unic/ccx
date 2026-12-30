@@ -296,37 +296,39 @@ pub(crate) fn cost_of(stdout: &str) -> f64 {
 /// Parse the single JSON object `claude -p --output-format json --json-schema …` prints. Proposals that break the
 /// rules (empty, no evidence, broad permission rules, too many) are dropped here, whatever the model said.
 pub fn parse_output(stdout: &str, evidence_count: usize) -> Result<RetroOutput, String> {
+    answer(claude_answer(stdout, "the retro run")?, evidence_count, cost_of(stdout))
+}
+
+/// The structured answer in what `claude -p --output-format json --json-schema …` printed. `what` names the run.
+pub(crate) fn claude_answer(stdout: &str, what: &str) -> Result<serde_json::Value, String> {
     let v: serde_json::Value = serde_json::from_str(stdout.trim()).map_err(|e| format!("not JSON: {e}"))?;
-    let cost_usd = cost_of(stdout);
     if v.get("is_error").and_then(|b| b.as_bool()) == Some(true) {
         let why = v.get("result").and_then(|r| r.as_str()).or_else(|| v.get("subtype").and_then(|r| r.as_str())).unwrap_or("error");
-        return Err(format!("the retro run failed: {why}"));
+        return Err(format!("{what} failed: {why}"));
     }
-    let structured = match v.get("structured_output") {
-        Some(s) if !s.is_null() => s.clone(),
+    match v.get("structured_output") {
+        Some(s) if !s.is_null() => Ok(s.clone()),
         // Older CLIs: the answer is the `result` string.
-        _ => v
-            .get("result")
-            .and_then(|r| r.as_str())
-            .and_then(|r| serde_json::from_str(r).ok())
-            .ok_or("the result has no structured_output")?,
-    };
-    answer(structured, evidence_count, cost_usd)
+        _ => v.get("result").and_then(|r| r.as_str()).and_then(|r| serde_json::from_str(r).ok()).ok_or_else(|| "the result has no structured_output".to_owned()),
+    }
 }
 
 /// Parse the JSONL `codex exec --json --output-schema …` prints: the last `agent_message` item holds the answer, and a
 /// `turn.failed` event is an error. Verified live 2026-12-18 (`fixtures/codex/exec_retro.jsonl`).
 pub fn parse_codex_output(stdout: &str, evidence_count: usize) -> Result<RetroOutput, String> {
+    answer(codex_answer(stdout, "the retro run")?, evidence_count, 0.0)
+}
+
+pub(crate) fn codex_answer(stdout: &str, what: &str) -> Result<serde_json::Value, String> {
     let mut text: Option<String> = None;
     for v in stdout.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()) {
         match v["type"].as_str() {
-            Some("turn.failed") => return Err(format!("the retro run failed: {}", v["error"]["message"].as_str().unwrap_or("error"))),
+            Some("turn.failed") => return Err(format!("{what} failed: {}", v["error"]["message"].as_str().unwrap_or("error"))),
             Some("item.completed") if v["item"]["type"] == "agent_message" => text = v["item"]["text"].as_str().map(str::to_owned),
             _ => {}
         }
     }
-    let structured = serde_json::from_str(&text.ok_or("the run printed no answer")?).map_err(|e| format!("answer is not JSON: {e}"))?;
-    answer(structured, evidence_count, 0.0)
+    serde_json::from_str(&text.ok_or("the run printed no answer")?).map_err(|e| format!("answer is not JSON: {e}"))
 }
 
 fn answer(structured: serde_json::Value, evidence_count: usize, cost_usd: f64) -> Result<RetroOutput, String> {
@@ -559,13 +561,18 @@ impl CodexRetroRun {
 
     /// Run the retro (blocking). The prompt goes on stdin.
     pub fn run(&self, prompt: &str, evidence_count: usize) -> Result<RetroOutput, String> {
+        let (stdout, stderr) = self.exec(CODEX_SCHEMA, "retro-schema.json", prompt, "the retro")?;
+        parse_codex_output(&stdout, evidence_count).map_err(|e| with_stderr_tail(e, &stderr))
+    }
+
+    /// One tool-less run that answers in `schema`'s shape, written to `file` in the scratch folder.
+    pub(crate) fn exec(&self, schema: &str, file: &str, prompt: &str, what: &str) -> Result<(String, String), String> {
         std::fs::create_dir_all(&self.cwd).map_err(|e| e.to_string())?;
-        let schema = self.cwd.join("retro-schema.json");
-        std::fs::write(&schema, CODEX_SCHEMA).map_err(|e| e.to_string())?;
+        let path = self.cwd.join(file);
+        std::fs::write(&path, schema).map_err(|e| e.to_string())?;
         let list = ["mcp", "list", "--json"].map(String::from);
         let off = run_json(&self.program, None, &list, "", &self.cwd, MCP_LIST_TIMEOUT, "listing Codex's MCP servers").map_or_else(|_| Vec::new(), |(out, _)| mcp_off(&out));
-        let (stdout, stderr) = run_json(&self.program, None, &self.args(&schema, &off), prompt, &self.cwd, self.timeout, "the retro")?;
-        parse_codex_output(&stdout, evidence_count).map_err(|e| with_stderr_tail(e, &stderr))
+        run_json(&self.program, None, &self.args(&path, &off), prompt, &self.cwd, self.timeout, what)
     }
 }
 

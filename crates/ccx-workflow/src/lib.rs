@@ -21,7 +21,7 @@
 //! user chose when asked, so a repeated choice can become a preference. [`trial`] tries a proposed line in every other
 //! session before it is written. [`failures`] gives a failure that keeps coming back a retro of its own.
 //! [`checks`] enforces a rule that was written down and still broken. [`promote`] offers a
-//! line several projects learnt for all of them.
+//! line several projects learnt for all of them. [`claims`] checks a turn's commits against what was asked.
 
 pub mod answers;
 pub mod audit;
@@ -29,6 +29,7 @@ pub mod builtin;
 pub mod ccx_tasks;
 pub mod check;
 pub mod checks;
+pub mod claims;
 pub mod cron;
 pub mod earned;
 pub mod escaped;
