@@ -590,6 +590,8 @@ pub struct ChatView {
     broker: ccx_session::broker::Broker,
     /// Numbers the tool calls waiting on a terminal, so each one's timer finds its own.
     term_call_seq: u64,
+    /// Waits for sessions of this window, ended when those go quiet (`peers_watch.rs`).
+    peer_watch: peers_watch::Watch,
     /// Unsent drafts and queues of every session, mirrored to `%APPDATA%/ccx/drafts.json`.
     drafts: ccx_history::Drafts,
     drafts_flush_pending: bool,
@@ -729,6 +731,7 @@ mod live;
 mod terminal;
 mod terminal_mcp;
 mod peers_broker;
+mod peers_watch;
 mod handover;
 mod history;
 mod hot_reload;
@@ -1462,6 +1465,7 @@ impl ChatView {
             peers_mcp: None,
             broker: ccx_session::broker::Broker::new(true),
             term_call_seq: 0,
+            peer_watch: Default::default(),
             drafts: if cfg!(test) { Default::default() } else { ccx_history::Drafts::default_path().map(|p| ccx_history::Drafts::load(&p)).unwrap_or_default() },
             drafts_flush_pending: false,
             shell: Default::default(),

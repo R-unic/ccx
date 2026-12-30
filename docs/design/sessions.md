@@ -95,9 +95,12 @@ that session able to receive it (`transcript/peers.rs`):
   still arrive.
 - **A subscription ends** with the notice (idle, exited, expired or refused), with **Stop waiting** or with the
   process; there is no time limit. A rebuild hands waits over with the process.
+- **Ended by ccx** (`peers_watch.rs`) when the session waited for is one of this window's and has been closed, or has had
+  nothing running or queued for 60 seconds. An unanswered message just stops counting, with a row saying so. A
+  subscription whose notice never came starts the turn the notice would have. A session of another app is left alone.
 
 Idle does not mean fixed: the other session may end its turn with the files still broken. A session that is killed
-(closed in ccx, or by a crash) sends no notice, so its waiter holds until **Stop waiting**. The CLI's side is checked
+(closed in ccx, or by a crash) sends no notice, so a waiter on one of another app holds until **Stop waiting**. The CLI's side is checked
 with a real `claude` ([finding](../findings/cli-protocol.md#idle-subscriptions-cli-21330-to-21339-2026-12-08)); the whole
 round trip in the ccx window is not ([roadmap](../roadmap/multi-session.md#step-7-wait-for-the-other-session-7a-built)).
 

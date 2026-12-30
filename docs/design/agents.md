@@ -235,7 +235,8 @@ message each other (`ccx_session::broker`, wired in `chat/peers_broker.rs`; tool
   next goes idle, once; it is queued if the waiter is busy then.
 - **Waiting.** A sender that asked for a notice shows "Waiting for <name>" like a Claude session does, with **Stop waiting**, and is
   not stopped by the idle exit meanwhile. `send_message` with `notify_when_idle` and no text only subscribes. Closing the other
-  session, or dropping a held message, ends the wait and says so.
+  session, or dropping a held message, ends the wait and says so. So does a minute of quiet there with no answer
+  ([Waiting for another session](sessions.md#waiting-for-another-session)).
 - **Guard wording.** The conflict guard names `send_message` when either side is a ChatGPT session, because Claude's `SendMessage`
   reaches only Claude sessions. Claude to Claude still uses the CLI's own mechanism.
 - **Wording.** For both agents the rows read "Sent a message" and "Listed the open sessions", and the card "ChatGPT wants to send a

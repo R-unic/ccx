@@ -159,7 +159,7 @@ impl ChatView {
     }
 
     /// `self` is the target session: show each message as a row from the sender and start one turn carrying them all.
-    fn deliver_peer_messages(&mut self, messages: Vec<Message>, cx: &mut Context<Self>) {
+    pub(super) fn deliver_peer_messages(&mut self, messages: Vec<Message>, cx: &mut Context<Self>) {
         if !self.ensure_session() {
             self.transcript.push_notice(Notice::Error("A message from another session could not be delivered: this session could not start.".into()));
             return;

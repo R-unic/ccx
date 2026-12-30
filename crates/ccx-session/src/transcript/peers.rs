@@ -82,6 +82,16 @@ impl Transcript {
         self.waiting.iter().filter(|w| w.outstanding()).map(|w| w.name.as_str())
     }
 
+    /// Each outstanding wait: the name, when it was made, whether it is a subscription, and whether ccx's broker holds it.
+    pub fn waits(&self) -> impl Iterator<Item = (&str, Instant, bool, bool)> {
+        self.waiting.iter().filter(|w| w.outstanding()).map(|w| (w.name.as_str(), w.since, !w.reply, w.broker))
+    }
+
+    /// Nothing more is coming from `name`, whoever made the wait.
+    pub fn end_wait_for(&mut self, name: &str) {
+        self.waiting.retain(|w| w.name != name);
+    }
+
     /// The `SendMessage` calls whose subscriptions are outstanding.
     pub fn waiting_calls(&self) -> Vec<String> {
         self.waiting.iter().filter(|w| !w.reply && !w.broker).map(|w| w.call.clone()).collect()

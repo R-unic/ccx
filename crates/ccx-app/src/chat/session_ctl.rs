@@ -632,6 +632,7 @@ impl ChatView {
         self.pump_new_sessions(cx);
         self.pump_term_calls(cx);
         self.pump_peer_calls(cx);
+        self.watch_peer_waits(Instant::now(), cx);
         step("pump: tray and limits");
         self.shell_tick();
         self.limit_tick(cx);
