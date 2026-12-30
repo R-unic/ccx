@@ -682,7 +682,7 @@ impl Inbox {
 }
 
 /// Whether `path` still holds `text` as whole lines.
-fn claude_md_has(path: &Path, text: &str) -> bool {
+pub(crate) fn claude_md_has(path: &Path, text: &str) -> bool {
     std::fs::read_to_string(path).is_ok_and(|s| lines_at(&s, &text.trim().replace("\r\n", "\n").replace('\n', newline_of(&s))).is_some())
 }
 

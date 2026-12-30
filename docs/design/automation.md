@@ -195,12 +195,13 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
 9. **Self-audit** (`audit`, no tokens; "Audit of the loop itself" panel and an "Audit warnings" tile in the view): the
    loop checks its own record against the files and history, per folder, whenever the view opens or a proposal is
    decided. It reports as warnings: an accepted change after which friction per session rose by 0.5 or more
-   (suggesting Revert), an accepted change that is no longer in its file (CLAUDE.md line, allow rule, workflow file,
-   skill text edited by hand), an accepted or pending allow rule, workflow or skill that today's guardrails would
+   (suggesting Revert), a workflow file that is gone or a removed line that is back (Revert tidies the record), an
+   accepted or pending allow rule, workflow or skill that today's guardrails would
    refuse, a skill edit accepted though its evaluation said worse, the same proposal filed twice, half or more of the
    accepted changes reverted, and retros that cost money with nothing accepted. As notes: changes with no measurable
    effect after two weeks, proposals pending 14+ days, a kind of proposal that is always rejected, spend per accepted
-   change. Findings are advice; the audit never changes a file or the inbox. The before/after figure is the same
+   change, and in one note the CLAUDE.md lines, allow rules and skill texts rewritten or removed by hand, which Revert
+   would refuse. Findings are advice; the audit never changes a file or the inbox. The before/after figure is the same
    rule as the inbox rows (3 sessions minimum; 0.5 friction per session is the smallest difference counted), except that a verdict from step 4
    takes its place. These
    thresholds are untuned guesses, not measured. The retro suggestion thresholds were checked against 200 real sessions

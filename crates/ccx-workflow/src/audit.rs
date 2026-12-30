@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::inbox::{Inbox, Proposal, Status};
+use crate::inbox::{claude_md_has, Inbox, Proposal, Status};
 use crate::retro::{allow_rule_ok, workflow_proposal, ProposalKind};
 use crate::skill_eval::Verdict;
 use crate::skills::valid_skill_text;
@@ -137,27 +137,27 @@ fn short(s: &str) -> String {
     }
 }
 
-/// Is what an accepted proposal added still in its file? `Ok(None)` = yes or nothing to check; `Ok(Some(why))` = no.
-fn drift(p: &Proposal, target: &Path) -> Option<String> {
+/// What happened to an accepted proposal's addition since.
+enum Drift {
+    /// Revert still tidies it up, and why it needs to.
+    Revertible(&'static str),
+    /// The text was removed or rewritten by hand: Revert takes out only the exact text, so it would refuse.
+    ByHand,
+}
+
+/// Is what an accepted proposal added still in its file? `None` = yes or nothing to check.
+fn drift(p: &Proposal, target: &Path) -> Option<Drift> {
     match p.kind {
         ProposalKind::Note | ProposalKind::CcxFeature | ProposalKind::Check => None,
-        ProposalKind::Retire => std::fs::read_to_string(target).is_ok_and(|s| s.contains(p.text.trim())).then(|| "the removed line is back in CLAUDE.md".into()),
-        ProposalKind::ClaudeMd => match std::fs::read_to_string(target) {
-            Ok(s) if s.contains(p.text.trim()) => None,
-            Ok(_) => Some("its line is no longer in CLAUDE.md".into()),
-            Err(_) => Some("CLAUDE.md is gone or unreadable".into()),
-        },
+        ProposalKind::Retire => claude_md_has(target, &p.text).then_some(Drift::Revertible("the removed line is back in CLAUDE.md")),
+        ProposalKind::ClaudeMd => (!claude_md_has(target, &p.text)).then_some(Drift::ByHand),
         ProposalKind::PermissionRule => {
             let v: Option<serde_json::Value> = std::fs::read(target).ok().and_then(|b| serde_json::from_slice(&b).ok());
             let present = v.as_ref().and_then(|v| v.pointer("/permissions/allow")?.as_array().map(|a| a.iter().any(|r| r.as_str().is_some_and(|r| r == p.text.trim())))).unwrap_or(false);
-            (!present).then(|| "the allow rule is no longer in settings.local.json".into())
+            (!present).then_some(Drift::ByHand)
         }
-        ProposalKind::Workflow => (!target.is_file()).then(|| "the workflow file is gone".into()),
-        ProposalKind::SkillEdit => match std::fs::read_to_string(target) {
-            Ok(s) if s.trim() == p.text.trim() => None,
-            Ok(_) => Some("the skill was edited by hand since".into()),
-            Err(_) => Some("the skill file is gone".into()),
-        },
+        ProposalKind::Workflow => (!target.is_file()).then_some(Drift::Revertible("the workflow file is gone")),
+        ProposalKind::SkillEdit => (!std::fs::read_to_string(target).is_ok_and(|s| s.trim() == p.text.trim())).then_some(Drift::ByHand),
     }
 }
 
@@ -167,6 +167,8 @@ pub fn audit(i: &AuditInput) -> Audit {
     let mut st = Stats { proposals: items.len(), spent_usd: i.spend.entries.iter().map(|e| e.usd).sum(), week_usd: i.spend.week_spent(i.now_ms), ..Stats::default() };
     let mut out: Vec<Finding> = Vec::new();
     let mut add = |severity, proposal, text: String| out.push(Finding { severity, proposal, text });
+    // Changes the owner has since rewritten or removed, told of together: there is nothing to do about them.
+    let mut by_hand: Vec<&Proposal> = Vec::new();
     // Reviewed sessions are not per folder, so the retro count only describes the whole inbox.
     st.retros = if i.folder.is_none() { i.inbox.reviewed.len() } else { 0 };
 
@@ -249,8 +251,10 @@ pub fn audit(i: &AuditInput) -> Audit {
                 }
                 if i.check_files {
                     if let Some(t) = target {
-                        if let Some(why) = drift(p, t) {
-                            add(Severity::Warn, Some(p.id), format!("Accepted {} “{title}” no longer matches what was applied: {why}. Revert it to tidy the record.", kind_name(p.kind)));
+                        match drift(p, t) {
+                            Some(Drift::Revertible(why)) => add(Severity::Warn, Some(p.id), format!("Accepted {} “{title}” no longer matches what was applied: {why}. Revert it to tidy the record.", kind_name(p.kind))),
+                            Some(Drift::ByHand) => by_hand.push(p),
+                            None => {}
                         }
                     }
                 }
@@ -262,6 +266,11 @@ pub fn audit(i: &AuditInput) -> Audit {
                 }
             }
         }
+    }
+
+    if let Some(last) = by_hand.last() {
+        let (n, one) = (by_hand.len(), by_hand.len() == 1);
+        add(Severity::Info, one.then_some(last.id), format!("{n} accepted change{} rewritten or removed by hand since (newest: “{}”). Revert would refuse {}; nothing to do.", if one { " was" } else { "s were" }, short(&last.text), if one { "it" } else { "them" }));
     }
 
     // The same idea filed twice means the duplicate check failed.
@@ -411,7 +420,8 @@ mod tests {
     fn files_that_no_longer_hold_the_change_are_found() {
         let d = tempfile::tempdir().unwrap();
         let md = d.path().join("CLAUDE.md");
-        std::fs::write(&md, "# x\n- keep this\n").unwrap();
+        // CRLF, as `append_claude_md` writes into such a file.
+        std::fs::write(&md, "# x\r\n- keep this\r\n- and\r\n  this\r\n").unwrap();
         let st = |t: &Path| Status::Accepted { at_unix_ms: 0, target: Some(t.to_path_buf()), backup: None, baseline: None };
         let rules = d.path().join("settings.local.json");
         std::fs::write(&rules, r#"{"permissions":{"allow":["Bash(cargo build:*)"]}}"#).unwrap();
@@ -422,13 +432,15 @@ mod tests {
                 prop(3, K::PermissionRule, "Bash(cargo build:*)", st(&rules)),
                 prop(4, K::PermissionRule, "Bash(cargo test:*)", st(&rules)),
                 prop(5, K::Workflow, "name = \"w\"", st(&d.path().join("w.toml"))),
+                prop(6, K::ClaudeMd, "- and\n  this", st(&md)),
             ],
             ..Inbox::default()
         };
         let f = |_: &Proposal| None;
         let a = audit(&AuditInput { inbox: &inbox, folder: None, spend: &SpendLog::default(), now_ms: 0, after: &f, hits: &|_| None, check_files: true, check_log: &[] });
         let flagged: Vec<u64> = a.findings.iter().filter(|f| f.text.contains("no longer matches")).filter_map(|f| f.proposal).collect();
-        assert_eq!(flagged, [2, 4, 5]);
+        assert_eq!(flagged, [5], "only what Revert still tidies is a warning");
+        assert!(has(&a, Severity::Info, "2 accepted changes were rewritten or removed by hand since (newest: “Bash(cargo test:*)”)"), "{:#?}", a.findings);
     }
 
     #[test]
