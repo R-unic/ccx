@@ -59,6 +59,12 @@ S7 (mining successful routines) is [built](../design/automation.md#w6-self-impro
 proposes a single command for one, it is accepted, and the calls of those sessions go down. The measure counts sessions
 that still go through the routine, not turns ([figures](../findings/routines-2026-12-28.md)).
 
+Work left out of a commit and the figures by model are [built](../design/automation.md#w6-self-improvement-loop)
+(steps 21 and 22); open for them: a real flag that a retro turns into a rule, whether flags fall afterwards, and
+whether the figures by model move by more than the work does (the [outcome benchmark](context-and-quality.md)'s fixed
+tasks, run per model, would answer that; it needs your OK to spend turns). The [retro model](../design/automation.md#w6-self-improvement-loop)
+can be a better one than Sonnet; open: whether its proposals are accepted more often, and what such a retro costs.
+
 Unmeasured, from the [2026-12-25 audit](../findings/retro-audit-2026-12-25.md):
 
 - What a retro costs without MCP schemas, over 5 retros: after 4, 20k to 23k `cache_write` tokens and $0.09 to $0.11,

@@ -90,6 +90,16 @@ Savings are only worth having if the model still sees what it needs.
 | **Rich blocks** | The transcript draws stats cards, status chips, callouts and source pills |
 | **ChatGPT beside Claude** | Pick ChatGPT in the model list to run a session on your `codex` login, next to Claude ones in the same window. Plan review, rewind, branches, search, separate copies, messages between the two, commit drafts and workflows work for both, and every reply says who wrote it. [What differs](docs/design/agents.md#what-a-chatgpt-session-has). No gain over Claude is claimed for it |
 
+### Get better over time
+
+| | |
+|---|---|
+| **Self-improvement** | A short, capped run reviews a session's friction (corrections, denials, failed and repeated calls) and proposes small changes: a CLAUDE.md line, an allow rule, a check, a workflow. Nothing is applied without you, each accepted change shows whether its failure stopped, and you can pick a better model than the one that did the work to do the reviewing ([how](docs/design/automation.md#w6-self-improvement-loop)) |
+| **Commit check** | Off by default. After a turn that committed, one short run compares what you asked with the diff and speaks up only if something is missing; what you send back and gets fixed becomes evidence for the next review ([how](docs/design/agent-tools.md#the-commit-check)) |
+| **By model** | The same figures for each model used in a folder, to see whether the next one, or an accepted change, helped |
+
+No gain from these is claimed yet: the figures so far are in [findings](docs/findings/self-improvement-2026-12-29.md).
+
 ### Run many sessions
 
 | | |

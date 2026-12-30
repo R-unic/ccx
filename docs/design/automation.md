@@ -101,7 +101,9 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    Also skipped: a script whose last command is a search that found nothing (exit code 1), the CLI's compaction summary
    (saved as a user message; it also resets what counts as a repeated read) and messages ccx sends for the person. A
    failure's excerpt keeps the text around its error message, or the start and the end.
-2. **Retro** (`retro`): one capped `claude -p` run on sonnet with no tools, no MCP servers (`--strict-mcp-config`:
+2. **Retro** (`retro`): one capped `claude -p` run on `retro_model` (Sonnet unless another is picked in the view,
+   "Retro model": a better model than the one that did the work finds better changes; capped at $0.25 for Sonnet or
+   Haiku, $1.00 for larger ones) with no tools, no MCP servers (`--strict-mcp-config`:
    `--tools ""` leaves their schemas in the request, [findings](../findings/retro-audit-2026-12-25.md)) and no saved
    session, answering a JSON schema (`fixtures/claude/retro_json_schema.json`). A proposal that cites no evidence is
    dropped. Its prompt carries rules learned from the owner's 7 rejections
@@ -331,6 +333,17 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     is decided between the steps. A routine something was already proposed for is not offered again. A change made for
     one is measured (step 4) by the sessions that still make those calls one by one, and can be retired if they do.
     `cargo run -p ccx-workflow --example routines -- <folder>` prints them. [Figures](../findings/routines-2026-12-28.md).
+
+21. **Work left out** (built 2026-12-29). The [commit check](agent-tools.md#the-commit-check) is the loop's signal for
+    work that went smoothly and was not done. A gap it sent back that a commit then filled is evidence, with what was
+    asked. Two of them (or one and one correction or interrupt) suggest a retro, whose prompt says to prefer what would
+    have had it done the first time. It has no signature, so step 4 cannot count it: an accepted change made for it
+    shows the check's flags before and since on its row, and its rules are not offered for removal as one-offs.
+
+22. **By model** (`models`; built 2026-12-29; no tokens). The view reads the folder's newest 80 sessions and shows, for
+    each model that wrote them, the sessions, corrections and interrupts per 10 messages, failed calls per 100 calls and
+    the commit check's flags. Under 5 sessions it says they are too few to compare. Sessions do different work, so a
+    difference is a hint: it is there to see whether a new model, or the lines added for the last one, help.
 
 **Guardrails.** Transcripts may contain injected text, so proposals are data and are never executed. Broad or
 destructive allow rules are dropped whatever the model says; proposed workflows are manual-trigger only with narrow

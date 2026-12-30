@@ -1,8 +1,9 @@
-# Agent tools: the test note and `ccx check`
+# Agent tools: the test note, `ccx check` and the commit check
 
 Two tools against waiting for tests: ccx tells an agent which failed tests are only flaky, and gives it a command that
 tests what its uncommitted files can affect. Cargo projects only. Code: `crates/ccx-check` (the logic),
-`ccx-app/src/test_note.rs` and `check_cmd.rs` (the hook and the command).
+`ccx-app/src/test_note.rs` and `check_cmd.rs` (the hook and the command). A third, the [commit check](#the-commit-check),
+is against work that was asked for and left out.
 
 The gains below come from [trials with prototypes](../findings/agent-tools-2026-12-26.md). The built tools have not been
 measured in real sessions; what is left is in [the roadmap](../roadmap/agent-tools.md).
@@ -81,3 +82,32 @@ guard's log: `passed`, `flaky`, `failed`, `cached`, `nothing` or `unsupported`.
 
 **Limits.** A passing run is remembered by what git sees, so a change to an ignored file or to the environment goes
 unnoticed; `--all` runs every test, remembered or not. A test that reads another package's files needs `always`.
+
+## The commit check
+
+Off by default (`commit_check`; Settings > Code, "Check commits against the request"). After a turn that committed,
+one short run compares what was asked, and what the commit messages claim, with the diffs, and speaks up only if
+something is not there. Code: `ccx-workflow/src/claims.rs` (the run and the record), `ccx-app/src/chat/commit_check.rs`.
+Built 2026-12-29 from the [trial](../findings/agent-tools-2026-12-26.md#does-a-commit-do-what-it-says): a Haiku helper
+flagged 6 of 41 shipped commits, 4 rightly, at about $0.001 a call. The built check has not run with a real model.
+
+- **Which commits.** Those the turn's `git commit` calls printed (`[branch abc1234] subject`, or rtk's `ok abc1234`);
+  a quiet commit (`-q`) is not seen. A resumed session's history is not checked.
+- **What it reads.** The person's last message, with earlier ones while it is too short to say what was asked, and each
+  commit's message, file list and diff (60,000 characters in all). Messages ccx sent are left out.
+- **The run.** The session's own agent, tool-less and with no saved session: `claude -p` on `commit_check_model`
+  (`haiku`, high effort, capped at $0.10, on the retros' account and under their weekly cap), or `codex exec` for a
+  ChatGPT session. It answers with a list of at most 5 missing things, and is told not to report bugs, style, or
+  anything the request leaves open. Request and diff are data to it, and its answer is only text.
+- **What happens.** Nothing when nothing is missing. **Show:** a card above the composer lists the gaps, with **Send to
+  Claude** and **Not a gap**. **Send back:** the message is sent by itself, once, if nothing has happened since (no new
+  message, nothing queued or half typed). The turn that answers is not checked again.
+- **Record.** `%APPDATA%\ccx\claims.jsonl`: each check with its commits, the session's model, what it found and its
+  cost, then whether it was sent, followed by a commit, or marked not a gap.
+- **What it is worth.** The Self-improvement view's **Commit check** panel counts those, and warns once at least 10
+  flags have been answered and 6 in 10 led to nothing.
+- **Learning from it.** A sent gap that a commit then filled is [retro evidence](automation.md#w6-self-improvement-loop)
+  ("asked for and left out of a commit"), found in saved history by the `[ccx check]` message. A disputed one is not.
+
+Claude and ChatGPT sessions alike; workflow runs are not checked. A commit left out on purpose for a later turn can be
+flagged: **Not a gap** records that.

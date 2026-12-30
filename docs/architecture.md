@@ -67,7 +67,7 @@ and out with `swap_live!`. The composer is ccx's own multi-line editor (`shape_t
 
 - `ccx-proto`: parser tests over `fixtures/claude/*.jsonl`.
 - `tools/mock-claude`: replays fixtures and speaks the control protocol. Scenarios include `simple`, `perm_allow`,
-  `perm_deny`, `perm_edit`, `interrupt`, `error`, `image`, `ask`, `limit` and `stream:N`.
+  `perm_deny`, `perm_edit`, `interrupt`, `error`, `image`, `ask`, `limit`, `commit` and `stream:N`.
 - `tools/mock-cswap`: serves fixtures, records every argv, and exits 64 on commands the app must never run.
 - GPUI tests (`chat::tests` and per-module tests) drive the app against the mocks.
 - Real-CLI tests are opt-in and `#[ignore]`d.
