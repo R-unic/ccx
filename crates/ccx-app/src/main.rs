@@ -40,6 +40,7 @@ mod lean;
 mod link_preview;
 mod local_models;
 mod md_view;
+mod memory_dir;
 mod mermaid;
 mod menu;
 mod prompts;

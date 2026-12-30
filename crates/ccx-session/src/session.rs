@@ -160,6 +160,9 @@ pub struct SessionConfig {
     pub terse: bool,
     /// Start without the claude.ai connectors (`disableClaudeAiConnectors`): their tools and instructions are not sent.
     pub no_connectors: bool,
+    /// Where Claude keeps its memory (`autoMemoryDirectory`), named for a pinned session whose own path to it is a link
+    /// (`ccx-app` `memory_dir.rs`). `None` = the CLI's own.
+    pub memory_dir: Option<PathBuf>,
     /// Append each turn's usage to this token ledger (`ccx-usage`, `%APPDATA%\ccx\ledger.jsonl`). `None` = no file.
     pub ledger: Option<PathBuf>,
     /// `--allowedTools`: tools (and patterns such as `Bash(cargo test:*)`) pre-approved for this process. Workflows
@@ -201,7 +204,7 @@ impl Default for SessionConfig {
 
 impl SessionConfig {
     pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
-        Self { agent: crate::agent::Agent::Claude, program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, moved: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false, pin: None, mcp_config: None, codex_hooks: Vec::new(), codex_trust: None, terse: false }
+        Self { agent: crate::agent::Agent::Claude, program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, moved: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false, memory_dir: None, pin: None, mcp_config: None, codex_hooks: Vec::new(), codex_trust: None, terse: false }
     }
 
     /// `-c mcp_servers.<name>={...}` overrides for Codex from the same inline JSON Claude gets as `--mcp-config`, so the
@@ -329,6 +332,9 @@ impl SessionConfig {
         }
         if self.no_connectors {
             s.insert("disableClaudeAiConnectors".into(), true.into());
+        }
+        if let Some(d) = self.memory_dir.as_ref().filter(|_| !wsl) {
+            s.insert("autoMemoryDirectory".into(), d.to_string_lossy().into_owned().into());
         }
         // The CLI's default starts a worktree at the remote's default branch, which lacks commits not pushed yet.
         if self.worktree && self.resume.is_none() {
@@ -1101,11 +1107,13 @@ mod tests {
         let mut c = SessionConfig::new("claude", "C:/p");
         c.short_skills = vec![("schedule".into(), 451), ("anthropic-skills:xlsx".into(), 948)];
         c.no_connectors = true;
+        c.memory_dir = Some("C:/home/.claude/projects/C--p/memory".into());
         let a: Vec<String> = c.args().iter().map(|x| x.to_string_lossy().into_owned()).collect();
         assert_eq!(a.iter().filter(|x| *x == "--settings").count(), 1);
         let v: serde_json::Value = serde_json::from_str(&a[a.iter().position(|x| x == "--settings").unwrap() + 1]).unwrap();
         assert_eq!(v["skillOverrides"], serde_json::json!({ "schedule": "name-only", "anthropic-skills:xlsx": "name-only" }));
         assert_eq!(v["disableClaudeAiConnectors"], true);
+        assert_eq!(v["autoMemoryDirectory"], "C:/home/.claude/projects/C--p/memory");
     }
 
     #[test]

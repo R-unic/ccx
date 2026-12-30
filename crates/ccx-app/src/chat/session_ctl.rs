@@ -170,6 +170,8 @@ impl ChatView {
         crate::task_list::enable(&mut cfg);
         // settings.json, then this folder's own variables, then `--env` and mock options (later ones override).
         let env = self.spawn_env();
+        // `~/.claude`, only while nothing moves it: what a pinned profile's history links into is then known.
+        let claude_home = crate::lean::config_dir(&env).filter(|_| std::env::var_os("CLAUDE_CONFIG_DIR").is_none() && !env.iter().any(|(k, _)| k.eq_ignore_ascii_case("CLAUDE_CONFIG_DIR")));
         if self.settings.short_skill_list {
             cfg.short_skills = crate::lean::config_dir(&env).map(|d| crate::lean::short_skills(&d, &self.cwd)).unwrap_or_default();
         }
@@ -207,6 +209,10 @@ impl ChatView {
         }
         // Accounts are cswap's, so Claude's: a ChatGPT process runs on its own login and is never wrapped or filed.
         let run = if local || self.agent != ccx_session::Agent::Claude { None } else { self.pin_spawn(&mut cfg) };
+        // Writes to memory through a pinned profile's linked history would stop on a prompt.
+        if cfg.effective_pin().is_some() {
+            cfg.memory_dir = claude_home.and_then(|home| crate::memory_dir::shared(&home, &cfg.cwd));
+        }
         // A fresh queue per process: late events from a replaced process can never reach the new transcript.
         self.fresh_queue();
         match Session::start(cfg, self.queue.clone()) {

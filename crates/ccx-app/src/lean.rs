@@ -30,8 +30,7 @@ const SHORT: &[(&str, u64)] = &[
 /// about (`--settings` would override them), and any name the user has a skill or command of their own for. A settings
 /// file that cannot be read as JSON means nothing is shortened.
 pub fn short_skills(config_dir: &Path, cwd: &Path) -> Vec<(String, u64)> {
-    // Project settings and skills may sit above the session's folder (a session started in a subfolder).
-    let dirs: Vec<PathBuf> = std::iter::once(config_dir.to_path_buf()).chain(cwd.ancestors().map(|a| a.join(".claude"))).collect();
+    let dirs = settings_dirs(config_dir, cwd);
     let mut taken = Vec::new();
     for file in dirs.iter().flat_map(|d| [d.join("settings.json"), d.join("settings.local.json")]) {
         let text = match std::fs::read_to_string(&file) {
@@ -54,6 +53,12 @@ pub fn short_skills(config_dir: &Path, cwd: &Path) -> Vec<(String, u64)> {
         .filter(|(name, _)| name.contains(':') || !dirs.iter().any(|d| d.join("skills").join(name).exists() || d.join("commands").join(format!("{name}.md")).exists()))
         .map(|(name, bytes)| ((*name).to_owned(), *bytes))
         .collect()
+}
+
+/// The folders whose settings, skills and commands a session in `cwd` may read. Project ones may sit above the
+/// session's folder (a session started in a subfolder).
+pub fn settings_dirs(config_dir: &Path, cwd: &Path) -> Vec<PathBuf> {
+    std::iter::once(config_dir.to_path_buf()).chain(cwd.ancestors().map(|a| a.join(".claude"))).collect()
 }
 
 /// The CLI's own config folder for a session with these variables (`CLAUDE_CONFIG_DIR`, else `~/.claude`).
