@@ -174,7 +174,8 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    through `cswap run <n> --require-session --share-history --`, the same launch a pinned session uses, so the spend
    comes off that account's limits. Chosen under "Run on account" in the Self-improvement view.
 9. **Agent** (`retro_agent`, `workflow_agent`, default Claude; built 2026-12-18). "Run retros with" in the
-   Self-improvement view picks `claude -p` or `codex exec` (read-only, ephemeral, strict output schema, ChatGPT login;
+   Self-improvement view picks `claude -p` or `codex exec` (read-only, ephemeral, strict output schema, ChatGPT login,
+   with the MCP servers of the user's Codex config turned off by name for the run, since it uses no tools;
    [findings](../findings/codex-exec-retro-2026-12-18.md)). A Codex retro has no weekly cap check, no cost figure and
    no account pin, and `retro_codex_model` names the model when Codex's default is rejected by the plan. "Run retro"
    on a ChatGPT session reads the thread through `thread/read` and the prompt says "Codex session" and forbids

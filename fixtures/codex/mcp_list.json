@@ -1,0 +1,94 @@
+[
+  {
+    "name": "codex_app",
+    "enabled": false,
+    "disabled_reason": null,
+    "transport": {
+      "type": "stdio",
+      "command": "<command>",
+      "args": [],
+      "env": {
+        "CODEX_MCP_PARENT_BINDING_ID": "<value>"
+      },
+      "env_vars": [],
+      "cwd": null
+    },
+    "startup_timeout_sec": 10.0,
+    "tool_timeout_sec": 3600.0,
+    "auth_status": "unsupported"
+  },
+  {
+    "name": "cua_repl",
+    "enabled": true,
+    "disabled_reason": null,
+    "transport": {
+      "type": "stdio",
+      "command": "<command>",
+      "args": [],
+      "env": {
+        "NODE_REPL_TRUSTED_SERVICES": "<value>",
+        "NODE_REPL_UNTRUSTED_ENV_ALLOWLIST": "<value>",
+        "CUA_REPL_ENABLED_SURFACES": "<value>",
+        "CODEX_CLI_PATH": "<value>",
+        "SKY_CUA_NATIVE_PIPE": "<value>",
+        "NODE_REPL_TRUSTED_CODE_PATHS": "<value>",
+        "SKY_CUA_NATIVE_PIPE_DIRECTORY": "<value>",
+        "NODE_REPL_NODE_MODULE_DIRS": "<value>",
+        "NODE_REPL_TOOL_OVERRIDES": "<value>",
+        "BROWSER_USE_AVAILABLE_BACKENDS": "<value>",
+        "CUA_REPL_CONFIRMATION_POLICY_CONFIG": "<value>",
+        "NODE_REPL_INSTRUCTIONS_USE_CASE_CHROME": "<value>",
+        "NODE_REPL_JS_BANNER": "<value>",
+        "NODE_REPL_NODE_PATH": "<value>",
+        "NODE_REPL_LAZY_TRUSTED_WORKER": "<value>",
+        "CUA_REPL_OMIT_CONFIRMATION_POLICY": "<value>",
+        "NODE_REPL_NATIVE_PIPE_CONNECT_TIMEOUT_MS": "<value>",
+        "CODEX_HOME": "<value>",
+        "NODE_REPL_INSTRUCTIONS_USE_CASE_BROWSER": "<value>",
+        "BROWSER_USE_CODEX_APP_VERSION": "<value>",
+        "BROWSER_USE_TINYSKY_ENABLED": "<value>",
+        "BROWSER_USE_CODEX_APP_BUILD_FLAVOR": "<value>"
+      },
+      "env_vars": [],
+      "cwd": null
+    },
+    "startup_timeout_sec": 120.0,
+    "tool_timeout_sec": null,
+    "auth_status": "unsupported"
+  },
+  {
+    "name": "node_repl",
+    "enabled": true,
+    "disabled_reason": null,
+    "transport": {
+      "type": "stdio",
+      "command": "<command>",
+      "args": [],
+      "env": {
+        "SKY_CUA_NATIVE_PIPE_DIRECTORY": "<value>",
+        "NODE_REPL_LAZY_TRUSTED_WORKER": "<value>",
+        "NODE_REPL_INSTRUCTIONS_USE_CASE_BROWSER": "<value>",
+        "SKY_CUA_NATIVE_PIPE": "<value>",
+        "NODE_REPL_TRUSTED_SERVICES": "<value>",
+        "BROWSER_USE_CODEX_APP_VERSION": "<value>",
+        "NODE_REPL_UNTRUSTED_ENV_ALLOWLIST": "<value>",
+        "CODEX_HOME": "<value>",
+        "NODE_REPL_INSTRUCTIONS_USE_CASE_COMPUTER_USE": "<value>",
+        "NODE_REPL_NODE_PATH": "<value>",
+        "BROWSER_USE_CODEX_APP_BUILD_FLAVOR": "<value>",
+        "BROWSER_USE_TINYSKY_ENABLED": "<value>",
+        "NODE_REPL_INSTRUCTIONS_USE_CASE_CHROME": "<value>",
+        "CODEX_CLI_PATH": "<value>",
+        "NODE_REPL_NATIVE_PIPE_CONNECT_TIMEOUT_MS": "<value>",
+        "NODE_REPL_TRUSTED_CODE_PATHS": "<value>",
+        "NODE_REPL_NODE_MODULE_DIRS": "<value>",
+        "BROWSER_USE_AVAILABLE_BACKENDS": "<value>"
+      },
+      "env_vars": [],
+      "cwd": null
+    },
+    "startup_timeout_sec": 120.0,
+    "tool_timeout_sec": null,
+    "auth_status": "unsupported"
+  }
+]
