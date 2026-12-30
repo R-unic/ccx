@@ -23,7 +23,11 @@ fn main() {
     println!("{} failures in {} or more sessions, {} not yet looked at, in {:.1} s", found.len(), failures::RIPE, open.len(), took.as_secs_f32());
     for (i, f) in found.iter().enumerate() {
         let e = &f.examples[0];
-        let state = if open.iter().any(|o| o.key == f.key) { "open" } else { "covered" };
+        let state = match open.iter().find(|o| o.key == f.key) {
+            Some(o) if o.broken_rule.is_some() => "open, its rule is broken",
+            Some(_) => "open",
+            None => "covered",
+        };
         println!("{:2}. {} of {} sessions, {} examples, {state}: {}\n      {}\n      before: {}", i + 1, f.sessions, f.scanned, f.examples.len(), f.key, e.excerpt.chars().take(140).collect::<String>(), e.context.chars().take(100).collect::<String>());
     }
 }

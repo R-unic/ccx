@@ -2,6 +2,19 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.71.0] - 2026-12-29
+
+### Features
+
+- Show which self-improvement proposals are on trial (`542c0dc`)
+
+### Fixes
+
+- worktree: Retry a skipped merge after ccx restarts (`5e6bf9c`)
+- chatgpt: Stop the window freezing while a new ChatGPT session looks up hook trust (`1e68b1c`)
+- chatgpt: Keep saved ChatGPT sessions listed when Codex is slow to answer (`4901d80`)
+- tasks: Show one current task in a steered list and fold older finished ones (`32866ca`)
+
 ## [0.70.0] - 2026-12-29
 
 ### Features

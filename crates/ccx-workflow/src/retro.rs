@@ -526,9 +526,29 @@ pub struct CodexRetroRun {
     pub cwd: PathBuf,
 }
 
+/// How long `codex mcp list` may take before the retro runs with the servers as configured.
+const MCP_LIST_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The `-c` overrides that turn off every MCP server of the user's Codex config for one run: a retro uses no tools, and
+/// each server would be started for nothing. `list` is what `codex mcp list --json` printed. Server by server, since an
+/// empty `mcp_servers` table is merged with the configured one rather than replacing it, and only listed names, since an
+/// unknown one makes Codex refuse its config. Only the names are kept: the list also shows each server's environment.
+fn mcp_off(list: &str) -> Vec<String> {
+    let servers: Vec<serde_json::Value> = list.find('[').and_then(|i| serde_json::from_str(&list[i..]).ok()).unwrap_or_default();
+    servers
+        .iter()
+        .filter(|s| s["enabled"] != false)
+        .filter_map(|s| s["name"].as_str())
+        // A name `-c` cannot address as one key of a dotted path is left as configured.
+        .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .flat_map(|n| ["-c".to_owned(), format!("mcp_servers.{n}.enabled=false")])
+        .collect()
+}
+
 impl CodexRetroRun {
-    pub fn args(&self, schema_file: &Path) -> Vec<String> {
+    pub fn args(&self, schema_file: &Path, mcp_off: &[String]) -> Vec<String> {
         let mut a = vec!["exec".to_owned()];
+        a.extend_from_slice(mcp_off);
         if let Some(m) = self.model.as_deref().filter(|m| !m.trim().is_empty()) {
             a.extend(["-m".to_owned(), m.trim().to_owned()]);
         }
@@ -542,7 +562,9 @@ impl CodexRetroRun {
         std::fs::create_dir_all(&self.cwd).map_err(|e| e.to_string())?;
         let schema = self.cwd.join("retro-schema.json");
         std::fs::write(&schema, CODEX_SCHEMA).map_err(|e| e.to_string())?;
-        let (stdout, stderr) = run_json(&self.program, None, &self.args(&schema), prompt, &self.cwd, self.timeout, "the retro")?;
+        let list = ["mcp", "list", "--json"].map(String::from);
+        let off = run_json(&self.program, None, &list, "", &self.cwd, MCP_LIST_TIMEOUT, "listing Codex's MCP servers").map_or_else(|_| Vec::new(), |(out, _)| mcp_off(&out));
+        let (stdout, stderr) = run_json(&self.program, None, &self.args(&schema, &off), prompt, &self.cwd, self.timeout, "the retro")?;
         parse_codex_output(&stdout, evidence_count).map_err(|e| with_stderr_tail(e, &stderr))
     }
 }
@@ -823,9 +845,17 @@ Read the diff.".into() }],
     #[test]
     fn codex_args_are_read_only_ephemeral_and_name_the_model() {
         let r = CodexRetroRun { program: "codex".into(), model: Some("m".into()), timeout: Duration::from_secs(1), cwd: ".".into() };
-        let a = r.args(Path::new("s.json"));
-        let none = CodexRetroRun { model: Some(" ".into()), ..r.clone() }.args(Path::new("s.json"));
+        let a = r.args(Path::new("s.json"), &[]);
+        let none = CodexRetroRun { model: Some(" ".into()), ..r.clone() }.args(Path::new("s.json"), &[]);
         assert_eq!(none[0], "exec");
+        // Every server that would start is turned off by name; one already off, or unaddressable, is left alone.
+        let off = mcp_off(r#"WARN x [{"name":"a","enabled":true},{"name":"b","enabled":false},{"name":"c.d","enabled":true},{"name":"e-f_2"}]"#);
+        assert_eq!(off, ["-c", "mcp_servers.a.enabled=false", "-c", "mcp_servers.e-f_2.enabled=false"]);
+        assert_eq!(&r.args(Path::new("s.json"), &off)[..3], ["exec", "-c", "mcp_servers.a.enabled=false"]);
+        assert!(mcp_off("error: unrecognized subcommand").is_empty() && mcp_off("[]").is_empty());
+        // What codex-cli 0.179.0 printed, scrubbed.
+        let real = mcp_off(include_str!("../../../fixtures/codex/mcp_list.json"));
+        assert_eq!(real, ["-c", "mcp_servers.cua_repl.enabled=false", "-c", "mcp_servers.node_repl.enabled=false"]);
         assert!(!none.contains(&"-m".to_owned()), "a blank model leaves Codex's default: {none:?}");
         assert_eq!(&a[..3], ["exec", "-m", "m"]);
         for want in ["--ephemeral", "read-only", "--output-schema", "s.json", "-"] {

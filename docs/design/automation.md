@@ -145,6 +145,9 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    interrupts and clashes with other sessions have no signature; a change built only on those shows friction per session as before. A
    verdict needs 3 sessions before, 5 after and the failure seen before: **helped** at half the rate or less, **worse**
    at 20 points higher. Signatures lean broad, since one that matched too little would make a working rule look unused.
+   Broad counts alone can show **helped** but not **worse**: "any `python` failure" or "any big `.rs` read" rises with
+   the work done, so **worse** takes a rise of the very same failure (its own message, or a denied call). The row says
+   when a rise has none of it.
    Figures on real sessions are in [findings](../findings/targeted-failures-2026-12-12.md).
 5. **Retiring rules** (`retire_proposals`, on): when the view loads, an accepted CLAUDE.md line that is still in its
    file gets a **Remove line** proposal if its failure still recurs (at least 3 hits each side, at three quarters of the
@@ -171,7 +174,8 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    through `cswap run <n> --require-session --share-history --`, the same launch a pinned session uses, so the spend
    comes off that account's limits. Chosen under "Run on account" in the Self-improvement view.
 9. **Agent** (`retro_agent`, `workflow_agent`, default Claude; built 2026-12-18). "Run retros with" in the
-   Self-improvement view picks `claude -p` or `codex exec` (read-only, ephemeral, strict output schema, ChatGPT login;
+   Self-improvement view picks `claude -p` or `codex exec` (read-only, ephemeral, strict output schema, ChatGPT login,
+   with the MCP servers of the user's Codex config turned off by name for the run, since it uses no tools;
    [findings](../findings/codex-exec-retro-2026-12-18.md)). A Codex retro has no weekly cap check, no cost figure and
    no account pin, and `retro_codex_model` names the model when Codex's default is rejected by the plan. "Run retro"
    on a ChatGPT session reads the thread through `thread/read` and the prompt says "Codex session" and forbids
@@ -277,7 +281,9 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
 16. **A retro per failure** (`failures`, `chat/failures_view.rs`; built 2026-12-28). One session holds one or two
     examples of a failure, too few to act on. When the view opens, the folder's newest 40 sessions are read (no tokens)
     and their failed, denied, huge, repeated and refetched calls are grouped by the key that already finds friction that
-    recurs (step 2); corrections, interrupts and clashes are left to session retros. A failure met in 3 or more of them,
+    recurs (step 2); corrections, interrupts and clashes are left to session retros. A shell message any command prints
+    ("no such file or directory", "is a directory") is one failure per program that said it: `grep` with a guessed path
+    is not `python` run from the wrong folder, and as one group a proposal about either hid the other. A failure met in 3 or more of them,
     with no proposal about it waiting or in use and no retro of its own yet, is listed under **Keeps coming back**.
     **Review all examples** (two clicks) runs one retro (step 2's runner, cap, account and budget) given up to 12
     examples, one per session first, with how many sessions it hit. It may propose a CLAUDE.md line, an allow rule, a
@@ -294,8 +300,9 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     CLAUDE.md line in use that 3 or more sessions since have still broken is offered under **Keeps coming back** as
     **Make it a check**, a failure retro (step 16) told which rule is ignored. Code refuses to file a pattern that is
     broken, matches the empty string or ordinary calls, has fewer than 3 literal characters, or matches none of the
-    calls it cites. The card shows how many of the calls in recent sessions it would have matched and how many of those
-    failed, and **Refuses once** can be switched to **Warns only**. It is kept as a note that holds the check, so an
+    calls it cites. A `Read` check whose cited reads were all huge outputs covers reads of a whole file only: one given
+    `offset`, `limit` or `pages` is what such a rule asks for (a path pattern alone would refuse it). The card shows how
+    many of the calls in recent sessions it would have matched and how many of those failed, and **Refuses once** can be switched to **Warns only**. It is kept as a note that holds the check, so an
     older ccx still reads the inbox. **Turn on** puts it in force for Claude sessions started afterwards in the project:
     a `PreToolUse` hook (`ccx hook rule-check`, installed only where a check is in use) refuses the first matching call
     of a session with the rule's text and lets later ones run; `CCX_NO_CHECKS=1` bypasses it. **Revert** switches it

@@ -102,7 +102,13 @@ pub fn of_evidence(evidence: &[Evidence]) -> BTreeSet<String> {
 pub(crate) fn recurring_key(kind: Kind, excerpt: &str, context: &str) -> Option<String> {
     let sig = signature(kind, excerpt, context)?;
     let (tool, cmd) = context.split_once(char::is_whitespace).unwrap_or((context, ""));
+    let shell_message = sig.strip_prefix("fail|").and_then(|s| s.split_once('|')).map(|x| x.1).filter(|w| SHELL_ERRORS.contains(w));
     match kind {
+        // A missing file is `grep` with a guessed path or `python` run from the wrong folder: not one mistake.
+        Kind::ToolError | Kind::RepeatedFailure if shell_message.is_some() => Some(match shell_message.and_then(|m| complainer(excerpt, m)) {
+            Some(program) => format!("{sig}|{program}"),
+            None => sig,
+        }),
         Kind::BigOutput | Kind::RepeatedRead if tool == "Read" => Some(format!("{sig}|{}", cmd.rsplit(['/', '\\']).next().unwrap_or(cmd).to_lowercase())),
         Kind::ToolError | Kind::RepeatedFailure if sig.ends_with('|') && matches!(tool, "Bash" | "PowerShell") => {
             let (name, words) = first_command(cmd)?;
@@ -119,6 +125,26 @@ pub(crate) fn recurring_key(kind: Kind, excerpt: &str, context: &str) -> Option<
         }
         _ => Some(sig),
     }
+}
+
+/// The program that printed a shell message, from the message itself (`/usr/bin/grep: x: Is a directory`): in a chain
+/// it need not be the first one run. `None` when the excerpt does not show it.
+fn complainer(excerpt: &str, message: &str) -> Option<&'static str> {
+    const PROGRAMS: [&str; 10] = ["grep", "cat", "ls", "cd", "sed", "head", "wc", "rm", "cp", "python"];
+    let low = excerpt.to_ascii_lowercase();
+    low.match_indices(message).find_map(|(at, _)| {
+        let before = &low[..at];
+        // Only Python words it so, also when the excerpt has cut its name off.
+        if before.ends_with("[errno 2] ") {
+            return Some("python");
+        }
+        // The nearest `name:` or `...\name.exe:` before the message.
+        before.split_whitespace().rev().find_map(|w| {
+            let name = w.strip_suffix(':')?.rsplit(['/', '\\']).next()?;
+            let name = name.strip_suffix(".exe").unwrap_or(name);
+            PROGRAMS.into_iter().find(|p| *p == name)
+        })
+    })
 }
 
 /// Programs whose first word is a subcommand.
@@ -273,21 +299,32 @@ impl Hits {
             return None;
         }
         let (b, a) = self.rates();
-        Some(if a <= b / 2.0 {
-            Verdict::Helped
-        } else if a >= b + 0.2 && self.after >= 2 {
+        let (same_b, same_a) = self.same().rates();
+        // Any failure of its program, or any big read of its file type, comes and goes with the work done. Falling, it
+        // takes the targeted failure with it; rising says nothing, so only that failure itself can make a change worse.
+        Some(if same_a >= same_b + 0.2 && self.same_after >= 2 {
             Verdict::Hurt
+        } else if a <= b / 2.0 {
+            Verdict::Helped
         } else {
             Verdict::Flat
         })
     }
 
-    /// "hit in 10 of 20 sessions before, 1 of 20 after"; only the second half when no session from before is left.
+    /// The same figures counting only the very same failure.
+    fn same(&self) -> Hits {
+        Hits { before: self.same_before, after: self.same_after, ..*self }
+    }
+
+    /// "hit in 10 of 20 sessions before, 1 of 20 after"; only the second half when no session from before is left. A rise
+    /// with none of the targeted failure in it says so, since it is no mark against the change.
     pub fn summary(&self) -> String {
         if self.before_n == 0 {
             return format!("hit in {} of {} sessions since", self.after, self.after_n);
         }
-        format!("hit in {} of {} sessions before, {} of {} after", self.before, self.before_n, self.after, self.after_n)
+        let (b, a) = self.rates();
+        let other = if a >= b + 0.2 && self.same_after == 0 { " (none of them the same failure)" } else { "" };
+        format!("hit in {} of {} sessions before, {} of {} after{other}", self.before, self.before_n, self.after, self.after_n)
     }
 
     /// Why a rule that has been in force this long should be considered for removal, if it should.
@@ -296,7 +333,7 @@ impl Hits {
         if !self.denied && !self.blind && self.before == 0&& self.before_n >= QUIET_BEFORE && self.after == 0 && self.after_n >= QUIET {
             return Some(format!("The failure it targets was not seen in {} sessions before it was added or {} since, so it looks like a one-off. The line is sent with every request.", self.before_n, self.after_n));
         }
-        let same = Hits { before: self.same_before, after: self.same_after, ..*self };
+        let same = self.same();
         let (b, a) = same.rates();
         let ineffective = same.after_n >= MIN_INEFFECTIVE && same.before_n >= MIN_BEFORE && same.before >= RECURS && same.after >= RECURS && a >= b * 0.75;
         ineffective.then(|| format!("The failure it targets still happens ({}), so the rule is not doing its job.", same.summary()))
@@ -409,6 +446,13 @@ mod tests {
         assert_eq!(fail("cargo test -p one"), fail("cargo test --workspace"));
         let missing = |cmd: &str| key(Kind::ToolError, "Exit code 2 /usr/bin/ls: cannot access 'x': No such file or directory", &format!("Bash {cmd}"));
         assert_eq!(missing("ls x"), missing("cd /y; rtk grep a x"), "a message says what went wrong wherever it was");
+        let said = |excerpt: &str| key(Kind::ToolError, excerpt, "Bash cat a; rtk grep b x").unwrap();
+        let grep = said("Exit code 2 ok /usr/bin/grep: src/x: No such file or directory");
+        assert!(grep.ends_with("|no such file or directory|grep"), "{grep}");
+        let python = said(r"Exit code 2 C:\Python315\python.exe: can't open file 'D:\\t.py': [Errno 2] No such file or directory");
+        assert!(python.ends_with("|python"), "{python}");
+        assert!(said("Exit code 2 … tools/x.py': [Errno 2] No such file or directory").ends_with("|python"));
+        assert!(said("Exit code 2 … a/b.java: No such file or directory").ends_with("|no such file or directory"), "the program was cut off");
         let read = |p: &str| key(Kind::BigOutput, "30000 characters of output", &format!("Read {p}"));
         assert_eq!(read("C:\\repo\\docs\\plan.md"), read("C:/repo/.claude/worktrees/w/docs/plan.md"));
         assert_ne!(read("C:/repo/docs/plan.md"), read("C:/repo/docs/other.md"));
@@ -530,6 +574,14 @@ mod tests {
         assert_eq!(h(0, 10, 0, 20).verdict(), None, "never seen before");
         assert_eq!(h(5, 10, 5, 10).verdict(), Some(Verdict::Flat));
         assert_eq!(h(2, 10, 6, 10).verdict(), Some(Verdict::Hurt));
+        // More `python` work, more `python` failures: not the change's doing unless its own failure rose.
+        let busier = |same_after| Hits { same_before: 0, same_after, ..h(3, 30, 13, 30) };
+        assert_eq!(busier(0).verdict(), Some(Verdict::Flat));
+        assert!(busier(0).summary().ends_with("13 of 30 after (none of them the same failure)"));
+        assert_eq!(busier(1).verdict(), Some(Verdict::Flat));
+        assert_eq!(busier(8).verdict(), Some(Verdict::Hurt), "seen since at 20 points more than before");
+        assert_eq!(Hits { same_before: 1, same_after: 10, ..h(20, 30, 10, 30) }.verdict(), Some(Verdict::Hurt), "its own failure rose while others fell");
+        assert_eq!(Hits { same_before: 2, same_after: 0, ..h(9, 30, 2, 30) }.verdict(), Some(Verdict::Helped));
         assert!(h(5, 10, 5, 9).retire_reason().is_none());
         assert!(h(5, 10, 5, 10).retire_reason().unwrap().contains("still happens"));
         assert!(h(5, 10, 2, 10).retire_reason().is_none(), "clearly lower");

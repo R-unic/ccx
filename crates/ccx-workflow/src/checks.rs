@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::inbox::Inbox;
-use crate::signals::Evidence;
+use crate::signals::{Evidence, Kind};
 
 /// The tools a check may watch.
 pub const TOOLS: [&str; 6] = ["Bash", "PowerShell", "Read", "Edit", "Write", "Grep"];
@@ -30,6 +30,9 @@ pub struct Check {
     /// Say the rule and let the call run, instead of refusing it.
     #[serde(default)]
     pub warn: bool,
+    /// Only a `Read` of a whole file: one given `offset`, `limit` or `pages` is what such a rule asks for.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
 }
 
 impl Check {
@@ -39,7 +42,19 @@ impl Check {
 
     /// Whether a call of `tool` given `input` is one this check is about.
     pub fn matches(&self, tool: &str, input: &Value) -> bool {
-        tool == self.tool && self.regex().is_some_and(|r| r.is_match(&crate::signals::one_line_input(input)))
+        tool == self.tool && !self.spares(input) && self.regex().is_some_and(|r| r.is_match(&crate::signals::one_line_input(input)))
+    }
+
+    /// A ranged read, which a check of whole reads lets through.
+    fn spares(&self, input: &Value) -> bool {
+        self.whole && ["offset", "limit", "pages"].iter().any(|k| !input[*k].is_null())
+    }
+
+    /// Narrow a `Read` check to whole reads when every read it cites was one for its huge output: a path pattern alone
+    /// would refuse the ranged read that is the fix.
+    pub fn narrow_to(&mut self, cited: &[Evidence]) {
+        let mut reads = cited.iter().filter(|e| call_of(e).0 == "Read").peekable();
+        self.whole = self.tool == "Read" && reads.peek().is_some() && reads.all(|e| e.kind == Kind::BigOutput);
     }
 }
 
@@ -203,7 +218,7 @@ pub fn replay(checks: &[&Check], sessions: &[PathBuf]) -> Vec<Replay> {
                     continue;
                 }
                 n.calls += 1;
-                if r.as_ref().is_some_and(|r| r.is_match(&given)) {
+                if !c.spares(&input) && r.as_ref().is_some_and(|r| r.is_match(&given)) {
                     n.matched += 1;
                     n.failed += usize::from(is_error);
                 }
@@ -216,10 +231,29 @@ pub fn replay(checks: &[&Check], sessions: &[PathBuf]) -> Vec<Replay> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::signals::Kind;
 
     fn check(tool: &str, pattern: &str, warn: bool) -> Check {
-        Check { tool: tool.into(), pattern: pattern.into(), warn }
+        Check { tool: tool.into(), pattern: pattern.into(), warn, whole: false }
+    }
+
+    #[test]
+    fn a_check_made_from_big_reads_lets_ranged_reads_through() {
+        let big = Evidence { kind: Kind::BigOutput, excerpt: "31411 characters of output".into(), context: "in 3 sessions; before: Read C:/a/inbox.rs".into() };
+        let mut c = check("Read", r"inbox\.rs$", false);
+        c.narrow_to(&[big.clone(), ev("Bash cat inbox.rs")]);
+        assert!(c.whole);
+        assert!(c.matches("Read", &json!({ "file_path": "C:/a/inbox.rs" })));
+        for ranged in [json!({ "file_path": "C:/a/inbox.rs", "offset": 40 }), json!({ "file_path": "C:/a/inbox.rs", "limit": 80 })] {
+            assert!(!c.matches("Read", &ranged), "{ranged}");
+        }
+        // A rule about reading the file at all, and one that is not about `Read`, stay as they are.
+        c.narrow_to(&[big.clone(), ev("Read C:/a/inbox.rs")]);
+        assert!(!c.whole);
+        c.narrow_to(&[]);
+        assert!(!c.whole);
+        let mut bash = check("Bash", "nxtest", false);
+        bash.narrow_to(&[big]);
+        assert!(!bash.whole);
     }
 
     fn ev(context: &str) -> Evidence {
