@@ -35,4 +35,4 @@ judged (10 are needed). The output filter fired 9 times, none undone; what it sa
 `master`; the weekly check looks at 7 days of log. Most of that work has since been done another way. Not on `master` in
 any form: `81a1b72` (`worktree-magical-swinging-summit`: smart punctuation, image links, hidden HTML comments, table
 column alignment) and the half of `ad60e16` (`worktree-synchronous-wobbling-seal`) that names a local model on its
-replies.
+replies. `81a1b72` was merged the same day.

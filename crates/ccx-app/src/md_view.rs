@@ -4,7 +4,7 @@ use crate::file_links;
 use crate::select;
 use crate::theme;
 use crate::ui;
-use ccx_md::{Block, CodeBlock, Inline};
+use ccx_md::{Align, Block, CodeBlock, Inline};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 #[allow(unused_imports)]
@@ -243,10 +243,16 @@ fn render_block(b: &Block, id: usize, p: &mut Pieces) -> AnyElement {
             .children(bs.iter().enumerate().map(|(i, b)| render_block(b, id * 64 + i + 1, p)))
             .into_any_element(),
         Block::Rule => div().w_full().h(px(1.)).my_3().bg(theme::divider()).into_any_element(),
-        Block::Table { head, rows } => {
-            let mut cell = |i: &Inline, header: bool| {
+        Block::Table { head, rows, aligns } => {
+            let mut cell = |i: &Inline, header: bool, col: usize| {
                 let t = inline_el(i, p);
-                let d = div().flex_1().min_w_0().px_2().py_1().border_r_1().border_b_1().border_color(theme::border()).child(t);
+                let d = div().flex_1().min_w_0().px_2().py_1().border_r_1().border_b_1().border_color(theme::border());
+                // The text element is moved, not its lines (`text_align`): selection and link clicks do not see that.
+                let d = match aligns.get(col) {
+                    Some(Align::Center) => d.flex().justify_center().child(div().min_w_0().child(t)),
+                    Some(Align::Right) => d.flex().justify_end().child(div().min_w_0().child(t)),
+                    _ => d.child(t),
+                };
                 if header { d.font_weight(FontWeight::BOLD).bg(theme::panel()) } else { d }
             };
             div()
@@ -257,8 +263,8 @@ fn render_block(b: &Block, id: usize, p: &mut Pieces) -> AnyElement {
                 .overflow_hidden()
                 .border_1()
                 .border_color(theme::border())
-                .child(div().flex().children(head.iter().map(|c| cell(c, true)).collect::<Vec<_>>()))
-                .children(rows.iter().map(|r| div().flex().children(r.iter().map(|c| cell(c, false)).collect::<Vec<_>>())).collect::<Vec<_>>())
+                .child(div().flex().children(head.iter().enumerate().map(|(n, c)| cell(c, true, n)).collect::<Vec<_>>()))
+                .children(rows.iter().map(|r| div().flex().children(r.iter().enumerate().map(|(n, c)| cell(c, false, n)).collect::<Vec<_>>())).collect::<Vec<_>>())
                 .into_any_element()
         }
     }

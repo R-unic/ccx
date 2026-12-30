@@ -324,12 +324,13 @@ fn resolve(p: &str, c: &mut Context, lookups: &mut usize) -> Option<PathBuf> {
     None
 }
 
-/// The words of `text`: everything between spaces and quotes.
+/// The words of `text`: everything between spaces and quotes. Prose is drawn with curly quotes and `…`
+/// (`ccx_md`'s smart punctuation), which end a word like the typed ones.
 fn words(text: &str) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     let mut start = None;
     for (i, ch) in text.char_indices() {
-        if ch.is_whitespace() || matches!(ch, '"' | '\'' | '`' | '<' | '>' | '|') {
+        if ch.is_whitespace() || matches!(ch, '"' | '\'' | '`' | '<' | '>' | '|' | '“' | '”' | '‘' | '’' | '…') {
             if let Some(s) = start.take() {
                 out.push(s..i);
             }
@@ -669,6 +670,25 @@ mod tests {
         one("**docs/note.md**", "docs/note.md", "note.md", 0, 0);
         one("--out=docs/note.md", "docs/note.md", "note.md", 0, 0);
         one("in ./src/ now", "./src/", "src", 0, 0);
+        one("“src/a.rs” holds it", "src/a.rs", "a.rs", 0, 0);
+        one("‘src/a.rs:3’ holds it", "src/a.rs:3", "a.rs", 3, 0);
+        one("see src/a.rs… next", "src/a.rs", "a.rs", 0, 0);
+    }
+
+    /// An aligned table cell is drawn and clicked in the same place.
+    #[gpui::test]
+    fn a_path_in_a_right_aligned_table_cell_is_clicked_where_it_is_drawn(cx: &mut TestAppContext) {
+        let (_d, _) = project(&[]);
+        OPENED.with(|o| o.borrow_mut().clear());
+        let (_, cx) = cx.add_window_view(|_, _| Reply("| a | file |\n|--:|--:|\n| x | src/a.rs |"));
+        cx.run_until_parked();
+        // Where the path would be if it were on the left of its column, then at the column's right edge.
+        for x in [315., 580.] {
+            for y in (30..60).step_by(4) {
+                cx.simulate_click(point(px(x), px(y as f32)), Modifiers::default());
+            }
+            assert_eq!(OPENED.with(|o| !o.borrow().is_empty()), x > 400., "at x = {x}");
+        }
     }
 
     #[test]

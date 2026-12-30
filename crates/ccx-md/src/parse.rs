@@ -1,7 +1,7 @@
 //! pulldown-cmark events -> [`Block`]s.
 
 use crate::block::*;
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::sync::Arc;
 
 enum Frame {
@@ -22,6 +22,8 @@ struct Builder {
     code: Option<(Option<String>, String)>,
     heading: Option<u8>,
     table: Option<TableState>,
+    /// The raw HTML block being read, a line at a time: its comments are cut once it is whole.
+    html: Option<String>,
     /// Containers open past [`MAX_DEPTH`]: their content joins the deepest kept one.
     too_deep: u32,
 }
@@ -36,6 +38,7 @@ struct TableState {
     rows: Vec<Vec<Inline>>,
     row: Vec<Inline>,
     in_head: bool,
+    aligns: Vec<Align>,
 }
 
 /// Agents (Codex especially) emit links to Windows paths with spaces, `[f](C:\Users\A B\f.rs:9)`, which CommonMark
@@ -94,9 +97,10 @@ pub fn parse_blocks(src: &str) -> Vec<Block> {
         code: None,
         heading: None,
         table: None,
+        html: None,
         too_deep: 0,
     };
-    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_SMART_PUNCTUATION;
     let fixed = bracket_spaced_destinations(src);
     for ev in Parser::new_ext(&fixed, opts) {
         b.event(ev);
@@ -117,7 +121,30 @@ pub fn parse_blocks(src: &str) -> Vec<Block> {
     b.root
 }
 
+/// `html` without its comments, which rendered markdown does not show. One that is never closed stays as text: hiding
+/// it would hide whatever follows.
+fn without_comments(html: &str) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    while let Some((before, after)) = rest.split_once("<!--") {
+        let Some((_, after)) = after.split_once("-->") else { break };
+        out.push_str(before);
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 impl Builder {
+    /// Raw HTML shows as text, less its comments and the newlines around it.
+    fn raw_html(&mut self, html: &str) {
+        let shown = without_comments(html);
+        let shown = shown.trim_matches(['\r', '\n']);
+        if !shown.is_empty() {
+            self.text(shown);
+        }
+    }
+
     fn sync_style(&mut self) {
         self.style.bold = self.bold > 0;
         self.style.italic = self.italic > 0;
@@ -168,7 +195,11 @@ impl Builder {
                 st.code = true;
                 self.inline().push(&c, &st);
             }
-            Event::InlineHtml(h) | Event::Html(h) => self.text(&h),
+            Event::Html(h) => match self.html.as_mut() {
+                Some(block) => block.push_str(&h),
+                None => self.raw_html(&h),
+            },
+            Event::InlineHtml(h) => self.raw_html(&h),
             Event::SoftBreak => self.text(" "),
             Event::HardBreak => self.text("\n"),
             Event::Rule => {
@@ -201,7 +232,11 @@ impl Builder {
 
     fn start(&mut self, tag: Tag<'_>) {
         match tag {
-            Tag::Paragraph | Tag::HtmlBlock => self.flush_inline(),
+            Tag::Paragraph => self.flush_inline(),
+            Tag::HtmlBlock => {
+                self.flush_inline();
+                self.html = Some(String::new());
+            }
             Tag::Heading { level, .. } => {
                 self.flush_inline();
                 self.heading = Some(match level {
@@ -241,9 +276,25 @@ impl Builder {
                 self.links.push(Arc::from(&*dest_url));
                 self.sync_style();
             }
-            Tag::Table(_) => {
+            Tag::Image { dest_url, .. } => {
+                // No inline images: the alt text, behind a picture mark, links to the source, or where a link around
+                // the image goes.
+                let to = self.links.last().cloned().unwrap_or_else(|| Arc::from(&*dest_url));
+                self.links.push(to);
+                self.sync_style();
+                self.text("🖼 ");
+            }
+            Tag::Table(aligns) => {
                 self.flush_inline();
-                self.table = Some(TableState::default());
+                let aligns = aligns
+                    .iter()
+                    .map(|a| match a {
+                        Alignment::Center => Align::Center,
+                        Alignment::Right => Align::Right,
+                        _ => Align::Left,
+                    })
+                    .collect();
+                self.table = Some(TableState { aligns, ..Default::default() });
             }
             Tag::TableHead => {
                 if let Some(t) = self.table.as_mut() {
@@ -274,10 +325,10 @@ impl Builder {
                 }
             }
             TagEnd::HtmlBlock => {
-                // Raw HTML shows as text: its closing newline is not part of it, and the next block starts afresh.
-                if let Some(i) = self.cur.as_mut() {
-                    i.text.truncate(i.text.trim_end_matches(['\r', '\n']).len());
+                if let Some(html) = self.html.take() {
+                    self.raw_html(&html);
                 }
+                // The next block starts afresh.
                 self.flush_inline();
             }
             TagEnd::CodeBlock => {
@@ -312,7 +363,7 @@ impl Builder {
                 self.strike = self.strike.saturating_sub(1);
                 self.sync_style();
             }
-            TagEnd::Link => {
+            TagEnd::Link | TagEnd::Image => {
                 self.links.pop();
                 self.sync_style();
             }
@@ -336,7 +387,7 @@ impl Builder {
             }
             TagEnd::Table => {
                 if let Some(t) = self.table.take() {
-                    self.push_block(Block::Table { head: t.head, rows: t.rows });
+                    self.push_block(Block::Table { head: t.head, rows: t.rows, aligns: t.aligns });
                 }
             }
             _ => {}

@@ -116,6 +116,15 @@ behaviour, shortcuts and vocabulary, never copied logos, names, icons or artwork
   The run summary counts a shell call that looks like it writes (`sed -i`, `>`, `write_text(`, `Set-Content`...) as
   an edit, not a command: a text heuristic on the command.
 
+## Markdown
+
+Replies are CommonMark with tables, strikethrough and task lists. Prose is drawn with typographic punctuation (curly
+quotes, `--` as an en dash, `...` as an ellipsis). Code spans and blocks keep what was typed; a flag written in plain
+prose (`--force`) is drawn with a dash, and selected text copies as drawn. A table column follows its `:---:` row. An
+image is not drawn: its alt text, behind a picture mark, links to the source, or where a link around the image goes.
+HTML comments are hidden (one that is never closed stays as text); other raw HTML shows as text. Code:
+`ccx-md/src/parse.rs`, `md_view.rs`.
+
 ## Links
 
 Links in replies (headings, paragraphs, lists, quotes, tables) are coloured; the one under the pointer gets the hand

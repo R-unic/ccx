@@ -26,7 +26,7 @@ fn parses_the_basic_blocks() {
     let Block::Code(c) = &b[5] else { panic!() };
     assert_eq!(c.lang.as_deref(), Some("rust"));
     assert!(c.text.starts_with("fn main()") && c.text.ends_with('}') && c.text.contains("\n\n"));
-    assert!(matches!(&b[6], Block::Table { head, rows } if head.len() == 2 && rows.len() == 1 && rows[0][1].text == "2"));
+    assert!(matches!(&b[6], Block::Table { head, rows, .. } if head.len() == 2 && rows.len() == 1 && rows[0][1].text == "2"));
     assert!(matches!(b[7], Block::Rule));
     assert!(matches!(&b[8], Block::Paragraph(p) if p.text == "Last paragraph."));
 }
@@ -163,4 +163,32 @@ fn highlight_is_fast_enough_to_not_matter() {
         e.highlight("rust", &src).unwrap();
     }
     assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+}
+
+#[test]
+fn prettier_typography_images_comments_and_table_alignment() {
+    let b = parse_blocks("\"Quoted\" -- and... done\n\n![a cat](https://x.y/c.png) <!-- hidden -->\n\n| l | c | r |\n|:--|:-:|--:|\n| 1 | 2 | 3 |\n");
+    let Block::Paragraph(p) = &b[0] else { panic!("{b:?}") };
+    assert_eq!(p.text, "\u{201c}Quoted\u{201d} \u{2013} and\u{2026} done");
+    let Block::Paragraph(p) = &b[1] else { panic!("{b:?}") };
+    assert_eq!(p.text.trim_end(), "🖼 a cat");
+    assert!(p.runs.iter().any(|(_, s)| s.link.as_deref() == Some("https://x.y/c.png")));
+    assert!(matches!(&b[2], Block::Table { aligns, .. } if aligns == &[Align::Left, Align::Center, Align::Right]));
+}
+
+#[test]
+fn only_closed_comments_are_hidden_and_a_linked_image_keeps_its_link() {
+    let said = |src: &str| {
+        parse_blocks(src).iter().map(|b| match b {
+            Block::Paragraph(p) => p.text.trim().to_owned(),
+            b => panic!("{b:?}"),
+        }).collect::<Vec<_>>()
+    };
+    assert_eq!(said("<!-- a\n\nb\n-->\nafter"), ["after"]);
+    assert_eq!(said("<!-- x --> kept\n"), ["kept"]);
+    assert_eq!(said("<!-- never closed\nmore text"), ["<!-- never closed\nmore text"]);
+    assert_eq!(said("a <!-- x --> b"), ["a  b"]);
+    let b = parse_blocks("[![logo](i.png)](https://x.y)");
+    let Block::Paragraph(p) = &b[0] else { panic!("{b:?}") };
+    assert!(p.runs.iter().all(|(_, s)| s.link.as_deref() == Some("https://x.y")), "{p:?}");
 }
