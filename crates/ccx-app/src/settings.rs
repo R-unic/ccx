@@ -171,7 +171,7 @@ pub struct Settings {
     pub learned_lines: Vec<String>,
     /// Folders (canonical paths) where a finished session with enough friction gets a retro on its own (W6). Opt-in per folder.
     pub auto_retro: Vec<String>,
-    /// Most a week of retros and skill evals may cost, in dollars (0 = no cap). Gated like `auto_retro`.
+    /// Most a week of retros, skill evals and commit checks may cost, in dollars (0 = no cap). Gated like `auto_retro`.
     pub retro_weekly_cap_usd: f64,
     /// Stored account (cswap number) retros and skill evals run on, through `cswap run`; `None` = the active account.
     /// Gated like `auto_retro`.

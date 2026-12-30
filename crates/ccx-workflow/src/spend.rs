@@ -1,4 +1,4 @@
-//! What retros and skill evals have cost: a small ledger (`%APPDATA%\ccx\retro_spend.json`) so a weekly cap can stop
+//! What retros, skill evals and commit checks have cost: a small ledger (`%APPDATA%\ccx\retro_spend.json`) so a weekly cap can stop
 //! the self-improvement loop from running up a bill. Costs are the `total_cost_usd` the CLI reports for each run;
 //! before a run, the most it may cost (its `--max-budget-usd`) is counted as if spent.
 
@@ -68,7 +68,7 @@ impl SpendLog {
         let spent = self.week_spent(now_ms);
         if spent + next > cap + 1e-9 {
             return Err(format!(
-                "weekly spend cap reached: ${spent:.2} of ${cap:.2} used on retros and skill evals in the last 7 days, and this run could cost up to ${next:.2}. Change the cap in the Self-improvement view (or `retro_weekly_cap_usd` in settings.json while ccx is closed; 0 = no cap), or wait."
+                "weekly spend cap reached: ${spent:.2} of ${cap:.2} used on retros, skill evals and commit checks in the last 7 days, and this run could cost up to ${next:.2}. Change the cap in the Self-improvement view (or `retro_weekly_cap_usd` in settings.json while ccx is closed; 0 = no cap), or wait."
             ));
         }
         Ok(())

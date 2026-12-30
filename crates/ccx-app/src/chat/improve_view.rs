@@ -598,7 +598,7 @@ impl ChatView {
             cx.notify();
         });
         review = review.child(div().flex().items_start().gap_2().child(
-            div().id("imp-cap-label").py_1().text_color(theme::dim()).child("Weekly spend cap").tooltip(ui::tip("The most retros and skill evals may cost in any 7 days. A run that could go past it does not start.")),
+            div().id("imp-cap-label").py_1().text_color(theme::dim()).child("Weekly spend cap").tooltip(ui::tip("The most retros, skill evals and commit checks may cost in any 7 days. A run that could go past it does not start.")),
         ).child(cap_drop).child(div().text_xs().text_color(if cap > 0.0 && spent >= cap { theme::warn() } else { theme::dim() }).child(format!("${spent:.2} used in the last 7 days"))));
         // Which account retros and evals run on: index 0 = the active one, then the stored accounts in cswap's order.
         let agent_opts = ccx_session::Agent::ALL.iter().map(|a| DropOpt::new(a.name().to_owned(), Some(a.product()), self.settings.retro_agent == *a)).collect();

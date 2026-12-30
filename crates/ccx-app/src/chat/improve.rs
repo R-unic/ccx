@@ -234,8 +234,8 @@ fn auto_retro_key(folder: &Path) -> String {
 pub(super) const CAP_CHOICES: [f64; 5] = [0.0, 1.0, 2.0, 5.0, 10.0];
 
 impl ChatView {
-    /// May a retro or eval that could cost up to `next` dollars start under the weekly cap? (Not checked in tests,
-    /// which must not read the user's ledger.)
+    /// May a retro, eval or commit check that could cost up to `next` dollars start under the weekly cap? (Not checked
+    /// in tests, which must not read the user's ledger.)
     pub(super) fn spend_gate(&self, next: f64) -> Result<(), String> {
         if cfg!(test) {
             return Ok(());
@@ -248,7 +248,7 @@ impl ChatView {
         budget_for(&self.settings.retro_model)
     }
 
-    /// Dollars spent on retros and skill evals in the last 7 days.
+    /// Dollars spent on retros, skill evals and commit checks in the last 7 days.
     pub(super) fn retro_week_spent(&self) -> f64 {
         if cfg!(test) {
             return 0.0;
