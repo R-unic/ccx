@@ -21,7 +21,8 @@ S1 (tasks for ccx) is [built](../design/automation.md#w6-self-improvement-loop);
 good ones (none has yet), and whether tasks get started rather than pile up.
 S8 (a weekly check of ccx's own records) is [built](../findings/self-audit-2026-12-27.md) and has filed 3 tasks in
 the app, each fixed since. A task whose fault is no longer seen now says so; open for it: whether later weeks' tasks
-are as good.
+are as good. Not built, from the [2026-12-30 audit](../findings/self-audit-2026-12-30.md): it cannot see work left in a
+copy for longer than its 7 days of log, and its saver tally reads every session of 30 days whole (41 to 48 s).
 
 S9 (learning from escaped bugs) is [built](../design/automation.md#w6-self-improvement-loop); open for it: a proposal
 from a real retro of one gets accepted, what such a retro costs, turning a case into a
