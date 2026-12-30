@@ -110,8 +110,12 @@ fn kind_words(k: Kind) -> &'static str {
         Kind::RepeatedRead => "read again, nothing changed",
         Kind::OtherSession => "another session",
         Kind::FilterRecovery => "filtered output fetched again",
+        Kind::Missed => "asked for and left out of a commit",
     }
 }
+
+/// Said only when the evidence holds work that was left out.
+const MISSED_RULE: &str = "Evidence marked \"asked for and left out of a commit\" is work a check found missing afterwards, which another commit then added; \"before\" is what was asked. It is the failure that matters most: propose what would have had it done the first time, when the same kind of thing is likely to be asked again.\n\n";
 
 /// Said only when the evidence holds answers.
 const ANSWERS_RULE: &str = "Evidence marked \"answered when asked\" is what the user chose when a question was put to them, newest sessions of this folder. When at least 3 of those answers, to different questions, show the same choice, propose one `claude_md` line that states the preference, so it is decided without asking, and cite each of them. Fewer are no preference, nor is a choice that only fitted its task.\n\n";
@@ -189,6 +193,9 @@ One more kind, \"ccx_feature\": something ccx (the desktop app this session ran 
         }
     }
     p.push_str("</evidence>\n\n");
+    if s.count(Kind::Missed) > 0 {
+        p.push_str(MISSED_RULE);
+    }
     if i.repeated.iter().any(|r| r.source == Source::Answer) {
         p.push_str(ANSWERS_RULE);
     }

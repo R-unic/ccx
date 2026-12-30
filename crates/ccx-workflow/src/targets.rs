@@ -48,7 +48,8 @@ pub fn signature(kind: Kind, excerpt: &str, context: &str) -> Option<String> {
         Kind::Correction if tool == crate::routines::MARK => format!("{tool}|{cmd}"),
         // A preference taken from answers targets the question: a session hits it when it asks one of that header again.
         Kind::Correction if tool == crate::answers::ASK_TOOL => format!("asked|{}", cmd.to_lowercase()),
-        Kind::Correction | Kind::Interrupt | Kind::OtherSession => return None,
+        // What was left out of a commit has no shape either: the commit check's own record measures it.
+        Kind::Correction | Kind::Interrupt | Kind::OtherSession | Kind::Missed => return None,
         Kind::ToolError | Kind::RepeatedFailure => {
             let words = error_words(tool, excerpt);
             // A message of its own says what went wrong wherever it was; without one, only the program does.

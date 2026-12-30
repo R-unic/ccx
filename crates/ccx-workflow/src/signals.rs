@@ -42,6 +42,9 @@ pub enum Kind {
     OtherSession,
     /// A filter held output back and a later call had to fetch it (see `recovery`).
     FilterRecovery,
+    /// Work that was asked for and left out of a commit: the commit check ([`crate::claims`]) sent it back and another
+    /// commit followed. One that was disputed or left alone does not count.
+    Missed,
 }
 
 /// A tool result longer than this (characters) counts as a [`Kind::BigOutput`].
@@ -104,11 +107,11 @@ impl SessionSignals {
         c >= n && u64::from(c) * LONG_SESSION_CALLS_PER_EVENT >= u64::from(self.tool_calls)
     }
 
-    /// Worth a retro: at least 2 corrections/interrupts, 3 denials, 2 repeated failures (things the person felt), or 5 failed
+    /// Worth a retro: at least 2 corrections/interrupts/commits that left work out, 3 denials, 2 repeated failures (things the person felt), or 5 failed
     /// tool calls, 3 huge outputs, 3 repeated reads, 4 clashes with other sessions or 2 refetched filtered outputs, the latter
     /// five also at a rate of one per [`LONG_SESSION_CALLS_PER_EVENT`] calls (among others; see the docs).
     pub fn worth_a_retro(&self) -> bool {
-        self.count(Kind::Correction) + self.count(Kind::Interrupt) >= 2
+        self.count(Kind::Correction) + self.count(Kind::Interrupt) + self.count(Kind::Missed) >= 2
             || self.count(Kind::Denial) >= 3
             || self.count(Kind::RepeatedFailure) >= 2
             || self.recurring(Kind::ToolError, 5)
@@ -120,7 +123,8 @@ impl SessionSignals {
 
     /// The signals present, in words, for the "retro suggested" hint ("2 corrections, 3 denied tool calls").
     pub fn summary(&self) -> String {
-        const WORDS: [(Kind, &str, &str); 9] = [
+        const WORDS: [(Kind, &str, &str); 10] = [
+            (Kind::Missed, "commit that left work out", "commits that left work out"),
             (Kind::Correction, "correction", "corrections"),
             (Kind::Interrupt, "interrupt", "interrupts"),
             (Kind::Denial, "denied tool call", "denied tool calls"),
@@ -194,6 +198,9 @@ pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignal
     let mut read_seen: HashSet<(String, String)> = HashSet::new();
     // The last thing that happened was a denied call.
     let mut just_denied = false;
+    // The latest thing the person asked, and what the commit check sent back that no commit has answered yet.
+    let mut asked = String::new();
+    let mut sent_back: Option<String> = None;
     for e in entries {
         let after_denial = std::mem::take(&mut just_denied);
         match e {
@@ -220,9 +227,11 @@ pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignal
                     continue;
                 }
                 s.user_turns += 1;
+                sent_back = crate::claims::sent_items(t);
                 if is_ccx_prompt(t) {
                     continue;
                 }
+                asked.clone_from(t);
                 if !last_assistant.is_empty() && is_correction(t) {
                     s.add(Kind::Correction, t, &last_assistant);
                 }
@@ -239,6 +248,12 @@ pub fn from_history(session_id: &str, entries: &[HistoryEntry]) -> SessionSignal
                 let recovered = recoveries.observe(name, input, r, &call);
                 if let Some(filtered) = &recovered {
                     s.add(Kind::FilterRecovery, &call, filtered);
+                }
+                // A commit after what the check sent back says it was right.
+                if !is_error && matches!(name.as_str(), "Bash" | "PowerShell") && input["command"].as_str().is_some_and(|c| c.contains("commit")) && !crate::claims::hashes(r).is_empty() {
+                    if let Some(left_out) = sent_back.take() {
+                        s.add(Kind::Missed, &left_out, &asked);
+                    }
                 }
                 // A check refusing is it doing its job, not a failed call.
                 if *is_error && r.contains(crate::checks::MARKER) {
@@ -357,7 +372,7 @@ fn is_compaction(t: &str) -> bool {
 /// A message ccx sent for the person: they did not type it, so it is neither a correction nor an instruction they repeat.
 /// The texts are in `ccx-app` (`handoff.rs`, `chat/auto_merge_view.rs`).
 fn is_ccx_prompt(t: &str) -> bool {
-    const OURS: [&str; 3] = ["I am continuing earlier work from a previous session.", "I am moving this work to a fresh session.", "ccx could not merge `"];
+    const OURS: [&str; 4] = ["I am continuing earlier work from a previous session.", "I am moving this work to a fresh session.", "ccx could not merge `", crate::claims::MARKER];
     OURS.iter().any(|p| t.trim_start().starts_with(p))
 }
 
@@ -790,6 +805,20 @@ mod tests {
         h.push(user("No, not like that."));
         h.push(user("No, stop."));
         assert!(from_history("felt", &h).worth_a_retro());
+    }
+
+    #[test]
+    fn work_left_out_counts_only_when_a_commit_answers_the_check() {
+        let commit = |out: &str| tool("Bash", "git commit -m x", out, false);
+        let sent = crate::claims::send_back(&["abc1234".into()], &["The flag is not read.".into()]);
+        let fixed = from_history("a", &[user("add the flag and read it"), commit("[master abc1234] x"), user(&sent), asst("No, you are right; fixing."), commit("[master def5678] y")]);
+        assert_eq!((fixed.count(Kind::Missed), fixed.count(Kind::Correction), fixed.friction()), (1, 0, 0), "{fixed:#?}");
+        let e = fixed.evidence.iter().find(|e| e.kind == Kind::Missed).unwrap();
+        assert_eq!((e.excerpt.as_str(), e.context.as_str()), ("The flag is not read.", "add the flag and read it"));
+        assert!(fixed.summary().contains("1 commit that left work out"));
+        // Disputed, or answered only after the person moved on.
+        let disputed = from_history("b", &[user("add it"), user(&sent), asst("It is read in main.rs."), user("ok, now the docs"), commit("[master 9999999] docs")]);
+        assert_eq!(disputed.count(Kind::Missed), 0);
     }
 
     #[test]

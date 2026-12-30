@@ -48,7 +48,7 @@ impl Failure {
 /// The failure an item of evidence is an example of. `None` for what the person or another session did, which has no
 /// shape to group by.
 pub fn key_of(e: &Evidence) -> Option<String> {
-    if matches!(e.kind, Kind::Correction | Kind::Interrupt | Kind::OtherSession) {
+    if matches!(e.kind, Kind::Correction | Kind::Interrupt | Kind::OtherSession | Kind::Missed) {
         return None;
     }
     // Evidence that recurred across sessions says so before the call.
