@@ -2,6 +2,19 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.73.0] - 2026-12-30
+
+### Features
+
+- improve: Say when a weekly-check task's fault has stopped being logged (`90f4b4c`)
+
+### Fixes
+
+- improve: Do not group a huge output under a command that only wrote a file or printed a label (`7e0a86a`)
+- dictation: Clear the failure message after a while, on click or on switching sessions (`07f95c3`)
+- messaging: Stop waiting on another session once it has gone quiet (`5dae83f`)
+- quality: Say that commit checks count against the weekly spend cap (`e44174e`)
+
 ## [0.72.0] - 2026-12-30
 
 ### Features
