@@ -15,6 +15,7 @@ use super::search_view::fmt_n;
 use super::*;
 use ccx_workflow::checks::{Replay, Tally};
 use ccx_workflow::inbox::{Proposal, Status as PStatus};
+use ccx_workflow::models::Use;
 use ccx_workflow::promote::Candidate;
 use ccx_workflow::record::{RunRecord, RunStats};
 use ccx_workflow::signals;
@@ -23,6 +24,8 @@ use ccx_workflow::trial;
 
 /// Sessions drawn in the trend (newest), and averaged for the headline figures.
 const TREND_SESSIONS: usize = 24;
+/// Newest sessions the figures by model are made from: more than the trend, since they are split.
+const MODEL_SESSIONS: usize = 80;
 const AVERAGED: usize = ccx_workflow::inbox::METRIC_SESSIONS;
 /// Rejected or reverted ideas listed.
 const SHOWN_REJECTED: usize = 5;
@@ -51,9 +54,9 @@ pub(super) struct Point {
 /// A session's trend point and signatures, kept while its file does not change: measuring accepted changes reads
 /// hundreds of sessions (about 4 s for 228 of them in a release build, measured 2026-12-12), and the view reloads after
 /// every decision.
-fn score(path: &std::path::Path, modified_ms: u64) -> (Point, Seen) {
-    static SCORED: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, (Point, Seen)>>> = std::sync::LazyLock::new(Default::default);
-    if let Some(hit) = SCORED.lock().ok().and_then(|c| c.get(path).filter(|(p, _)| p.modified_ms == modified_ms).cloned()) {
+fn score(path: &std::path::Path, modified_ms: u64) -> (Point, Seen, Use) {
+    static SCORED: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, (Point, Seen, Use)>>> = std::sync::LazyLock::new(Default::default);
+    if let Some(hit) = SCORED.lock().ok().and_then(|c| c.get(path).filter(|(p, ..)| p.modified_ms == modified_ms).cloned()) {
         return hit;
     }
     let g = signals::from_file(path);
@@ -69,7 +72,8 @@ fn score(path: &std::path::Path, modified_ms: u64) -> (Point, Seen) {
         clashes: g.count(signals::Kind::OtherSession),
         recoveries: g.count(signals::Kind::FilterRecovery),
     };
-    let scored = (point, Seen { id: g.session_id, modified_ms, signatures: g.signatures });
+    let used = Use::of(ccx_workflow::models::model_of(path).unwrap_or_default(), modified_ms, &g);
+    let scored = (point, Seen { id: g.session_id, modified_ms, signatures: g.signatures }, used);
     if let Ok(mut c) = SCORED.lock() {
         c.insert(path.to_path_buf(), scored.clone());
     }
@@ -93,12 +97,30 @@ pub(super) struct ImproveData {
     pub checks: HashMap<u64, (Replay, Tally)>,
     /// The commit check's record of this folder ([`ccx_workflow::claims`]).
     pub claims: Vec<ccx_workflow::claims::Event>,
+    /// The same figures for each model used here ([`ccx_workflow::models`]).
+    pub models: Vec<ccx_workflow::models::Row>,
 }
 
 /// The events of the checks made in folders `here` takes: a check names its folder, what became of it only its id.
 fn claims_of(log: Vec<ccx_workflow::claims::Event>, here: impl Fn(&std::path::Path) -> bool) -> Vec<ccx_workflow::claims::Event> {
     let ids: HashSet<u64> = log.iter().filter(|e| e.what == ccx_workflow::claims::What::Checked && here(&e.folder)).map(|e| e.id).collect();
     log.into_iter().filter(|e| ids.contains(&e.id)).collect()
+}
+
+/// One line of the figures by model.
+fn model_line(r: &ccx_workflow::models::Row) -> String {
+    let few = if r.sessions < ccx_workflow::models::ENOUGH { " (too few to compare)" } else { "" };
+    let checks = if r.checked == 0 { String::new() } else { format!(" · commit check flagged {} of {}", r.flagged, r.checked) };
+    format!("{} session{}{few} · {:.1} corrections or interrupts per 10 messages · {:.1} failed calls per 100{checks}", r.sessions, if r.sessions == 1 { "" } else { "s" }, r.pushbacks_per_10, r.failed_per_100)
+}
+
+/// Whether the models used here do better or worse than each other, and so whether the next one helps.
+fn models_panel(rows: &[ccx_workflow::models::Row]) -> Option<Div> {
+    if rows.is_empty() {
+        return None;
+    }
+    let lines = rows.iter().map(|r| div().flex().flex_col().child(div().text_sm().child(r.model.clone())).child(div().text_xs().text_color(theme::dim()).child(model_line(r))));
+    Some(panel("By model").child(empty(&format!("The newest {MODEL_SESSIONS} sessions of this folder. They did different work, so read a difference as a hint, not proof."))).children(lines))
 }
 
 /// What the commit check has been worth here, and a word when that is mostly nothing.
@@ -277,11 +299,15 @@ impl ChatView {
                     let in_trial: HashSet<&str> = log.sessions_of(&trying).collect();
                     let mut seen: Vec<Seen> = Vec::new();
                     let mut sessions: Vec<Point> = Vec::new();
-                    for (i, s) in all.iter().enumerate().filter(|(i, s)| *i < TREND_SESSIONS || measured.contains(i) || in_trial.contains(s.id.as_str())) {
-                        let (point, one) = score(&s.path, times[i]);
+                    let mut uses: Vec<Use> = Vec::new();
+                    for (i, s) in all.iter().enumerate().filter(|(i, s)| *i < MODEL_SESSIONS || measured.contains(i) || in_trial.contains(s.id.as_str())) {
+                        let (point, one, used) = score(&s.path, times[i]);
                         seen.push(one);
                         if i < TREND_SESSIONS {
                             sessions.push(point);
+                        }
+                        if i < MODEL_SESSIONS {
+                            uses.push(used);
                         }
                     }
                     sessions.reverse();
@@ -315,7 +341,8 @@ impl ChatView {
                     };
                     let audit = ccx_workflow::audit::audit(&ccx_workflow::audit::AuditInput { inbox: &inbox, folder: Some(&want), spend: &spend, now_ms: ccx_workflow::spend::now_ms(), after: &after, hits: &|p| hits.get(&p.id).copied(), check_files: true, check_log: &check_log });
                     let claims = claims_log.map(|p| claims_of(ccx_workflow::claims::load(&p), |f| ccx_history::project_of(f) == want)).unwrap_or_default();
-                    ImproveData { sessions, runs, audit: Some(audit), hits, trials, checks, claims, promotions: ccx_workflow::promote::candidates(&inbox) }
+                    let models = ccx_workflow::models::rows(&uses, &ccx_workflow::claims::by_model(&claims, |_| true));
+                    ImproveData { sessions, runs, audit: Some(audit), hits, trials, checks, claims, models, promotions: ccx_workflow::promote::candidates(&inbox) }
                 })
                 .await;
             let _ = this.update(cx, |t, cx| {
@@ -672,6 +699,7 @@ impl ChatView {
             .child(about)
             .child(tiles)
             .child(trend)
+            .children(models_panel(&data.models))
             .child(review)
             .children(trials)
             .children(self.failures_panel(cx))
@@ -966,6 +994,13 @@ check = \"cargo clippy\"
         assert_eq!(kept.iter().map(|e| (e.id, e.what)).collect::<Vec<_>>(), [(1, What::Checked), (1, What::Dismissed)]);
         assert!(claims_panel(&[]).is_none());
         assert!(claims_panel(&kept).is_some());
+    }
+
+    #[test]
+    fn a_model_with_few_sessions_says_so() {
+        let row = ccx_workflow::models::Row { model: "claude-opus-5-6".into(), sessions: 2, pushbacks_per_10: 1.5, failed_per_100: 3.0, checked: 4, flagged: 1 };
+        assert_eq!(model_line(&row), "2 sessions (too few to compare) · 1.5 corrections or interrupts per 10 messages · 3.0 failed calls per 100 · commit check flagged 1 of 4");
+        assert!(models_panel(&[]).is_none());
     }
 
     #[test]
