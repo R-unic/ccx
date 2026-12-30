@@ -114,6 +114,7 @@ impl ChatView {
             self.improve.clear_suggested(&id);
         }
         select::clear();
+        self.clear_dictation_message(cx);
         self.state.last_env = Some(self.cwd.clone());
         self.save_state();
         self.all_sessions = None;

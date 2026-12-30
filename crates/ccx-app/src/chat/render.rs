@@ -339,7 +339,7 @@ impl Render for ChatView {
                                         ))
                                         .child(action_button),
                                 )
-                                .children(self.dictation_line()),
+                                .children(self.dictation_line(cx)),
                         )
                         .child(
                             // Chips and the usage meter in their own box.
