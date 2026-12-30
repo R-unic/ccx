@@ -764,7 +764,7 @@ check = \"cargo clippy\"
         // A check's card draws with what it does, and can be made to only warn before it is turned on.
         view.update(cx, |v, cx| {
             let p = v.improve.inbox.items.iter_mut().find(|p| p.status == PStatus::Pending).unwrap();
-            p.check = Some(ccx_workflow::checks::Check { tool: "Bash".into(), pattern: "nxtest".into(), warn: false });
+            p.check = Some(ccx_workflow::checks::Check { tool: "Bash".into(), pattern: "nxtest".into(), warn: false, whole: false });
             let id = p.id;
             v.set_check_warn(id, true, cx);
             assert!(v.improve.inbox.get(id).unwrap().check.as_ref().unwrap().warn);

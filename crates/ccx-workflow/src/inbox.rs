@@ -319,8 +319,8 @@ impl Inbox {
         for (n, d) in drafts.into_iter().filter(|d| d.kind != ProposalKind::CcxFeature).enumerate() {
             // A merge reads like the lines it replaces, so it is compared by them: the same set is never filed twice, nor
             // a second merge of a line while one waits.
-            let check = match (d.kind, d.tool, d.pattern) {
-                (ProposalKind::Check, Some(tool), Some(pattern)) => Some(crate::checks::Check { tool, pattern, warn: false }),
+            let mut check = match (d.kind, d.tool, d.pattern) {
+                (ProposalKind::Check, Some(tool), Some(pattern)) => Some(crate::checks::Check { tool, pattern, warn: false, whole: false }),
                 _ => None,
             };
             // A check is kept as a note that holds it.
@@ -340,6 +340,9 @@ impl Inbox {
             let mut evidence: Vec<Evidence> = d.evidence.iter().filter_map(|&i| cite(i.checked_sub(1)?)).collect();
             if check.as_ref().is_some_and(|c| crate::checks::valid(c, &d.text, &evidence).is_err()) {
                 continue;
+            }
+            if let Some(c) = &mut check {
+                c.narrow_to(&evidence);
             }
             // A merge stands for the rules it replaces, so it is measured by what they were about.
             if !d.replaces.is_empty() {

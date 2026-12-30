@@ -297,8 +297,9 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     CLAUDE.md line in use that 3 or more sessions since have still broken is offered under **Keeps coming back** as
     **Make it a check**, a failure retro (step 16) told which rule is ignored. Code refuses to file a pattern that is
     broken, matches the empty string or ordinary calls, has fewer than 3 literal characters, or matches none of the
-    calls it cites. The card shows how many of the calls in recent sessions it would have matched and how many of those
-    failed, and **Refuses once** can be switched to **Warns only**. It is kept as a note that holds the check, so an
+    calls it cites. A `Read` check whose cited reads were all huge outputs covers reads of a whole file only: one given
+    `offset`, `limit` or `pages` is what such a rule asks for (a path pattern alone would refuse it). The card shows how
+    many of the calls in recent sessions it would have matched and how many of those failed, and **Refuses once** can be switched to **Warns only**. It is kept as a note that holds the check, so an
     older ccx still reads the inbox. **Turn on** puts it in force for Claude sessions started afterwards in the project:
     a `PreToolUse` hook (`ccx hook rule-check`, installed only where a check is in use) refuses the first matching call
     of a session with the rule's text and lets later ones run; `CCX_NO_CHECKS=1` bypasses it. **Revert** switches it

@@ -865,7 +865,8 @@ impl ChatView {
         let c = p.check.as_ref()?;
         let does = if c.warn { "Says this beside" } else { "Refuses once a session" };
         let past = self.improve_ui.data.as_ref().and_then(|d| d.checks.get(&p.id)).filter(|(r, _)| r.calls > 0).map(|(r, _)| format!(" In recent sessions it matches {} of {} {} calls, {} of which failed.", r.matched, r.calls, c.tool, r.failed));
-        Some(format!("{does} a {} call matching `{}`. Sessions started after you turn it on.{}", c.tool, c.pattern, past.unwrap_or_default()))
+        let which = if c.whole { " of a whole file (a ranged one runs)" } else { "" };
+        Some(format!("{does} a {} call{which} matching `{}`. Sessions started after you turn it on.{}", c.tool, c.pattern, past.unwrap_or_default()))
     }
 
     /// What was done about an accepted note, for its row.

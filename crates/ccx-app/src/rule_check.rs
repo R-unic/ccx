@@ -78,7 +78,7 @@ mod tests {
 
     #[test]
     fn the_hook_watches_only_the_tools_with_a_check() {
-        let a = |id, tool: &str| Active { id, check: Check { tool: tool.into(), pattern: "abc".into(), warn: false }, message: "m".into() };
+        let a = |id, tool: &str| Active { id, check: Check { tool: tool.into(), pattern: "abc".into(), warn: false, whole: false }, message: "m".into() };
         assert!(groups(&[], "ccx hook rule-check").is_empty());
         let g = groups(&[a(1, "Read"), a(2, "Bash"), a(3, "Bash"), a(4, "Agent")], "c");
         assert_eq!(g.len(), 1);
