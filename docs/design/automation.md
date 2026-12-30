@@ -280,7 +280,9 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
 16. **A retro per failure** (`failures`, `chat/failures_view.rs`; built 2026-12-28). One session holds one or two
     examples of a failure, too few to act on. When the view opens, the folder's newest 40 sessions are read (no tokens)
     and their failed, denied, huge, repeated and refetched calls are grouped by the key that already finds friction that
-    recurs (step 2); corrections, interrupts and clashes are left to session retros. A failure met in 3 or more of them,
+    recurs (step 2); corrections, interrupts and clashes are left to session retros. A shell message any command prints
+    ("no such file or directory", "is a directory") is one failure per program that said it: `grep` with a guessed path
+    is not `python` run from the wrong folder, and as one group a proposal about either hid the other. A failure met in 3 or more of them,
     with no proposal about it waiting or in use and no retro of its own yet, is listed under **Keeps coming back**.
     **Review all examples** (two clicks) runs one retro (step 2's runner, cap, account and budget) given up to 12
     examples, one per session first, with how many sessions it hit. It may propose a CLAUDE.md line, an allow rule, a

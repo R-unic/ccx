@@ -102,7 +102,13 @@ pub fn of_evidence(evidence: &[Evidence]) -> BTreeSet<String> {
 pub(crate) fn recurring_key(kind: Kind, excerpt: &str, context: &str) -> Option<String> {
     let sig = signature(kind, excerpt, context)?;
     let (tool, cmd) = context.split_once(char::is_whitespace).unwrap_or((context, ""));
+    let shell_message = sig.strip_prefix("fail|").and_then(|s| s.split_once('|')).map(|x| x.1).filter(|w| SHELL_ERRORS.contains(w));
     match kind {
+        // A missing file is `grep` with a guessed path or `python` run from the wrong folder: not one mistake.
+        Kind::ToolError | Kind::RepeatedFailure if shell_message.is_some() => Some(match shell_message.and_then(|m| complainer(excerpt, m)) {
+            Some(program) => format!("{sig}|{program}"),
+            None => sig,
+        }),
         Kind::BigOutput | Kind::RepeatedRead if tool == "Read" => Some(format!("{sig}|{}", cmd.rsplit(['/', '\\']).next().unwrap_or(cmd).to_lowercase())),
         Kind::ToolError | Kind::RepeatedFailure if sig.ends_with('|') && matches!(tool, "Bash" | "PowerShell") => {
             let (name, words) = first_command(cmd)?;
@@ -119,6 +125,26 @@ pub(crate) fn recurring_key(kind: Kind, excerpt: &str, context: &str) -> Option<
         }
         _ => Some(sig),
     }
+}
+
+/// The program that printed a shell message, from the message itself (`/usr/bin/grep: x: Is a directory`): in a chain
+/// it need not be the first one run. `None` when the excerpt does not show it.
+fn complainer(excerpt: &str, message: &str) -> Option<&'static str> {
+    const PROGRAMS: [&str; 10] = ["grep", "cat", "ls", "cd", "sed", "head", "wc", "rm", "cp", "python"];
+    let low = excerpt.to_ascii_lowercase();
+    low.match_indices(message).find_map(|(at, _)| {
+        let before = &low[..at];
+        // Only Python words it so, also when the excerpt has cut its name off.
+        if before.ends_with("[errno 2] ") {
+            return Some("python");
+        }
+        // The nearest `name:` or `...\name.exe:` before the message.
+        before.split_whitespace().rev().find_map(|w| {
+            let name = w.strip_suffix(':')?.rsplit(['/', '\\']).next()?;
+            let name = name.strip_suffix(".exe").unwrap_or(name);
+            PROGRAMS.into_iter().find(|p| *p == name)
+        })
+    })
 }
 
 /// Programs whose first word is a subcommand.
@@ -420,6 +446,13 @@ mod tests {
         assert_eq!(fail("cargo test -p one"), fail("cargo test --workspace"));
         let missing = |cmd: &str| key(Kind::ToolError, "Exit code 2 /usr/bin/ls: cannot access 'x': No such file or directory", &format!("Bash {cmd}"));
         assert_eq!(missing("ls x"), missing("cd /y; rtk grep a x"), "a message says what went wrong wherever it was");
+        let said = |excerpt: &str| key(Kind::ToolError, excerpt, "Bash cat a; rtk grep b x").unwrap();
+        let grep = said("Exit code 2 ok /usr/bin/grep: src/x: No such file or directory");
+        assert!(grep.ends_with("|no such file or directory|grep"), "{grep}");
+        let python = said(r"Exit code 2 C:\Python315\python.exe: can't open file 'D:\\t.py': [Errno 2] No such file or directory");
+        assert!(python.ends_with("|python"), "{python}");
+        assert!(said("Exit code 2 … tools/x.py': [Errno 2] No such file or directory").ends_with("|python"));
+        assert!(said("Exit code 2 … a/b.java: No such file or directory").ends_with("|no such file or directory"), "the program was cut off");
         let read = |p: &str| key(Kind::BigOutput, "30000 characters of output", &format!("Read {p}"));
         assert_eq!(read("C:\\repo\\docs\\plan.md"), read("C:/repo/.claude/worktrees/w/docs/plan.md"));
         assert_ne!(read("C:/repo/docs/plan.md"), read("C:/repo/docs/other.md"));
