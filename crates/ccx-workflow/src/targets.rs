@@ -62,7 +62,7 @@ pub fn signature(kind: Kind, excerpt: &str, context: &str) -> Option<String> {
         Kind::Denial => format!("denied|{}", program(tool, cmd)),
         Kind::BigOutput => match std::path::Path::new(cmd).extension().filter(|_| tool == "Read") {
             Some(x) => format!("big|{tool}|{}", x.to_string_lossy().to_lowercase()),
-            None => format!("big|{}", program(tool, cmd)),
+            None => format!("big|{}", printer(tool, cmd)?),
         },
         Kind::RepeatedRead => format!("reread|{tool}"),
         Kind::FilterRecovery => {
@@ -157,7 +157,10 @@ pub(crate) fn program(tool: &str, cmd: &str) -> String {
     if !matches!(tool, "Bash" | "PowerShell") {
         return tool.to_owned();
     }
-    let Some((name, words)) = first_command(cmd) else { return tool.to_owned() };
+    first_command(cmd).map_or_else(|| tool.to_owned(), |(name, words)| named(name, &words))
+}
+
+fn named(name: String, words: &[&str]) -> String {
     if SUBCOMMANDS.contains(&name.as_str()) {
         if let Some(sub) = words.iter().find(|w| !w.starts_with('-') && !w.contains(['/', '\\', '"', '\''])) {
             return format!("{name} {sub}");
@@ -166,9 +169,34 @@ pub(crate) fn program(tool: &str, cmd: &str) -> String {
     name
 }
 
+/// [`program`] for a huge output: the first one that can have printed it, past `echo`, `printf` and a `cat` that writes
+/// a file. `None` when a here-document hides where that write ends, so nothing says what printed.
+fn printer(tool: &str, cmd: &str) -> Option<String> {
+    if !matches!(tool, "Bash" | "PowerShell") {
+        return Some(tool.to_owned());
+    }
+    for (name, words) in commands(cmd) {
+        match name.as_str() {
+            "echo" | "printf" => {}
+            "cat" if words.iter().any(|w| w.starts_with('>') || w.starts_with("1>")) => {
+                if words.iter().any(|w| w.contains("<<")) {
+                    return None;
+                }
+            }
+            _ => return Some(named(name, &words)),
+        }
+    }
+    None
+}
+
 /// The first program a shell command really runs, past `cd`, `rtk` and the like, and the words it was given.
 fn first_command(cmd: &str) -> Option<(String, Vec<&str>)> {
-    for part in cmd.split(['&', ';', '|', '\n']) {
+    commands(cmd).next()
+}
+
+/// Each program of a chain or pipeline, as [`first_command`] reads them.
+fn commands(cmd: &str) -> impl Iterator<Item = (String, Vec<&str>)> {
+    cmd.split(['&', ';', '|', '\n']).filter_map(|part| {
         let mut rest = part.trim_start();
         // `cd <dir>`, also when a newline that separated it from the command was collapsed into a space.
         while let Some(arg) = ["cd ", "Set-Location "].iter().find_map(|c| rest.strip_prefix(c)) {
@@ -180,11 +208,10 @@ fn first_command(cmd: &str) -> Option<(String, Vec<&str>)> {
             rest = arg[end..].trim_start();
         }
         let mut words = rest.split_whitespace().skip_while(|w| matches!(*w, "rtk" | "proxy" | "timeout") || w.contains('=') || w.chars().all(|c| c.is_ascii_digit()));
-        let Some(first) = words.next() else { continue };
+        let first = words.next()?;
         let name = first.trim_matches(['"', '\'']).rsplit(['/', '\\']).next().unwrap_or(first).to_lowercase();
-        return Some((name.strip_suffix(".exe").unwrap_or(&name).to_owned(), words.collect()));
-    }
-    None
+        Some((name.strip_suffix(".exe").unwrap_or(&name).to_owned(), words.collect()))
+    })
 }
 
 /// Marks what [`error_excerpt`] left out.
@@ -415,6 +442,18 @@ mod tests {
             assert_eq!(program("Bash", cmd), want, "{cmd}");
         }
         assert_eq!(program("Read", "C:/x.rs"), "Read");
+    }
+
+    #[test]
+    fn a_huge_output_is_not_put_on_a_command_that_printed_none() {
+        let big = |cmd: &str| signature(Kind::BigOutput, "9", &format!("Bash {cmd}"));
+        assert_eq!(big("cat > a.py <<'EOF' import json EOF python a.py"), None, "where the file ends is lost");
+        assert_eq!(big("cat <<EOF > a.py x EOF"), None);
+        assert_eq!(big("echo == a ; cat a.rs").as_deref(), Some("big|cat"));
+        assert_eq!(big("cat a b > all.txt && rtk grep x all.txt").as_deref(), Some("big|grep"));
+        assert_eq!(big("cat a.rs 2>/dev/null").as_deref(), Some("big|cat"));
+        assert_eq!(big("cat <<EOF a EOF").as_deref(), Some("big|cat"), "printed, not written");
+        assert_eq!(big("echo hi"), None);
     }
 
     #[test]
