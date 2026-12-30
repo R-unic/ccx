@@ -315,13 +315,27 @@ pub enum Verdict {
     Hurt,
 }
 
+/// The most often chance alone may give a difference for it to be called one.
+const CHANCE: f64 = 0.1;
+
+/// Whether `a` hits in `n` sessions against `c` in `m` is too few to be chance: the probability that as few or fewer of
+/// all `a + c` hits land on the first side when the side makes no difference (Fisher's exact test, one side).
+pub(crate) fn unlikely_low(a: u32, n: u32, c: u32, m: u32) -> bool {
+    fn choose(n: u32, k: u32) -> f64 {
+        (0..k).fold(1.0, |x, i| x * f64::from(n - i) / f64::from(i + 1))
+    }
+    let hits = a + c;
+    let ways: f64 = (hits.saturating_sub(m)..=a).map(|x| choose(n, x) * choose(m, hits - x)).sum();
+    ways <= CHANCE * choose(n + m, hits)
+}
+
 impl Hits {
     fn rates(&self) -> (f32, f32) {
         (self.before as f32 / self.before_n.max(1) as f32, self.after as f32 / self.after_n.max(1) as f32)
     }
 
-    /// `None` while there is not enough on either side, or the failure was never seen before (then there is nothing it
-    /// could have lowered, and "0 after" would read as a success).
+    /// `None` while there is not enough on either side, the failure was never seen before (then there is nothing it
+    /// could have lowered, and "0 after" would read as a success), or the difference could well be chance.
     pub fn verdict(&self) -> Option<Verdict> {
         if self.before == 0 || self.before_n < MIN_BEFORE || self.after_n < MIN_JUDGED {
             return None;
@@ -330,13 +344,19 @@ impl Hits {
         let (same_b, same_a) = self.same().rates();
         // Any failure of its program, or any big read of its file type, comes and goes with the work done. Falling, it
         // takes the targeted failure with it; rising says nothing, so only that failure itself can make a change worse.
-        Some(if same_a >= same_b + 0.2 && self.same_after >= 2 {
-            Verdict::Hurt
-        } else if a <= b / 2.0 {
-            Verdict::Helped
-        } else {
-            Verdict::Flat
-        })
+        if same_a >= same_b + 0.2 && self.same_after >= 2 {
+            return unlikely_low(self.same_before, self.before_n, self.same_after, self.after_n).then_some(Verdict::Hurt);
+        }
+        if a <= b / 2.0 {
+            return unlikely_low(self.after, self.after_n, self.before, self.before_n).then_some(Verdict::Helped);
+        }
+        Some(Verdict::Flat)
+    }
+
+    /// Enough was counted on both sides, and the difference is not one a verdict may rest on. Such a change is not to be
+    /// judged by a rougher figure instead.
+    pub fn by_chance(&self) -> bool {
+        self.before > 0 && self.before_n >= MIN_BEFORE && self.after_n >= MIN_JUDGED && self.verdict().is_none()
     }
 
     /// The same figures counting only the very same failure.
@@ -545,7 +565,8 @@ mod tests {
         s.push(seen("source", 20, true));
         let h = measure(&proposal(100), &s).unwrap();
         assert_eq!(h, Hits { before: 3, before_n: 6, after: 1, after_n: 6, ..Hits::default() }, "a huge output of `cat` is any of them, so none is the same one");
-        assert_eq!(h.verdict(), Some(Verdict::Helped));
+        assert_eq!((h.verdict(), h.by_chance()), (None, true), "halved, but by two sessions");
+        assert_eq!(Hits { after: 0, ..h }.verdict(), Some(Verdict::Helped));
         assert_eq!(h.summary(), "hit in 3 of 6 sessions before, 1 of 6 after");
         let mut pending = proposal(100);
         pending.status = Status::Pending;

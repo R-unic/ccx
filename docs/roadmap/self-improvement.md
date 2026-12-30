@@ -12,10 +12,11 @@ against $3,967 for turns.
 
 What has happened with all of this so far is in the [2026-12-29 figures](../findings/self-improvement-2026-12-29.md).
 
-S2 and S3 (measuring the targeted failure, retiring rules) are built; open for them: tune the thresholds further. 37
-changes have a verdict (19 helped, 18 flat) and 8 of 8 removals were accepted.
+S2 and S3 (measuring the targeted failure, retiring rules) are built; open for them: tune the retirement thresholds.
+Since verdicts need a gap too wide for chance ([figures](../findings/verdict-chance-2026-12-30.md)), 16 changes have
+one (2 helped, 14 flat); 8 of 8 removals were accepted.
 S11 (a trial period for a rule) is [built](../design/automation.md#w6-self-improvement-loop); open for it: 5 rules with
-a verdict from both groups, how often a failure is too rare for one, and whether 5 sessions a group is enough to believe.
+a verdict from both groups, and how often a failure is too rare for one.
 S1 (tasks for ccx) is [built](../design/automation.md#w6-self-improvement-loop); open for it: whether real retros file
 good ones (none has yet), and whether tasks get started rather than pile up.
 S8 (a weekly check of ccx's own records) is [built](../findings/self-audit-2026-12-27.md) and has filed 3 tasks in

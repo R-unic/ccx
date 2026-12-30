@@ -127,19 +127,20 @@ pub struct Tally {
 }
 
 impl Tally {
-    /// `None` while a group is small or the failure rare: the user's call.
+    /// `None` while a group is small, the failure rare, or the gap between the groups could well be chance: the
+    /// user's call.
     pub fn verdict(&self) -> Option<Verdict> {
         if self.with_n < MIN_GROUP || self.without_n < MIN_GROUP || self.with.max(self.without) < MIN_HITS {
             return None;
         }
         let (with, without) = (self.with as f32 / self.with_n as f32, self.without as f32 / self.without_n as f32);
-        Some(if with <= without / 2.0 {
-            Verdict::Helped
-        } else if with >= without + 0.2 {
-            Verdict::Hurt
-        } else {
-            Verdict::Flat
-        })
+        if with <= without / 2.0 {
+            return targets::unlikely_low(self.with, self.with_n, self.without, self.without_n).then_some(Verdict::Helped);
+        }
+        if with >= without + 0.2 {
+            return targets::unlikely_low(self.without, self.without_n, self.with, self.with_n).then_some(Verdict::Hurt);
+        }
+        Some(Verdict::Flat)
     }
 
     /// "hit in 1 of 6 sessions with it, 4 of 7 without".
@@ -249,7 +250,8 @@ mod tests {
         seen.push(Seen { id: "never assigned".into(), modified_ms: since, signatures: HashSet::from(["big|cat".to_owned()]) });
         let t = measure(&inbox.items[0], &Log::load(&path), &seen).unwrap();
         assert_eq!(t, Tally { with: 1, with_n: 6, without: 4, without_n: 6 });
-        assert_eq!(t.verdict(), Some(Verdict::Helped));
+        assert_eq!(t.verdict(), None, "one time in eight this is chance");
+        assert_eq!(Tally { with: 0, ..t }.verdict(), Some(Verdict::Helped));
         assert_eq!(t.summary(), "hit in 1 of 6 sessions with it, 4 of 6 without");
     }
 
@@ -262,5 +264,7 @@ mod tests {
         assert_eq!(t(0, 5, 3, 5).verdict(), Some(Verdict::Helped));
         assert_eq!(t(3, 10, 4, 10).verdict(), Some(Verdict::Flat));
         assert_eq!(t(3, 5, 0, 5).verdict(), Some(Verdict::Hurt));
+        assert_eq!(t(1, 5, 3, 5).verdict(), None, "halved, but by two sessions");
+        assert_eq!(t(2, 20, 8, 20).verdict(), Some(Verdict::Helped));
     }
 }

@@ -146,7 +146,9 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
    answers targets the question's label: a session hits it when it asks one with that label again. Corrections,
    interrupts and clashes with other sessions have no signature; a change built only on those shows friction per session as before. A
    verdict needs 3 sessions before, 5 after and the failure seen before: **helped** at half the rate or less, **worse**
-   at 20 points higher. Signatures lean broad, since one that matched too little would make a working rule look unused.
+   at 20 points higher. Either takes a gap that chance alone would give at most 1 time in 10 (Fisher's exact test, one
+   side, [figures](../findings/verdict-chance-2026-12-30.md)); a smaller one gets no verdict, and no friction figure
+   stands in for it. Signatures lean broad, since one that matched too little would make a working rule look unused.
    Broad counts alone can show **helped** but not **worse**: "any `python` failure" or "any big `.rs` read" rises with
    the work done, so **worse** takes a rise of the very same failure (its own message, or a denied call). The row says
    when a rise has none of it.
@@ -258,7 +260,8 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     "1 on trial" and the Self-improvement view lists it under **On trial**, with a tile of its own. The proposal shows
     the failure it targets (step 4's signatures) in both groups,
     "hit in 1 of 6 sessions with it, 4 of 7 without", with a verdict once each group has 5 sessions and one of them hit
-    it 3 times: **helps** at half the rate or less, **fails more** at 20 points higher. A rarer failure gets none. The
+    it 3 times: **helps** at half the rate or less, **fails more** at 20 points higher, each only when the gap is too wide
+    for chance (step 4's test). A rarer failure or a narrower gap gets none, and the trial goes on until you decide. The
     line joins CLAUDE.md only by **Add to CLAUDE.md**, whatever the figures say; **Stop trial** and **Reject** end it,
     and its text cannot be edited meanwhile. After a trial, step 4's "before" ends where the trial began. Not offered for
     a line built only on corrections, interrupts or clashes (nothing to count), nor for one from an escaped bug.

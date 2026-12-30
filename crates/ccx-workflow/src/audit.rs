@@ -225,8 +225,10 @@ pub fn audit(i: &AuditInput) -> Audit {
                     };
                     add(severity, Some(p.id), format!("“{title}” {said}: what it targets was {}.", h.summary()));
                 }
-                // A removal is not a change to judge by friction, and a measured one is judged already.
-                let by_friction = (hits.is_none() && p.kind != ProposalKind::Retire).then(|| Impact::judge(*baseline, (i.after)(p)));
+                // A removal is not a change to judge by friction, and a measured one is judged already, also when what was
+                // counted could be chance.
+                let by_chance = (i.hits)(p).is_some_and(|h| h.by_chance());
+                let by_friction = (hits.is_none() && !by_chance && p.kind != ProposalKind::Retire).then(|| Impact::judge(*baseline, (i.after)(p)));
                 match by_friction.unwrap_or(Impact::TooEarly) {
                     Impact::Helped { before, after } => {
                         st.helped += 1;

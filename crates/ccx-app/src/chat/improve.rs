@@ -1168,7 +1168,7 @@ fn trial_line(tally: Option<&trial::Tally>) -> String {
         Some(Verdict::Helped) => "It helps.".to_owned(),
         Some(Verdict::Hurt) => "Sessions with it fail more.".to_owned(),
         Some(Verdict::Flat) => "No clear difference.".to_owned(),
-        None => format!("No verdict yet: that takes {} sessions each way and the failure in {} of one group. A failure too rare for that is your call.", trial::MIN_GROUP, trial::MIN_HITS),
+        None => format!("No verdict yet: that takes {} sessions each way , the failure in {} of one group, and a gap too wide for chance. A failure too rare for that is your call.", trial::MIN_GROUP, trial::MIN_HITS),
     };
     format!("On trial: {}. {says}", t.summary())
 }
