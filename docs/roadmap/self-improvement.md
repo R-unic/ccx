@@ -10,14 +10,16 @@ of 82 proposals were CLAUDE.md lines, with no skill edit or allow rule and one w
 better evidence, S12 to S14 about better changes. Retros have room to cost more: the 17 in the ledger came to $2.95,
 against $3,967 for turns.
 
-S2 and S3 (measuring the targeted failure, retiring rules) are built; open for them: tune the thresholds once 10+
-changes have a verdict, and see how many removals get accepted.
+What has happened with all of this so far is in the [2026-12-29 figures](../findings/self-improvement-2026-12-29.md).
+
+S2 and S3 (measuring the targeted failure, retiring rules) are built; open for them: tune the thresholds further. 37
+changes have a verdict (19 helped, 18 flat) and 8 of 8 removals were accepted.
 S11 (a trial period for a rule) is [built](../design/automation.md#w6-self-improvement-loop); open for it: 5 rules with
 a verdict from both groups, how often a failure is too rare for one, and whether 5 sessions a group is enough to believe.
 S1 (tasks for ccx) is [built](../design/automation.md#w6-self-improvement-loop); open for it: whether real retros file
-good ones, and whether tasks get started rather than pile up.
-S8 (a weekly check of ccx's own records) is [built](../findings/self-audit-2026-12-27.md); open for it: a run in the
-app when a week is up, and how many of its tasks lead to a fix.
+good ones (none has yet), and whether tasks get started rather than pile up.
+S8 (a weekly check of ccx's own records) is [built](../findings/self-audit-2026-12-27.md) and has filed 3 tasks in
+the app, each fixed since; open for it: whether later weeks' tasks are as good, and noticing that one is fixed.
 
 S9 (learning from escaped bugs) is [built](../design/automation.md#w6-self-improvement-loop); open for it: a proposal
 from a real retro of one gets accepted, what such a retro costs, turning a case into a
@@ -41,13 +43,11 @@ be judged from sessions; open for it: one is changed or removed because of its o
 [first run](../findings/earned-2026-12-28.md) none qualifies), and the token cost of a refusal's extra step.
 
 S15 (a retro per failure) is [built](../design/automation.md#w6-self-improvement-loop); open for it: whether more of its
-proposals are accepted than of session retros (the view counts both; none has run on a real model yet), and whether a
-shell message such as "no such file or directory" is one failure or several
-([figures](../findings/failures-2026-12-28.md)).
+proposals are accepted than of session retros (the view counts both; none has run on a real model yet).
 
-S4 (checks for a rule that is ignored) is [built](../design/automation.md#w6-self-improvement-loop); open for it: a real
-retro proposes a check that gets turned on, it stops a repeat (refusals against calls run anyway are counted per check),
-and whether one refusal a session is enough.
+S4 (checks for a rule that is ignored) is [built](../design/automation.md#w6-self-improvement-loop), and one check from
+a real retro has stopped a repeat; open for it: more of them (8 are offered and not taken), and whether one refusal a
+session is enough.
 
 S5 (work for accepted notes) is [built](../design/automation.md#w6-self-improvement-loop) as **Start a session** and
 **Done**; open for it: **Add to backlog**, once the [backlog runner](backlog.md) has a board to add to (M12.1).
@@ -61,10 +61,8 @@ that still go through the routine, not turns ([figures](../findings/routines-202
 
 Unmeasured, from the [2026-12-25 audit](../findings/retro-audit-2026-12-25.md):
 
-- What a retro costs without MCP schemas: compare `cache_write` on the `retro` lines of `ledger.jsonl` before and after
-  2026-12-25 (10 of the last 14 were 49k to 58k tokens). Done when 5 retros have run since
-  (the first wrote 20.0k tokens, $0.088).
+- What a retro costs without MCP schemas, over 5 retros: after 4, 20k to 23k `cache_write` tokens and $0.09 to $0.11,
+  against 47k to 58k and about $0.22 before.
 - Whether the cleaned evidence gets more proposals accepted, and whether the suggestion thresholds still fit now that
   searches that found nothing are not failures (they were checked with those counted).
-- A `codex exec` retro still starts the MCP servers of the user's Codex config: find a way to leave them out that keeps
-  the model set there.
+- A real `codex exec` retro with the Codex config's MCP servers turned off (checked only with `codex mcp list`).
