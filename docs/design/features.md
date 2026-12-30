@@ -223,5 +223,5 @@ expired login: that access token is renewed by itself.
 
 ## Also
 
-Voice dictation (`ccx-dictate`, Ctrl+Shift+D), Discord Rich Presence (see [../settings.md](../settings.md)), and hot
+Voice dictation (`ccx-dictate`, Ctrl+Shift+D; a failure message clears after 12 s, on a click or on a session switch), Discord Rich Presence (see [../settings.md](../settings.md)), and hot
 reload (`--hot`, Ctrl+Shift+R).
