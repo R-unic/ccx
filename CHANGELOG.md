@@ -2,6 +2,14 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.71.1] - 2026-12-30
+
+### Fixes
+
+- improve: Group a shell message like 'no such file' by the program that printed it (`4230b02`)
+- improve: A check made from huge reads lets a ranged read of the same file run (`114d3d0`)
+- improve: Call an accepted change worse only when the failure it targets rose (`640b6b6`)
+
 ## [0.71.0] - 2026-12-29
 
 ### Features
