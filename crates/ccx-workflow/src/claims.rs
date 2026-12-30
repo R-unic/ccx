@@ -277,6 +277,31 @@ pub fn tally(log: &[Event], keep: impl Fn(&Event) -> bool) -> Tally {
     t
 }
 
+impl Tally {
+    /// Flags answered as wrong: marked so, or sent back with no commit following.
+    pub fn wrong(&self) -> usize {
+        self.dismissed + self.sent.saturating_sub(self.fixed)
+    }
+
+    /// Said when most of what the check flags turns out wrong, once there is enough of it to tell.
+    pub fn warning(&self) -> Option<String> {
+        let answered = self.dismissed + self.sent;
+        (answered >= 10 && self.wrong() * 5 >= answered * 3).then(|| format!("{} of its last {answered} answered flags led to nothing. It may not be worth its runs: turn it off in Settings > Code.", self.wrong()))
+    }
+}
+
+/// (checks that found something, checks) before `at_ms` and since, over the checks `keep` takes: whether a change made
+/// then left less out.
+pub fn around(log: &[Event], keep: impl Fn(&Event) -> bool, at_ms: u64) -> ((usize, usize), (usize, usize)) {
+    let mut sides = ((0, 0), (0, 0));
+    for e in log.iter().filter(|e| e.what == What::Checked && keep(e)) {
+        let side = if e.at_ms > at_ms { &mut sides.1 } else { &mut sides.0 };
+        side.0 += usize::from(!e.missing.is_empty());
+        side.1 += 1;
+    }
+    sides
+}
+
 /// (checks, checks that found something) by the model of the session checked.
 pub fn by_model(log: &[Event], keep: impl Fn(&Event) -> bool) -> BTreeMap<String, (usize, usize)> {
     let mut out: BTreeMap<String, (usize, usize)> = BTreeMap::new();
@@ -350,5 +375,10 @@ mod tests {
         assert!((t.cost_usd - 0.003).abs() < 1e-9);
         assert_eq!(by_model(&log, |_| true).into_iter().collect::<Vec<_>>(), [("opus".to_owned(), (2, 1)), ("sonnet".to_owned(), (1, 1))]);
         assert_eq!(tally(&log, |e| e.model == "sonnet").sent, 0);
+        assert_eq!(around(&log, |_| true, 2), ((1, 2), (1, 1)));
+        assert_eq!(t.warning(), None, "too few to tell");
+        let mostly_wrong = Tally { sent: 4, fixed: 1, dismissed: 6, ..Default::default() };
+        assert!(mostly_wrong.warning().unwrap().starts_with("9 of its last 10"));
+        assert_eq!(Tally { sent: 10, fixed: 8, ..Default::default() }.warning(), None);
     }
 }

@@ -91,6 +91,25 @@ pub(super) struct ImproveData {
     pub promotions: Vec<Candidate>,
     /// Checks pending or in use (by proposal id): what they would have done to past calls, and what they have done.
     pub checks: HashMap<u64, (Replay, Tally)>,
+    /// The commit check's record of this folder ([`ccx_workflow::claims`]).
+    pub claims: Vec<ccx_workflow::claims::Event>,
+}
+
+/// The events of the checks made in folders `here` takes: a check names its folder, what became of it only its id.
+fn claims_of(log: Vec<ccx_workflow::claims::Event>, here: impl Fn(&std::path::Path) -> bool) -> Vec<ccx_workflow::claims::Event> {
+    let ids: HashSet<u64> = log.iter().filter(|e| e.what == ccx_workflow::claims::What::Checked && here(&e.folder)).map(|e| e.id).collect();
+    log.into_iter().filter(|e| ids.contains(&e.id)).collect()
+}
+
+/// What the commit check has been worth here, and a word when that is mostly nothing.
+fn claims_panel(log: &[ccx_workflow::claims::Event]) -> Option<Div> {
+    let t = ccx_workflow::claims::tally(log, |_| true);
+    if t.checked == 0 {
+        return None;
+    }
+    let cost = dollars(t.cost_usd, 3).map(|c| format!(" · {c}")).unwrap_or_default();
+    let line = format!("{} turn{} checked, {} flagged · {} sent back, {} followed by a commit · {} marked not a gap{cost}", t.checked, if t.checked == 1 { "" } else { "s" }, t.flagged, t.sent, t.fixed, t.dismissed);
+    Some(panel("Commit check").child(div().text_sm().child(line)).children(t.warning().map(|w| div().text_xs().text_color(theme::warn()).child(w))))
 }
 
 /// Mean friction over the newest [`AVERAGED`] sessions written after `since_ms` (`sessions` oldest first), with how
@@ -229,6 +248,7 @@ impl ChatView {
         let names = self.workflows.names();
         let inbox = self.improve.inbox.clone();
         let trial_log = self.improve.trial_log.clone();
+        let claims_log = self.check_log.clone();
         cx.spawn(async move |this, cx| {
             let data = cx
                 .background_executor()
@@ -294,7 +314,8 @@ impl ChatView {
                         _ => None,
                     };
                     let audit = ccx_workflow::audit::audit(&ccx_workflow::audit::AuditInput { inbox: &inbox, folder: Some(&want), spend: &spend, now_ms: ccx_workflow::spend::now_ms(), after: &after, hits: &|p| hits.get(&p.id).copied(), check_files: true, check_log: &check_log });
-                    ImproveData { sessions, runs, audit: Some(audit), hits, trials, checks, promotions: ccx_workflow::promote::candidates(&inbox) }
+                    let claims = claims_log.map(|p| claims_of(ccx_workflow::claims::load(&p), |f| ccx_history::project_of(f) == want)).unwrap_or_default();
+                    ImproveData { sessions, runs, audit: Some(audit), hits, trials, checks, claims, promotions: ccx_workflow::promote::candidates(&inbox) }
                 })
                 .await;
             let _ = this.update(cx, |t, cx| {
@@ -641,6 +662,7 @@ impl ChatView {
             .children(self.failures_panel(cx))
             .children(self.promotions_panel(&data.promotions, cx))
             .children(self.escapes_panel(cx))
+            .children(claims_panel(&data.claims))
             .child(div().flex().gap_4().items_start().child(div().flex_1().min_w_0().child(in_use)).child(div().flex_1().min_w_0().child(rejected)))
             .children(self.ccx_tasks_panel(cx))
             .child(self.improve_audit(&data))
@@ -918,6 +940,17 @@ check = \"cargo clippy\"
         assert_eq!(first_after(&d.sessions, 250), Some(3));
         assert_eq!(first_after(&d.sessions, 300), Some(3));
         assert_eq!(first_after(&d.sessions, 10_000), None);
+    }
+
+    #[test]
+    fn only_this_folders_checks_and_what_became_of_them_are_kept() {
+        use ccx_workflow::claims::{Event, What};
+        let checked = |id, folder: &str| Event { id, folder: folder.into(), ..Default::default() };
+        let log = vec![checked(1, "C:/here"), checked(2, "C:/other"), Event::about(What::Sent, 2, 5), Event::about(What::Dismissed, 1, 6)];
+        let kept = claims_of(log, |f| f == std::path::Path::new("C:/here"));
+        assert_eq!(kept.iter().map(|e| (e.id, e.what)).collect::<Vec<_>>(), [(1, What::Checked), (1, What::Dismissed)]);
+        assert!(claims_panel(&[]).is_none());
+        assert!(claims_panel(&kept).is_some());
     }
 
     #[test]

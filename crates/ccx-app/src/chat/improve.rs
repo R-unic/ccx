@@ -1063,6 +1063,8 @@ impl ChatView {
             },
             _ => String::new(),
         };
+        // A change made for work left out of commits has no failure to count: the commit check's flags do that.
+        let baseline = baseline + &self.flags_around(p);
         let open = self.improve_ui.expanded.contains(&id);
         let head = div()
             .flex()
@@ -1093,6 +1095,17 @@ impl ChatView {
                 d.child(ui::button(("imp-revert", id as usize), "Revert", Kind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.revert_proposal(id, cx))))
             });
         div().flex().flex_col().gap_1().child(head).when(open, |d| d.child(proposal_detail(p)))
+    }
+
+    /// " · commit check flagged 3 of 10 before, 1 of 12 since" for an accepted change made for work that was left out.
+    fn flags_around(&self, p: &Proposal) -> String {
+        let PStatus::Accepted { at_unix_ms, .. } = p.status else { return String::new() };
+        let Some(data) = self.improve_ui.data.as_ref().filter(|_| p.evidence.iter().any(|e| e.kind == Signal::Missed)) else { return String::new() };
+        let ((before, of_before), (after, of_after)) = ccx_workflow::claims::around(&data.claims, |_| true, at_unix_ms);
+        if of_before + of_after == 0 {
+            return String::new();
+        }
+        format!(" · commit check flagged {before} of {of_before} before, {after} of {of_after} since")
     }
 
     /// Improvements card in the context panel: a short summary and the way into the Self-improvement view, where
