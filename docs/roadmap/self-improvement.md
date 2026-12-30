@@ -41,8 +41,9 @@ S13 (a learned file map) is not built: replayed, the files named from earlier se
 edited ones, and 15 % of them get edited ([finding](../findings/file-map-2026-12-28.md)).
 
 S14 (savers must earn their place) is [built](../design/automation.md#w6-self-improvement-loop) for the three that can
-be judged from sessions; open for it: one is changed or removed because of its own figures (at the
-[first run](../findings/earned-2026-12-28.md) none qualifies), and the token cost of a refusal's extra step.
+be judged from sessions; open for it: one is changed or removed because of its own figures (none
+[qualifies yet](../findings/earned-2026-12-28.md), though the bulk-output refusal saves only 12 % more than its extra
+steps cost).
 
 S15 (a retro per failure) is [built](../design/automation.md#w6-self-improvement-loop); open for it: whether more of its
 proposals are accepted than of session retros (the view counts both; none has run on a real model yet).

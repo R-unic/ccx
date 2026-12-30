@@ -280,7 +280,10 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     are read for what each saver did: the bulk-output refusal, read-dedup and ccx's output filter. A firing is undone
     when a later call fetched what was held back: the refused command run again, or as many characters fetched from its
     files within 6 calls; a refused file read within 3; a saved full output opened. One that fired 10 times or more and
-    was undone 40 % of the time or more becomes a task for ccx with its figures; its removal or change is then a
+    was undone 40 % of the time or more becomes a task for ccx with its figures. So does the bulk-output refusal when its
+    extra steps cost more than it saved: each refusal is priced as one more request the size of the one that made the
+    call, the saving as the held-back text never written to the cache nor re-read by the session's later requests, both
+    in input tokens (a cache write 1.25, a read 0.1, output 5) at 4 characters a token; its removal or change is then a
     developer's call. Commit and lock guards are not judged: a clash that was prevented leaves nothing to count. A filter
     bypass typed up front (`CCX_RAW=1`, `rtk proxy`) cannot be told from rtk's and is not counted. The example
     `self_audit` prints the three tallies ([first figures](../findings/earned-2026-12-28.md)).

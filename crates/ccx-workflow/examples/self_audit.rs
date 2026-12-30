@@ -11,7 +11,7 @@ fn main() {
     if let Some(sessions) = ccx_history::LocalBackend::default_dir() {
         let tallies = ccx_workflow::earned::tally_files(&sessions, now);
         for t in tallies.all() {
-            println!("{}: fired {}, undone {}, held {} characters, {} then fetched", t.name, t.fired, t.undone, t.held, t.fetched);
+            println!("{}: fired {}, undone {}, held {} characters, {} then fetched; in input tokens its extra steps cost {} and it saved {}", t.name, t.fired, t.undone, t.held, t.fetched, t.cost, t.saved);
         }
         found.extend(tallies.findings());
     }

@@ -39,6 +39,10 @@ pub struct Tally {
     /// Characters held back and characters then fetched, where the refusal says how big it was (bulk output).
     pub held: u64,
     pub fetched: u64,
+    /// What the refusals' extra requests cost, and what keeping the text out saved on the requests after, both in
+    /// input-token equivalents ([`weigh`]). `saved` is negative when more was fetched than was held back.
+    pub cost: u64,
+    pub saved: i64,
     /// When each undoing happened (unix ms).
     pub undone_at: Vec<u64>,
 }
@@ -66,7 +70,19 @@ struct Call {
     result: String,
     error: bool,
     at: u64,
+    /// Which of the session's requests made the call.
+    request: usize,
 }
+
+/// One request to the model, priced in input tokens: a cache write costs 1.25 of them, a cache read 0.1, an output
+/// token 5 (Anthropic's price ratios).
+fn weigh(usage: &Value) -> u64 {
+    let n = |k: &str| usage[k].as_u64().unwrap_or(0) as f64;
+    (n("input_tokens") + 1.25 * n("cache_creation_input_tokens") + 0.1 * n("cache_read_input_tokens") + 5.0 * n("output_tokens")) as u64
+}
+
+/// Characters in a token, roughly.
+const CHARS_PER_TOKEN: f64 = 4.0;
 
 struct Bulk {
     call: usize,
@@ -76,12 +92,14 @@ struct Bulk {
     fetched: u64,
     again: bool,
     at: u64,
+    /// Requests of the session after the refused one.
+    after: usize,
 }
 
 impl Tallies {
     /// Take one session's transcript.
     pub fn read(&mut self, transcript: &str) {
-        let calls = calls(transcript);
+        let (calls, requests) = calls(transcript);
         let mut bulk: Vec<Bulk> = Vec::new();
         let mut refused: Vec<(usize, String, u64)> = Vec::new();
         let mut saved: Vec<String> = Vec::new();
@@ -118,15 +136,20 @@ impl Tallies {
             if !self.seen.insert(c.id.clone()) {
                 continue;
             }
+            // The extra step is a request as large as the one that made the refused call.
+            let step = requests.get(c.request).copied().unwrap_or(0);
             if let Some(rest) = held {
                 // "21k characters into the context (a.md, b.rs). Search first…"
                 let k: u64 = rest.split('k').next().and_then(|k| k.parse().ok()).unwrap_or(0);
                 let files = rest.split_once('(').and_then(|x| x.1.split_once("). ")).map(|x| x.0).unwrap_or_default();
                 let files = files.split(", ").map(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).trim_start_matches('*').to_owned()).filter(|f| !f.is_empty()).collect();
                 self.bulk.fired += 1;
-                bulk.push(Bulk { call: n, command: command.unwrap_or_default().to_owned(), files, held: k * 1000, fetched: 0, again: false, at: c.at });
+                self.bulk.cost += step;
+                let after = requests.len().saturating_sub(c.request.saturating_add(1));
+                bulk.push(Bulk { call: n, command: command.unwrap_or_default().to_owned(), files, held: k * 1000, fetched: 0, again: false, at: c.at, after });
             } else if dedup {
                 self.dedup.fired += 1;
+                self.dedup.cost += step;
                 refused.push((n, target.rsplit('/').next().unwrap_or(&target).to_owned(), c.at));
             } else if let Some(file) = ccx_saved(&c.result) {
                 self.filter.fired += 1;
@@ -142,6 +165,9 @@ impl Tallies {
     fn close(&mut self, b: Bulk) {
         self.bulk.held += b.held;
         self.bulk.fetched += b.fetched;
+        // Kept out, it was neither written to the cache nor read from it again by each later request.
+        let kept = (b.held as f64 - b.fetched as f64) / CHARS_PER_TOKEN;
+        self.bulk.saved += (kept * (1.25 + 0.1 * b.after as f64)) as i64;
         if b.again || (b.held > 0 && b.fetched >= b.held) {
             undo(&mut self.bulk, b.at);
         }
@@ -151,17 +177,19 @@ impl Tallies {
         [&self.bulk, &self.dedup, &self.filter]
     }
 
-    /// A task for each feature that is undone too often to pay.
+    /// A task for each feature that is undone too often to pay, or whose extra steps cost more than it saved.
     pub fn findings(&self) -> Vec<Finding> {
         self.all()
             .into_iter()
-            .filter(|t| t.fired >= MIN_FIRED && t.undone * 100 >= t.fired * UNDONE_PERCENT)
+            // Only the bulk-output refusal knows the size of what it holds back, so only its saving can be priced.
+            .filter(|t| t.fired >= MIN_FIRED && (t.undone * 100 >= t.fired * UNDONE_PERCENT || (t.held > 0 && t.cost > 0 && t.saved < t.cost as i64)))
             .map(|t| {
                 let size = if t.held > 0 { format!(" It held back about {}k characters and {}k were then fetched.", t.held / 1000, t.fetched / 1000) } else { String::new() };
+                let priced = if t.held > 0 { format!(" In input tokens, the extra steps cost about {}k and keeping the text out saved about {}k.", t.cost / 1000, t.saved / 1000) } else { String::new() };
                 Finding {
                     key: format!("earned:{}", t.name),
                     title: format!("The {} does not earn its place", t.name),
-                    detail: format!("In the last 30 days it held output back {} times, and {} of those were fetched after all.{size} Each of those cost a step: narrow it, or remove it.", t.fired, t.undone),
+                    detail: format!("In the last 30 days it held output back {} times, and {} of those were fetched after all.{size}{priced} Each refusal costs a step: narrow it, or remove it.", t.fired, t.undone),
                     examples: Vec::new(),
                     times: t.undone_at.clone(),
                     min: MIN_UNDONE,
@@ -183,37 +211,48 @@ fn ccx_saved(result: &str) -> Option<&str> {
     (path.contains("/ccx/tee/") || path.contains("\\ccx\\tee\\")).then(|| path.rsplit(['/', '\\']).next().unwrap_or(path))
 }
 
-/// The main conversation's finished tool calls, in the order their results came.
-fn calls(transcript: &str) -> Vec<Call> {
-    let mut pending: HashMap<String, (String, Value)> = HashMap::new();
+/// The main conversation's finished tool calls, in the order their results came, and what each of its requests cost.
+fn calls(transcript: &str) -> (Vec<Call>, Vec<u64>) {
+    let mut pending: HashMap<String, (String, Value, usize)> = HashMap::new();
     let mut out = Vec::new();
-    for line in transcript.lines().filter(|l| l.contains("\"tool_use\"") || l.contains("\"tool_result\"")) {
+    // A request spans several lines, each repeating its usage under its message's id.
+    let (mut requests, mut last_message): (Vec<u64>, String) = (Vec::new(), String::new());
+    for line in transcript.lines().filter(|l| l.contains("\"tool_use\"") || l.contains("\"tool_result\"") || l.contains("\"usage\"")) {
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
         if v["isSidechain"] == true {
             continue;
         }
         let at = v["timestamp"].as_str().and_then(ccx_history::speed::parse_ts).unwrap_or(0);
+        if let (usage @ Value::Object(_), Some(id)) = (&v["message"]["usage"], v["message"]["id"].as_str()) {
+            if id != last_message {
+                last_message = id.to_owned();
+                requests.push(weigh(usage));
+            } else if let Some(r) = requests.last_mut() {
+                // Output tokens grow while the message streams.
+                *r = weigh(usage).max(*r);
+            }
+        }
         for b in v["message"]["content"].as_array().into_iter().flatten() {
             match b["type"].as_str() {
                 Some("tool_use") => {
                     let id = b["id"].as_str().unwrap_or_default().to_owned();
-                    pending.insert(id, (b["name"].as_str().unwrap_or_default().to_owned(), b["input"].clone()));
+                    pending.insert(id, (b["name"].as_str().unwrap_or_default().to_owned(), b["input"].clone(), requests.len().wrapping_sub(1)));
                 }
                 Some("tool_result") => {
                     let id = b["tool_use_id"].as_str().unwrap_or_default();
-                    let Some((name, input)) = pending.remove(id) else { continue };
+                    let Some((name, input, request)) = pending.remove(id) else { continue };
                     let result = match &b["content"] {
                         Value::String(s) => s.clone(),
                         Value::Array(a) => a.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n"),
                         _ => String::new(),
                     };
-                    out.push(Call { id: id.to_owned(), name, input, result, error: b["is_error"] == true, at });
+                    out.push(Call { id: id.to_owned(), name, input, result, error: b["is_error"] == true, at, request });
                 }
                 _ => {}
             }
         }
     }
-    out
+    (out, requests)
 }
 
 /// Tally the sessions under `projects` (the CLI's history folder) written in the last [`WINDOW_MS`]. Only files that
@@ -282,6 +321,32 @@ mod tests {
         // Asking again and being turned away fetches nothing.
         t.read(&(refusal("11", "cat c.rs", "c.rs") + &call("12", "Bash", json!({ "command": "cat c.rs" }), &half.repeat(2), true)));
         assert_eq!((t.bulk.fired, t.bulk.undone), (5, 2));
+    }
+
+    /// Each request's usage is on its lines; the refused one's size is what the extra step cost.
+    #[test]
+    fn a_refusal_that_is_never_undone_can_still_cost_more_than_it_saves() {
+        let session = |i: u32, context: u64, later: usize| {
+            let usage = |id: String, read: u64| json!({ "type": "assistant", "message": { "id": id, "usage": { "cache_read_input_tokens": read, "output_tokens": 100 }, "content": [] } }).to_string() + "\n";
+            let mut lines = usage(format!("m{i}"), context) + &usage(format!("m{i}"), context);
+            lines += &refusal(&format!("r{i}"), "cat a.md", "a.md");
+            for r in 0..later {
+                lines += &usage(format!("m{i}-{r}"), context);
+            }
+            lines
+        };
+        // 21k characters are about 5250 tokens: written once and never read again, against a re-read of 200k tokens.
+        let mut dear = Tallies::default();
+        let mut cheap = Tallies::default();
+        for i in 0..MIN_FIRED {
+            dear.read(&session(i, 200_000, 0));
+            cheap.read(&session(i, 20_000, 20));
+        }
+        assert_eq!((dear.bulk.cost, dear.bulk.saved), (u64::from(MIN_FIRED) * 20_500, i64::from(MIN_FIRED) * 6_562));
+        assert_eq!(cheap.bulk.cost, u64::from(MIN_FIRED) * 2_500);
+        assert_eq!(cheap.findings(), []);
+        let f = dear.findings();
+        assert!(f.len() == 1 && f[0].detail.contains("cost about 205k and keeping the text out saved about 65k"), "{f:?}");
     }
 
     #[test]
