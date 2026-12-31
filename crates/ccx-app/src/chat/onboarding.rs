@@ -23,7 +23,17 @@ pub(super) struct Tool {
 pub(super) struct Detected {
     pub claude: Tool,
     pub codex: Tool,
+    /// Whether `codex` was asked who is signed in: only once ChatGPT is in use, so `codex.signed_in` means nothing
+    /// until then.
+    pub codex_asked: bool,
     pub local: Probe,
+}
+
+impl Detected {
+    /// Codex is installed but was not started, so its sign-in is unknown.
+    pub(super) fn codex_unchecked(&self) -> bool {
+        self.codex.installed && !self.codex_asked
+    }
 }
 
 /// `claude auth status` prints JSON with `"loggedIn": true`. Nothing else in it is read.
@@ -38,7 +48,7 @@ fn ask(spec: SpawnSpec) -> Option<(bool, String)> {
     Some((o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned()))
 }
 
-fn detect(claude: std::path::PathBuf) -> Detected {
+fn detect(claude: std::path::PathBuf, ask_codex: bool) -> Detected {
     let claude_tool = if claude.as_os_str().is_empty() {
         Tool { installed: false, signed_in: false }
     } else {
@@ -48,10 +58,10 @@ fn detect(claude: std::path::PathBuf) -> Detected {
         }
     };
     let codex_tool = match ccx_proc::resolve_program("codex") {
-        Some(p) => Tool { installed: true, signed_in: ask(SpawnSpec::new(p).args(["login", "status"])).is_some_and(|(ok, _)| ok) },
+        Some(p) => Tool { installed: true, signed_in: ask_codex && ask(SpawnSpec::new(p).args(["login", "status"])).is_some_and(|(ok, _)| ok) },
         None => Tool { installed: false, signed_in: false },
     };
-    Detected { claude: claude_tool, codex: codex_tool, local: local_models::probe() }
+    Detected { claude: claude_tool, codex: codex_tool, codex_asked: ask_codex, local: local_models::probe() }
 }
 
 /// State of the card. Everything is behind `Arc`/atomics so the card can start work from `&self` while drawing.
@@ -88,11 +98,11 @@ impl ChatView {
             return;
         }
         *self.onboard.detected.lock().unwrap() = None;
-        let (slot, w, claude) = (self.onboard.detected.clone(), self.waker.clone(), self.opts.claude.clone());
+        let (slot, w, claude, ask_codex) = (self.onboard.detected.clone(), self.waker.clone(), self.opts.claude.clone(), self.codex_used);
         std::thread::Builder::new()
             .name("ccx-onboard-detect".into())
             .spawn(move || {
-                let d = detect(claude);
+                let d = detect(claude, ask_codex);
                 *slot.lock().unwrap() = Some(d);
                 w.wake();
             })
@@ -329,6 +339,7 @@ impl ChatView {
             let (status, tool) = match (&detected, key) {
                 (None, _) => ("Checking…".to_owned(), None),
                 (Some(d), "claude") => (tool_status(d.claude, "Install Claude Code to use it here"), Some(d.claude)),
+                (Some(d), "codex") if d.codex_unchecked() => ("Installed".to_owned(), None),
                 (Some(d), "codex") => (tool_status(d.codex, "Install Codex to use ChatGPT here"), Some(d.codex)),
                 (Some(d), _) => (
                     match &d.local {
@@ -392,6 +403,9 @@ impl ChatView {
                     }))
                 }))
                 .children(sign_in)
+                .children((key == "codex" && detected.as_ref().is_some_and(Detected::codex_unchecked)).then(|| {
+                    ui::button(("onb-check", i), "Check sign-in", ui::Kind::Secondary).text_xs().tooltip(ui::tip("Asks Codex who is signed in, which starts it")).on_click(cx.listener(|this, _, _, cx| this.use_codex(cx)))
+                }))
         });
         let finish_picks = picks.clone();
         Some(

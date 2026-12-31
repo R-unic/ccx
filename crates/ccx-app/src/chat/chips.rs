@@ -76,10 +76,11 @@ impl ChatView {
         .detach();
     }
 
-    /// Read the models the Codex login can use, once, on a worker thread (it starts `codex` for a moment). Never in
-    /// tests (they would start a real `codex`); the mock stands in under `--mock`.
+    /// Read the models the Codex login can use, once, on a worker thread (it starts `codex` for a moment), and only
+    /// once ChatGPT is in use: opening the model list in a Claude-only run starts nothing. Never in tests (they would
+    /// start a real `codex`); the mock stands in under `--mock`.
     fn load_codex_models(&mut self, cx: &mut Context<Self>) {
-        if self.codex_models.is_some() || self.codex_listing || cfg!(test) {
+        if self.codex_models.is_some() || self.codex_listing || !self.codex_used || cfg!(test) {
             return;
         }
         let Some(codex) = self.codex_for(self.codex_login) else { return };

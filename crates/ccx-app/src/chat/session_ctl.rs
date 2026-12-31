@@ -261,7 +261,7 @@ impl ChatView {
         self.start_session(true);
     }
 
-    /// Look Codex's hook trust up when ccx starts, for each ChatGPT login in use. A cold Codex takes about 8 s to answer,
+    /// Look Codex's hook trust up once ChatGPT is in use, for each of its logins. A cold Codex takes about 8 s to answer,
     /// and a message sent before the answer is known runs a lookup of its own with the window frozen.
     pub(super) fn warm_codex_trust(&self) {
         let env = self.spawn_env();
@@ -611,6 +611,7 @@ impl ChatView {
             }
         }
         step("pump: prewarm");
+        self.note_codex_use(cx);
         self.prewarm();
         let was_active = self.turn_active;
         step("pump: shown session");

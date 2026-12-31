@@ -489,6 +489,8 @@ pub struct ChatView {
     codex_models: Option<Vec<ccx_proto::codex::CodexModel>>,
     /// A background read of `codex_models` is running.
     codex_listing: bool,
+    /// ChatGPT was used in this run of ccx. Until then nothing starts a `codex` process (`use_codex` sets it).
+    codex_used: bool,
     /// The ChatGPT model picked for this session (`None`: the thread's own, or the login's default for a new one).
     codex_model: Option<String>,
     /// The reasoning effort picked for Codex sessions (`None`: the model's default). Kept apart from the Claude
@@ -1367,6 +1369,7 @@ impl ChatView {
             local_polling: false,
             codex_models: None,
             codex_listing: false,
+            codex_used: false,
             codex_model: None,
             codex_effort: None,
             codex_login: 0,
@@ -1505,7 +1508,6 @@ impl ChatView {
         this.worktree = this.settings.worktree_default();
         this.launch = defaults::LaunchFlags::of(&this.opts, &this.settings);
         this.refresh_saved(cx);
-        this.warm_codex_trust();
         this.load_recent_folders(cx);
         this.watch_self_audit(cx);
         if !cfg!(test) && !this.opts.claude.file_stem().is_some_and(|s| s == "mock-claude") {

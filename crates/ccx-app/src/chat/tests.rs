@@ -644,6 +644,23 @@ fn warm_blank_claude_session_switches_to_chatgpt_in_place(cx: &mut TestAppContex
     }
 }
 
+/// `codex` is not started until ChatGPT is used in this run: a Claude-only run has it off, whatever ran before.
+#[gpui::test]
+fn codex_stays_unused_until_a_chatgpt_session_is_on_screen(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("simple", None)));
+    view.update(cx, |v, _| v.state.set_agent_key("earlier", "codex"));
+    wait_for(&view, cx, "warm process", |v| v.session.is_some());
+    view.read_with(cx, |v, _| {
+        assert!(!v.codex_used, "a ChatGPT session in an earlier run does not count");
+        assert!(v.offers_chatgpt_history(), "so the list offers to show it");
+    });
+    view.update(cx, |v, cx| v.use_agent_here(ccx_session::Agent::Codex, cx));
+    wait_for(&view, cx, "ChatGPT in use", |v| v.codex_used);
+    view.update(cx, |v, cx| v.use_agent_here(ccx_session::Agent::Claude, cx));
+    view.read_with(cx, |v, _| assert!(v.codex_used && !v.offers_chatgpt_history(), "it stays in use"));
+}
+
 /// A started ChatGPT session cannot change agent, so picking a Claude model opens a new Claude session in its folder.
 #[gpui::test]
 fn claude_pick_in_started_chatgpt_session_opens_new_session(cx: &mut TestAppContext) {

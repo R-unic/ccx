@@ -168,6 +168,7 @@ impl ChatView {
             return cx.notify();
         }
         self.save_state();
+        self.use_codex(cx);
         self.provider_sign_in_login(id, false);
         cx.notify();
     }

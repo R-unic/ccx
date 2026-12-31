@@ -26,14 +26,39 @@ pub(super) fn is_codex_thread(path: &std::path::Path) -> bool {
 }
 
 impl ChatView {
-    /// Each login's Codex (Codex's own first) when saved ChatGPT threads should be listed: ChatGPT is the chosen agent
-    /// or a session ran on it. Never in tests, where nobody asked for the list.
+    /// Each login's Codex (Codex's own first), once ChatGPT was used in this run of ccx: until then nothing starts
+    /// `codex` to list saved threads or look hook trust up. Never in tests, where nobody asked for the list.
     pub(super) fn codex_programs(&self) -> Vec<(u32, Codex)> {
-        let used = self.settings.agent == ccx_session::Agent::Codex || self.state.agents.values().any(|k| k == "codex");
-        if cfg!(test) || !used {
+        if cfg!(test) || !self.codex_used {
             return Vec::new();
         }
         self.chatgpt_login_ids().into_iter().filter_map(|n| Some((n, self.codex_for(n)?))).collect()
+    }
+
+    /// A ChatGPT session on screen or running counts as using ChatGPT. Called once per frame, so every way of getting
+    /// one (the default agent, a pick, a saved thread, a workflow, a hot reload) is covered.
+    pub(super) fn note_codex_use(&mut self, cx: &mut Context<Self>) {
+        let codex = ccx_session::Agent::Codex;
+        if !self.codex_used && (self.agent == codex || self.parked.iter().any(|p| p.agent == codex)) {
+            self.use_codex(cx);
+        }
+    }
+
+    /// ChatGPT is in use from here on: look its hook trust up ahead of the first message, list its saved threads and
+    /// ask who is signed in the next time that is shown.
+    pub(super) fn use_codex(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.codex_used, true) {
+            return;
+        }
+        self.warm_codex_trust();
+        self.refresh_saved(cx);
+        self.provider_recheck();
+        cx.notify();
+    }
+
+    /// Whether the sidebar offers to list saved ChatGPT threads: some exist and `codex` was not started for them yet.
+    pub(super) fn offers_chatgpt_history(&self) -> bool {
+        !self.codex_used && self.state.agents.values().any(|k| k == "codex")
     }
 
     /// The `codex` program, if there is one. The mock stands in under `--mock` and in tests.

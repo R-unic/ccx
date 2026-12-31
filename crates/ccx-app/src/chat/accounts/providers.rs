@@ -109,8 +109,11 @@ impl ChatView {
     /// One ChatGPT login: who is signed in with plan and usage, whether new sessions use it, and its buttons.
     fn chatgpt_login_card(&self, id: u32, codex: Option<Tool>, cx: &mut Context<Self>) -> Div {
         let status = self.login_status(id);
+        // Until ChatGPT is in use `codex` is not started, so who is signed in is unknown.
+        let unchecked = !self.codex_used && codex.is_some_and(|t| t.installed);
         // Codex's own login: whether `codex` is installed and signed in comes from the CLI itself.
         let (line, signed_in) = match (id, codex) {
+            _ if unchecked => ("Not checked: Codex is not started until you use ChatGPT".to_owned(), None),
             (0, None) => ("Checking…".to_owned(), None),
             (0, Some(t)) if !t.installed || !t.signed_in => (tool_status(t, "Install Codex (`npm i -g @openai/codex`) to use ChatGPT here"), Some(t.signed_in)),
             (0, Some(_)) if status.as_ref().is_none_or(|s| s.account.is_none() && s.error.is_none()) => ("Signed in".to_owned(), Some(true)),
@@ -145,7 +148,19 @@ impl ChatView {
                 .gap_3()
                 .child(div().flex_1().min_w_0().flex().flex_col().child(title).child(div().min_w_0().truncate().text_xs().text_color(theme::dim()).child(ui::ellipsis(line))))
                 .children(installed.then_some(use_here))
-                .children(if installed { self.chatgpt_buttons(id, signed_in, cx) } else { vec![] })
+                .children(if !installed {
+                    vec![]
+                } else if unchecked {
+                    vec![ui::button(("chatgpt-check", n), "Check sign-in", ui::Kind::Secondary)
+                        .tooltip(ui::tip("Asks Codex who is signed in, which starts it"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.use_codex(cx);
+                            this.refresh_logins();
+                        }))
+                        .into_any_element()]
+                } else {
+                    self.chatgpt_buttons(id, signed_in, cx)
+                })
                 .children(remove),
         );
         let waiting = self.provider_signing_login() == Some(id);
@@ -161,7 +176,9 @@ impl ChatView {
     /// Opening the page asks the CLIs again, so a login done in a terminal shows up.
     pub(in crate::chat) fn accounts_page_opened(&self) {
         self.provider_recheck();
-        self.refresh_logins();
+        if self.codex_used {
+            self.refresh_logins();
+        }
     }
 
     /// Subtitle of the page: counts per provider.
@@ -218,7 +235,8 @@ impl ChatView {
 
     fn chatgpt_section(&self, tools: Option<&Detected>, cx: &mut Context<Self>) -> Div {
         let codex = tools.map(|d| d.codex);
-        let mut col = div().flex().flex_col().gap_2().child(heading("ChatGPT", "OpenAI logins through Codex · each keeps its own conversations", state_chip(codex)));
+        let chip = if tools.is_some_and(Detected::codex_unchecked) { pages::chip("Not checked", theme::dim()) } else { state_chip(codex) };
+        let mut col = div().flex().flex_col().gap_2().child(heading("ChatGPT", "OpenAI logins through Codex · each keeps its own conversations", chip));
         for id in self.chatgpt_login_ids() {
             col = col.child(self.chatgpt_login_card(id, codex, cx));
         }

@@ -740,6 +740,20 @@ impl ChatView {
                                 this.codex_limit += chatgpt_history::CODEX_PAGE;
                                 this.refresh_saved(cx);
                             }))
+                    }))
+                    // Saved ChatGPT threads are asked of `codex`, which is not started until ChatGPT is used.
+                    .children((!searching && self.offers_chatgpt_history()).then(|| {
+                        div()
+                            .id("saved-codex-show")
+                            .w_full()
+                            .px_2()
+                            .py_1()
+                            .rounded(ui::radius(8.))
+                            .cursor_pointer()
+                            .hover(|d| d.bg(theme::hover_bg()))
+                            .tooltip(ui::tip("Lists saved ChatGPT sessions, which starts Codex"))
+                            .child(ui::spaced_glyph("Show ChatGPT sessions", 12., theme::sidebar_dim()))
+                            .on_click(cx.listener(|this, _, _, cx| this.use_codex(cx)))
                     })),
             ).child(ui::scrollbar("saved", self.scrolls.saved.clone())))
             .child(self.page_buttons(cx))

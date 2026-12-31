@@ -348,7 +348,8 @@ attached images, so their full-size view has no caption there. A ChatGPT thread 
   status from `codex login status`, Sign in through `codex login`, no list or switching). Each heading has a state chip. While a ChatGPT sign-in
   waits, the card shows the page link the CLI printed (Open, Copy link) and, for **Use a code** (`codex login
   --device-auth`, which opens no browser), the one-time code with Copy code. **Sign out** runs `codex logout`.
-  Opening the page re-asks both CLIs. ccx never reads either login.
+  Opening the page re-asks both CLIs; `codex` only once ChatGPT is in use in this run, and until then the section reads
+  "Not checked" with a **Check sign-in** button ([agents](agents.md#saved-chatgpt-conversations)). ccx never reads either login.
 - **Switch** always asks first and shows the exact command.
 - **Remove** (✕ on a non-active account) asks first, then runs `cswap remove <n>` and answers its `[y/N]` prompt. cswap
   exits 0 when it cancels, so success is checked by re-listing. The active account has no remove button: switch away

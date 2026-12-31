@@ -79,7 +79,8 @@ the bulk-output hook (they act on Claude's `Read`), and edits made through shell
 - **First run.** Until answered or skipped (`onboarded` in settings; a settings file from before it counts as answered), the
   start screen shows a card: which of Claude Code, ChatGPT (Codex) and local models you use, whether each CLI is installed and
   signed in (`claude auth status`, `codex login status`; only the yes/no is read), and a Sign in button that runs the CLI's own
-  `claude auth login` / `codex login` hidden and opens the printed URL. More accounts are added on the Accounts page.
+  `claude auth login` / `codex login` hidden and opens the printed URL. Codex's status is asked only after **Check sign-in**
+  ([when `codex` is started](#saved-chatgpt-conversations)). More accounts are added on the Accounts page.
 
 ## Codex protocol layer (built 2026-12-18)
 
@@ -156,8 +157,17 @@ the first sandboxed command can take about a minute. a `fileChange` item and an 
 ## Saved ChatGPT conversations
 
 Codex keeps them; ccx asks its app-server (`ccx_session::codex_history`) and never reads `~/.codex`. One hidden server per login is
-kept for these calls, so only the first pays the start. All of it runs on worker threads, and only once ChatGPT is the chosen
-agent or a session has used it, so a Claude-only user never starts `codex`.
+kept for these calls, so only the first pays the start. All of it runs on worker threads.
+
+**`codex` is not started until ChatGPT is used in this run of ccx**, whatever earlier runs did. It is in use once a ChatGPT
+session is on screen or running (the default `agent` is `codex`, a pick in the model list, a workflow), or after **Show
+ChatGPT sessions** at the end of the sidebar list, **Check sign-in** on the Accounts page or first-run card, or **Add a
+login**. It then stays in use until ccx closes. Until then:
+
+- saved ChatGPT sessions are not listed (the sidebar offers **Show ChatGPT sessions** if any ran before) or searched;
+- the model list shows one "ChatGPT (Codex)" row instead of the login's models;
+- the Accounts page and first-run card say whether `codex` is installed, but not who is signed in;
+- hook trust is not looked up.
 
 - **List.** `thread/list` for the project's folder and its separate copies, merged with the Claude sessions by recency. **Show
   older ChatGPT sessions** at the end of the list loads 30 more. Pins, rename, archive and order work as for any row. A
