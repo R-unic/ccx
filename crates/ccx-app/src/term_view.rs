@@ -55,7 +55,7 @@ impl EventEmitter<TermEvent> for TerminalView {}
 
 /// Keys the app binds globally that a shell wants for itself. Bound to nothing inside the terminal's key context so
 /// they reach it as typed keys; Ctrl+` and the window-level shortcuts still work.
-pub const KEYS_FOR_SHELL: [&str; 8] = ["escape", "ctrl-b", "shift-tab", "ctrl-l", "ctrl-n", "ctrl-j", "ctrl-k", "ctrl-c"];
+pub const KEYS_FOR_SHELL: [&str; 9] = ["escape", "ctrl-b", "shift-tab", "ctrl-l", "ctrl-n", "ctrl-j", "ctrl-k", "ctrl-c", "ctrl-w"];
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(KEYS_FOR_SHELL.map(|k| KeyBinding::new(k, NoAction, Some("Terminal"))));

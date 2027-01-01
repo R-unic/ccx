@@ -187,6 +187,10 @@ impl Render for ChatView {
                     this.close_bg_output(cx);
                 } else if this.close_dialog(w, cx) {
                     // It covers the cards below, so it goes before them.
+                } else if this.confirm_close == Some(this.uid) {
+                    // Calls off a Ctrl+W on a busy session, and must not answer its card or stop its turn.
+                    this.confirm_close = None;
+                    cx.notify();
                 } else if this.ask_showing() {
                     this.ask_decline(w, cx);
                 } else if this.plan_showing() {
@@ -228,6 +232,7 @@ impl Render for ChatView {
             .on_action(cx.listener(|this, _: &NextSession, _, cx| this.step_session(1, cx)))
             .on_action(cx.listener(|this, _: &PrevSession, _, cx| this.step_session(-1, cx)))
             .on_action(cx.listener(|this, _: &NextAttention, _, cx| this.jump_to_attention(cx)))
+            .on_action(cx.listener(|this, _: &CloseSession, w, cx| this.close_focused(w, cx)))
             .on_action(cx.listener(|this, _: &CycleMode, _, cx| this.cycle_mode(cx)))
             .on_action(cx.listener(|this, _: &FocusComposer, w, cx| w.focus(&this.composer.focus_handle(cx))))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))

@@ -1455,6 +1455,33 @@ fn step_and_attention_jump(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |v, _| v.uid), a);
 }
 
+/// Ctrl+W closes the session on screen: a dialog over it goes first, a busy one takes a second press, and a lone
+/// blank one stays.
+#[gpui::test]
+fn ctrl_w_closes_the_session_on_screen(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, multi_opts("perm_edit", None)));
+    cx.update(|_, cx| cx.bind_keys([gpui::KeyBinding::new("ctrl-w", CloseSession, None), gpui::KeyBinding::new("escape", Interrupt, None)]));
+    cx.update(|w, cx| w.focus(&view.read(cx).composer.focus_handle(cx)));
+    let a = view.read_with(cx, |v, _| v.uid);
+    cx.simulate_keystrokes("ctrl-w");
+    assert_eq!(view.read_with(cx, |v, _| v.uid), a, "nothing to close");
+    view.update(cx, |v, cx| v.submit("edit it".into(), cx));
+    wait_for(&view, cx, "permission", |v| !v.transcript.permissions.is_empty());
+    view.update(cx, |v, _| v.settings_open = true);
+    cx.simulate_keystrokes("ctrl-w");
+    view.read_with(cx, |v, _| assert!(!v.settings_open && v.uid == a && v.confirm_close.is_none()));
+    cx.simulate_keystrokes("ctrl-w");
+    view.read_with(cx, |v, _| assert!(v.uid == a && v.confirm_close == Some(a), "busy: asked first"));
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |v, _| assert!(v.uid == a && v.confirm_close.is_none() && !v.transcript.permissions.is_empty(), "called off, card untouched"));
+    cx.simulate_keystrokes("ctrl-w ctrl-w");
+    view.read_with(cx, |v, _| {
+        assert_ne!(v.uid, a);
+        assert_eq!(v.live_rows().len(), 1);
+    });
+}
+
 /// X3 and X4: the background indexer feeds the search overlay and the token history.
 #[gpui::test]
 fn search_overlay_and_token_history(cx: &mut TestAppContext) {

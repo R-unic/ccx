@@ -105,6 +105,7 @@ const SHORTCUTS: &[(&[&str], &str)] = &[
     (&["Ctrl+K"], "Jump to a session"),
     (&["Ctrl+Tab", "Ctrl+Shift+Tab"], "Next / previous session"),
     (&["Ctrl+J"], "Next session that needs you"),
+    (&["Ctrl+W"], "Close this session"),
     (&["Ctrl+Shift+F"], "Search every session"),
     (&["Ctrl+L"], "Focus the message box"),
     (&["Shift+Tab"], "Next permission mode"),

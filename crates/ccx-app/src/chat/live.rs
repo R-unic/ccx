@@ -189,6 +189,24 @@ impl ChatView {
         }
     }
 
+    /// Ctrl+W: close the session on screen. An open image or dialog is what has the focus, so that closes instead. A
+    /// lone session with no conversation stays: closing it would only put another one like it in its place.
+    pub(super) fn close_focused(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.lightbox.take().is_some() {
+            cx.notify();
+            return;
+        }
+        if self.close_dialog(w, cx) || (self.parked.is_empty() && self.blank_session()) {
+            return;
+        }
+        let uid = self.uid;
+        self.close_live(uid, cx);
+        // The sidebar's "Close?" is not seen with the sidebar hidden.
+        if self.confirm_close == Some(uid) {
+            self.toast(Notice::Info("This session is still busy. Press Ctrl+W again to close it, or Esc to keep it.".into()));
+        }
+    }
+
     /// Close a live session (its process tree is killed). Busy or permission-waiting ones need a second press.
     pub(super) fn close_live(&mut self, uid: u64, cx: &mut Context<Self>) {
         let status = if uid == self.uid { Some(LiveStatus::of(&self.transcript, &self.session, self.turn_active)) } else { self.parked.iter().find(|p| p.uid == uid).map(|p| p.status()) };
