@@ -195,6 +195,8 @@ Run `ccx.exe --hot` from a build of this checkout and ask Claude to change the a
 
 Windows 11, the [`claude` CLI](https://docs.claude.com/en/docs/claude-code) and/or the [`codex` CLI](https://github.com/openai/codex) signed in to ChatGPT (only needed for ChatGPT sessions), optionally `cswap` for Claude account switching, and Rust to build from source.
 
+Without `claude` or `cswap`, **Install for me** on the first-run card or the Accounts page installs what is missing with their official installers, into `%USERPROFILE%\.local\bin` for your user only. You still sign in yourself.
+
 ## Limitations
 
 - **Windows 11 only.**

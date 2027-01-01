@@ -67,6 +67,7 @@ into `target-shot\` the first time. `shots\` is gitignored.
 | [findings/memory-prompt-2026-12-29.md](findings/memory-prompt-2026-12-29.md) | Why pinned sessions stopped on a prompt for every memory write, and how the CLI names memory folders |
 | [findings/self-improvement-2026-12-29.md](findings/self-improvement-2026-12-29.md) | What accepted changes, checks and tasks have done so far, and what retros cost now |
 | [findings/self-audit-2026-12-30.md](findings/self-audit-2026-12-30.md) | Both self-audits run and checked by hand: old findings, warnings that could not be followed, work never merged |
+| [findings/installers-2026-12-31.md](findings/installers-2026-12-31.md) | **Install for me** run on a sandbox profile: the official `claude`, `uv` and `claude-swap` installers, hidden |
 
 ## Roadmap (unfinished)
 
