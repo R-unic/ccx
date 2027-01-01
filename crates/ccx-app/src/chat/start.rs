@@ -9,7 +9,7 @@ const SEPARATE_COPY: &str = "Work on a separate copy";
 fn separate_copy_why(agent: ccx_session::Agent) -> String {
     format!("Keeps {}'s changes apart from your files until merged.", agent.name())
 }
-const SEPARATE_COPY_BUSY: &str = "On because another session is working in this folder.";
+pub(super) const SEPARATE_COPY_BUSY: &str = "On because another session is working in this folder.";
 
 /// The folder buttons: the current folder, then the others in their given order (pinned, then recent).
 fn folder_choices(current: &Path, others: &[PathBuf]) -> Vec<PathBuf> {

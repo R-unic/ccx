@@ -39,10 +39,12 @@ phone can only reach a running process.
 ### Separate copy for a busy folder
 
 While another live session is mid-turn (working or awaiting approval) in the same folder's own checkout, a new session
-that has sent nothing turns **Work on a separate copy** on (`auto_separate_copy`, on by default). It never turns it
-off by itself, and a click on the switch ends the automatic choice for that session. A warm process started for the
-shared folder is dropped. Sessions on their own copy, background tasks between turns, workflow runs and sessions
-outside ccx do not count. The copy starts at the current commit, so another session's uncommitted changes are not in it.
+that has sent nothing turns **Work on a separate copy** on (`auto_separate_copy`, on by default). It turns it off
+again if, before anything is sent, no such session is left working, awaiting approval or running background tasks. A
+click on the switch ends the automatic choice for that session. The start screen and the chip's tooltip say when the
+switch is on for this reason. A warm process started for the shared folder is dropped. Sessions on their own copy,
+workflow runs and sessions outside ccx do not count, and background tasks between turns do not turn it on. The copy
+starts at the current commit, so another session's uncommitted changes are not in it.
 With **Merge separate copies** on, its commits come back after each turn; otherwise use the Git card. Its cost, a cold
 build where the project does not share a build output, is not measured.
 
