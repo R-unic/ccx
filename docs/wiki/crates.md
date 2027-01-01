@@ -11,7 +11,7 @@ comment at the top of each source file, so to change a line here, change the doc
 | [`ccx-app`](#ccx-app) | `crates/ccx-app` | `ccx-accounts`, `ccx-check`, `ccx-checkpoint`, `ccx-config`, `ccx-dictate`, `ccx-diff`, `ccx-filter`, `ccx-git`, `ccx-history`, `ccx-index`, `ccx-log`, `ccx-md`, `ccx-proc`, `ccx-proto`, `ccx-session`, `ccx-term`, `ccx-tray`, `ccx-usage`, `ccx-workflow` |
 | [`ccx-check`](#ccx-check) | `crates/ccx-check` | `ccx-git`, `ccx-proc` |
 | [`ccx-checkpoint`](#ccx-checkpoint) | `crates/ccx-checkpoint` | - |
-| [`ccx-config`](#ccx-config) | `crates/ccx-config` | - |
+| [`ccx-config`](#ccx-config) | `crates/ccx-config` | `ccx-proc` |
 | [`ccx-dictate`](#ccx-dictate) | `crates/ccx-dictate` | - |
 | [`ccx-diff`](#ccx-diff) | `crates/ccx-diff` | - |
 | [`ccx-filter`](#ccx-filter) | `crates/ccx-filter` | - |

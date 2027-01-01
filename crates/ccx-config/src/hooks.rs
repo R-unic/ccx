@@ -146,13 +146,23 @@ fn shell() -> Command {
     }
 }
 
-/// Run `command` with `payload` on stdin in `cwd`, killing it after `timeout`. The caller has asked the user first.
+/// Run `command` with `payload` on stdin in `cwd`, killing it and everything it started after `timeout`. Nothing it
+/// started outlives the call. The caller has asked the user first.
 pub fn dry_run(command: &str, payload: &Value, cwd: &Path, timeout: Duration) -> std::io::Result<DryRun> {
     let mut c = shell();
     c.arg(command).current_dir(cwd).env("CLAUDE_PROJECT_DIR", cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
+    std::os::windows::process::CommandExt::creation_flags(&mut c, ccx_proc::CREATE_NO_WINDOW);
     let mut child = c.spawn()?;
+    // Killing only the shell leaves what it started running, holding the pipes open until it ends by itself.
+    let job = ccx_proc::JobObject::new_kill_on_close().and_then(|j| j.assign(&child).map(|()| j));
+    let job = match job {
+        Ok(j) => j,
+        Err(e) => {
+            let _ = child.kill();
+            return Err(e);
+        }
+    };
     if let Some(mut si) = child.stdin.take() {
         let _ = si.write_all(payload.to_string().as_bytes());
     }
@@ -168,17 +178,20 @@ pub fn dry_run(command: &str, payload: &Value, cwd: &Path, timeout: Duration) ->
     }
     let (ho, he) = (read(out), read(err));
     let start = Instant::now();
-    let code = loop {
-        if let Some(st) = child.try_wait()? {
-            break st.code();
+    let mut exited = None;
+    loop {
+        if exited.is_none() {
+            exited = child.try_wait()?;
         }
-        if start.elapsed() > timeout {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
+        // The shell may be gone while a child of it still writes: that counts against the same timeout.
+        if (exited.is_some() && ho.is_finished() && he.is_finished()) || start.elapsed() > timeout {
+            break;
         }
         std::thread::sleep(Duration::from_millis(20));
-    };
+    }
+    job.terminate();
+    let _ = child.wait();
+    let code = exited.and_then(|s| s.code());
     Ok(DryRun { code, stdout: ho.join().unwrap_or_default(), stderr: he.join().unwrap_or_default() })
 }
 
@@ -229,10 +242,15 @@ mod tests {
     }
 
     #[test]
-    fn dry_run_times_out() {
+    fn a_timed_out_dry_run_is_fast_to_end() {
         let d = tempfile::tempdir().unwrap();
-        let cmd = "sleep 20";
-        let r = dry_run(cmd, &json!({}), d.path(), Duration::from_millis(300)).unwrap();
-        assert_eq!(r.code, None);
+        let started = Instant::now();
+        // The `echo` keeps the shell from turning into `sleep`, so there is a child to leave behind.
+        let r = dry_run("sleep 60; echo late", &json!({}), d.path(), Duration::from_millis(300)).unwrap();
+        assert_eq!((r.code, r.stdout.as_str()), (None, ""));
+        // The shell exits at once and its child holds the pipes: the same timeout ends that.
+        let r = dry_run("sleep 60 & echo hi", &json!({}), d.path(), Duration::from_secs(3)).unwrap();
+        assert_eq!((r.code, r.stdout.as_str()), (Some(0), "hi\n"));
+        assert!(started.elapsed() < Duration::from_secs(30), "waited for the children: {:?}", started.elapsed());
     }
 }
