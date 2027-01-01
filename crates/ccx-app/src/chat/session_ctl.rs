@@ -232,7 +232,14 @@ impl ChatView {
                 true
             }
             Err(e) => {
-                self.transcript.push_notice(Notice::Error(format!("Could not start `{}`: {e}", program.display())));
+                let missing = self.agent == ccx_session::Agent::Claude && program.to_str().is_some_and(|p| ccx_proc::resolve_program(p).is_none());
+                // No `claude` to warm is not worth a notice, which would also take the first-run card off the screen.
+                if warming && missing {
+                    ccx_log::info!("prewarm skipped: `{}` is not installed", program.display());
+                    return false;
+                }
+                let hint = if missing { ". Claude Code is not installed: the Accounts page can install it for you." } else { "" };
+                self.transcript.push_notice(Notice::Error(format!("Could not start `{}`: {e}{hint}", program.display())));
                 false
             }
         }
@@ -599,6 +606,7 @@ impl ChatView {
         step("pump: accounts");
         let _span = crate::frame_stats::time(crate::frame_stats::Span::Pump);
         self.pump_accounts();
+        self.pump_install();
         if let Some(p) = self.pending_auto.take() {
             self.submit(p.clone(), cx);
             // Measurement aid (tools/measure.ps1): `CCX_BENCH_SESSIONS=N` starts N-1 more live sessions with the same prompt.

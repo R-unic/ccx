@@ -8,7 +8,8 @@
 //!   output (a pipe into `head`, `grep`, `sed -n`, a script and the like, or a redirect), or a command that prints a
 //!   `.jsonl` file bigger than that (or a glob of them) whole: `cat`, `jq .`, or a `python` / `node` script that prints
 //!   what it reads as it is;
-//! * the same set of files was not already refused in this session (asking again always works).
+//! * this command was not already refused in this session (asking again with the exact same command always works;
+//!   another wording of it is a new call and is refused on its own).
 //!
 //! A heredoc body is text, not commands: it counts only as the script of the interpreter it feeds.
 //!
@@ -43,7 +44,7 @@ const KEEP: Duration = Duration::from_secs(3600);
 pub struct Hit {
     /// Bytes of the files named (a glob of transcripts counts as [`LIMIT`] + 1).
     pub bytes: u64,
-    /// The files, as named, sorted; the key of the refusal.
+    /// The files, as named, sorted.
     pub files: Vec<String>,
 }
 
@@ -311,7 +312,7 @@ pub fn decide(cmd: &str, cwd: &Path, size: &dyn Fn(&Path) -> Option<u64>) -> Opt
 /// What the refusal says.
 fn reply(h: &Hit) -> Value {
     let text = format!(
-        "{} Not run: this would print about {}k characters into the context ({}). Search first (the Grep tool, or `grep -n`) and Read only the lines you need, or cap the output (`| head -c 6000`, or cut each line). If you need all of it, run the same command again and it will go through.",
+        "{} Not run: this would print about {}k characters into the context ({}). Search first (the Grep tool, or `grep -n`) and Read only the lines you need, or cap the output (`| head -c 6000`, or cut each line). If you need all of it, run this exact command again and it will go through.",
         crate::guard::MARKER,
         h.bytes / 1000,
         h.files.join(", ")
@@ -319,15 +320,15 @@ fn reply(h: &Hit) -> Value {
     json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": text } })
 }
 
-/// The refusal marker for `files` in session `sid`, under `dir`.
-fn marker(dir: &Path, sid: &str, files: &[String]) -> PathBuf {
+/// The refusal marker for `cmd` in session `sid`, under `dir`. Spacing is not part of the command.
+fn marker(dir: &Path, sid: &str, cmd: &str) -> PathBuf {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (sid, files).hash(&mut h);
+    (sid, cmd.split_whitespace().collect::<Vec<_>>()).hash(&mut h);
     dir.join(format!("{:016x}", h.finish()))
 }
 
-/// The refusal, or `None` when the call should run: nothing big, or the same files were refused already.
+/// The refusal, or `None` when the call should run: nothing big, or this command was refused already.
 pub fn check(payload: &Value, dir: &Path, size: &dyn Fn(&Path) -> Option<u64>) -> Option<Value> {
     if payload["tool_name"].as_str().is_some_and(|t| t != "Bash") {
         return None;
@@ -336,7 +337,7 @@ pub fn check(payload: &Value, dir: &Path, size: &dyn Fn(&Path) -> Option<u64>) -
     let cwd = PathBuf::from(payload["cwd"].as_str()?);
     let sid = payload["session_id"].as_str().filter(|s| !s.is_empty())?;
     let hit = decide(cmd, &cwd, size)?;
-    let m = marker(dir, sid, &hit.files);
+    let m = marker(dir, sid, cmd);
     if m.exists() {
         return None;
     }
@@ -464,17 +465,21 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_set_goes_through_on_retry() {
+    fn only_the_refused_command_itself_goes_through_on_retry() {
         let d = tempfile::tempdir().unwrap();
-        let p = json!({ "session_id": "s1", "tool_name": "Bash", "cwd": "C:/w", "tool_input": { "command": "cat big.py big2.py" } });
+        let call = |sid: &str, cmd: &str| json!({ "session_id": sid, "tool_name": "Bash", "cwd": "C:/w", "tool_input": { "command": cmd } });
+        let p = call("s1", "cat big.py big2.py");
         let r = check(&p, d.path(), &sizes).unwrap();
         let t = r["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
-        assert!(t.starts_with(crate::guard::MARKER) && t.contains("24k") && t.contains("run the same command again"), "{t}");
+        assert!(t.starts_with(crate::guard::MARKER) && t.contains("24k") && t.contains("run this exact command again"), "{t}");
         assert_eq!(r["hookSpecificOutput"]["permissionDecision"], "deny");
         assert!(check(&p, d.path(), &sizes).is_none(), "second time");
-        let reworded = json!({ "session_id": "s1", "cwd": "C:/w", "tool_input": { "command": "cat -n big2.py big.py" } });
-        assert!(check(&reworded, d.path(), &sizes).is_none(), "same files, other words");
-        let other = json!({ "session_id": "s2", "cwd": "C:/w", "tool_input": { "command": "cat big.py big2.py" } });
-        assert!(check(&other, d.path(), &sizes).is_some(), "another session is refused on its own");
+        assert!(check(&call("s1", "cat  big.py big2.py\n"), d.path(), &sizes).is_none(), "spacing is not another command");
+        // Seen live: the same five-file `cat` with more commands appended ran.
+        let appended = call("s1", "cat big.py big2.py; ls src | head -5");
+        assert!(check(&appended, d.path(), &sizes).is_some(), "more commands do not make it the retry");
+        assert!(check(&appended, d.path(), &sizes).is_none(), "its own retry goes through");
+        assert!(check(&call("s1", "cat -n big2.py big.py"), d.path(), &sizes).is_some(), "same files, other words");
+        assert!(check(&call("s2", "cat big.py big2.py"), d.path(), &sizes).is_some(), "another session is refused on its own");
     }
 }

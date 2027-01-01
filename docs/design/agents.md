@@ -81,6 +81,14 @@ the bulk-output hook (they act on Claude's `Read`), and edits made through shell
   signed in (`claude auth status`, `codex login status`; only the yes/no is read), and a Sign in button that runs the CLI's own
   `claude auth login` / `codex login` hidden and opens the printed URL. Codex's status is asked only after **Check sign-in**
   ([when `codex` is started](#saved-chatgpt-conversations)). More accounts are added on the Accounts page.
+- **Install for me.** When `claude` or `cswap` is missing, the card and the Accounts page offer to install what is (a
+  `--claude` path that does not work is not offered). ccx runs the official commands hidden: `irm
+  https://claude.ai/install.ps1 | iex`; for `cswap`, `uv tool install claude-swap`, after `irm
+  https://astral.sh/uv/install.ps1 | iex` if `uv` is missing. All go to `%USERPROFILE%\.local\bin` for the current user.
+  The window takes them up without a restart. ccx keeps that folder on its own PATH; it does not edit the user's PATH
+  itself, though uv's installer does. Until `claude` is there, no idle session is started, so the card is not replaced by
+  a "Could not start" notice. A `cswap` installed this way is updated in the background from the next start.
+  ([run on a sandbox profile](../findings/installers-2026-12-31.md).)
 
 ## Codex protocol layer (built 2026-12-18)
 

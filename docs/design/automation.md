@@ -281,7 +281,8 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
 15. **Savers must pay** (`earned`; built 2026-12-28; no tokens). With step 11, the sessions written in the last 30 days
     are read for what each saver did: the bulk-output refusal, read-dedup and ccx's output filter. A firing is undone
     when a later call fetched what was held back: the refused command run again, or as many characters fetched from its
-    files within 6 calls; a refused file read within 3; a saved full output opened. One that fired 10 times or more and
+    files within 6 calls; a refused file read within 3; a saved full output opened. A command refused again in other
+    words counts as the same firing with one more step to pay for. One that fired 10 times or more and
     was undone 40 % of the time or more becomes a task for ccx with its figures. So does the bulk-output refusal when its
     extra steps cost more than it saved: each refusal is priced as one more request the size of the one that made the
     call, the saving as the held-back text never written to the cache nor re-read by the session's later requests, both

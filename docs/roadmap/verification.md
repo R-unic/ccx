@@ -28,6 +28,10 @@
   is checked with `mock-claude` only (`bg_task` scenario). Start a background shell and an agent, press **stop** on
   each: the process ends, the row leaves the card, and record the lines as a fixture. Spends a turn or two.
 - **Self-update:** "Check now" on an installed copy older than the latest release.
+- **Install for me, then sign in:** the installers were run on a sandbox profile
+  ([finding](../findings/installers-2026-12-31.md)), not followed by a sign-in. On a fresh PC or Windows user: press it,
+  sign in from the card, and check that the Accounts page lists that login through `cswap` (with no stored account its
+  only button reads "Log in another account").
 - **Conflict guard and build lock with a real `claude`:** the `if` filters and the context after a failed build are
   checked (findings/cli-protocol.md, "Hooks after a failed Bash call"). Still to check: that the edit warning reaches the model as context, that a refused
   commit shows its reason and the repeat goes through, and that a long-blocked build is refused with its advice

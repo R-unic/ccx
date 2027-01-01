@@ -142,11 +142,17 @@ impl Tallies {
                 // "21k characters into the context (a.md, b.rs). Search first…"
                 let k: u64 = rest.split('k').next().and_then(|k| k.parse().ok()).unwrap_or(0);
                 let files = rest.split_once('(').and_then(|x| x.1.split_once("). ")).map(|x| x.0).unwrap_or_default();
-                let files = files.split(", ").map(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).trim_start_matches('*').to_owned()).filter(|f| !f.is_empty()).collect();
-                self.bulk.fired += 1;
+                let files: Vec<String> = files.split(", ").map(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).trim_start_matches('*').to_owned()).filter(|f| !f.is_empty()).collect();
+                let command = command.unwrap_or_default().to_owned();
                 self.bulk.cost += step;
-                let after = requests.len().saturating_sub(c.request.saturating_add(1));
-                bulk.push(Bulk { call: n, command: command.unwrap_or_default().to_owned(), files, held: k * 1000, fetched: 0, again: false, at: c.at, after });
+                // A reworded call refused again costs another step, but holds back the same text once.
+                if let Some(b) = bulk.iter_mut().find(|b| b.files == files) {
+                    (b.call, b.command) = (n, command);
+                } else {
+                    self.bulk.fired += 1;
+                    let after = requests.len().saturating_sub(c.request.saturating_add(1));
+                    bulk.push(Bulk { call: n, command, files, held: k * 1000, fetched: 0, again: false, at: c.at, after });
+                }
             } else if dedup {
                 self.dedup.fired += 1;
                 self.dedup.cost += step;
@@ -328,6 +334,11 @@ mod tests {
         // Asking again and being turned away fetches nothing.
         t.read(&(refusal("11", "cat c.rs", "c.rs") + &call("12", "Bash", json!({ "command": "cat c.rs" }), &half.repeat(2), true)));
         assert_eq!((t.bulk.fired, t.bulk.undone), (5, 2));
+        // Refused again in other words, then run: one text held back and fetched once.
+        let (held, fetched) = (t.bulk.held, t.bulk.fetched);
+        t.read(&(refusal("13", "cat d.rs", "d.rs") + &refusal("14", "cat d.rs; ls", "d.rs") + &bash("15", "cat d.rs; ls", "preview")));
+        assert_eq!((t.bulk.fired, t.bulk.undone), (6, 3));
+        assert_eq!((t.bulk.held - held, t.bulk.fetched - fetched), (21_000, 7));
     }
 
     /// Each request's usage is on its lines; the refused one's size is what the extra step cost.

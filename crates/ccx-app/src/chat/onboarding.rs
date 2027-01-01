@@ -4,9 +4,11 @@
 //! existed counts as answered). It asks each CLI whether it is installed and signed in, and runs the CLI's own sign-in
 //! command (`claude auth login`, `codex login`) when asked: ccx never reads a token or credential file, and only the
 //! "signed in" yes/no of `auth status` is kept (hard rules 2 and 4: more accounts are added later through cswap, by the
-//! user). Local models only need Ollama running, which the model picker probes the same way.
+//! user). Local models only need Ollama running, which the model picker probes the same way. A missing `claude` or
+//! `cswap` can be installed from here and from the Accounts page (`installer.rs`).
 
 use super::*;
+use crate::installer::{self, Target};
 use crate::local_models::{self, Probe};
 use ccx_proc::SpawnSpec;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -83,6 +85,23 @@ pub(super) struct Onboard {
     login: Mutex<u32>,
     /// The toggles once touched; before that the installed agents are on.
     picks: Mutex<Option<Vec<&'static str>>>,
+    install: Arc<Mutex<Installing>>,
+}
+
+/// The installers ccx is running for the user.
+#[derive(Default)]
+struct Installing {
+    now: Option<Target>,
+    /// They ended, and the window has not looked again yet.
+    finished: bool,
+    error: Option<String>,
+}
+
+/// What is missing and can be installed. `claude` counts only when ccx looks it up by name: a `--claude` path that
+/// does not work is not something an installer fixes.
+fn installable(claude: &std::path::Path, claude_installed: bool, cswap_found: bool) -> Vec<Target> {
+    let claude_missing = !claude_installed && claude.components().count() == 1;
+    [claude_missing.then_some(Target::Claude), (!cswap_found).then_some(Target::Cswap)].into_iter().flatten().collect()
 }
 
 const AGENTS: [(&str, &str); 3] = [("claude", "Claude Code"), ("codex", "ChatGPT (Codex)"), ("local", "Local models (Ollama)")];
@@ -153,6 +172,72 @@ impl ChatView {
                 w.wake();
             })
             .ok();
+    }
+
+    /// Runs the official installer of each of `targets` in turn, stopping at the first that fails.
+    fn install_tools(&self, targets: Vec<Target>) {
+        let state = self.onboard.install.clone();
+        {
+            let mut s = state.lock().unwrap();
+            if s.now.is_some() {
+                return;
+            }
+            *s = Installing { now: targets.first().copied(), ..Default::default() };
+        }
+        let w = self.waker.clone();
+        std::thread::Builder::new()
+            .name("ccx-install".into())
+            .spawn(move || {
+                let r = targets.iter().try_for_each(|&t| {
+                    state.lock().unwrap().now = Some(t);
+                    w.wake();
+                    installer::install(t).map_err(|e| format!("Could not install {}: {e}", t.label()))
+                });
+                *state.lock().unwrap() = Installing { now: None, finished: true, error: r.err() };
+                w.wake();
+            })
+            .ok();
+    }
+
+    /// Takes up what the installers put in place, without a restart.
+    pub(super) fn pump_install(&mut self) {
+        if !std::mem::take(&mut self.onboard.install.lock().unwrap().finished) {
+            return;
+        }
+        self.provider_recheck();
+        self.accounts.rediscover();
+        // A new chat that found no `claude` to start warms one now.
+        self.outbox.prewarm_seen = false;
+    }
+
+    /// The offer to install what is missing, for the first-run card and the Accounts page. `None` when nothing is, or
+    /// while the CLIs are still being asked.
+    pub(super) fn install_offer(&self, tools: Option<&Detected>, cx: &mut Context<Self>) -> Option<Div> {
+        let (now, error) = {
+            let s = self.onboard.install.lock().unwrap();
+            (s.now, s.error.clone())
+        };
+        let targets = tools.map(|d| installable(&self.opts.claude, d.claude.installed, self.accounts.cswap_program().is_some())).unwrap_or_default();
+        if now.is_none() && error.is_none() && targets.is_empty() {
+            return None;
+        }
+        let text = match now {
+            Some(t) => format!("Installing {}… this can take a few minutes.", t.label()),
+            None => {
+                let what = targets.iter().map(|t| t.label()).collect::<Vec<_>>().join(" and ");
+                let why = if targets.contains(&Target::Cswap) { " cswap lets you use several Claude accounts." } else { "" };
+                format!("ccx can install {what} for you with the official installers, without admin rights.{why}")
+            }
+        };
+        let button = (now.is_none() && !targets.is_empty()).then(|| {
+            let tip = format!("Runs, hidden, in this order as needed: `{}` (Claude Code); `{}` and `uv tool install claude-swap` (cswap).", installer::CLAUDE_SCRIPT, installer::UV_SCRIPT);
+            ui::button("install-missing", "Install for me", ui::Kind::Secondary).text_xs().tooltip(ui::tip_owned(tip)).on_click(cx.listener(move |this, _, _, cx| {
+                this.install_tools(targets.clone());
+                cx.notify();
+            }))
+        });
+        let row = div().flex().items_center().gap_3().child(div().flex_1().min_w_0().text_xs().text_color(theme::dim()).child(text)).children(button);
+        Some(div().flex().flex_col().gap_2().child(row).children(error.map(|e| div().text_xs().text_color(theme::warn()).child(ccx_log::clip(&e, 240).to_string()))))
     }
 
     /// Fold a finished sign-in into the card: a success asks the CLIs again.
@@ -427,6 +512,7 @@ impl ChatView {
                 .child(div().font_weight(FontWeight::SEMIBOLD).child("Welcome. Which agents do you use?"))
                 .child(div().text_xs().text_color(theme::dim()).child("ccx is a window for coding agents. Pick the ones you have, and sign in to your first account if you are not already. You can change this any time in the model list."))
                 .children(rows)
+                .children(self.install_offer(detected.as_ref(), cx))
                 .children(error.map(|e| div().text_xs().text_color(theme::warn()).child(ccx_log::clip(&e, 240).to_string())))
                 .child(
                     div()
@@ -450,7 +536,40 @@ pub(super) fn tool_status(t: Tool, missing: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{claude_signed_in, tool_status, Tool};
+    use super::{claude_signed_in, installable, tool_status, ChatView, Options, Target, Tool};
+    use ccx_session::PermissionMode;
+    use gpui::TestAppContext;
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    #[test]
+    fn only_what_is_missing_is_offered() {
+        let bare = Path::new("claude");
+        assert_eq!(installable(bare, false, false), [Target::Claude, Target::Cswap]);
+        assert_eq!(installable(bare, true, false), [Target::Cswap]);
+        assert_eq!(installable(bare, false, true), [Target::Claude]);
+        assert!(installable(bare, true, true).is_empty());
+        // A `--claude` path that does not work is not fixed by installing.
+        assert!(installable(Path::new(r"D:\x\claude.exe"), false, true).is_empty());
+    }
+
+    /// Without `claude`, the idle start leaves the chat empty (so the first-run card stays up); a message says why.
+    #[gpui::test]
+    fn a_missing_claude_is_quiet_until_a_message_needs_it(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let opts = Arc::new(Options { claude: "ccx-no-such-claude".into(), cwd: dir.path().to_path_buf(), env: vec![], model: None, mode: PermissionMode::Default, auto_prompt: None, load_rows: 0, stats: false, exit_after: None, idle_exit: None, started: Instant::now(), hot: false, resume_session: None, bounds: None });
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts));
+        view.update(cx, |v, _| {
+            v.settings.prewarm = true;
+            v.outbox.prewarm_seen = false;
+            v.prewarm();
+            assert!(v.session.is_none() && v.transcript.items.is_empty());
+            assert!(!v.ensure_session());
+            assert!(matches!(v.transcript.items.last(), Some(ccx_session::Item::Notice(ccx_session::Notice::Error(e))) if e.contains("is not installed")));
+        });
+    }
 
     #[test]
     fn signed_in_flag_and_status_wording() {

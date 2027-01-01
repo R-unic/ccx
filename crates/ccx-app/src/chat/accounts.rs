@@ -256,6 +256,14 @@ impl AccountsState {
         s
     }
 
+    /// Looks for `cswap` again, after it was installed while ccx ran.
+    pub(super) fn rediscover(&mut self) {
+        if self.cswap.is_none() {
+            self.cswap = discover();
+            self.refresh();
+        }
+    }
+
     /// `cswap list --json` on a worker thread (read-only; cswap caches usage, so this is cheap to repeat).
     fn refresh(&mut self) {
         let Some(c) = self.cswap.clone() else { return };

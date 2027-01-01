@@ -24,6 +24,7 @@ mod efficiency;
 mod file_links;
 mod filter_cmd;
 mod handoff;
+mod installer;
 mod read_dedup;
 mod bulk_output;
 mod rule_check;
@@ -232,6 +233,8 @@ fn main() {
     ccx_proc::raise_own_priority();
     let started = Instant::now();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Sessions and `cswap` look `claude` up on PATH, which an installer's folder may not be on yet.
+    installer::add_local_bin();
     // `--log` is applied while parsing arguments, so initialise the logger after that.
     let opts = Arc::new(parse_args(started));
     let log_path = ccx_log::init();
