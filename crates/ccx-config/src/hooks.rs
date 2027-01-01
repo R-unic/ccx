@@ -242,15 +242,14 @@ mod tests {
     }
 
     #[test]
-    fn a_timed_out_dry_run_is_fast_to_end() {
+    fn a_dry_run_past_its_timeout_ends_what_the_command_started() {
         let d = tempfile::tempdir().unwrap();
-        let started = Instant::now();
-        // The `echo` keeps the shell from turning into `sleep`, so there is a child to leave behind.
-        let r = dry_run("sleep 60; echo late", &json!({}), d.path(), Duration::from_millis(300)).unwrap();
+        // Each child leaves a file if it is still alive when the call returns late: no clock to be wrong under load.
+        let r = dry_run("sh -c 'sleep 8; echo x > left'; echo late", &json!({}), d.path(), Duration::from_millis(300)).unwrap();
         assert_eq!((r.code, r.stdout.as_str()), (None, ""));
         // The shell exits at once and its child holds the pipes: the same timeout ends that.
-        let r = dry_run("sleep 60 & echo hi", &json!({}), d.path(), Duration::from_secs(3)).unwrap();
+        let r = dry_run("(sleep 8; echo x > behind) & echo hi", &json!({}), d.path(), Duration::from_secs(2)).unwrap();
         assert_eq!((r.code, r.stdout.as_str()), (Some(0), "hi\n"));
-        assert!(started.elapsed() < Duration::from_secs(30), "waited for the children: {:?}", started.elapsed());
+        assert!(!d.path().join("left").exists() && !d.path().join("behind").exists(), "waited for a child");
     }
 }
