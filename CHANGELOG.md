@@ -2,6 +2,20 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.75.0] - 2027-01-01
+
+### Features
+
+- md: Smart punctuation, image links, hidden HTML comments and table column alignment (`81a1b72`)
+
+### Fixes
+
+- guard: Refuse a reworded oversized cat again instead of treating it as the retry (`f707539`)
+
+### Other changes
+
+- Start no codex process until ChatGPT is used in this run (`81cc437`)
+
 ## [0.74.0] - 2026-12-30
 
 ### Features
