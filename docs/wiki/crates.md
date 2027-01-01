@@ -75,6 +75,7 @@ _No crate doc comment._
 | `guard_snap` | File content before and after each edit, kept for `ccx commit-mine` (docs/design/sessions.md#commit-only-my-changes). The edit hooks of the conflict guard call it: PreToolUse copies the file aside, PostToolUse stores both versions in `guard\blobs\`, named by content hash, and the ledger line names them. No git call is made. |
 | `handoff` | X9.4: a handoff seed, the text a new session starts from instead of `/compact` (`docs/design/features.md`). |
 | `hot` | _undocumented_ |
+| `installer` | Installs the `claude` CLI and `cswap` when the user asks, with each one's official installer, hidden. |
 | `lazy` | Stale-while-revalidate for disk work that a frame must never wait on. |
 | `lean` | A smaller start for every session. The CLI lists each skill with its description before the first message, and every request in the session carries that list. For the skills below the name alone is enough, so ccx asks the CLI for name-only entries (`skillOverrides` in `--settings`); the skill stays usable by Claude and as `/name`. |
 | `link_preview` | Link hover cards: after a short rest on a link, a small bubble shows the page's embed data (site, title, description, thumbnail). The page is fetched with Windows' own `curl.exe`, hidden, without cookies, with size and time limits, and never from this machine or a private network. Settings > Appearance turns it off. |

@@ -230,7 +230,8 @@ impl ChatView {
                 div().child(card)
             }
         };
-        div().flex().flex_col().gap_2().child(heading("Claude", "Anthropic login · several accounts through cswap", state_chip(claude))).child(body)
+        let offer = self.install_offer(tools, cx).map(|o| pages::card().child(o));
+        div().flex().flex_col().gap_2().child(heading("Claude", "Anthropic login · several accounts through cswap", state_chip(claude))).child(body).children(offer)
     }
 
     fn chatgpt_section(&self, tools: Option<&Detected>, cx: &mut Context<Self>) -> Div {
