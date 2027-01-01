@@ -36,7 +36,7 @@ mod toasts;
 mod switcher;
 use accounts::AccountsState;
 
-actions!(ccx, [ToggleSearch, ToggleUsage, Interrupt, Quit, ToggleSidebar, ToggleTheme, CycleMode, FocusComposer, ToggleSettings, ToggleContext, NewSession, NextSession, PrevSession, NextAttention, Rebuild, ZoomIn, ZoomOut, ZoomReset, ToggleDictation, OpenPrompts, ToggleSwitcher, ToggleTerminal, PermAllow, PermAllowSession, PermAlways, PermDeny, PermDenyMessage]);
+actions!(ccx, [ToggleSearch, ToggleUsage, Interrupt, Quit, ToggleSidebar, ToggleTheme, CycleMode, FocusComposer, ToggleSettings, ToggleContext, NewSession, NextSession, PrevSession, NextAttention, CloseSession, Rebuild, ZoomIn, ZoomOut, ZoomReset, ToggleDictation, OpenPrompts, ToggleSwitcher, ToggleTerminal, PermAllow, PermAllowSession, PermAlways, PermDeny, PermDenyMessage]);
 
 pub struct Options {
     pub claude: PathBuf,

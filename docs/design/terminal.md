@@ -18,7 +18,7 @@ The spike's results are in [../findings/terminal-spike-2026-12-09.md](../finding
 - **A real terminal.** `alacritty_terminal` runs the grid inside a ConPTY pseudoconsole: colours (16, 256 and 24-bit),
   bold, italic, underline, resize with the panel, scrollback (2,000 lines, mouse wheel), bracketed paste (Ctrl+V,
   Shift+Insert), full-screen programs (the wheel sends arrow keys there). Keys the app binds globally but a shell
-  uses (Esc, Ctrl+B, Ctrl+C, Ctrl+L, Ctrl+N, Ctrl+J, Ctrl+K, Shift+Tab) go to the shell while it has focus; Ctrl+\`
+  uses (Esc, Ctrl+B, Ctrl+C, Ctrl+L, Ctrl+N, Ctrl+J, Ctrl+K, Ctrl+W, Shift+Tab) go to the shell while it has focus; Ctrl+\`
   hides the panel and returns to the message box.
 - **Follows your theme.** The grid sits in a rounded card on the code background. Its 16 ANSI colours come from the
   active theme (red, green and yellow from the status colours, blue from the link colour, magenta and cyan from the
