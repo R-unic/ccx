@@ -2,6 +2,18 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.74.0] - 2026-12-30
+
+### Features
+
+- improve: Say when a guard or saver task's fault has stopped (`9ba25e7`)
+- improve: Weigh the cost of a saver's extra steps against what it saved (`1462504`)
+
+### Fixes
+
+- improve: Stop the loop audit advising a Revert that would refuse hand-edited lines (`d8178fe`)
+- improve: Give no verdict on a change when the difference could be chance (`88d0bd0`)
+
 ## [0.73.0] - 2026-12-30
 
 ### Features
