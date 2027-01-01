@@ -5,12 +5,20 @@
 fail-fast = false
 failure-output = "immediate-final"
 
-# Tests that assert on elapsed time: run each with nothing else beside it, or load fails them.
+# Tests that assert on elapsed time: run each with nothing else beside it, or load fails them. They go first
+# (`priority`): a test that needs every thread waits for all running ones to end, so halfway through it idles the rest.
 [[profile.default.overrides]]
 filter = 'test(/_is_fast/)'
 threads-required = "num-test-threads"
+priority = 100
 
 # Typed keys are answered once the terminal has been quiet for a moment; under load PowerShell is still echoing them.
 [[profile.default.overrides]]
 filter = 'test(keys_answer_a_prompt_and_the_reply_is_the_screen)'
 threads-required = "num-test-threads"
+priority = 100
+
+# The longest tests start early, so that none is left running alone at the end.
+[[profile.default.overrides]]
+filter = 'binary(hostile) | binary(session_mock) | package(ccx-git) | test(/large_images_are_scaled|auto_merge_view|commit_mine|chatgpt_tests/)'
+priority = 50
