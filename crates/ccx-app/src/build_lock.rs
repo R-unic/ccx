@@ -1107,10 +1107,8 @@ target-dir = \"out\"
         let side = r.join("target").join(SIDE_TARGET);
         let text = |p: &Path| p.to_string_lossy().replace('\\', "/");
         acquire(d, &call("A", "a1", "PreToolUse", r, "cargo test --workspace"), MAX_WAIT, |_| {}, || 1_000);
-        let rewritten = |tool_call: Value| {
-            let (outcome, out) = acquire(d, &tool_call, MAX_WAIT, |_| {}, || 1_100);
-            (outcome, out)
-        };
+        // No waiting: a rewrite is decided before it, and `MAX_WAIT` of no-op sleeps is 1,200 passes over the lock file.
+        let rewritten = |tool_call: Value| acquire(d, &tool_call, Duration::ZERO, |_| {}, || 1_100);
         // Never built there: waits (no rewrite).
         assert_eq!(acquire(d, &call("B", "b0", "PreToolUse", r, "cargo test -p x"), Duration::ZERO, |_| {}, || 1_100).0, "gave_up");
         release(d, &call("B", "b0", "PostToolUse", r, "cargo test -p x"));
