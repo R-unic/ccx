@@ -239,7 +239,7 @@ id is `APP_ID` in `discord.rs`, or set `CCX_DISCORD_APP_ID` when building.
 | Ctrl+N | New session |
 | Ctrl+B | Toggle sidebar |
 | Ctrl+Shift+B | Toggle context panel |
-| Ctrl+` | Show or hide the side terminal (with it focused, Esc, Ctrl+B, Ctrl+C, Ctrl+L, Ctrl+N, Ctrl+J, Ctrl+K and Shift+Tab go to the shell) |
+| Ctrl+` | Show or hide the side terminal (with it focused, Esc, Ctrl+B, Ctrl+C, Ctrl+L, Ctrl+N, Ctrl+J, Ctrl+K, Ctrl+W and Shift+Tab go to the shell) |
 | Ctrl+Shift+C, Ctrl+C with text selected | Copy the terminal selection (Ctrl+C with nothing selected interrupts the program) |
 | Ctrl+V, Shift+Insert | Paste into the terminal |
 | Ctrl+C with an image open full size | Copy the image (also: right click it or a thumbnail, or their Copy button) |
@@ -248,6 +248,7 @@ id is `APP_ID` in `discord.rs`, or set `CCX_DISCORD_APP_ID` when building.
 | Ctrl+L | Focus the composer |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous live session |
 | Ctrl+J | Jump to the next session that needs attention |
+| Ctrl+W | Close the session on screen (its history stays). A busy one takes a second press, Esc keeps it. With a dialog or image open, closes that instead |
 | Alt+Y / Alt+S / Alt+A / Alt+N / Alt+M | On a permission card: Allow / allow for the session / Always allow in this folder / Don't allow / Tell Claude what to do instead (hints are on the buttons) |
 | Ctrl+Shift+F | Search all sessions (`ccx-index`) |
 | Ctrl+K | Quick switcher: type part of a session's name or folder, Enter jumps to a live session or opens a recent saved one |
