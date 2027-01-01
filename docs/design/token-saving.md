@@ -107,9 +107,11 @@ the output (a pipe into `head`, `tail`, `cut`, `wc`, `grep`, `rg`, `awk`, `sed -
 a redirect), or when a `.jsonl` file over that size (a glob of them counts as over) is printed whole: by `cat`, by
 `jq .`, or by a `python` / `node` script that prints what it reads as it is (`print(line)`, `.read())`). A heredoc body
 counts only as the script of the interpreter it feeds, so writing a script to a file is not output. The refusal says to
-search first and read ranges or cap the output, and that running the same command again goes through; the refusal is
-remembered per session and set of files, so a reworded retry runs. Sizes it cannot read, and paths with `$` or
-backticks, mean the call runs. `CCX_NO_BULK_GUARD=1` bypasses it. Until 2026-12-24 it also refused ranges, heredocs
+search first and read ranges or cap the output, and that running the exact command again goes through; the refusal is
+remembered per session and command (spacing aside), so the same files in another wording are refused once more. Sizes
+it cannot read, and paths with `$` or backticks, mean the call runs. `CCX_NO_BULK_GUARD=1` bypasses it. Until
+2026-12-31 it was remembered per set of files, so the same `cat` with more commands appended ran (23k characters, seen
+live). Until 2026-12-24 it also refused ranges, heredocs
 written to files and scripts that only summarise: 6 of 10 distinct refusals were wrong
 ([findings](../findings/retro-audit-2026-12-24.md)). Of 603k characters refused, up to 467k were read afterwards in
 other calls ([findings](../findings/retro-audit-2026-12-26.md#measured)); it costs one turn
