@@ -1695,10 +1695,13 @@ fn hovering_a_reply_shows_its_token_count_without_moving_any_text(cx: &mut TestA
     assert!(note.left() > reply.center().x && note.right() <= reply.right(), "in the right margin: {note:?} {reply:?}");
     assert!(note.top() >= reply.top() && note.bottom() <= reply.bottom(), "level with its reply only: {note:?} {reply:?}");
 
-    // Gone again at once: it was never fully visible, so there is nothing to fade out.
+    // Gone again at once: it was never fully visible, so there is nothing to fade out. The hover is dated ahead, as a
+    // loaded machine can take longer than the fade over the checks above.
+    view.update(cx, |v, _| v.hovered_reply.as_mut().unwrap().2 += Duration::from_secs(60));
     cx.simulate_mouse_move(away, None, Modifiers::default());
     cx.run_until_parked();
-    assert!(cx.debug_bounds("reply-tokens").is_none());
+    // Asked of the state: GPUI never clears `debug_bounds`, so a count drawn in an earlier frame may still be listed.
+    assert!(view.update(cx, |v, _| v.hovered_reply.is_none() && v.left_reply.is_none()));
 
     // After a rest it fades out instead.
     cx.simulate_mouse_move(over, None, Modifiers::default());
