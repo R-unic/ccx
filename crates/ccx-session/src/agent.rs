@@ -4,7 +4,7 @@
 //! agent in general (not about a Claude-only thing such as `CLAUDE.md` or the claude.ai connectors) is written with
 //! the tokens `{agent}`, `{cli}` and `{product}` and passed through [`expand`].
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::cell::Cell;
 
 /// A coding agent ccx can plug in. `Claude` is the original; `Codex` is OpenAI's CLI (sign-in with a ChatGPT account),
 /// driven through `codex app-server` ([findings](../../../docs/findings/codex-protocol.md)).
@@ -104,16 +104,17 @@ impl Agent {
     }
 }
 
-static ACTIVE: AtomicU8 = AtomicU8::new(0);
+// Per thread: only the UI thread sets and reads it, and tests that share a process must not change each other's.
+thread_local!(static ACTIVE: Cell<Agent> = const { Cell::new(Agent::Claude) });
 
 /// The agent new sessions use (`agent` in settings.json). Set at startup and when the setting changes; UI wording
-/// follows it.
+/// follows it. UI thread only.
 pub fn active() -> Agent {
-    if ACTIVE.load(Ordering::Relaxed) == 1 { Agent::Codex } else { Agent::Claude }
+    ACTIVE.get()
 }
 
 pub fn set_active(a: Agent) {
-    ACTIVE.store(a as u8, Ordering::Relaxed);
+    ACTIVE.set(a);
 }
 
 /// [`Agent::expand`] for the active agent.
@@ -130,6 +131,15 @@ mod tests {
         assert_eq!(Agent::Claude.expand("Notify when {agent} finishes"), "Notify when Claude finishes");
         assert_eq!(Agent::Codex.expand("Running {cli} processes of {product}"), "Running codex processes of Codex");
         assert_eq!(Agent::Codex.expand("no tokens"), "no tokens");
+    }
+
+    /// `cargo test` runs a crate's tests in one process: one that picks ChatGPT must not change another's sessions.
+    #[test]
+    fn the_active_agent_is_the_threads_own() {
+        set_active(Agent::Codex);
+        assert_eq!(std::thread::spawn(active).join().unwrap(), Agent::Claude);
+        assert_eq!(active(), Agent::Codex);
+        set_active(Agent::Claude);
     }
 
     #[test]
