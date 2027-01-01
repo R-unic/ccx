@@ -186,6 +186,13 @@ session's remaining locks at the end of its turn. Still open:
   `commit-mine` calls), so a PowerShell guard would cover almost nothing. Recount if that share grows;
   `shell::simple_commands` would serve it.
 
+## Hooks while ccx is being rebuilt
+
+Sessions run ccx's hooks from the built `ccx.exe`. A rebuild moves or replaces that file, and until the new one is
+there each hook exits 127 without blocking, so the conflict guard, commit guard and build lock are off for running
+sessions ([seen](../findings/tool-time-2027-01-01.md#seen-not-changed); that a hot reload or release build is the
+cause is inferred). Not built: hooks run from a copy of the exe that a build does not touch.
+
 ## Order and measurement
 
 What is left needs a real `claude` (the checks under steps 3, 4, 6 and 7a), X8 (step 5), or a count that does not yet

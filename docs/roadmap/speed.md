@@ -31,10 +31,14 @@ against a real long command, so its time saved is unmeasured), and a pre-warmed 
 - **V4.3 (this PC):** the `fnm` error is fixed (guarded), but the profile still adds about 0.3 s per PowerShell start
   (467 ms vs 150 to 175 ms with `-NoProfile`). Next: time the Chocolatey module import and lazy-load it; nothing to build
   in ccx.
-- **V4.4 Test waits (this repository):** `cargo nextest` is in use and saves about 15 s of 120 s
-  ([figures](../findings/test-wait-2026-12-12.md)). Left: speed up the two slow app tests (large-image scaling, build
-  lock rewrite), and time both commands while another session builds. Running only affected crates saves less, since
-  every change needs the app tests. For any project: the [test note and `ccx check`](../design/agent-tools.md).
+- **V4.4 Test waits (this repository):** `cargo nextest` is in use, the slowest tests are fixed or optimised and the
+  run order no longer idles cores: a full run went from 99 s to 73 s median
+  ([figures](../findings/tool-time-2027-01-01.md#this-repositorys-test-run)). Left: time it while another session
+  builds, and the tests that fail under load. Running only affected crates saves less, since every change needs the
+  app tests. For any project: the [test note and `ccx check`](../design/agent-tools.md).
+- **Long foreground test runs** are the largest tool cost in any project
+  ([figures](../findings/tool-time-2027-01-01.md#two-weeks-of-tool-calls)). The candidate for not waiting on them is
+  [A2b `ccx check --behind`](agent-tools.md), cargo only; nothing covers other test runners.
 
 ### 3. Serial round trips
 
