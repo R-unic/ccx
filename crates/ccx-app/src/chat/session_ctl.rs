@@ -125,6 +125,8 @@ impl ChatView {
         cfg.read_hook = crate::read_dedup::hook_command(&self.settings);
         // Conflict guard and build lock.
         cfg.hooks = crate::guard::hook_groups(crate::guard::hook_command(&self.settings).as_deref(), crate::build_lock::hook_command(&self.settings).as_deref());
+        // A message to a session on another project is refused once.
+        cfg.hooks.extend(crate::guard_msg::hook_command(&self.settings).map(|c| crate::guard_msg::hook_groups(&c)).unwrap_or_default());
         // Failed tests are run again alone after the call.
         cfg.hooks.extend(test_note.map(|c| crate::test_note::hook_groups(&c)).unwrap_or_default());
         // Refuses once a Bash call that would print a big file bundle or a transcript whole.

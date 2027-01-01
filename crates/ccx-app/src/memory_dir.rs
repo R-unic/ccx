@@ -42,7 +42,7 @@ fn folder_name(root: &Path) -> Option<String> {
 
 /// The folder whose name the memory goes under: the main checkout for a repository, its subfolders and its worktrees, a
 /// submodule's own folder, and `cwd` itself outside git. `None` for any other layout of `.git`.
-fn root_of(cwd: &Path) -> Option<PathBuf> {
+pub(crate) fn root_of(cwd: &Path) -> Option<PathBuf> {
     let Some(at) = cwd.ancestors().find(|a| a.join(".git").exists()) else { return Some(cwd.to_path_buf()) };
     let dot_git = at.join(".git");
     if dot_git.is_dir() {

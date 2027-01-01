@@ -72,6 +72,27 @@ new sessions):
 - Only a running session can receive a message. Idle exit and the `max_live` cap still stop processes; ccx keeps none
   alive to be sent a message, only one that is waiting to hear from another session (below).
 
+### Messages to another project
+
+`ListAgents` names the other sessions but not their folders, so a title such as "bug and performance pass" reads as
+being about whatever the reader works on. On 2027-01-01 a session in a Roblox library messaged a Minecraft mod's
+session that way, which cost the second one a turn. With `session_messaging` on, two guard hooks (`guard_msg.rs`, new
+Claude sessions, whether or not the conflict guard is on) close that:
+
+- **Folders in the list.** After `ListAgents`, Claude gets each session's folder, marked where it is another project.
+  Nothing is added when all of them are on the caller's project.
+- **Refused once.** A `SendMessage` to a session on another project is refused, naming both folders. The same recipient
+  goes through on the next try, since projects that depend on each other do talk.
+- **Same project** is the same repository (its worktrees included), one folder inside the other, or either session
+  having edited a file of the other's (from the guard's edit record).
+- **Never touched:** replies (sent to the sender's address), messages to subagents and teammates, and a subscription
+  with no message, which starts no turn.
+- The folders come from the CLI's `sessions/<pid>.json` files, so sessions outside ccx count. The `.key` files beside
+  them are never read.
+
+ccx's own `send_message` does the same by folder (its `list_sessions` already shows them), and an answer to a message
+received is never refused ([design](agents.md#messages-between-sessions-of-any-agent-built-2026-12-18)).
+
 ## Waiting for another session
 
 A session blocked by another's half-finished work can subscribe to that session's next idle moment

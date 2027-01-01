@@ -249,6 +249,9 @@ message each other (`ccx_session::broker`, wired in `chat/peers_broker.rs`; tool
   between sessions with different permission modes is held: the same card as the CLI's own holds, with Deliver (names the target's
   agent) or Drop, and nothing is sent without the click. The tool answers `delivered`, `queued behind a running turn`, `held for the
   user` or `refused: <why>` so the sender does not poll.
+- **Another project.** A first message to a session on another repository is refused once, naming both folders; sent
+  again it goes, and an answer to a message received is never refused
+  ([why](sessions.md#messages-to-another-project)).
 - **Idle subscriptions.** `notify_when_idle` makes the broker send the waiter a notice turn ("<name> is idle now") when the target
   next goes idle, once; it is queued if the waiter is busy then.
 - **Waiting.** A sender that asked for a notice shows "Waiting for <name>" like a Claude session does, with **Stop waiting**, and is

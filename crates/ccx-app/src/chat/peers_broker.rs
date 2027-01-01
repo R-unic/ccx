@@ -127,25 +127,51 @@ impl ChatView {
                 let rows: Vec<String> = self.broker.list_for(&from).iter().map(|p| format!("id={} name=\"{}\" agent={} folder={} state={}", p.id, p.name, p.agent.name(), p.folder, state_word(p.state))).collect();
                 Ok(if rows.is_empty() { "No other session is open.".to_owned() } else { rows.join("\n") })
             }
-            Call::Send { to, text, notify_when_idle } => {
-                let name = self.broker.resolve(&to).map(|p| p.name.clone()).unwrap_or_default();
-                let (outcome, acts) = self.broker.send(&from, &to, &text, notify_when_idle);
-                // Shown as "Waiting for ..." on the sender, whose process idle exit then leaves alone.
-                if matches!(outcome, Outcome::Delivered | Outcome::Queued | Outcome::Held(_) | Outcome::Subscribed) {
-                    let _ = self.with_session(uid, |v| v.transcript.wait_for(&name, notify_when_idle));
+            Call::Send { to, text, notify_when_idle } => match self.refuse_other_project(&from, &to, &text) {
+                Some(why) => Err(why),
+                None => {
+                    let target = self.broker.resolve(&to).map(|p| (p.id.clone(), p.name.clone())).unwrap_or_default();
+                    let (outcome, acts) = self.broker.send(&from, &to, &text, notify_when_idle);
+                    // Shown as "Waiting for ..." on the sender, whose process idle exit then leaves alone.
+                    if matches!(outcome, Outcome::Delivered | Outcome::Queued | Outcome::Held(_) | Outcome::Subscribed) {
+                        let _ = self.with_session(uid, |v| v.transcript.wait_for(&target.1, notify_when_idle));
+                    }
+                    // The answer to a message is not a stray one.
+                    if !text.is_empty() && matches!(outcome, Outcome::Delivered | Outcome::Queued | Outcome::Held(_)) {
+                        self.cross_project.insert((target.0, from.clone()));
+                    }
+                    if let Outcome::Held(id) = &outcome {
+                        self.show_broker_hold(*id);
+                    }
+                    self.run_peer_actions(acts, cx);
+                    match outcome {
+                        Outcome::Refused(_) => Err(outcome.text()),
+                        o => Ok(o.text()),
+                    }
                 }
-                if let Outcome::Held(id) = &outcome {
-                    self.show_broker_hold(*id);
-                }
-                self.run_peer_actions(acts, cx);
-                match outcome {
-                    Outcome::Refused(_) => Err(outcome.text()),
-                    o => Ok(o.text()),
-                }
-            }
+            },
         };
         let _ = reply.send(answer);
         cx.notify();
+    }
+
+    /// The refusal of a first message to a session on another project (`guard_msg.rs` does the same for Claude's own
+    /// `SendMessage`). A subscription alone starts no turn there, and the broker's own refusals come first.
+    fn refuse_other_project(&mut self, from: &str, to: &str, text: &str) -> Option<String> {
+        if text.is_empty() || !self.settings.session_messaging {
+            return None;
+        }
+        let sender = self.broker.peers().iter().find(|p| p.id == from)?;
+        let them = self.broker.resolve(to).ok().filter(|p| p.id != from && p.accepts && p.state != State::Parked)?;
+        if crate::guard_msg::same_project(std::path::Path::new(&sender.folder), std::path::Path::new(&them.folder)) {
+            return None;
+        }
+        let why = format!(
+            "refused: \"{}\" works in {}, another project than yours ({}). A message starts a turn there. If your task does not touch that project, do not send it. If it does, send it again and it will go.",
+            them.name, them.folder, sender.folder
+        );
+        let pair = (from.to_owned(), them.id.clone());
+        self.cross_project.insert(pair).then_some(why)
     }
 
     fn run_peer_actions(&mut self, actions: Vec<Action>, cx: &mut Context<Self>) {
@@ -333,6 +359,29 @@ mod tests {
         let target = view.read_with(cx, |v, _| v.uid.to_string());
         let r = answered(&view, cx, call(port, &secret, "send_message", json!({ "to": target, "text": "x" })));
         assert!(r.is_err_and(|e| e.contains("switched off")));
+    }
+
+    #[gpui::test]
+    fn a_first_message_to_another_project_is_refused_once_and_answers_go_freely(cx: &mut TestAppContext) {
+        let (view, cx, port, secret, sender) = two_sessions(cx);
+        let repos = tempfile::tempdir().unwrap();
+        for repo in ["a", "b"] {
+            std::fs::create_dir_all(repos.path().join(repo).join(".git")).unwrap();
+        }
+        view.update(cx, |v, _| {
+            v.parked[0].cwd = repos.path().join("a");
+            v.cwd = repos.path().join("b");
+        });
+        let target = view.read_with(cx, |v, _| v.uid);
+        let args = json!({ "to": target.to_string(), "text": "what are you changing?" });
+        let r = answered(&view, cx, call(port, &secret, "send_message", args.clone()));
+        assert!(r.as_ref().is_err_and(|e| e.contains("another project")), "{r:?}");
+        view.read_with(cx, |v, _| assert_eq!(peer_rows(v), 0, "nothing was delivered"));
+        assert_eq!(answered(&view, cx, call(port, &secret, "send_message", args)), Ok("delivered".to_owned()));
+        wait(&view, cx, "the message and its reply", |v| peer_rows(v) == 1 && !v.busy() && !v.turn_active);
+        let back = view.update(cx, |v, _| v.peers_mcp.as_ref().unwrap().secret_for(target));
+        let r = answered(&view, cx, call(port, &back, "send_message", json!({ "to": sender.to_string(), "text": "nothing of yours" })));
+        assert_eq!(r, Ok("delivered".to_owned()), "an answer is not refused");
     }
 
     #[gpui::test]

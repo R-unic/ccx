@@ -590,6 +590,8 @@ pub struct ChatView {
     peers_mcp: Option<crate::peers_mcp::Server>,
     /// Who may message whom and what waits for whom (`peers_broker.rs`).
     broker: ccx_session::broker::Broker,
+    /// (sender, recipient) pairs on different projects that may now write: refused once, or answering (`peers_broker.rs`).
+    cross_project: std::collections::HashSet<(String, String)>,
     /// Numbers the tool calls waiting on a terminal, so each one's timer finds its own.
     term_call_seq: u64,
     /// Waits for sessions of this window, ended when those go quiet (`peers_watch.rs`).
@@ -1467,6 +1469,7 @@ impl ChatView {
             term_mcp: None,
             peers_mcp: None,
             broker: ccx_session::broker::Broker::new(true),
+            cross_project: Default::default(),
             term_call_seq: 0,
             peer_watch: Default::default(),
             drafts: if cfg!(test) { Default::default() } else { ccx_history::Drafts::default_path().map(|p| ccx_history::Drafts::load(&p)).unwrap_or_default() },

@@ -1085,6 +1085,8 @@ pub fn decide(store: &Store, payload: &Value, now: u64) -> (&'static str, Option
         ("PreToolUse", true, _) => ("edit_pre", check_edit(store, payload, now)),
         ("PreToolUse", false, "Bash") => ("commit", check_commit(store, payload, now)),
         ("PostToolUseFailure", false, "Bash" | "PowerShell") =>("build_fail", check_failed_build(store, payload, now)),
+        ("PreToolUse", false, "SendMessage") => ("msg_pre", crate::lean::config_dir(&[]).and_then(|d| crate::guard_msg::check_send(store, &d, payload, now))),
+        ("PostToolUse", false, "ListAgents") => ("list_post", crate::lean::config_dir(&[]).and_then(|d| crate::guard_msg::list_folders(store, &d, payload))),
         _ => ("other", None),
     }
 }

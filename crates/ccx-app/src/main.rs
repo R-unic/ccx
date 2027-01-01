@@ -30,6 +30,7 @@ mod bulk_output;
 mod rule_check;
 mod guard;
 mod guard_bash;
+mod guard_msg;
 mod guard_snap;
 mod build_lock;
 mod check_cmd;

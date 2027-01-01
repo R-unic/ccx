@@ -24,6 +24,9 @@ Most mentions are from one Java project, not from ccx, so nothing below may be s
 - Step 0 (spike) and step 1 (messaging in ccx) are built: see [design](../design/sessions.md#messages-between-sessions)
   and [findings](../findings/cli-protocol.md#messages-between-sessions-cli-21337-2026-12-07). Not yet checked: whether
   idle exit removes a session from `ListAgents` at once.
+- The [check for messages to another project](../design/sessions.md#messages-to-another-project) is tested against its
+  own inputs only. Not checked with a real `claude`: that the two hooks fire for `SendMessage` and `ListAgents`, and that
+  the model then leaves unrelated sessions alone. Not measured: how often a related message is refused once.
 - Two sessions in one folder get a warning. Isolation is the worktree toggle, turned on for a new session while the
   folder is busy ([design](../design/sessions.md#separate-copy-for-a-busy-folder)).
 - The conflict guard and the build lock (steps 2 and 3 below) are built.
