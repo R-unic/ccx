@@ -430,7 +430,7 @@ impl ChatView {
         let began = Instant::now();
         let started = self.ensure_session();
         // The window is frozen for this long: a process start on the UI thread shows up here. Windows takes 50-250 ms to
-        // start `claude.exe`, so only a longer wait is a fault for the weekly check of ccx's log to report.
+        // start `claude.exe`, so only a longer wait is a fault for the check of ccx's log to report.
         let waited = began.elapsed();
         if waited > Duration::from_millis(250) {
             ccx_log::warn!("submit uid={} waited {} ms for the session to start", self.uid, waited.as_millis());

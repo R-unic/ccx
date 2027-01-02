@@ -165,7 +165,7 @@ impl ChatView {
     /// that still has to wait says nothing new.
     fn auto_merge_done(&mut self, uid: u64, dir: PathBuf, r: AutoMerge, again: bool, cx: &mut Context<Self>) {
         self.merge_waiting.retain(|d| *d != dir);
-        // The weekly check of the log follows a copy by its folder's name, across restarts.
+        // The check of the log follows a copy by its folder's name, across restarts.
         let copy = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
         // A retry with nothing left to do was merged some other way, which clears the earlier failure.
         if r != AutoMerge::Nothing || again {

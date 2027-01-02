@@ -1,4 +1,4 @@
-//! Print what the weekly self-audit finds in ccx's log and guard records, and what each saver did in the saved
+//! Print what the self-audit finds in ccx's log, measurements and guard records, and what each saver did in the saved
 //! sessions (no tokens, nothing is written).
 //! `cargo run -p ccx-workflow --example self_audit [-- <now, e.g. 2026-12-26T12:00:00Z>]`
 use ccx_workflow::self_audit;

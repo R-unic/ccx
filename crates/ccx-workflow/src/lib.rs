@@ -16,7 +16,8 @@
 //! Self-improvement (W6): [`signals`] (friction from saved history, no tokens) → [`retro`] (one tool-less `claude -p`
 //! run that proposes small changes) → [`inbox`] (Accept with backup / Reject with reason / Revert), tied together by
 //! [`improve::retro_session`]. [`targets`] measures whether an accepted change stopped what it was made for.
-//! What ccx itself should handle goes to [`ccx_tasks`] instead, also from [`self_audit`], a weekly look at ccx's own records.
+//! What ccx itself should handle goes to [`ccx_tasks`] instead, also from [`self_audit`], a look at ccx's own records,
+//! whose [`health`] rules read what ccx measured about itself.
 //! [`escaped`] learns from bugs that got through: what a later `fix` commit had to correct. [`answers`] reads what the
 //! user chose when asked, so a repeated choice can become a preference. [`trial`] tries a proposed line in every other
 //! session before it is written. [`failures`] gives a failure that keeps coming back a retro of its own.
@@ -35,6 +36,7 @@ pub mod cron;
 pub mod earned;
 pub mod escaped;
 pub mod failures;
+pub mod health;
 pub mod improve;
 pub mod inbox;
 pub mod merge;

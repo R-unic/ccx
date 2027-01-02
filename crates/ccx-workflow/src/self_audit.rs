@@ -1,16 +1,19 @@
-//! The weekly self-audit: ccx's own log and guard records of the last 7 days against the 7 before, for faults a retro
-//! cannot see because it reads one session's tool calls. No tokens and nothing sent; findings become tasks
+//! The self-audit: ccx's own log and guard records of the last 7 days against the 7 before, for faults a retro cannot
+//! see because it reads one session's tool calls. No tokens and nothing sent; findings become tasks
 //! ([`crate::ccx_tasks`]).
 //!
-//! It knows no particular fault. It looks for four things: a warning or error that is new or much more frequent,
-//! separate copies whose work never reached the main checkout, a guard that refuses much more than before, and a guard
-//! that got slow. A quiet week finds nothing. The thresholds are guesses checked against one user's records
+//! It knows no particular fault. It looks for a warning or error that is new, much more frequent or simply frequent,
+//! separate copies whose work never reached the main checkout, a guard that refuses much more than before, a guard
+//! that got slow, and what is over budget in ccx's own measurements ([`crate::health`]). A quiet week finds nothing.
+//! The thresholds are guesses checked against one user's records
 //! (`docs/findings/self-audit-2026-12-27.md`).
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Deserialize;
+
+use crate::health;
 
 const DAY_MS: u64 = 24 * 3600 * 1000;
 /// How often the audit runs, and the length of each of the two windows it compares.
@@ -19,6 +22,10 @@ pub const EVERY_MS: u64 = 7 * DAY_MS;
 const GROWN: f64 = 3.0;
 /// Warnings of one shape in a week before it is worth a look (an error needs one).
 const MIN_WARNINGS: usize = 3;
+/// This many of one shape in a week are worth a look even when the week before had as many.
+const STEADY: usize = 10;
+/// Its freezes are also measured, by step: the log's own lines would file them twice.
+const STALL_TARGET: &str = "ccx::stall";
 /// Separate copies left unmerged before it is worth a look, and how long one may still be on its way.
 const MIN_UNMERGED: usize = 3;
 const MERGE_SETTLES_MS: u64 = 6 * 3600 * 1000;
@@ -64,13 +71,19 @@ fn parse(l: &str) -> Option<Line<'_>> {
 }
 
 /// Trouble of the service, the account or the network, or something the user stopped: not ccx's.
-fn not_ours(text: &str) -> bool {
+pub(crate) fn not_ours(text: &str) -> bool {
     ["api_error", "aborted_", "hit your", "usage limit", "authenticat", "interrupted", "model is not supported"].iter().any(|s| text.contains(s))
 }
 
 /// What stays the same between two warnings about one thing: the text up to its first colon (the next one when that is
 /// very short), with numbers, quoted text, paths and ids replaced.
-fn shape(text: &str) -> String {
+pub(crate) fn shape(text: &str) -> String {
+    // Each place that panics is its own fault: dismissing one must not hide the next.
+    if let Some((_, at)) = text.starts_with("PANIC ").then(|| text.split_once("panicked at ")).flatten() {
+        let mut place = at.trim_end_matches(':').rsplitn(2, ':');
+        let (column, file_line) = (place.next().unwrap_or_default(), place.next());
+        return format!("PANIC at {}", file_line.unwrap_or(column));
+    }
     let end = text.match_indices(": ").map(|(i, _)| i).find(|i| *i >= SHAPE_CHARS).unwrap_or(text.len());
     let mut out: Vec<&str> = Vec::new();
     let mut quoted = false;
@@ -147,13 +160,20 @@ fn warnings(lines: &[Line], w: &Weeks) -> Vec<Finding> {
     }
     let grown = |s: &Seen| s.now.len() as f64 >= GROWN * s.before as f64 / w.covered;
     seen.into_iter()
-        .filter(|(_, s)| {
+        .filter_map(|((target, shape), s)| {
             let min = if s.error { 1 } else { MIN_WARNINGS };
-            s.now.len() >= min && w.comparable() && grown(s)
+            let more = s.now.len() >= min && w.comparable() && grown(&s);
+            let steady = s.now.len() >= STEADY && target != STALL_TARGET;
+            (more || steady).then_some((target, shape, s, more))
         })
-        .map(|((target, shape), s)| Finding {
+        .map(|(target, shape, s, more)| Finding {
             key: log_key(target, &shape),
-            title: format!("{} in ccx's log: {shape}", if s.before == 0 { if s.error { "New error" } else { "New warning" } } else { "More frequent warning" }),
+            title: format!("{} in ccx's log: {shape}", match (more, s.before, s.error) {
+                (false, ..) => "Recurring warning",
+                (true, 0, true) => "New error",
+                (true, 0, false) => "New warning",
+                _ => "More frequent warning",
+            }),
             detail: format!("Logged by `{target}` {} in the last 7 days, {} in the 7 before.", times_word(s.now.len()), if s.before == 0 { "never".into() } else { times_word(s.before) }),
             examples: s.now.iter().rev().take(EXAMPLES).map(|l| clip(l.text)).collect(),
             times: s.now.iter().map(|l| l.at).collect(),
@@ -332,9 +352,12 @@ fn guards_last<'a>(log: &str, keys: impl IntoIterator<Item = &'a str>, now_ms: u
 /// [`audit_files`], and [`last_logged`] and [`guards_last`] for `keys` from the same reading.
 pub fn check_files(log_dir: &Path, guard_dir: &Path, keys: &[String], now_ms: u64) -> (Vec<Finding>, BTreeMap<String, u64>) {
     let (log, guard) = (read_log(log_dir), read(guard_dir.join("log.jsonl")));
-    let found = audit(&log, &guard, now_ms);
+    let mut found = audit(&log, &guard, now_ms);
+    let measured = health::read(log_dir);
+    found.extend(health::findings(&measured, now_ms));
     let mut logged = last_logged(&log, keys.iter().map(String::as_str), now_ms);
     logged.extend(guards_last(&guard, keys.iter().map(String::as_str), now_ms));
+    logged.extend(health::last_seen(&measured, keys.iter().map(String::as_str), now_ms));
     (found, logged)
 }
 
@@ -347,9 +370,10 @@ fn read(p: std::path::PathBuf) -> String {
     std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
 }
 
-/// [`audit`] on the files: the logs in `log_dir`, `log.jsonl` in `guard_dir`. Missing ones count as empty.
+/// [`audit`] and [`crate::health::findings`] on the files: the logs and measurements in `log_dir`, `log.jsonl` in
+/// `guard_dir`. Missing ones count as empty.
 pub fn audit_files(log_dir: &Path, guard_dir: &Path, now_ms: u64) -> Vec<Finding> {
-    audit(&read_log(log_dir), &read(guard_dir.join("log.jsonl")), now_ms)
+    check_files(log_dir, guard_dir, &[], now_ms).0
 }
 
 #[cfg(test)]
@@ -403,6 +427,26 @@ mod tests {
         assert_eq!(f[0].title, "New warning in ccx's log: turn failed (terminal_reason=completed)");
         assert!(f[0].detail.contains("4 times in the last 7 days, never in the 7 before"), "{}", f[0].detail);
         assert_eq!((f[0].examples.len(), f[0].times.len()), (3, 4));
+    }
+
+    #[test]
+    fn a_frequent_warning_is_found_even_when_it_always_was() {
+        let mut log = line(13.0, "INFO", "ccx", "x");
+        for i in 0..STEADY {
+            let d = 0.5 + i as f64 / 10.0;
+            log += &line(d + 7.0, "WARN", "ccx::chat", "title request failed: no thread");
+            log += &line(d, "WARN", "ccx::chat", "title request failed: no thread");
+            log += &line(d, "WARN", "ccx::stall", "UI thread stalled; last step: pump");
+        }
+        log += &line(12.0, "WARN", "ccx::stall", "UI thread stalled; last step: pump").repeat(STEADY);
+        let f = audit(&log, "", NOW);
+        assert_eq!(f.iter().map(|f| f.title.as_str()).collect::<Vec<_>>(), ["Recurring warning in ccx's log: title request failed"]);
+    }
+
+    #[test]
+    fn each_place_that_panics_is_its_own_fault() {
+        assert_eq!(shape("PANIC on thread Some(\"main\"): panicked at crates\\a\\b.rs:12:5:"), "PANIC at crates\\a\\b.rs:12");
+        assert_ne!(shape("PANIC on thread None: panicked at a.rs:1:2:"), shape("PANIC on thread None: panicked at a.rs:9:2:"));
     }
 
     #[test]

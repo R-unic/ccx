@@ -1,4 +1,4 @@
-//! Tasks for ccx itself (`%APPDATA%\ccx\ccx_tasks.json`): what a retro, a rejected proposal or the weekly self-audit says
+//! Tasks for ccx itself (`%APPDATA%\ccx\ccx_tasks.json`): what a retro, a rejected proposal or the self-audit says
 //! ccx should handle, instead of a rule in some project's CLAUDE.md.
 //!
 //! A task is data and never runs by itself: the user opens a session on it in ccx's checkout, reads the prompt and sends
@@ -86,7 +86,7 @@ impl Task {
         let from = match self.source {
             Source::Retro => "a review of a session's friction",
             Source::Rejected => "a proposed CLAUDE.md change that was rejected because ccx should handle it",
-            Source::Audit => "ccx's weekly check of its own log and guard records",
+            Source::Audit => "ccx's check of its own log, measurements and guard records",
         };
         let mut p = format!("Task for ccx, from {from}:\n\n{}\n", self.text.trim());
         if !self.why.trim().is_empty() {

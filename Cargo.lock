@@ -1069,6 +1069,7 @@ dependencies = [
  "ccx-config",
  "ccx-git",
  "ccx-history",
+ "ccx-log",
  "ccx-proc",
  "ccx-proto",
  "ccx-usage",
