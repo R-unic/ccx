@@ -28,7 +28,8 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `index.db`, `usage-series.json` | Search and token-history index; usage samples for the forecast | the app |
 | `codex\<n>\` | One folder per ChatGPT login added in ccx, used as Codex's `CODEX_HOME` ([logins](design/agents.md#chatgpt-logins)). Codex keeps that login and its conversations there; ccx never reads it. Remove on the Accounts page moves it to the Recycle Bin | `codex` |
 | `guard\blobs\`, `guard\pre\` | File content before and after each edit in a git checkout, for [`ccx commit-mine`](design/sessions.md#commit-only-my-changes). Files over 2 MB are not kept; blobs go after a week, or oldest first past 100 MB | `ccx hook guard` |
-| `guard\edits.jsonl`, `guard\peers.json`, `guard\locks\`, `guard\bash\`, `guard\said\`, `guard\log.jsonl` | Conflict guard and build lock ([sessions](design/sessions.md#conflict-guard)): which session edited which file (pruned to a week past 1 MB), the running sessions' names and agents, build locks, shell calls' time windows (kept 10 min after the call), an empty marker per tool call the guard spoke on (so it speaks once; swept after an hour), and one line per hook run for the cost report | `ccx hook guard`, `ccx hook guard-bash`, `ccx hook build-lock`, the app |
+| `guard\edits.jsonl`, `guard\peers.json`, `guard\locks\`, `guard\bash\`, `guard\log.jsonl` | Conflict guard and build lock ([sessions](design/sessions.md#conflict-guard)): which session edited which file (pruned to a week past 1 MB), the running sessions' names and agents, build locks, shell calls' time windows (kept 10 min after the call), and one line per check of a hook for the cost report | `ccx hook guard`, `ccx hook shell`, the app |
+| `early-copies\` | One note per separate copy made before its first message ([sessions](design/sessions.md#claude-starts-before-you-press-enter)), so an unused one is removed even after a crash | the app |
 | `check\` | Per checkout: how often each test failed in a full run and passed alone, and the files [`ccx check`](design/agent-tools.md) last passed on; `last.txt` holds the output of a failed build that was too long to print | `ccx check`, `ccx hook test-note` |
 | `chat\` | Working folder of [No folder](design/interface.md) sessions: empty unless Claude writes a file there | the app, Claude |
 | `turns.jsonl` | One line per turn: time in the model, tools and waiting for you (`turn_timing`) | the app |
@@ -100,20 +101,20 @@ The Settings modal (Ctrl+,) writes the same file.
 | `thinking_summaries` | bool | true | Code | `--thinking-display summarized`, so "Thought" rows have text; new sessions |
 | `turn_timing` | bool | true | Code | Record where each turn's time went (V0.3) in `turns.jsonl`: numbers and tool names, kept on this PC. Read it with `ccx speed-report` |
 | `output_filter` | bool | true | Code | Route `git`, `cargo` and test-runner Bash calls (alone or in `&&` / `||` / `;` chains) through `ccx filter` to cut output tokens; also turns on the bulk-output guard, which refuses once a `cat` of files over 20 KB, or a command that prints a `.jsonl` transcript that big whole (`CCX_NO_BULK_GUARD=1` bypasses it) |
-| `filter_over_rtk` | bool | false | settings.json only | Filter even when the global `rtk` hook is installed (otherwise Bash is left to rtk, since two rewriting hooks would race) |
+| `filter_over_rtk` | bool | false | Code | Filter even when the global `rtk` hook is installed: ccx's filter then takes the commands it knows, rtk the others. Off: Bash is left to rtk |
 | `claude_customize` | bool | true | Appearance | Tells Claude it is running inside ccx, where `theme.json` and `settings.json` are, and how to rebuild ccx ("make my theme pink"); about 250 cached tokens per request; new sessions |
 | `ui_font`, `code_font` | 11 to 20, 10 to 20 | 14, 14 | Appearance | UI and code font sizes, applied live |
 | `density` | `compact`, `normal`, `roomy` | `normal` | Appearance | Spacing scale |
 | `corner_radius` | 0, 50, 100, 150, 200 (percent) | 100 | Appearance | Roundness of cards and buttons |
 | `animations` | bool | true | Appearance | Spinners and glow; off removes motion |
 | `link_previews` | bool | true | Privacy | Resting on a link in a reply for 0.6 s requests that page (`curl.exe`, no cookies, never a local or private network address) and shows its embed data in a bubble. Off: nothing is requested and no bubble shows |
-| `read_dedup` | bool | false | Code | Refuse a repeat read of an unchanged file range ([X9.1](design/features.md#x9-cache-and-context-savings)). Off by default: its hook adds about 80 ms to every Read |
+| `read_dedup` | bool | false | Code | Refuse a repeat read of an unchanged file range ([X9.1](design/features.md#x9-cache-and-context-savings)). Off by default: its hook adds about 24 ms to every Read |
 | `conflict_guard` | bool | true | Code | Tell a session about another session's uncommitted edits before it edits the same file, and refuse once a `git add`/`git commit` of files only another session changed ([sessions](design/sessions.md#conflict-guard)), and keep edited files' content so [`ccx commit-mine`](design/sessions.md#commit-only-my-changes) can split a shared file. New sessions |
 | `partial_commits` | bool | true | Code | `ccx commit-mine` commits the files it can and lists those it leaves out (another session's, shared lines, ...) and named paths with no changes ([sessions](design/sessions.md#commit-only-my-changes)). Off: any of those commits nothing. At once |
 | `build_lock` | bool | true | Code | One build or test at a time per checkout across sessions ([sessions](design/sessions.md#build-lock)). New sessions |
 | `test_note` | bool | true | Code | After a failed `cargo test`, run the failed tests again, each alone, and say which are flaky ([agent tools](design/agent-tools.md)). Claude, new sessions |
 | `ccx_check` | bool | true | Code | `ccx check` tests only what the uncommitted files can affect ([agent tools](design/agent-tools.md)). Off: every test. At once |
-| `prewarm` | bool | true | Code | Start an idle `claude` for a new empty session before the first message (V3.1). 0.6 to 1.5 s faster first reply, no tokens spent until you send |
+| `prewarm` | bool | true | Code | Start `claude` before the first message: for a new session when it opens, for one on a separate copy or a reopened one when you begin to write ([sessions](design/sessions.md#claude-starts-before-you-press-enter)). No tokens spent until you send |
 | `worktree` | bool | false | Start screen, composer chip | The last "Work on a separate copy" (git worktree) choice; new sessions in a git project start with it |
 | `remember_worktree` | bool | true | Code | Keep that choice for new sessions. Off: each one starts without a separate copy |
 | `auto_separate_copy` | bool | true | Code | A new session in a git project turns the separate copy on while another session is working in the same folder, and off again if that ends before anything is sent |
@@ -295,7 +296,8 @@ PowerShell, end it with `| Out-String`.
 
 `ccx speed-report [DIR]` prints where time went: from past transcripts (`DIR`, default `~/.claude/projects`), then from the
 turns ccx timed itself.
-`ccx.exe` also has hidden subcommands that `claude` calls: `hook ...` (the Bash and new-session hooks), `filter` and
+`ccx.exe` also has hidden subcommands that `claude` calls: `hook ...` (ccx's hooks,
+[sessions](design/sessions.md#hooks-around-a-shell-call); they need Claude Code 2.1.139 or later), `filter` and
 `mcp` (the stdio MCP server behind `terminal_tools`; it reads `CCX_MCP_PORT` and `CCX_MCP_SECRET`, which ccx sets in
 the inline `--mcp-config`, and does nothing useful without a running ccx).
 
@@ -310,7 +312,7 @@ the inline `--mcp-config`, and does nothing useful without a running ccx).
 | `CCX_DISCORD_APP_ID` | Discord application id, used only when none is set in Settings > Window |
 | `CCX_NEW_PREFIX` | Overrides the Remote Control new-session prefix |
 | `CCX_RAW` | Set to make `ccx filter` pass output through unfiltered |
-| `CCX_NO_GUARD`, `CCX_NO_BUILD_LOCK`, `CCX_NO_TEST_NOTE`, `CCX_NO_CHECKS` | Set (in a session's environment) to make the conflict guard, build lock, test note or check hook do nothing |
+| `CCX_NO_GUARD`, `CCX_NO_BUILD_LOCK`, `CCX_NO_TEST_NOTE`, `CCX_NO_CHECKS`, `CCX_NO_BULK_GUARD`, `CCX_NO_SEARCH_GUARD` | Set (in a session's environment) to make the conflict guard, build lock, test note, check hook, bulk-output guard or [search guard](design/token-saving.md#searches-beside-rtk) do nothing |
 | `CCX_STATS`, `CCX_BENCH_SESSIONS` | Benchmark and measurement output |
 
 ## Logging

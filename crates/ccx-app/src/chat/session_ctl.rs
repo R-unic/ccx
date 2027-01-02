@@ -148,7 +148,7 @@ impl ChatView {
         // Failed tests are run again alone after the call.
         cfg.hooks.extend(crate::test_note::hook_groups(&self.settings).into_iter().filter(|_| claude));
         cfg.hooks.extend(crate::read_dedup::hook_groups(&self.settings));
-        // Only where a phone prompt can arrive: the hook starts a process (about 90 ms) before every prompt reaches the
+        // Only where a phone prompt can arrive: the hook starts a process (about 20 ms) before every prompt reaches the
         // model. Turning Remote Control on later restarts the process to add it: at once if idle (`toggle_remote`),
         // else once it is (`add_prompt_hook_when_idle`).
         cfg.prompt_hook = crate::new_session::hook(&self.settings).filter(|_| self.transcript.remote.wanted);

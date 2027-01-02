@@ -39,18 +39,13 @@ about it. Steps 2 and 3 deal with the conflicts. A tighter scan with weighted to
 ## Steps 2 and 3: built (2026-12-08)
 
 The ledger, the edit warning, the commit guard and the build lock are built; see
-[design](../design/sessions.md#conflict-guard). The commit guard has `if` filters; the build lock runs once per shell
-call, since its per-tool filters started twelve processes for a command the CLI could not parse
-([design](../design/sessions.md#build-lock)). Still open:
+[design](../design/sessions.md#conflict-guard). Around shell calls they are parts of one process
+([design](../design/sessions.md#hooks-around-a-shell-call)). Still open:
 
-- **Shell edits** are built ([design](../design/sessions.md#conflict-guard)), and the async hooks they rely on are
-  checked with a real `claude`
-  ([finding](../findings/cli-protocol.md#async-hooks-do-not-hold-up-a-bash-call-cli-21339-2026-12-08)). Not measured:
-  how many shell edits are left out as ambiguous, or end in `no_window`, in daily use (`bash_post` outcomes in
-  `guard\log.jsonl`).
-- **Verify against the real CLI**: the edit warning's `additionalContext`, and a refused commit
-  ([verification](verification.md)). The `if` filters and the context after a failed build are checked
-  ([finding](../findings/cli-protocol.md#hooks-after-a-failed-bash-call-cli-21339-2026-12-08)).
+- **Shell edits** are built ([design](../design/sessions.md#conflict-guard)). Not measured: how many are left out as
+  ambiguous in daily use (`bash_post` outcomes in `guard\log.jsonl`).
+- **`guard\log.jsonl` is never cut.** It grew by about 1 MB a day (22.8 MB on 2027-01-02). With one process per shell call
+  it still gets a row per part. Keep the last weeks only; the weekly check and `guard_report.py` need no more.
 - **Measured (2026-12-25, [figures](../findings/measurements.md#the-guard-after-17-days-2026-12-25)):** flagged
   responses fell from 9.7-12.4 % of weighted tokens (12-08 to 12-13) to 2.8-5.5 % (12-14 to 12-25). Worktrees, separate
   copies and the guard all changed, so no part is credited and nothing is removed. Run it again after a month.
@@ -192,9 +187,11 @@ session's remaining locks at the end of its turn. Still open:
 ## Hooks while ccx is being rebuilt
 
 Sessions run ccx's hooks from the built `ccx.exe`. A rebuild moves or replaces that file, and until the new one is
-there each hook exits 127 without blocking, so the conflict guard, commit guard and build lock are off for running
-sessions ([seen](../findings/tool-time-2027-01-01.md#seen-not-changed); that a hot reload or release build is the
-cause is inferred). Not built: hooks run from a copy of the exe that a build does not touch.
+there the calls run unchecked, so the conflict guard, commit guard and build lock are off for running sessions
+([seen](../findings/tool-time-2027-01-01.md#seen-not-changed); that a hot reload or release build is the cause is
+inferred). The CLI then says so in an informational event
+([finding](../findings/cli-protocol.md#how-the-cli-starts-hooks-cli-21358-2027-01-02)). Not built: hooks run from a copy
+of the exe that a build does not touch.
 
 ## Order and measurement
 

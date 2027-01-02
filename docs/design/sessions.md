@@ -48,6 +48,28 @@ starts at the current commit, so another session's uncommitted changes are not i
 With **Merge separate copies** on, its commits come back after each turn; otherwise use the Git card. Its cost, a cold
 build where the project does not share a build output, is not measured.
 
+### Claude starts before you press Enter
+
+Starting `claude` takes longer than handing it a message, so ccx starts it ahead (Settings > Code > **Start Claude
+ahead**, `prewarm`, on by default). The process sits idle and asks the model nothing, so it costs no tokens until you
+send. From Enter to the model being asked ([figures](../findings/faster-2027-01-02.md#the-first-message)): a separate
+copy of a large repository 2.27 s before and 0.07 s now, a reopened session 0.41 s and 0.04 s.
+
+- **A new chat in a plain folder** gets its process as soon as it is open.
+- **A new chat on a separate copy, and a reopened session,** get it once you begin to write (`start_while_writing`),
+  because this start leaves something behind: the CLI makes the copy at once, and adds the title to a saved session's
+  file again. The draft a session is opened with, or a lone `/word`, does not count as writing.
+- **No message, no trace** (`ccx-session/src/early.rs`). When the process ends unused, the copy and its branch are
+  removed, unless there is work in the copy. The saved session's file gets its old time back at once, so the session
+  does not look just used. Copies that a crash left are removed at the next start, from a note per copy in
+  `early-copies\`.
+- **Never an old state.** If the main checkout gets a commit, or another app goes on with the saved session, the process
+  starts over from there: while you write (looked at every 2 s) and again on Enter.
+- **Not started ahead:** at the live session limit (a guess never stops another session), after a rewind, for a session
+  another app is writing to (sending asks first), while "Merge and remove" runs, and for a copy that could not be taken
+  back by name (the folder is itself a worktree or a submodule, or has no commit yet). ChatGPT sessions get the first
+  kind only.
+
 ## Messages between sessions
 
 Claude Code sessions on this PC can message each other (`SendMessage`, `ListAgents`). The CLI carries the messages;
@@ -127,21 +149,55 @@ Idle does not mean fixed: the other session may end its turn with the files stil
 with a real `claude` ([finding](../findings/cli-protocol.md#idle-subscriptions-cli-21330-to-21339-2026-12-08)); the whole
 round trip in the ccx window is not ([roadmap](../roadmap/multi-session.md#step-7-wait-for-the-other-session-7a-built)).
 
+## Hooks around a shell call
+
+Everything ccx does around a Bash or PowerShell call is one process before it and one after it (`ccx hook shell
+<part>...`, `hooks.rs`). The parts that are switched on are named on its command line and run in this order:
+
+| Part | Before the call | After it |
+|---|---|---|
+| `commit` | other sessions' files in a `git add` or `git commit` ([conflict guard](#conflict-guard)) | |
+| `bulk` | a big file printed whole ([bulk-output guard](token-saving.md#3-output-filter)) | |
+| `search` | a search `rtk` would garble ([search guard](token-saving.md#searches-beside-rtk)) | |
+| `rules` | a written rule that is still broken ([checks](automation.md#w6-self-improvement-loop)) | |
+| `lock` | waits for another session's build, takes the [lock](#build-lock) | gives it back |
+| `filter` | runs the command through the [output filter](token-saving.md#3-output-filter) | |
+| `edits` | notes when and where the command starts ([shell edits](#conflict-guard)) | records the files it changed |
+
+- **Started directly.** A hook with `args` is started by the CLI itself; one without goes through Git Bash, which takes
+  several times as long. This needs Claude Code 2.1.139. An older one does not find the program and runs every call
+  without ccx's hooks. All of ccx's hooks are started this way; ChatGPT's are not ([agents](agents.md)).
+- **One process, not one per feature.** Hooks of one call run side by side, but each is a start of its own, and for a
+  command the CLI cannot parse (a loop, a heredoc) it starts them all, whatever their `if` rule says: up to ten for one
+  call before 2027-01-02. ccx's share of the wait per call fell from 119 to 19 ms for a plain command and from 322 to
+  75 ms for a loop with a heredoc ([figures](../findings/faster-2027-01-02.md#every-shell-command)). To check after a
+  change, without tokens: `python tools/spike_shell_hooks.py cost <ccx.exe>` and `says <ccx.exe>`.
+- **A refusal is all that is said,** and a refused call takes no build lock. Otherwise the lines of all parts are joined,
+  and the filter works on the command as the lock may have changed it.
+- **Beside the `rtk` hook a command that ccx rewrites still runs.** Of several hooks that rewrite a call the CLI takes
+  the one that ends last, so ccx's then waits for those started with it (at most 5 s; the CLI waits for them anyway) and
+  passes its command through rtk ([figures](../findings/faster-2027-01-02.md#two-hooks-that-rewrite-one-call)).
+- **The process after the call is `async`:** nothing waits for it. PowerShell calls have `rules`, `lock` and `edits` only.
+- A part that fails says nothing and the others still run. Each has its own row in `guard\log.jsonl`. The hook names of
+  an older ccx (`hook pre-tool`, `bulk-output`, `guard-bash`, `build-lock`, `rule-check`) still work, for sessions it
+  started.
+
 ## Conflict guard
 
 Sessions sharing a checkout learn about each other's uncommitted work before they collide with it (`guard.rs`,
-setting `conflict_guard`, on by default, new sessions). It is four hooks, all `ccx hook guard` in the inline
-`--settings`, and it costs no tokens unless it has something to say:
+setting `conflict_guard`, on by default, new sessions). Around edits and after a failed build it is `ccx hook guard`,
+around shell calls the `commit` and `edits` parts of [`ccx hook shell`](#hooks-around-a-shell-call), all in the inline
+`--settings`. It costs no tokens unless it has something to say:
 
 - **Ledger.** After each `Edit`, `Write`, `MultiEdit` or `NotebookEdit`, the session and file go into
   `%APPDATA%\ccx\guard\edits.jsonl` (pruned to a week once it passes 1 MB).
-- **Shell edits** (`guard_bash.rs`, `ccx hook guard-bash`). Files changed through Bash or PowerShell (`sed -i`,
-  redirections, scripts, formatters) go into the same ledger. Two **async** hooks run on every shell call, so the call
-  never waits and nothing reaches the model. Before the call, the hook writes its window (session, start, checkouts
-  from the folder, `cd` targets and absolute paths) to `guard\bash\`, with no git. After it (done or failed), the
-  hook runs `git status` in those checkouts and records each changed or untracked file modified inside the window.
-  Nothing orders two async hooks, so an after-hook that finds no window yet waits up to 5 s for it (`no_window` in
-  the log if none comes).
+- **Shell edits** (`guard_bash.rs`, the `edits` part). Files changed through Bash or PowerShell (`sed -i`,
+  redirections, scripts, formatters) go into the same ledger, and nothing of it reaches the model. Just before the
+  command starts, after any wait for the build lock, its window (session, start, checkouts from the folder, `cd` targets
+  and absolute paths) is written to `guard\bash\`, with no git. After the call (done or failed), an async process runs
+  `git status` in those checkouts and records each changed or untracked file modified inside the window. If it finds no
+  window it waits up to 5 s for one (`no_window` in the log if none comes), which only a session started by an older
+  ccx needs: there the hook before the call was async too.
   It never guesses between sessions. It leaves out a change made while another session's shell call in the same
   checkout was open, or one whose writer an `Edit` record in the window already names. Builds and tests (the build
   lock's tools) and background commands are not tracked, and deletions are not seen.
@@ -155,8 +211,7 @@ setting `conflict_guard`, on by default, new sessions). It is four hooks, all `c
   (2026-12-11), the session's own first edit made the file dirty again, its second edit revived a 13-hour-old edit
   whose changes were long gone, and the guard named that session on every later edit, `git add` and `git commit` of
   the file.
-- **Before `git add` and `git commit`.** The Bash hook carries `if` rules (`Bash(*git*add*)`, `Bash(*git*commit*)`,
-  `Bash(*git*stage*)`), wide enough for `rtk git commit` and `git -C x commit`; the hook ignores what else they match.
+- **Before `git add` and `git commit`** (also `rtk git commit` and `git -C x commit`).
   It follows `cd` and `-C` through a chain (and subshells) and works out which files the command would stage or commit:
   named paths and folders, `-A`, `-a`, or what is staged (including what an earlier `git add` in the chain stages).
   Redirections, comments and heredoc bodies are not taken for paths or commands, and dry runs are ignored.
@@ -174,16 +229,12 @@ setting `conflict_guard`, on by default, new sessions). It is four hooks, all `c
     over 2 MB) cannot be compared and keeps its claim.
   - Files both sessions changed get a warning that a path commit takes all their hunks, naming
     [`ccx commit-mine`](#commit-only-my-changes) as the way to take only one session's.
-- **After a failed build or test.** On `PostToolUseFailure` (one hook per shell tool, which picks the builds out; it
-  runs whether or not the lock is on), Claude gets one line naming the other sessions with uncommitted edits in the checkout, and their
+- **After a failed build or test.** On `PostToolUseFailure` (one hook for both shell tools, which picks the builds out;
+  it runs whether or not the lock is on), Claude gets one line naming the other sessions with uncommitted edits in the checkout, and their
   files (six each, then a count). The line says that if the errors are in those files, they may be partway through a
   change and belong to that session. It is said again only when the set of sessions and files changes. An interrupt is
   not a failure. Checked with a real `claude`: the model then chose to leave the file and ask
   ([finding](../findings/cli-protocol.md#hooks-after-a-failed-bash-call-cli-21339-2026-12-08)).
-- **Said once per call.** One command can match several of the commit guard's `if` rules (`git add` and `git commit` in one chain,
-  or "commit" in a file name), and the CLI runs one hook process per rule, each with the same line. The first to
-  create the call's marker in `guard\said\` prints it; the rest print nothing and log `dup`. A refusal still refuses
-  the call. Before 2026-12-11, 46 of the 118 lines the commit guard added (about 21K characters) were such repeats.
 - **Names.** The app writes the running sessions and their peer names to `guard\peers.json` when they change. A
   session ccx no longer runs is named by its id. The file is ignored once the ccx that wrote it has exited.
 
@@ -225,8 +276,7 @@ this one's. Files outside a repository or over 2 MB are not kept.
 - **Shell edits in the same call.** A shell edit reaches the ledger when its call ends, so in
   `sed -i ... && ccx commit-mine ...` the commit would come first and see the file as the other session's alone. Run
   from Claude's shell, `commit-mine` first records what this session's still-running shell calls have changed in
-  the checkout, by the same rules as the hook (waiting up to 2 s for the call's window, which an async hook writes),
-  and the call's own hook then finds those files already on record. Seen with a real `claude` on 2026-12-11, which
+  the checkout, by the same rules as the hook, and the call's own hook then finds those files already on record. Seen with a real `claude` on 2026-12-11, which
   chained the two exactly so. Skipped when the guard is off.
 - **Nothing is committed** while a merge, rebase, cherry-pick or revert is in progress.
 - **Private index.** The commit is built on its own index (`GIT_INDEX_FILE`), so nothing another session staged goes
@@ -248,16 +298,14 @@ only the guard names it ([roadmap](../roadmap/multi-session.md#step-6-commit-onl
 ## Build lock
 
 One build or test at a time per checkout, across sessions (`build_lock.rs`, setting `build_lock`, on by default, new
-sessions). The hook `ccx hook build-lock` runs on every shell call, one entry per tool and event, and picks out the
-builds itself: `cargo`, `dotnet`, `go`, `npm`, `pnpm`, `yarn`, `gradlew`, `gradle`, `mvn`, `mvnw`, `make`,
+sessions). It is the `lock` part of [`ccx hook shell`](#hooks-around-a-shell-call), sees every shell call and picks out
+the builds itself: `cargo`, `dotnet`, `go`, `npm`, `pnpm`, `yarn`, `gradlew`, `gradle`, `mvn`, `mvnw`, `make`,
 `msbuild` and [`ccx check`](agent-tools.md). Version and help queries, `cargo fmt` and other non-builds pass straight through. It looks past `rtk`,
 `rtk proxy` and `ccx filter --`: Post hooks see the command after `rtk` or ccx's output filter rewrote it, so
 without this a failed or finished build never released its lock and the next session waited until it expired.
 
-**One process per call (2026-12-25).** It used to have one `if` rule per build tool, so that no process started for
-other commands. For a command the CLI cannot parse, every rule matches, and all twelve started
-([figures](../findings/measurements.md#one-build-hook-per-call-2026-12-25)). The three release events print nothing
-and run `async`, so no call waits for them; the app also releases a call's lock when its result arrives.
+**Given back** on `PostToolUse`, `PostToolUseFailure` and `PermissionDenied`, by the process after the call, which no
+call waits for. The app also releases a call's lock when its result arrives.
 
 **Both shell tools.** Bash and PowerShell calls share one lock per checkout; each tool has its own hook groups. A
 PowerShell command is read with its own syntax (`shell.rs`): `\` is a plain
@@ -294,10 +342,9 @@ default timeout is taken to be the Bash tool's.
   builds in the same checkouts, all locking the separate dir. One line of context says it moved. The hook takes the
   lock of the separate dir, which the release hook (it sees the rewritten command) finds again. The normal
   permission check runs on the new command. `go`, `npm`, `yarn`, Gradle, Maven, `make` and `msbuild` have no flag
-  that moves their output, so they are never rewritten. **Not verified with a real `claude`:** whether the CLI applies `updatedInput`
-  from this hook when `rtk` or ccx's output filter also rewrites the same call (parallel PreToolUse hooks). If the
-  other rewrite wins, the build runs as written beside the other session's, which cargo's own lock on its output
-  dir keeps safe.
+  that moves their output, so they are never rewritten. The `rtk` hook rewrites builds too, but ccx's command is the one
+  that runs ([how](#hooks-around-a-shell-call)). A hook of your own that rewrites builds can still win: the build then
+  runs as written beside the other session's, which cargo's own lock on its output dir keeps safe.
 - **Only a warm side dir is used.** The `ccx-side` output is rewritten into or offered only if it already holds a
   build. A first build there is a full one (minutes for a workspace this size), which costs more than waiting, so a
   cold dir is not used and the call waits.
@@ -321,10 +368,8 @@ default timeout is taken to be the Bash tool's.
 - **A build with its own output dir** (`CARGO_TARGET_DIR=`, `--target-dir`, `--artifacts-path`) shares no output with
   the checkout's builds, so it locks that dir instead. Naming the shared dir (for .NET, `artifacts`), or a chain that
   also builds there, locks the checkout.
-- One call can run several of the hooks at once: only one reports the wait, and all refuse together
-  ([finding](../findings/cli-protocol.md#one-bash-call-can-run-every-if-filtered-hook-2026-12-08)).
 - **PostToolUse, PostToolUseFailure and PermissionDenied** release it. An interrupted call, and one refused after
-  the lock was taken (by another hook, or by you at the permission prompt), get none of these. So the app also
+  the lock was taken (by a hook of your own, or by you at the permission prompt), get none of these. So the app also
   releases a build's lock when that call's `tool_result` arrives, which every call gets however it ended (logged as
   `call_end` when it found a holder), and every lock a session still holds when its turn ends (`turn_end`). A holder
   whose release never came (sessions outside ccx, a crash) expires when its call's own timeout has passed, plus a
@@ -418,8 +463,8 @@ No MCP tool is used, because its schema would cost tokens every turn.
 
 The new session inherits the parent's permission mode, has Remote Control on, and is parked so it does not steal the
 window. At the live cap it refuses and stops nothing. If the hook cannot reach ccx, the prompt passes through
-unchanged. Off by default (`rc_new_session`). The hook starts a process before every prompt (about 90 ms through the
-CLI's shell), so it is added only to processes with Remote Control on. Turning Remote Control on for a process started
+unchanged. Off by default (`rc_new_session`). The hook starts a process before every prompt (about 20 ms), so it is
+added only to processes with Remote Control on. Turning Remote Control on for a process started
 without the hook restarts it with `--resume` (same session) so that `ccx new` works. An idle process restarts at once.
 A process that is mid-turn, has a permission card open or runs background tasks restarts as soon as none of that is
 true, parked or not, and 30 s after the last background task ended (the CLI starts a turn for the task's completion

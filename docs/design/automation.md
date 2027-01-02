@@ -317,7 +317,8 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     `offset`, `limit` or `pages` is what such a rule asks for (a path pattern alone would refuse it). The card shows how
     many of the calls in recent sessions it would have matched and how many of those failed, and **Refuses once** can be switched to **Warns only**. It is kept as a note that holds the check, so an
     older ccx still reads the inbox. **Turn on** puts it in force for Claude sessions started afterwards in the project:
-    a `PreToolUse` hook (`ccx hook rule-check`, installed only where a check is in use) refuses the first matching call
+    a `PreToolUse` hook, added only where a check is in use (`ccx hook rule-check`; for shell calls a part of
+    [`ccx hook shell`](sessions.md#hooks-around-a-shell-call)), refuses the first matching call
     of a session with the rule's text and lets later ones run; `CCX_NO_CHECKS=1` bypasses it. **Revert** switches it
     off, in running sessions too. Refusals, calls run anyway and warnings are kept in `checks.jsonl` and shown on the
     row; a check refused 5 times or more and run past half of them is an audit warning (step 9). A refusal is not

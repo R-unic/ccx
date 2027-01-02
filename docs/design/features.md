@@ -170,8 +170,8 @@ wrapper adds about 1.2 s to a launch and 28 MB.
 - **X9.1 Read-dedup** (`read_dedup.rs`, `read_dedup`, off by default since 2026-12-07): refuses a repeat Read of lines the model was already shown
   that are unchanged on disk, once; repeating the same call gets through. It lets through after a compaction or edit,
   for sub-agents, small or non-text reads, and anything it does not recognise. `CCX_NO_READ_DEDUP=1` bypasses it. Worth
-  about 0.6 % of read tokens, so not a headline, while its hook adds about 80 ms to every Read
-  ([measurements](../findings/measurements.md#ccx-against-the-desktop-app-claudes-speed-2026-12-07)), hence off.
+  about 0.6 % of read tokens, so not a headline, while its hook adds about 24 ms to every Read
+  ([measured](../findings/faster-2027-01-02.md#every-shell-command); 70 ms until 2027-01-02), hence off.
 - **X9.2 Cache-cost warnings:** the model picker says what a switch costs; the `cache_cold` tip. The effort picker, the
   MCP server list (Settings > Plugins) and the "Apply and restart session" button (after CLAUDE.md, skill, hook or server
   edits) show a one-line warning with the context size ("expected to re-read ~N tokens at full price"), from

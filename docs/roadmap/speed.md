@@ -10,7 +10,11 @@ tools, approval and question waits, per turn, in `turns.jsonl`; costs one short 
 suggestion in the picker (V2.2), the fast-mode chip (V2.3), and a "batch independent calls" line in the efficiency
 guide (V5.1), and "Run in background" on an expanded shell call after 20 s (V4.2, Settings > Background button; not yet tried
 against a real long command, so its time saved is unmeasured), and a pre-warmed `claude` for a new empty chat (V3.1,
-`prewarm`, on by default; 0.6 to 1.5 s sooner to the first token in two spikes).
+`prewarm`, on by default; 0.6 to 1.5 s sooner to the first token in two spikes). Since 2027-01-02
+([figures](../findings/faster-2027-01-02.md)): the same head start
+[for separate copies and reopened sessions](../design/sessions.md#claude-starts-before-you-press-enter),
+[one directly started hook process](../design/sessions.md#hooks-around-a-shell-call) before a shell call instead of up to
+ten, and [no more searches that rtk garbles](../design/token-saving.md#searches-beside-rtk).
 
 ## Open, in priority order
 
@@ -24,6 +28,14 @@ against a real long command, so its time saved is unmeasured), and a pre-warmed 
 
 ### 2. Start-up and tools
 
+- **Early start in real use:** from Enter to the first token by the state of the process, from `ccx.log`. Before: 5.7 s
+  (median) for a separate copy and 2.7 s for a reopened session, against 1.3 s for a process started ahead
+  ([figures](../findings/faster-2027-01-02.md#the-first-message)). Look again after a week of use.
+- **Start of a hook:** `ccx.exe` takes 17 ms, a tiny program 7.5 ms. The likely reason is the window and graphics libraries
+  it loads. Loading those only for the window could take up to 10 ms off every shell call and edit.
+- **The rtk hook's own start (this PC):** it is installed in a form that goes through Git Bash. Started directly it would
+  take about 60 ms off every shell call ([figures](../findings/faster-2027-01-02.md#every-shell-command)). It stands in the
+  user's own `~/.claude/settings.json`, so ccx does not change it. First check that `rtk init` still recognises it.
 - **V4.1 Slow-command hints:** list the slowest recurring commands per project and offer a CLAUDE.md line naming the
   cheaper one.
 - **V3.3 Cache discipline:** before sending, show that the cache is cold and what re-reading costs.

@@ -32,16 +32,12 @@
   ([finding](../findings/installers-2026-12-31.md)), not followed by a sign-in. On a fresh PC or Windows user: press it,
   sign in from the card, and check that the Accounts page lists that login through `cswap` (with no stored account its
   only button reads "Log in another account").
-- **Conflict guard and build lock with a real `claude`:** the `if` filters and the context after a failed build are
-  checked (findings/cli-protocol.md, "Hooks after a failed Bash call"). Still to check: that the edit warning reaches the model as context, that a refused
-  commit shows its reason and the repeat goes through, and that a long-blocked build is refused with its advice
-  and the model then follows it (a waiting build's report has been seen reaching the model). Needs two sessions in one
+- **Build lock with a real model:** that it follows the advice of a refused long-blocked build. A refused commit's reason,
+  the edit warning and the line about a moved build are checked to reach the model
+  ([finding](../findings/cli-protocol.md#how-the-cli-starts-hooks-cli-21358-2027-01-02)). Needs two sessions in one
   checkout; spends a few turns.
-- **The build lock's `async` releases** (2026-12-25): that the CLI runs them on all three events, and the lock is gone
-  after a finished, failed and refused build (`released` rows in `guard\log.jsonl`; no model needed to read them after
-  a day's use).
-- **Commit guard `if` rules:** the wider `Bash(*git*add*)`, `Bash(*git*commit*)` and `Bash(*git*stage*)` are not
-  checked against the real CLI. Check the hook runs for `rtk git commit` and `cd x && git add .`.
+- **The build lock after a build that auto mode refused:** that the CLI runs the release on `PermissionDenied` (after a
+  finished and a failed build it does). Look for `released` rows in `guard\log.jsonl`.
 - **Handing back a blocked build, gain:** compare `advised` runs in `guard\log.jsonl` with the lock waits they replace.
   A full build in `ccx-side` can take longer than the wait, and where there is no way round the refusal is a wasted
   turn if the session had nothing else to do.

@@ -35,7 +35,7 @@ The headline goal is a measurable difference against plain Claude Code in throug
 | **Context cap and tips** | Cap the window at 100K to 600K; tips for long messages, context at 80 % or more, large edited files and oversized CLAUDE.md | |
 | **Handoff at task boundaries** (experimental) | When a task ends in a long session, offers a fresh one seeded with a note from the old one; nothing is sent without you. Not yet measured | |
 | **Follow-up sessions** (experimental) | "When you're done, hand off X to a new session": ccx starts it and sends the task when the turn ends. Add "on account 2" to run it on that account | |
-| **Read-dedup hook** | Refuses a repeat read of an unchanged file range | Honest result: across **1,632 recorded sessions** only 0.5 % of reads qualified, about **0.6 % of read tokens**, while its hook adds about 80 ms to every read. Off by default since then |
+| **Read-dedup hook** | Refuses a repeat read of an unchanged file range | Honest result: across **1,632 recorded sessions** only 0.5 % of reads qualified, about **0.6 % of read tokens**, while its hook added about 80 ms to every read. Off by default since then (the hook now adds about 24 ms) |
 
 <div align="center">
 
@@ -225,7 +225,7 @@ Without `claude` or `cswap`, **Install for me** on the first-run card or the Acc
 
 ### Claude pre-warming (V3.1)
 
-`prewarm` (on by default) starts and initializes an idle `claude` for a new, empty chat, so the process is already up when you press Enter. All runs below used `haiku` in an empty temp folder with `python tools/spike_claude.py ttft`.
+`prewarm` (on by default; Settings > Code > "Start Claude ahead") starts and initializes an idle `claude` for a new, empty chat, so the process is already up when you press Enter. For a separate copy or a reopened session it starts while you write. The runs in this table used `haiku` in an empty temp folder with `python tools/spike_claude.py ttft`.
 
 | Benchmark | Result |
 |---|---|
@@ -244,6 +244,20 @@ The saving is 0.6 to 1.5 s per cold first prompt, depending on the machine's sta
 </div>
 
 The graphs are written by `python tools/readme_graphs.py`.
+
+Separate copies and reopened sessions have no figure from real use yet. With the real CLI in a clone of a large repository and a local stand-in for the model (two runs each), the time from Enter to the request fell from **2.27 s to 0.07 s** for a separate copy and from **0.41 s to 0.04 s** for a reopened session.
+
+### Less waiting around each shell command
+
+Before every shell command, ccx's own checks (conflict guard, build lock, output filter and others) start one process directly instead of up to ten through Git Bash. Measured with the real CLI and a local stand-in for the model, 18 calls each:
+
+| ccx's added wait per shell command | Before | Now |
+|---|---|---|
+| Plain command | 119 ms | **19 ms** |
+| Loop or heredoc | 322 ms | **75 ms** |
+| Plain command beside a global `rtk` hook | 43 ms | **12 ms** |
+
+Beside `rtk`, ccx also stops searches that `rtk` garbles on the way to `grep` and points Claude to its Grep tool. Of 37 such searches from past sessions that do have matches, none had come back right. How all this was measured: [`docs/findings/faster-2027-01-02.md`](docs/findings/faster-2027-01-02.md).
 
 ### Still open
 

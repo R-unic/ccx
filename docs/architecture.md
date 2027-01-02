@@ -25,7 +25,9 @@ The crate list is in [handoff.md](handoff.md#repository-layout).
 - **Secrets.** No code reads, copies or logs credential files, the keychain or token fields.
   `cswap list --token-status` is never called.
 - **Hooks and filters** are subcommands of the app binary (`ccx.exe hook …`, `ccx.exe filter`), injected through one
-  inline `--settings` object, so there is nothing extra to install.
+  inline `--settings` object, so there is nothing extra to install. Claude Code starts them directly, and everything
+  around one shell call is one process before it and one after it
+  ([sessions](design/sessions.md#hooks-around-a-shell-call)).
 
 ## Data flow and performance
 

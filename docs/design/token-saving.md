@@ -28,7 +28,8 @@ the inline `--settings`; figures and method are in
 
 ## 3. Output filter
 
-`ccx-filter` (pure) plus `ccx.exe filter -- <argv>` and `ccx.exe hook pre-tool` (`filter_cmd.rs`).
+`ccx-filter` (pure) plus `ccx.exe filter -- <argv>` (`filter_cmd.rs`), which the `filter` part of
+[`ccx hook shell`](sessions.md#hooks-around-a-shell-call) puts around a command.
 
 **What is filtered**
 
@@ -100,8 +101,8 @@ part, or the whole line, leaves it alone. So the `allow` never covers a part tha
 
 **Bulk-output guard** (`bulk_output.rs`, on with `output_filter`, works with or without rtk). Retros found `cat` of
 several files and scripts that print a session transcript putting 20-27k characters into the context, in 5 and 3
-recent sessions ([findings](../findings/retro-review-2026-12-18.md)). A `PreToolUse` hook on Bash, started only for
-commands matching `*cat *`, `*.jsonl*` or `*projects*`, measures the files named on disk and refuses the call once
+recent sessions ([findings](../findings/retro-review-2026-12-18.md)). The `bulk` part of
+[`ccx hook shell`](sessions.md#hooks-around-a-shell-call) measures the files named on disk and refuses the call once
 when `cat` (also `rtk proxy cat`, after `cd`) of them adds up to more than 20,000 bytes with nothing after it that cuts
 the output (a pipe into `head`, `tail`, `cut`, `wc`, `grep`, `rg`, `awk`, `sed -n`, `jq` with a filter or a script, or
 a redirect), or when a `.jsonl` file over that size (a glob of them counts as over) is printed whole: by `cat`, by
@@ -118,16 +119,39 @@ other calls ([findings](../findings/retro-audit-2026-12-26.md#measured)); it cos
 when the full output was wanted.
 
 **Settings.** `output_filter` (on) and `filter_over_rtk` (off). When the global `rtk` hook is installed, ccx leaves
-Bash to it, because two rewriting hooks would race.
+Bash to it. With `filter_over_rtk` on, ccx's filter takes the commands it knows and rtk the others.
 
 **rtk line in the system prompt.** When the global `rtk` hook is installed, new sessions started from ccx get a short
-`# rtk` paragraph (`customize::RTK`, through `--append-system-prompt`) telling Claude to write `rtk read`, `rtk grep`,
-`rtk ls`, `rtk git` and `rtk proxy` itself. rtk leaves commands that already start with `rtk` alone, so auto mode
+`# rtk` paragraph (`customize::RTK`, through `--append-system-prompt`) telling Claude to write `rtk read`, `rtk ls`,
+`rtk git` and `rtk proxy` itself, and to search with the Grep tool. rtk leaves commands that already start with `rtk` alone, so auto mode
 checks the command that actually runs instead of one the hook rewrites afterwards, and rtk still saves its tokens. It
 is added in every permission mode, so switching to auto mode mid-session needs no restart. Claude may still forget it,
 and then the call can be refused, with the calls sent along with it; the paragraph says so since 2026-12-24
-([findings](../findings/retro-audit-2026-12-24.md#auto-mode-and-rewriting-hooks)). It also says `rtk grep` needs `-r` for a folder (a plain grep exits 2 with "Is a
-directory"; seen in 10 recent sessions of one project) and takes `--include`, not `--glob`. Terminal `claude` sessions do not get it. Not measured yet.
+([findings](../findings/retro-audit-2026-12-24.md#auto-mode-and-rewriting-hooks)). Terminal `claude` sessions do not get it. Not measured yet.
+Until 2027-01-02 it also asked for `rtk grep`. The Grep tool gives the same lines in 41 ms where `rtk grep` takes 329 ms
+([figures](../findings/faster-2027-01-02.md#searches)), and nothing in its pattern gets lost.
+
+### Searches beside rtk
+
+`rtk grep`, and a `grep` that the rtk hook turns into one, starts Git's grep from a Windows program. On that way
+arguments change:
+
+| In the pattern | What grep gets |
+|---|---|
+| a quote, and no space | no quotes. An odd one also swallows the arguments after it, so grep waits for input until the call's time limit |
+| a backslash and a bracket, a brace, `*` or `?`, and no space | no backslashes |
+| a start like a path (`/settings`, `</div>`) | `C:/Program Files/Git/settings` |
+
+Claude sees only "Exit code 1", which reads as "no match". Of 37 such searches from real sessions that do have matches,
+none came back right ([figures](../findings/faster-2027-01-02.md#searches)).
+
+So while the global `rtk` hook is on, the `search` part of [`ccx hook shell`](sessions.md#hooks-around-a-shell-call)
+(`rtk_search.rs`) picks out searches with such an argument, has Git Bash and rtk hand the same arguments to Git's
+`printf` in grep's place, and refuses the call if they arrive changed. The refusal names what grep would have got and
+what to use: the Grep tool, or `\grep`, which the rtk hook leaves alone. ccx does not correct the command itself,
+because auto mode can refuse a rewritten call and those sent with it. Once rtk passes arguments on whole, nothing is
+refused any more. A look takes about 0.2 s, a refusal 0.3 s, and any other command is not held up. On 500 past commands
+with a search it refused 33, each a real misread. `CCX_NO_SEARCH_GUARD=1` bypasses it.
 
 ## 4. Token ledger
 
