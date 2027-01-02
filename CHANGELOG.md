@@ -2,6 +2,28 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.77.0] - 2027-01-02
+
+### Features
+
+- self-audit: File tasks for freezes, restart loops, unread messages, repeated errors, slow starts and warnings that keep coming back (`59785bd`)
+- self-audit: Record ccx's own freezes, wasted processes, unread agent messages, shown errors and start time (`267c1b1`)
+- updates: Keep rtk up to date along with claude, cswap and ccx (`db495cc`)
+- settings: Add a switch for starting Claude ahead of the first message (`66834de`)
+
+### Fixes
+
+- lock: Really move a blocked build to the separate output when the rtk hook is on, as Claude is told (`7a7868f`)
+- rtk: Stop a search that rtk garbles from finding nothing or hanging, and point Claude to the Grep tool (`c180863`)
+- drafts: Keep a folder's unsent message when you send in one of its saved sessions (`7886263`)
+- git: Remove a separate copy whose session has ended, and never delete files behind a folder link (`56dd09e`)
+
+### Other changes
+
+- hooks: Run shell commands sooner, with one short check before each instead of up to ten (`55bea4b`)
+- checks: Check a call against your written rules five times faster (`440f6c8`)
+- sessions: Start Claude while you write, in separate copies and reopened sessions too (`e5d62b4`)
+
 ## [0.76.0] - 2027-01-02
 
 ### Features
