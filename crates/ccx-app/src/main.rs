@@ -27,6 +27,7 @@ mod handoff;
 mod installer;
 mod read_dedup;
 mod bulk_output;
+mod rtk_search;
 mod rule_check;
 mod guard;
 mod guard_bash;

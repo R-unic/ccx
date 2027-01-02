@@ -136,10 +136,10 @@ impl ChatView {
             cfg.append_system_prompt = Some(format!("{}\n{rest}", crate::test_note::PROMPT));
         }
         cfg.terse = self.settings.terse_output;
-        // ccx's own hooks. Before a shell call: other sessions' files in a commit, big files printed whole, rules written
-        // down and still broken, the build lock, the output filter. After it: what the call changed.
+        // ccx's own hooks. Before a shell call: other sessions' files in a commit, big files printed whole, searches rtk
+        // garbles, rules written down and still broken, the build lock, the output filter. After it: what it changed.
         let watched = if claude { crate::rule_check::watched(&self.improve.inbox, &self.cwd) } else { Vec::new() };
-        cfg.hooks = crate::hooks::shell_groups(&self.settings, &watched);
+        cfg.hooks = crate::hooks::shell_groups(&self.settings, &watched, crate::filter_cmd::rtk_hook_present());
         cfg.hooks.extend(crate::rule_check::hook_groups(&watched));
         // Edits of files another session is changing, and builds that failed while it was.
         cfg.hooks.extend(crate::guard::hook_groups(&self.settings));

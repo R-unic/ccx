@@ -7,7 +7,7 @@
 
 use crate::guard::{self, Store};
 use crate::settings::Settings;
-use crate::{build_lock, bulk_output, filter_cmd, guard_bash, rule_check};
+use crate::{build_lock, bulk_output, filter_cmd, guard_bash, rtk_search, rule_check};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -33,6 +33,8 @@ enum Part {
     Commit,
     /// Before: a command that prints a big file whole (`bulk_output.rs`).
     Bulk,
+    /// Before: a search that rtk would garble (`rtk_search.rs`).
+    Search,
     /// Before: a rule that was written down and still broken (`rule_check.rs`).
     Rules,
     /// Before: wait for another session's build and take the lock. After: give it back (`build_lock.rs`).
@@ -44,12 +46,13 @@ enum Part {
 }
 
 impl Part {
-    const ALL: [Part; 6] = [Part::Commit, Part::Bulk, Part::Rules, Part::Lock, Part::Filter, Part::Edits];
+    const ALL: [Part; 7] = [Part::Commit, Part::Bulk, Part::Search, Part::Rules, Part::Lock, Part::Filter, Part::Edits];
 
     fn name(self) -> &'static str {
         match self {
             Part::Commit => "commit",
             Part::Bulk => "bulk",
+            Part::Search => "search",
             Part::Rules => "rules",
             Part::Lock => "lock",
             Part::Filter => "filter",
@@ -62,6 +65,7 @@ impl Part {
         match self {
             Part::Commit | Part::Edits => Some("CCX_NO_GUARD"),
             Part::Bulk => Some("CCX_NO_BULK_GUARD"),
+            Part::Search => Some("CCX_NO_SEARCH_GUARD"),
             Part::Rules => Some("CCX_NO_CHECKS"),
             Part::Lock => Some("CCX_NO_BUILD_LOCK"),
             Part::Filter => None,
@@ -69,13 +73,15 @@ impl Part {
     }
 }
 
-/// The hooks around every shell call, for what is switched on. `watched`: the tools a rule check looks at.
-pub fn shell_groups(s: &Settings, watched: &[&str]) -> Vec<(String, Value)> {
+/// The hooks around every shell call, for what is switched on. `watched`: the tools a rule check looks at. `rtk`: the
+/// global rtk hook is on.
+pub fn shell_groups(s: &Settings, watched: &[&str], rtk: bool) -> Vec<(String, Value)> {
     let mut out = Vec::new();
     let mut add = |event: &str, tools: &str, parts: &[Part]| {
         let on = |p: &Part| match p {
             Part::Commit | Part::Edits => s.conflict_guard,
             Part::Bulk => s.output_filter,
+            Part::Search => rtk,
             Part::Rules => watched.contains(&tools),
             Part::Lock => s.build_lock,
             Part::Filter => filter_cmd::filters(s),
@@ -138,6 +144,9 @@ fn before(store: &Store, call: &Value, parts: &[Part]) -> Option<Value> {
     }
     if parts.contains(&Part::Bulk) {
         said.extend(step(store, call, "bulk-output", || named(bulk_output::check_call(store.dir(), call))));
+    }
+    if parts.contains(&Part::Search) && rtk_search::looks_at(call) {
+        said.extend(step(store, call, "search", || named(rtk_search::check(call))));
     }
     if parts.contains(&Part::Rules) {
         said.extend(step(store, call, "rule-check", || rule_check::check_call(call)));
@@ -242,8 +251,8 @@ mod tests {
 
     #[test]
     fn a_shell_call_has_one_hook_before_it_and_one_after() {
-        let g = shell_groups(&all_on(), &["Bash", "Read"]);
-        assert_eq!(args(&g, "PreToolUse", "Bash"), [&json!(["hook", "shell", "commit", "bulk", "rules", "lock", "filter", "edits"])]);
+        let g = shell_groups(&all_on(), &["Bash", "Read"], true);
+        assert_eq!(args(&g, "PreToolUse", "Bash"), [&json!(["hook", "shell", "commit", "bulk", "search", "rules", "lock", "filter", "edits"])]);
         assert_eq!(args(&g, "PreToolUse", "PowerShell"), [&json!(["hook", "shell", "lock", "edits"])]);
         for tool in build_lock::TOOLS {
             for event in ["PostToolUse", "PostToolUseFailure"] {
@@ -262,12 +271,13 @@ mod tests {
     #[test]
     fn only_what_is_switched_on_is_started() {
         let off = Settings { conflict_guard: false, build_lock: false, output_filter: false, ..Default::default() };
-        assert!(shell_groups(&off, &[]).is_empty());
-        let g = shell_groups(&Settings { conflict_guard: true, ..off.clone() }, &[]);
+        assert!(shell_groups(&off, &[], false).is_empty());
+        assert_eq!(args(&shell_groups(&off, &[], true), "PreToolUse", "Bash"), [&json!(["hook", "shell", "search"])]);
+        let g = shell_groups(&Settings { conflict_guard: true, ..off.clone() }, &[], false);
         assert_eq!(args(&g, "PreToolUse", "Bash"), [&json!(["hook", "shell", "commit", "edits"])]);
         assert!(g.iter().all(|(_, v)| v["hooks"][0].get("timeout").is_none()), "nothing waits for a build");
         assert!(args(&g, "PermissionDenied", "Bash").is_empty());
-        let g = shell_groups(&off, &["PowerShell"]);
+        let g = shell_groups(&off, &["PowerShell"], false);
         assert_eq!(g.len(), 1);
         assert_eq!(args(&g, "PreToolUse", "PowerShell"), [&json!(["hook", "shell", "rules"])]);
     }

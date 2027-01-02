@@ -31,7 +31,7 @@ fn theme_text(theme: &Path, settings: &Path) -> String {
 /// auto mode checks exactly what runs instead of a command the hook rewrites afterwards. Added in every mode, not only
 /// auto, so switching to auto mode mid-session needs no restart.
 pub const RTK: &str = "# rtk
-An rtk hook rewrites Bash commands. Write the rtk form yourself so what runs is what was checked (auto mode can refuse a rewritten call and the calls sent with it): `rtk read <file>` (not cat/head/tail), `rtk grep` (`-r` for a folder, no `--glob`), `rtk ls`, `rtk git ...`; for full unfiltered output, `rtk proxy <cmd>`.
+An rtk hook rewrites Bash commands. Write the rtk form yourself so what runs is what was checked (auto mode can refuse a rewritten call and the calls sent with it): `rtk read <file>` (not cat/head/tail), `rtk ls`, `rtk git ...`; for full unfiltered output, `rtk proxy <cmd>`. Search with the Grep tool: it is faster than `rtk grep`, which garbles quotes and escaped brackets (in a pipe: `\\grep`).
 ";
 
 /// Added when "Merge separate copies" is on, so Claude does not tell the user a worktree was left unmerged.
@@ -156,10 +156,10 @@ mod tests {
     fn rtk_line_only_with_the_hook() {
         assert_eq!(system_prompt(Agent::Claude, false, false, false, true, "").as_deref(), Some(RTK));
         assert!(!system_prompt(Agent::Claude, true, true, false, false, "").unwrap().contains("rtk"));
-        for w in ["rtk read", "rtk grep", "rtk ls", "rtk git", "rtk proxy"] {
+        for w in ["rtk read", "the Grep tool", "`\\grep`", "rtk ls", "rtk git", "rtk proxy"] {
             assert!(RTK.contains(w), "{w}");
         }
         // Rides along with every API call (cached): keep it short.
-        assert!(RTK.len() < 350, "{} bytes", RTK.len());
+        assert!(RTK.len() < 420, "{} bytes", RTK.len());
     }
 }
