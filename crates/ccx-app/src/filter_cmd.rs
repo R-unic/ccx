@@ -73,8 +73,7 @@ pub fn dispatch() -> Option<i32> {
     }
 }
 
-/// Whether ccx's filter is at work: it is on, and the global `rtk` hook is not there or was overruled (two hooks that
-/// rewrite a command would race).
+/// Whether ccx's filter is at work: it is on, and the global `rtk` hook is not there or was overruled.
 pub fn filters(s: &crate::settings::Settings) -> bool {
     s.output_filter && (s.filter_over_rtk || !rtk_hook_present())
 }

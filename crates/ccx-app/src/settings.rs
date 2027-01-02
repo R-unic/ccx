@@ -69,7 +69,7 @@ pub struct Settings {
     /// Built-in output filter: route simple `git` / `cargo` Bash calls through `ccx filter` (`filter_cmd.rs`).
     pub output_filter: bool,
     /// Refuse a `Read` of lines the model already has and that have not changed (X9.1, `read_dedup.rs`). Off by
-    /// default: its hook adds about 80 ms to every `Read` and saves about 0.6% of Read tokens.
+    /// default: its hook adds about 24 ms to every `Read` and saves about 0.6% of Read tokens.
     pub read_dedup: bool,
     /// Conflict guard (`guard.rs`): record which session edited which file, tell a session about another's uncommitted
     /// edits before it edits the same file, and refuse once a `git add`/`git commit` of files only another changed.
@@ -84,7 +84,8 @@ pub struct Settings {
     pub test_note: bool,
     /// `ccx check` tests only what the uncommitted files can affect (`check_cmd.rs`). Off: it runs every test.
     pub ccx_check: bool,
-    /// Start an idle `claude` for a new, empty session before the first message (V3.1): the first reply comes 0.6 to 1.5 s sooner. Costs no tokens.
+    /// Start an idle `claude` ahead of the message: for a new, empty session at once (V3.1), for a separate copy or a saved
+    /// session while the user writes. The first reply comes 0.6 to 1.5 s sooner. Costs no tokens.
     pub prewarm: bool,
     /// The last "Separate copy" (git worktree) choice, which new sessions start with while `remember_worktree` is on.
     pub worktree: bool,
@@ -116,7 +117,7 @@ pub struct Settings {
     pub terminal_w: f32,
     /// Load the claude.ai connectors in sessions. Off saves their tools and instructions on every request.
     pub claude_connectors: bool,
-    /// Filter even when the global `rtk` hook is on (otherwise Bash is left to rtk; two rewriting hooks would race).
+    /// Filter even when the global `rtk` hook is on (otherwise Bash is left to rtk).
     pub filter_over_rtk: bool,
     /// Discord Rich Presence (`discord.rs`); on by default, the user can turn it off.
     pub discord_rpc: bool,
