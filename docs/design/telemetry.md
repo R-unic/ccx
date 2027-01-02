@@ -33,8 +33,10 @@ Anything that does not feed one of these questions is not collected.
 4. **Shown before it is sent.** Settings > Privacy has "View what would be sent" with the exact JSON of the next
    report. The documented schema in this file is the whole contract.
 5. **Off means nothing computed.** Reports are derived from local files that already exist (`ledger.jsonl`, the event
-   scanner, the settings flags) at send time. There is no new always-on counter, so turning telemetry off leaves no
-   residue and costs nothing.
+   scanner, the settings flags, `logs\health.jsonl`) at send time. Telemetry adds no always-on counter of its own, so
+   turning it off leaves no residue and costs nothing. (`health.jsonl` is the local
+   [self-audit's](automation.md#w6-self-improvement-loop) and is written with telemetry off; its error texts and message
+   names would never be sent.)
 6. **Cannot hurt a session.** Background thread, at most one send per 24 h, 10 s timeout, failures dropped silently
    and logged once. A report is never retried the same day and never blocks startup, a turn or quitting.
 7. **Overrides win.** `CCX_TELEMETRY=0` and `DO_NOT_TRACK=1` force it off and hide the prompt; `--mock` and tests never

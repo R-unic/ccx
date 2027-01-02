@@ -36,6 +36,7 @@ itself, and credentials are never stored: account switching goes through `cswap`
 | `dismissed-tips.json`, `updates.json` | Dismissed tips, last update check | the app |
 | `<install dir>\installed.json` | Installed ccx version and install time (decides whether self-update may replace `src\`) | `install.ps1`, the updater |
 | `logs\ccx.log` | Log (rotated) | the app |
+| `logs\health.jsonl` | Rare events ccx measures about itself: slow UI-thread steps, processes that got no message, agent messages it does not read, errors it showed (their text) and start-up time. Never sent; rotated at 512 KB; not written with `self_audit` off ([W6](design/automation.md#w6-self-improvement-loop)) | the app |
 
 ## Experimental features
 
@@ -126,7 +127,7 @@ The Settings modal (Ctrl+,) writes the same file.
 | `auto_retro` | list of folder paths | empty | Self-improvement view (per folder toggle) | Folders where a retro runs automatically when a session ends: of that session, or of a failure it hit that keeps coming back ([W6](design/automation.md#w6-self-improvement-loop)) |
 | `retire_proposals` | boolean | true | `settings.json` only | Offer to remove accepted CLAUDE.md lines that do nothing ([W6](design/automation.md#w6-self-improvement-loop)); no tokens, nothing removed without Accept |
 | `commit_retro_changes` | boolean | true | `settings.json` only | Commit the CLAUDE.md or skill change that accepting or reverting a proposal makes, that file alone, when it is tracked and had nothing uncommitted ([W6](design/automation.md#w6-self-improvement-loop)) |
-| `self_audit` | boolean | true | `settings.json` only | Once a week, compare ccx's own log and guard records with the week before, and see in the last 30 days of sessions whether each saver still pays, and file what is unusual as a task for ccx ([W6](design/automation.md#w6-self-improvement-loop)); local, no tokens, only where ccx's source is on the machine |
+| `self_audit` | boolean | true | `settings.json` only | Record rare events about ccx itself (`logs\health.jsonl`). Where ccx's source is on the machine, also check them with ccx's log and guard records every 6 hours, see once a week in the last 30 days of sessions whether each saver still pays, and file what is unusual as a task for ccx ([W6](design/automation.md#w6-self-improvement-loop)); local, no tokens |
 | `retro_weekly_cap_usd` | number (dollars) | 2 | Self-improvement view (cycles Off, $1, $2, $5, $10) | Most retros, skill evaluations and commit checks may cost in any 7 days; a run that could pass it does not start. 0 = no cap. The spend is kept in `%APPDATA%\ccx\retro_spend.json`. Edits to this key in `settings.json` are refused while ccx runs, like `auto_retro` |
 | `retro_agent` | `"claude"` or `"codex"` | `"claude"` | Self-improvement view, "Run retros with" | The agent that runs retros: `claude -p`, or `codex exec` on the ChatGPT login (no weekly cap check, no cost shown, no account pin). Gated like `auto_retro` |
 | `codex_model`, `codex_effort` | string or null | null (Codex's default) | model list, with ChatGPT chosen | Model and effort new ChatGPT sessions start with. Kept apart from `model` and `effort`, which are Claude's |

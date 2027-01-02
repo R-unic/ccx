@@ -19,8 +19,11 @@ S11 (a trial period for a rule) is [built](../design/automation.md#w6-self-impro
 a verdict from both groups, and how often a failure is too rare for one.
 S1 (tasks for ccx) is [built](../design/automation.md#w6-self-improvement-loop); open for it: whether real retros file
 good ones (none has yet), and whether tasks get started rather than pile up.
-S8 (a weekly check of ccx's own records) is [built](../findings/self-audit-2026-12-27.md) and has filed 3 tasks in
-the app, each fixed since. A task whose fault is no longer seen now says so; open for it: whether later weeks' tasks
+S8 (a check of ccx's own records) is [built](../findings/self-audit-2026-12-27.md) and has filed 3 tasks in
+the app, each fixed since. Open for its [measurements](../findings/health-records-2027-01-02.md): no task has come from
+them on real work yet, and their budgets are untuned. Not recorded: a crash that is not a panic, freezes in layout or
+paint except just after a session is closed, and what you do after ccx gets something wrong (interrupts, rewinds,
+denials). A task whose fault is no longer seen now says so; open for it: whether later weeks' tasks
 are as good. Not built, from the [2026-12-30 audit](../findings/self-audit-2026-12-30.md): it cannot see work left in a
 copy for longer than its 7 days of log, and its saver tally reads every session of 30 days whole (41 to 48 s).
 

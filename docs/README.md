@@ -70,6 +70,7 @@ into `target-shot\` the first time. `shots\` is gitignored.
 | [findings/installers-2026-12-31.md](findings/installers-2026-12-31.md) | **Install for me** run on a sandbox profile: the official `claude`, `uv` and `claude-swap` installers, hidden |
 | [findings/tool-time-2027-01-01.md](findings/tool-time-2027-01-01.md) | Where two weeks of tool time went, and what made this repository's test run faster |
 | [findings/faster-2027-01-02.md](findings/faster-2027-01-02.md) | What ccx's hooks, a cold start and searches through rtk cost, before and after |
+| [findings/health-records-2027-01-02.md](findings/health-records-2027-01-02.md) | What the check of ccx's own records could not see, and what ccx now measures about itself |
 | [findings/bulk-output-cat-2027-01-02.md](findings/bulk-output-cat-2027-01-02.md) | Why a big `cat` is no longer refused: what sessions fetched after each refusal |
 
 ## Roadmap (unfinished)

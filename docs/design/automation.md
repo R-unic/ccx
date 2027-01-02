@@ -223,10 +223,11 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     was built from); without it, a retro is not asked for the kind. Tasks have their own file because they belong to no
     project, and because an older ccx sets an inbox with an unknown kind aside and starts empty. Not measured yet: whether
     real retros use the kind well.
-11. **Weekly check of ccx's own records** (`self_audit`, on; no tokens; built 2026-12-27). A retro reads one session's
-    tool calls, so it cannot see ccx failing. Once a week, while ccx runs, the last 7 days of `ccx.log` and
-    `guard\log.jsonl` are compared with the 7 before, off the UI thread. It names no particular fault; it reports a
-    warning that is new or 3 times as frequent (3 or more a week; one new error is enough), 3 or more separate copies whose
+11. **Check of ccx's own records** (`self_audit`, on; no tokens; built 2026-12-27, measurements 2027-01-02). A retro
+    reads one session's tool calls, so it cannot see ccx failing. While ccx runs, every 6 hours, the last 7 days of
+    `ccx.log` and `guard\log.jsonl` are compared with the 7 before, off the UI thread; the read of saved sessions
+    (step 15) stays weekly. It names no particular fault; it reports a warning that is new or 3 times as frequent (3 or
+    more a week; one new error is enough) or simply frequent (10 or more a week), 3 or more separate copies whose
     last merge attempt failed (a copy is told by its folder, so a merge that worked after a restart
     clears it), a guard that refuses 3 times as large a share of its calls (10 or more), and a guard whose
     slowest twentieth takes 100 ms or more and twice what it did. Trouble of the service, the account or the network, and
@@ -238,6 +239,21 @@ Evidence from sessions becomes small, reviewable changes. **Nothing is applied w
     still takes 100 ms or more; a saver (step 15) while a firing of it was undone. **Check now** in the panel runs it at
     once; `cargo run -p ccx-workflow --example self_audit` prints the findings and files nothing. On past records it finds
     both faults of the 2026-12-26 hand audit ([findings](../findings/self-audit-2026-12-27.md)). Not run with the mock.
+
+    **What ccx measures about itself** (`ccx_log::health`, rules in `ccx_workflow::health`). The log says little about
+    how the app behaves, so rare events are also written to `logs\health.jsonl` (rotated at 512 KB), local only, and not
+    under `--mock`, in tests or by hook processes; `self_audit` off stops both the records and the check. Unlike the log
+    rules these are budgets, so a fault that was always there is found too. Each panic's place is its own task.
+
+    | Recorded | Filed when, within 7 days |
+    |---|---|
+    | A step of the UI thread that took 250 ms or more, or a freeze between steps seen by the watcher after a session is closed (`layout or paint`) | the same step 5 times |
+    | A `claude` or `codex` process ended before any message reached it, with how long it lived | 10 or more within a minute, each alive under 10 s (a restart loop) |
+    | A message kind ccx does not read and `ccx_proto` does not list as ignored (once a run per kind) | once |
+    | An error shown in a toast or the conversation (account, service and network trouble left out) | the same one 3 times |
+    | Time from process start to the first frame, restarts after a rebuild left out | median over 1 s, 5 or more starts |
+
+    The figures are guesses ([why these](../findings/health-records-2027-01-02.md)).
 12. **Escaped bugs** (`escaped`, `chat/escaped_view.rs`; built 2026-12-27). Friction signals say nothing about work that
     went smoothly and was wrong. When the view opens on a git repository, each `fix` commit of the last six weeks is
     traced, off the UI thread and with no tokens, to the commit that wrote most of the lines it removed: `git blame -w
