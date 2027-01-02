@@ -223,8 +223,10 @@ impl Inbox {
             }),
             Err(_) => Inbox::default(),
         };
+        // Looking a folder up reads the disk, and a shell call can wait for this (`ccx-app` `rule_check.rs`): once each.
+        let mut projects: HashMap<PathBuf, PathBuf> = HashMap::new();
         for p in &mut inbox.items {
-            p.folder = project_of(&p.folder);
+            p.folder = projects.entry(p.folder.clone()).or_insert_with_key(|f| project_of(f)).clone();
         }
         inbox
     }
@@ -1169,12 +1171,16 @@ x".into();
         inbox.add_from_retro(&wt, &signals(), &[], vec![draft(ProposalKind::ClaudeMd, "Use rtk.")]);
         assert_eq!(inbox.items[0].folder, repo);
         assert_eq!(inbox.add_from_retro(&repo, &signals(), &[], vec![draft(ProposalKind::ClaudeMd, "Use rtk.")]), 0);
-        // One saved under the worktree by an earlier version moves on load, and Accept writes to the project.
+        // Those saved under a worktree by an earlier version move on load, and Accept writes to the project.
         inbox.items[0].folder = wt.clone();
+        for folder in [&wt, &repo.join("sub"), &repo.join(".claude").join("worktrees").join("w2").join("sub")] {
+            inbox.items.push(Proposal { folder: folder.clone(), ..inbox.items[0].clone() });
+        }
         let path = d.path().join("improvements.json");
         inbox.save(&path).unwrap();
         let mut inbox = Inbox::load(&path);
-        assert_eq!(inbox.items[0].folder, repo);
+        assert_eq!(inbox.items.iter().map(|p| &p.folder).collect::<Vec<_>>(), [&repo, &repo, &repo.join("sub"), &repo.join("sub")]);
+        inbox.items.truncate(1);
         let id = inbox.items[0].id;
         assert_eq!(inbox.accept(id, None, &d.path().join("bk"), None).unwrap(), Some(repo.join("CLAUDE.md")));
         assert_eq!(inbox.accepted_for(&wt), vec!["Use rtk.".to_owned()]);
