@@ -668,6 +668,113 @@ fn repo() -> tempfile::TempDir {
     d
 }
 
+/// A session started in a separate copy of `d` before it has a message, and where that copy will be.
+fn early(d: &std::path::Path, notes: &std::path::Path) -> (Harness, PathBuf) {
+    let h = start("simple", &[], |c| (c.worktree, c.cwd, c.early) = (true, d.to_owned(), early::Early::copy(d, notes)));
+    h.s.initialize().unwrap();
+    let Some(early::Early::Copy(c)) = &h.s.config.early else { panic!("no copy was planned") };
+    let copy = c.path();
+    (h, copy)
+}
+
+fn notes_in(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir).map_or(0, |d| d.count())
+}
+
+/// The note goes last, once the copy and its branch are gone.
+fn assert_taken_away(d: &std::path::Path, notes: &std::path::Path, copy: &std::path::Path) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while notes_in(notes) > 0 {
+        assert!(Instant::now() < end, "the unused copy is still there");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let git = |args: &[&str]| String::from_utf8(std::process::Command::new("git").args(args).current_dir(d).output().unwrap().stdout).unwrap();
+    assert!(!copy.exists());
+    assert_eq!(git(&["worktree", "list"]).lines().count(), 1);
+    assert_eq!(git(&["branch", "--list", "worktree-*"]), "");
+}
+
+#[test]
+fn a_copy_made_ahead_of_a_message_that_never_comes_is_taken_away() {
+    let (d, notes) = (repo(), tempfile::tempdir().unwrap());
+    let (h, copy) = early(d.path(), notes.path());
+    assert!(h.s.is_waiting_for_first_use() && !h.s.is_early_and_outdated());
+    assert_eq!(notes_in(notes.path()), 1);
+    drop(h); // most likely before the copy is there at all
+    assert_taken_away(d.path(), notes.path(), &copy);
+
+    // Handed to another build in between, it is still known to be unused.
+    let (h, copy) = early(d.path(), notes.path());
+    let Harness { s, q, .. } = h;
+    let json = {
+        let moving = s.detach().expect("alive");
+        let json = serde_json::to_string(&moving.export(-1isize as std::os::windows::io::RawHandle).unwrap()).unwrap();
+        moving.release();
+        json
+    };
+    // SAFETY: exported to this process just above, imported once.
+    let s = Session::adopt(unsafe { Detached::import(serde_json::from_str(&json).unwrap()) }, q).unwrap();
+    assert!(s.is_waiting_for_first_use());
+    s.initialize().unwrap();
+    drop(s);
+    assert_taken_away(d.path(), notes.path(), &copy);
+}
+
+#[test]
+fn a_copy_made_ahead_of_a_message_stays_once_the_message_comes() {
+    let (d, notes) = (repo(), tempfile::tempdir().unwrap());
+    let (mut h, copy) = early(d.path(), notes.path());
+    turn(&mut h, "ping");
+    assert!(!h.s.is_waiting_for_first_use());
+    assert_eq!(notes_in(notes.path()), 0);
+    assert_eq!(std::path::Path::new(&h.t.init.as_ref().unwrap().cwd), copy);
+    let pid = h.s.pid();
+    drop(h);
+    assert!(wait_dead(&[pid]));
+    std::thread::sleep(Duration::from_millis(300)); // what would take it away runs after the kill
+    assert!(copy.join("CLAUDE.md").exists());
+}
+
+#[test]
+fn a_saved_session_opened_ahead_of_a_message_that_never_comes_keeps_its_time() {
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("old.jsonl");
+    std::fs::write(&file, "{\"type\":\"user\"}\n").unwrap();
+    let touch = |t| std::fs::OpenOptions::new().append(true).open(&file).unwrap().set_modified(t).unwrap();
+    let old = std::time::SystemTime::now() - Duration::from_secs(86_400);
+    touch(old);
+    let open = || {
+        let h = start("simple", &[], |c| (c.resume, c.early) = (Some("old".into()), early::Early::reopened(file.clone())));
+        // What the CLI adds while it starts.
+        std::io::Write::write_all(&mut std::fs::OpenOptions::new().append(true).open(&file).unwrap(), b"{\"type\":\"custom-title\"}\n").unwrap();
+        h.s.initialize().unwrap();
+        h
+    };
+    let time = || std::fs::metadata(&file).unwrap().modified().unwrap();
+    let time_is_old = || {
+        let end = Instant::now() + Duration::from_secs(10);
+        while time() != old {
+            assert!(Instant::now() < end, "it still looks just used");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
+    let h = open();
+    time_is_old();
+    assert!(h.s.is_alive() && h.s.is_waiting_for_first_use() && !h.s.is_early_and_outdated());
+    touch(std::time::SystemTime::now());
+    drop(h);
+    time_is_old();
+
+    let mut h = open();
+    turn(&mut h, "ping");
+    touch(std::time::SystemTime::now());
+    let pid = h.s.pid();
+    drop(h);
+    assert!(wait_dead(&[pid]));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(time() > old, "it was used");
+}
+
 #[test]
 fn codex_separate_copy_starts_the_thread_in_a_new_worktree() {
     let (log, d) = (temp_log("copy"), repo());

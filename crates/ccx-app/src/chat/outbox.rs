@@ -39,6 +39,12 @@ pub(super) struct Outbox {
     pub prewarm_seen: bool,
     /// `prewarm` handed a Codex hook-trust lookup to a worker and retries when it ends.
     pub trust_wait: bool,
+    /// A message is being written here, so its process may start ahead of it (`start_while_writing`).
+    pub writing: bool,
+    /// That start was tried for the session as it is set up now (`stop_session` allows another).
+    pub early_tried: bool,
+    /// When it was last checked whether a process started now would begin from something newer.
+    pub early_checked: Option<Instant>,
     /// Auto-merge has asked Claude to resolve the current conflict (cleared by the next merge that works).
     pub merge_conflict_sent: bool,
     /// Why the last auto-merge was skipped, so the same notice is not repeated after every turn.

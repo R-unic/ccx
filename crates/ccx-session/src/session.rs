@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 pub mod codex;
 
+use crate::early::Early;
 use codex::{on_codex_line, CodexState, Wait};
 use ccx_proto::codex::Answer;
 
@@ -130,6 +131,9 @@ pub struct SessionConfig {
     pub worktree: bool,
     /// Codex, with `resume`: the thread's own folder is gone, so carry on in `cwd`.
     pub moved: bool,
+    /// Claude only: started ahead of its first message. What that leaves behind is undone when the session is dropped
+    /// without one. A separate copy then gets ccx's name for it instead of the CLI's.
+    pub early: Option<Early>,
     /// `--effort` level (`low`, `medium`, `high`, `xhigh`, `max`); `None` = the CLI's own default.
     pub effort: Option<String>,
     /// Ultracode on: passed as inline settings (`{"ultracode":true}`), the same switch `/effort ultracode` flips.
@@ -204,7 +208,7 @@ impl Default for SessionConfig {
 
 impl SessionConfig {
     pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
-        Self { agent: crate::agent::Agent::Claude, program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, moved: false, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false, memory_dir: None, pin: None, mcp_config: None, codex_hooks: Vec::new(), codex_trust: None, terse: false }
+        Self { agent: crate::agent::Agent::Claude, program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, moved: false, early: None, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false, memory_dir: None, pin: None, mcp_config: None, codex_hooks: Vec::new(), codex_trust: None, terse: false }
     }
 
     /// `-c mcp_servers.<name>={...}` overrides for Codex from the same inline JSON Claude gets as `--mcp-config`, so the
@@ -285,6 +289,9 @@ impl SessionConfig {
         }
         if self.worktree && self.resume.is_none() {
             a.push("--worktree".into());
+            if let Some(Early::Copy(c)) = &self.early {
+                a.push(c.name.clone().into());
+            }
         }
         if self.messaging == Some(true) {
             // Without it an incoming message reaches the model but never stdout.
@@ -472,9 +479,30 @@ struct Shared {
     rc_on: AtomicBool,
     /// Set for a Codex session: the JSON-RPC state that the Claude stream does not need.
     codex: Option<Mutex<CodexState>>,
+    /// Started ahead of a message that has not come yet: what to undo if it never does.
+    early: Mutex<Option<Early>>,
+    /// The CLI has answered a request, so it has finished starting (a separate copy is complete by then).
+    ready: AtomicBool,
 }
 
 impl Shared {
+    /// A message has reached the process, from here or from anywhere else.
+    fn used(&self) {
+        if let Some(e) = self.early.lock().unwrap().take() {
+            e.used();
+        }
+    }
+
+    /// Killed while it makes its separate copy, the CLI would leave half of one behind. So a process started early gets to
+    /// finish starting; what it does until then is what has to be undone.
+    fn wait_until_ready(&self) {
+        let until = Instant::now() + Duration::from_secs(60);
+        let ended = || self.child.lock().unwrap().as_mut().is_none_or(|c| !matches!(c.try_wait(), Ok(None)));
+        while !self.ready.load(Ordering::SeqCst) && Instant::now() < until && !ended() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     fn write_raw(&self, pid: u32, line: &str) -> std::io::Result<()> {
         ccx_log::trace!("pid={pid} -> {}", ccx_log::clip(line, 200));
         let mut g = self.stdin.lock().unwrap();
@@ -530,6 +558,11 @@ struct Carried {
     /// A Codex session's connection: thread, open turn and requests.
     #[serde(default)]
     codex: Option<CodexState>,
+    /// Still waiting for its first message (`Shared::early`), and whether it had finished starting.
+    #[serde(default)]
+    early: Option<Early>,
+    #[serde(default)]
+    ready: bool,
 }
 
 /// A running `claude` that no thread is reading. Dropping it kills the process tree.
@@ -669,9 +702,18 @@ fn on_stdout_line(sh: &Shared, pid: u32, ledger: Option<&PathBuf>, short: &mut S
                     // The CLI sends this at the start of every turn and at no other time. It is all that announces a
                     // turn started by an idle notice or a finished background task.
                     sh.busy.store(true, Ordering::SeqCst);
+                    sh.used();
                 }
                 // A turn this host did not start: another session's message, or a Remote Control prompt.
-                Event::CommandStarted => sh.busy.store(true, Ordering::SeqCst),
+                Event::CommandStarted => {
+                    sh.busy.store(true, Ordering::SeqCst);
+                    sh.used();
+                }
+                Event::ControlResponse { .. } if !sh.ready.swap(true, Ordering::SeqCst) => {
+                    if let Some(e) = sh.early.lock().unwrap().as_mut() {
+                        e.ready();
+                    }
+                }
                 Event::Result(r) => {
                     if let Some(path) = ledger {
                         let (session, model) = sh.identity.lock().unwrap().clone();
@@ -754,7 +796,11 @@ impl Session {
         let shows_held = config.messaging == Some(true) && config.agent == crate::agent::Agent::Claude;
         let name = config.name.clone().filter(|_| shows_held);
         let copy_of = (config.agent == crate::agent::Agent::Codex && config.worktree && config.resume.is_none()).then(|| config.cwd.clone());
-        let carried = Carried { config, busy: false, next_id: 1, identity: Default::default(), stderr_tail: Vec::new(), stdout_pending: Vec::new(), stderr_pending: Vec::new(), name, codex: None };
+        let mut early = config.early.clone();
+        if let Some(e) = &mut early {
+            e.started(child.id());
+        }
+        let carried = Carried { config, busy: false, next_id: 1, identity: Default::default(), stderr_tail: Vec::new(), stdout_pending: Vec::new(), stderr_pending: Vec::new(), name, codex: None, early, ready: false };
         let session = Session::adopt(Detached { child, carried }, queue)?;
         if let Some(cx) = &session.shared.codex {
             if let Some(dir) = copy_of {
@@ -776,7 +822,7 @@ impl Session {
     /// Start reading a process that has no readers: a new one, or one taken over from a [`detach`](Session::detach).
     pub fn adopt(d: Detached, queue: Arc<EventQueue>) -> std::io::Result<Session> {
         let Detached { mut child, carried } = d;
-        let Carried { config, busy, next_id, identity, stderr_tail, stdout_pending, stderr_pending, name, codex } = carried;
+        let Carried { config, busy, next_id, identity, stderr_tail, stdout_pending, stderr_pending, name, codex, early, ready } = carried;
         let stdin = child.stdin.take();
         let mut stdout = child.stdout.take().expect("piped");
         let mut stderr = child.stderr.take().expect("piped");
@@ -794,6 +840,8 @@ impl Session {
             name: Mutex::new(name),
             rc_on: AtomicBool::new(false),
             codex: (config.agent == crate::agent::Agent::Codex).then(|| Mutex::new(codex.unwrap_or_else(|| CodexState::new(&config)))),
+            early: Mutex::new(early),
+            ready: AtomicBool::new(ready),
         });
 
         let (out_handle, err_handle) = (stdout.as_raw_handle() as usize, stderr.as_raw_handle() as usize);
@@ -865,8 +913,21 @@ impl Session {
             stderr_pending,
             name: self.shared.name.lock().unwrap().clone(),
             codex: self.shared.codex.as_ref().map(|c| c.lock().unwrap().clone()),
+            early: self.shared.early.lock().unwrap().take(),
+            ready: self.shared.ready.load(Ordering::SeqCst),
         };
         Some(Detached { child, carried })
+    }
+
+    /// Started ahead of a message that has not come yet (`SessionConfig::early`).
+    pub fn is_waiting_for_first_use(&self) -> bool {
+        self.shared.early.lock().unwrap().is_some()
+    }
+
+    /// The same, and a process started now would begin from something newer: the main checkout has another commit since
+    /// the copy was made, or another app has gone on with the saved session.
+    pub fn is_early_and_outdated(&self) -> bool {
+        self.shared.early.lock().unwrap().as_ref().is_some_and(Early::outdated)
     }
 
     pub fn pid(&self) -> u32 {
@@ -898,6 +959,7 @@ impl Session {
     }
 
     pub fn send_user_text(&self, text: &str) -> std::io::Result<()> {
+        self.shared.used();
         self.shared.busy.store(true, Ordering::SeqCst);
         let sent = match &self.shared.codex {
             Some(cx) => self.codex_turn(cx, text, &[]),
@@ -908,6 +970,7 @@ impl Session {
 
     /// A user turn with images (`(media_type, base64)` pairs) in front of the text. Codex gets them as data URLs.
     pub fn send_user_with_images(&self, text: &str, images: &[(String, String)]) -> std::io::Result<()> {
+        self.shared.used();
         if let Some(cx) = &self.shared.codex {
             self.shared.busy.store(true, Ordering::SeqCst);
             return self.codex_turn(cx, text, images).inspect_err(|_| self.shared.busy.store(false, Ordering::SeqCst));
@@ -1004,6 +1067,9 @@ impl Session {
     pub fn set_remote_control(&self, enabled: bool) -> std::io::Result<String> {
         let id = self.next_request_id("rc");
         ccx_log::info!("pid={} remote control -> {enabled}", self.pid);
+        if enabled {
+            self.shared.used(); // a phone may use it from now on, and ccx would not see that coming
+        }
         self.write_line(&out::remote_control(&id, enabled))?;
         self.shared.rc_on.store(enabled, Ordering::SeqCst);
         let session = self.shared.identity.lock().unwrap().0.clone();
@@ -1067,7 +1133,8 @@ impl Session {
 }
 
 impl Drop for Session {
-    /// Runs on the UI thread when a session is closed, so the kill and the wait for the process happen off it.
+    /// Runs on the UI thread when a session is closed, so the kill and the wait for the process happen off it. What an
+    /// early start made is undone here when no message came.
     fn drop(&mut self) {
         if self.shared.child.lock().unwrap().is_none() {
             return; // detached: nothing of ours to stop
@@ -1077,7 +1144,17 @@ impl Drop for Session {
         shared.alive.store(false, Ordering::SeqCst);
         if std::thread::Builder::new().name("ccx-reap".into()).spawn({
             let shared = shared.clone();
-            move || Self::shutdown_shared(&shared)
+            move || {
+                let waiting = shared.early.lock().unwrap().is_some();
+                if waiting {
+                    shared.wait_until_ready();
+                }
+                Self::shutdown_shared(&shared);
+                let early = shared.early.lock().unwrap().take();
+                if let Some(e) = early {
+                    e.undo();
+                }
+            }
         }).is_err() {
             Self::shutdown_shared(&shared);
         }
@@ -1203,6 +1280,7 @@ mod tests {
         let a: Vec<String> = c.args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
         let v: serde_json::Value = serde_json::from_str(&a[a.iter().position(|x| x == "--settings").unwrap() + 1]).unwrap();
         assert_eq!(v["worktree"]["baseRef"], "head", "the copy has the commits not pushed yet");
+        assert!(a.iter().skip_while(|x| *x != "--worktree").nth(1).is_none_or(|n| n.starts_with("--")), "the CLI picks the name");
         c.resume = Some("sid".into());
         assert!(!has(&c), "a resumed session must not create another worktree");
     }

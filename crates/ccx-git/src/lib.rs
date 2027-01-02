@@ -18,7 +18,7 @@ pub use auto_merge::{auto_merge, auto_merge_preview, merge_and_remove, AutoMerge
 pub use head::head_sha;
 pub use parse::{parse_status, Change, Entry, Status};
 pub use patch::{patches, FilePatch, Patches};
-pub use worktree::{add_session_worktree, add_worktree, list_worktrees, remove_worktree, Worktree};
+pub use worktree::{add_session_worktree, add_worktree, free_worktree_name, list_worktrees, remove_unused_worktree, remove_worktree, Unused, Worktree};
 
 /// Output of one git invocation.
 #[derive(Debug, Clone)]

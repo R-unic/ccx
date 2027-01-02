@@ -158,13 +158,25 @@ fn main() {
 
 /// The folder `init` reports. Like the real CLI (findings, "Worktree sessions"), a fresh `--worktree` session works in
 /// `<repo>\.claude\worktrees\<name>`, not in the folder it was started in. The mock makes that folder (not a real git
-/// worktree) and leaves `mock-worktree.txt` in it as the "work" done there.
+/// worktree) and leaves `mock-worktree.txt` in it as the "work" done there. A copy it is given the name of is a real
+/// worktree, on the branch and with the lock the CLI (2.1.358) gives it, so a test can see it taken away again.
 fn start_dir(resumed: bool) -> String {
     let here = std::env::current_dir().unwrap_or_default();
-    if resumed || !std::env::args().any(|a| a == "--worktree") {
+    let args: Vec<String> = std::env::args().collect();
+    let Some(flag) = args.iter().position(|a| a == "--worktree").filter(|_| !resumed) else {
         return here.display().to_string();
-    }
+    };
     let repo = here.ancestors().find(|p| p.join(".git").exists()).unwrap_or(&here);
+    if let Some(name) = args.get(flag + 1).filter(|n| !n.starts_with("--")) {
+        let tree = repo.join(".claude").join("worktrees").join(name);
+        let (branch, lock) = (format!("worktree-{name}"), format!("claude session {name} (pid {})", std::process::id()));
+        let git = std::process::Command::new("git").current_dir(repo).args(["worktree", "add", "-q", "--lock", "--reason", &lock, "-b", &branch]).arg(&tree).arg("HEAD").output();
+        if !git.is_ok_and(|o| o.status.success()) {
+            eprintln!("Error creating worktree: {name}");
+            std::process::exit(1);
+        }
+        return tree.display().to_string();
+    }
     let tree = repo.join(".claude").join("worktrees").join(format!("mock-{}", std::process::id()));
     if std::fs::create_dir_all(&tree).is_err() || std::fs::write(tree.join("mock-worktree.txt"), "work\n").is_err() {
         return here.display().to_string();

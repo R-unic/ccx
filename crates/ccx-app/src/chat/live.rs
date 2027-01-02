@@ -514,6 +514,7 @@ impl ChatView {
         let pending = self.holds_work();
         if idle_exit_due(s.is_alive(), s.is_busy(), !self.transcript.permissions.is_empty() || !self.transcript.held.is_empty(), pending, self.transcript.remote.wanted, self.last_active.elapsed(), limit) {
             self.stop_session();
+            self.outbox.writing = false; // a message left half written does not start it again
             return true;
         }
         false

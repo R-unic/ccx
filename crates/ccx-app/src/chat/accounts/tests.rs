@@ -613,6 +613,36 @@ fn a_pinned_session_runs_through_cswap_and_stops_before_a_switch_to_its_account(
     });
 }
 
+/// A saved session whose process only waits for its first message moves without a word: it has done nothing yet.
+#[gpui::test]
+fn a_saved_session_started_ahead_of_its_message_moves_without_a_notice(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = mock_view(cx);
+    let (dir, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let file = project.path().join("old.jsonl");
+    std::fs::write(&file, "{\"type\":\"user\",\"uuid\":\"u1\",\"sessionId\":\"old\",\"message\":{\"role\":\"user\",\"content\":\"hello\"}}\n").unwrap();
+    let info = ccx_history::SessionInfo { id: "old".into(), path: file, env: ccx_history::Environment::from_path(project.path()), title: "t".into(), renamed: false, last_prompt: None, modified: SystemTime::now() - Duration::from_secs(86_400), bytes: 0 };
+    view.update(cx, |v, cx| {
+        v.accounts = AccountsState::with_cswap(Some(mock_cswap(dir.path())), waker());
+        wait(&mut v.accounts, |a| a.list.is_some());
+        (v.settings.prewarm, v.max_live) = (true, 8);
+        v.open_saved(info.clone(), cx);
+        v.saved = vec![info];
+        v.expect_message(cx);
+        v.prewarm();
+        assert!(v.session.as_ref().is_some_and(|s| s.is_waiting_for_first_use() && s.config.pin.is_none()), "ahead, on the default login");
+        let notices = |v: &ChatView| v.transcript.items.iter().filter(|i| matches!(i, Item::Notice(_))).count();
+        let before = notices(v);
+        v.set_session_pin(Some(2));
+        v.restart_if_due();
+        assert!(v.session.is_none() && v.resume.as_deref() == Some("old"));
+        assert_eq!(notices(v), before, "no cold cache to warn about");
+        v.prewarm();
+        let s = v.session.as_ref().expect("ahead again");
+        assert!(s.is_waiting_for_first_use() && s.config.resume.as_deref() == Some("old"));
+        assert_eq!(s.config.pin.as_ref().map(|p| p.account), Some(2), "on the account it was given");
+    });
+}
+
 /// A follow-up runs on the account named for it, or on the pin of the session it follows; an account that does not
 /// exist starts nothing.
 #[gpui::test]

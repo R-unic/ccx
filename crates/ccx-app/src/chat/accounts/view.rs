@@ -87,10 +87,11 @@ impl ChatView {
         let wanted = self.accounts.wanted(self.uid);
         ccx_log::info!("accounts: restarting session uid={} to run on {wanted:?}", self.uid);
         let moved = self.accounts.running(self.uid).zip(wanted).is_some_and(|(r, w)| r.account != w.account);
+        let unused = self.worktree_choosable() || self.session.as_ref().is_some_and(|s| s.is_waiting_for_first_use());
         self.stop_session(); // the next message respawns with --resume
         self.accounts.set_running(self.uid, None);
-        // Nothing sent yet: no history or cache to speak of. Warm again, on the wanted account.
-        if self.worktree_choosable() {
+        // Nothing sent to it yet, so nothing it did is lost. Warm again, on the wanted account.
+        if unused {
             self.outbox.prewarm_seen = false;
             return;
         }

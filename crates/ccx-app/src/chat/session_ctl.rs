@@ -2,6 +2,15 @@
 //! and the per-frame pump that applies the CLI's events.
 
 use super::*;
+use ccx_session::early::Early;
+
+/// How often a process started ahead of its message is compared with what has happened since.
+const EARLY_CHECK: Duration = Duration::from_secs(2);
+
+/// Where the separate copies made ahead of their message are noted until it comes.
+fn early_notes() -> Option<PathBuf> {
+    ccx_history::State::default_path().map(|p| p.with_file_name("early-copies"))
+}
 
 impl ChatView {
     pub(super) fn busy(&self) -> bool {
@@ -25,6 +34,7 @@ impl ChatView {
     /// old process still reports never reaches the transcript as a crash.
     pub(super) fn stop_session(&mut self) -> bool {
         self.restart_pending.remove(&self.uid); // the next spawn picks the settings up
+        self.outbox.early_tried = false;
         if self.session.take().is_none() {
             return false;
         }
@@ -44,10 +54,14 @@ impl ChatView {
     }
 
     /// `warming`: no message waits for this process, so a Codex hook-trust lookup (a hidden process run of about 3 s)
-    /// goes to a worker instead of freezing the window; the start is then retried once it has finished.
+    /// goes to a worker instead of freezing the window; the start is then retried once it has finished. A saved session
+    /// keeps its `resume` until a message is sent, since nothing else says which session this is before the first turn.
     fn start_session(&mut self, warming: bool) -> bool {
         self.avoid_busy_folder();
         if self.session.as_ref().is_some_and(|s| s.is_alive()) {
+            if !warming {
+                self.resume = None; // the process started early has taken it over
+            }
             return true;
         }
         match self.make_room() {
@@ -59,14 +73,15 @@ impl ChatView {
             }
         }
         // Resuming a session another app is writing to would put two processes on one transcript: warn once, then allow.
-        if let Some(id) = self.resume.clone() {
+        if let Some(id) = self.resume.clone().filter(|_| !warming) {
             if self.elsewhere_warned.as_deref() != Some(id.as_str()) && Self::elsewhere_active(&id) {
                 self.elsewhere_warned = Some(id);
                 self.transcript.push_notice(Notice::Info("This session was just written to by another app (the Claude Code desktop app or a terminal). Sending from here starts a second copy on the same transcript. Close it there first, or send again to continue anyway.".into()));
                 return false;
             }
         }
-        let resume = self.resume.take().or_else(|| self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()));
+        let resume = if warming { self.resume.clone() } else { self.resume.take() };
+        let resume = resume.or_else(|| self.transcript.init.as_ref().map(|i| i.session_id.clone()).filter(|s| !s.is_empty()));
         self.load_mcp_off(resume.as_deref());
         let mock = self.opts.claude.file_stem().is_some_and(|s| s == "mock-claude");
         // Codex runs `codex app-server` found on PATH; the mock stands in for either agent.
@@ -163,6 +178,17 @@ impl ChatView {
                 self.transcript.push_notice(Notice::Info(format!("The separate copy this conversation worked in was removed, so it goes on in {}.", self.cwd.display())));
             }
         }
+        if warming && self.agent == ccx_session::Agent::Claude && (cfg.worktree || cfg.resume.is_some()) {
+            // Tests never write to the real %APPDATA%.
+            let notes = if cfg!(test) { Some(self.cwd.join(".git").join("early-copies")) } else { early_notes() };
+            cfg.early = match &cfg.resume {
+                Some(id) => self.history_file(id).and_then(Early::reopened),
+                None => notes.filter(|_| cfg.wsl_distro().is_none()).and_then(|notes| Early::copy(&self.cwd, &notes)),
+            };
+            if cfg.early.is_none() {
+                return false; // could not be undone, so it waits for the message
+            }
+        }
         cfg.resume_at = self.resume_at.take().filter(|_| cfg.resume.is_some());
         if self.agent == ccx_session::Agent::Codex && cfg.resume_at.is_some() && cfg.model.is_none() {
             // A copied thread does not take over its model by itself.
@@ -235,9 +261,10 @@ impl ChatView {
             }
             Err(e) => {
                 let missing = self.agent == ccx_session::Agent::Claude && program.to_str().is_some_and(|p| ccx_proc::resolve_program(p).is_none());
-                // No `claude` to warm is not worth a notice, which would also take the first-run card off the screen.
-                if warming && missing {
-                    ccx_log::info!("prewarm skipped: `{}` is not installed", program.display());
+                // No `claude` to warm is not worth a notice, which would also take the first-run card off the screen. While
+                // a message is being written, sending it says what is wrong.
+                if warming && (missing || self.outbox.early_tried) {
+                    ccx_log::info!("prewarm skipped: `{}` did not start: {e}", program.display());
                     return false;
                 }
                 let hint = if missing { ". Claude Code is not installed: the Accounts page can install it for you." } else { "" };
@@ -249,8 +276,8 @@ impl ChatView {
 
     /// V3.1: start an idle `claude` for a new, empty session so the first message does not wait for the spawn (measured
     /// 1.46 s sooner to the first token). The process sits idle: no prompt is sent, so it spends no tokens. Once per
-    /// session; skipped when it is not a plain new chat (resume, worktree, text already there) or the cap is reached
-    /// (a guess never stops another session).
+    /// session; skipped when the cap is reached (a guess never stops another session). A separate copy and a saved
+    /// session wait until a message is being written ([`Self::start_while_writing`]).
     pub(super) fn prewarm(&mut self) {
         // Every frame, so the toggle shows as soon as another session here starts working, and before a process is warmed.
         self.avoid_busy_folder();
@@ -259,15 +286,91 @@ impl ChatView {
             return;
         }
         self.outbox.trust_wait = false;
-        if std::mem::replace(&mut self.outbox.prewarm_seen, true) {
-            return;
-        }
+        let seen = std::mem::replace(&mut self.outbox.prewarm_seen, true);
         let fresh = self.session.is_none() && self.turns == 0 && self.resume.is_none() && !(self.worktree && in_git_repo(&self.cwd)) && !self.preparing && self.transcript.items.is_empty() && self.outbox.items.is_empty();
-        if !self.settings.prewarm || !fresh || self.parked.iter().filter(|p| p.alive()).count() >= self.max_live {
+        if seen || !fresh {
+            return self.start_while_writing();
+        }
+        if !self.settings.prewarm || self.at_cap() {
             return;
         }
         ccx_log::info!("prewarm uid={}", self.uid);
         self.start_session(true);
+    }
+
+    /// No process may be added without stopping another.
+    fn at_cap(&self) -> bool {
+        self.parked.iter().filter(|p| p.alive()).count() >= self.max_live
+    }
+
+    /// The same head start for every session whose process is not running. Starting one of these leaves something behind:
+    /// for a separate copy the CLI makes the copy at once, and a saved session's file gets a new time. So it waits for a
+    /// sign that a message is coming, and `Session` undoes it when none does.
+    fn start_while_writing(&mut self) {
+        let wanted = self.outbox.writing && self.settings.prewarm && self.agent == ccx_session::Agent::Claude;
+        // "Merge and remove" stops the process to get the folder free.
+        if !wanted || self.preparing || self.is_job() || self.git.running.contains_key(&self.cwd) {
+            return;
+        }
+        if let Some(s) = self.session.as_ref().filter(|s| s.is_alive()) {
+            if !s.is_waiting_for_first_use() || self.outbox.early_checked.is_some_and(|at| at.elapsed() < EARLY_CHECK) {
+                return;
+            }
+            self.outbox.early_checked = Some(Instant::now());
+            if !s.is_early_and_outdated() {
+                return;
+            }
+            ccx_log::info!("early start uid={} again: it would begin from something newer now", self.uid);
+            self.stop_session();
+        }
+        // Once: a process that ended by itself would only end again. After a rewind the start itself takes the place to go
+        // on from, so that one waits for the message.
+        if self.outbox.early_tried || self.resume_at.is_some() || self.pending_fork.is_some() || self.at_cap() {
+            return;
+        }
+        self.outbox.early_tried = true;
+        if self.resume.as_deref().is_some_and(Self::elsewhere_active) {
+            return; // another app is writing to it: sending asks first
+        }
+        let began = Instant::now();
+        (self.last_active, self.outbox.early_checked) = (began, Some(began));
+        let started = self.start_session(true);
+        self.outbox.early_tried = true;
+        ccx_log::info!("early start uid={} started={started} worktree={} in {} ms", self.uid, self.worktree, began.elapsed().as_millis());
+    }
+
+    /// The message box changed. Text put there by hand says that a message is coming; the draft a session was opened with
+    /// does not, and a lone `/word` may only be a command of ccx's.
+    pub(super) fn note_writing(&mut self, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).text();
+        if text.trim().is_empty() {
+            self.outbox.writing = false;
+        } else if !(text.starts_with('/') && !text.contains(char::is_whitespace)) && self.drafts.get(&self.draft_key()).is_none_or(|d| d.text != text) {
+            self.expect_message(cx);
+        }
+    }
+
+    /// The next frame starts this session's process if it has none ([`Self::start_while_writing`]).
+    pub(super) fn expect_message(&mut self, cx: &mut Context<Self>) {
+        self.outbox.writing = true;
+        self.last_active = Instant::now();
+        cx.notify();
+    }
+
+    /// The file of saved session `id`.
+    fn history_file(&self, id: &str) -> Option<PathBuf> {
+        let listed = self.saved.iter().find(|s| s.id == id).map(|s| s.path.clone());
+        listed.or_else(|| ccx_history::session_path(&ccx_history::LocalBackend::default_dir()?, id))
+    }
+
+    /// Once at start: take away the separate copies that a crash or a closed window left waiting for their first message.
+    pub(super) fn clear_early_copies() {
+        if let Some(notes) = early_notes().filter(|n| !cfg!(test) && n.is_dir()) {
+            let clear = move || ccx_session::early::clear_leftovers(&notes);
+            if let Err(e) = std::thread::Builder::new().name("ccx-early".into()).spawn(clear) {
+                ccx_log::warn!("unused separate copies were not looked for: {e}");
+            }
+        }
     }
 
     /// Look Codex's hook trust up once ChatGPT is in use, for each of its logins. A cold Codex takes about 8 s to answer,
@@ -321,6 +424,11 @@ impl ChatView {
             self.restart_process();
         }
         self.restart_before_send();
+        // Started while this was being written, it lacks what came since: a commit in the main checkout, or what another app
+        // did in this session. Start over from there.
+        if self.session.as_ref().is_some_and(|s| s.is_early_and_outdated()) {
+            self.stop_session();
+        }
         // Asked before the start, which takes `resume` over.
         let new = self.turns == 0 && self.resume.is_none();
         let began = Instant::now();
@@ -344,6 +452,7 @@ impl ChatView {
         self.heavy_prompt = false;
         // Carrying on makes an offer or a written note out of date.
         self.offer.stage = crate::handoff::Stage::Idle;
+        self.outbox.writing = false;
         if new {
             self.drafts_on_send();
         }
@@ -720,6 +829,14 @@ impl ChatView {
         // result, so a turn never ends on "not busy" before its result has been applied.
         let mut busy = self.busy();
         for (at, ev) in self.queue.drain_timed() {
+            // Started early, it ended by itself before the message came. Nobody was waiting for it, and sending starts
+            // another, which then says what is wrong.
+            if let (SessionEvent::Exited { code }, true) = (&ev, self.session.as_ref().is_some_and(|s| s.is_waiting_for_first_use())) {
+                ccx_log::warn!("early start uid={} ended with code {code:?} before its message", self.uid);
+                self.stop_session();
+                self.outbox.early_tried = true;
+                break;
+            }
             if let Some(turn) = self.transcript.clock.observe(&ev, at) {
                 crate::turn_log::record(&turn);
             }
@@ -732,6 +849,7 @@ impl ChatView {
                     }
                 }
                 if let Event::Init(i) = &p.event {
+                    self.resume = None; // from now on `init` says which session this is
                     self.record_trial(&i.session_id);
                 }
                 if let Event::Models(l) = &p.event {

@@ -830,9 +830,10 @@ impl LiveSession {
     fn alive(&self) -> bool {
         self.session.as_ref().is_some_and(|s| s.is_alive())
     }
-    /// Worth keeping when the user leaves it: a process is running, or the user has sent something from here.
+    /// Worth keeping when the user leaves it: a process is running, or the user has sent something from here. A process
+    /// that only waits for the next message of a saved session is not (`resume` is set until that message).
     fn worth_keeping(&self) -> bool {
-        self.alive() || self.turns > 0
+        (self.alive() && (self.resume.is_none() || self.transcript.remote.wanted)) || self.turns > 0
     }
     /// A new session the user has sent nothing from: not a saved one that was opened, and not reachable from a phone.
     fn unsent(&self) -> bool {
@@ -1066,6 +1067,7 @@ impl ChatView {
             }
             ComposerEvent::Changed => {
                 this.refresh_menu(cx);
+                this.note_writing(cx);
                 this.schedule_flush(cx);
             }
             ComposerEvent::Menu(k) => this.menu_key(*k, cx),
@@ -1076,7 +1078,7 @@ impl ChatView {
                 let n = this.pasted;
                 let thumb = images::attached(mime, bytes.clone(), None).map(|s| (s.image, s.w, s.h));
                 this.attachments.push(Attachment::pasted(mime, bytes.clone(), n, thumb));
-                cx.notify();
+                this.expect_message(cx);
             }
             ComposerEvent::PasteFiltered(n) => this.toast(Notice::Info(n.clone())),
         })
@@ -1513,6 +1515,7 @@ impl ChatView {
         this.refresh_saved(cx);
         this.load_recent_folders(cx);
         this.watch_self_audit(cx);
+        Self::clear_early_copies();
         if !cfg!(test) && !this.opts.claude.file_stem().is_some_and(|s| s == "mock-claude") {
             if let Some(dir) = crate::new_session::default_dir() {
                 this.start_new_session_server(&dir);
@@ -1611,3 +1614,5 @@ fn _assert_block_is_send(_: &Block) {}
 mod tests;
 #[cfg(test)]
 mod chatgpt_tests;
+#[cfg(test)]
+mod early_tests;

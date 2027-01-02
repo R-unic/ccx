@@ -64,10 +64,15 @@ impl ChatView {
         .detach();
     }
 
+    /// Messages are, or were, sent in this session from here. A process that only waits for the first one does not count.
+    fn used_here(&self) -> bool {
+        self.turns > 0 || self.session.as_ref().is_some_and(|s| !s.is_waiting_for_first_use())
+    }
+
     /// A saved session opened here but still running (or last written) somewhere else, e.g. plain Claude Code in a
-    /// terminal: when its file has grown and nothing of ours is live in it, show the new messages.
+    /// terminal: when its file has new messages and nothing of ours is at work in it, show them.
     pub(super) fn refresh_open_history(&mut self, cx: &mut Context<Self>) {
-        if cfg!(test) || self.session.is_some() || self.turns > 0 || self.transcript.items.len() != self.live_from {
+        if cfg!(test) || self.used_here() || self.transcript.items.len() != self.live_from {
             return;
         }
         let Some(id) = self.resume.clone() else { return };
@@ -75,21 +80,22 @@ impl ChatView {
         let seen = self.history_seen.get(&id).copied();
         cx.spawn(async move |this, cx| {
             let p = path.clone();
-            let len = cx.background_executor().spawn(async move { std::fs::metadata(&p).map(|m| m.len()).ok() }).await;
-            let Some(len) = len else { return };
+            let found = cx.background_executor().spawn(async move {
+                let len = std::fs::metadata(&p).ok()?.len();
+                Some((len, seen.is_some_and(|old| ccx_session::early::went_on(&p, old))))
+            });
+            let Some((len, more)) = found.await else { return };
             let _ = this.update(cx, |this, cx| {
-                // Still the same idle session, and nothing was started meanwhile.
-                if this.resume.as_deref() != Some(id.as_str()) || this.session.is_some() || this.turns > 0 {
-                    return;
-                }
-                let Some(old) = seen else {
-                    this.history_seen.insert(id, len);
-                    return;
-                };
-                if len == old {
+                // Still the same idle session, and nothing was sent meanwhile.
+                if this.resume.as_deref() != Some(id.as_str()) || this.used_here() {
                     return;
                 }
                 this.history_seen.insert(id, len);
+                if !more {
+                    return;
+                }
+                // One started ahead of a message began without them.
+                this.stop_session();
                 this.transcript = Transcript::new(Some(this.waker.highlighter(this.uid)));
                 this.user_images.clear();
                 this.turn_end.extend(load_history_into(&mut this.transcript, &mut this.user_images, &path).map(|u| (0, u)));

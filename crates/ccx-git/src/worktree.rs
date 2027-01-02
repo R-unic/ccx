@@ -1,8 +1,9 @@
 //! Worktree lifecycle: add, list (`git worktree list --porcelain`), remove (never silent about losing work).
 
 use super::auto_merge::same_dir;
-use super::{run, status};
+use super::{head_sha, run, status};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Worktree {
@@ -73,6 +74,8 @@ pub fn add_worktree(dir: &Path, name: &str) -> Result<PathBuf, String> {
 /// Names for [`add_session_worktree`]: two words, easier to tell apart in a branch list than a number.
 const FIRST: [&str; 16] = ["amber", "brisk", "calm", "clever", "coral", "eager", "gentle", "golden", "jolly", "lucid", "mellow", "nimble", "quiet", "rapid", "silver", "vivid"];
 const SECOND: [&str; 16] = ["badger", "brook", "cedar", "comet", "falcon", "fern", "harbor", "heron", "lantern", "maple", "meadow", "otter", "pebble", "sparrow", "willow", "zephyr"];
+/// The word between the two in [`free_worktree_name`], where names are made far more often.
+const MIDDLE: [&str; 16] = ["climbing", "dancing", "drifting", "floating", "gliding", "humming", "juggling", "leaping", "painting", "racing", "roaming", "sailing", "singing", "skating", "soaring", "whistling"];
 
 /// [`add_worktree`] for a session whose CLI has no `--worktree` of its own, named `<prefix>-<word>-<word>`. Returns the
 /// folder in it that `dir` is in the main checkout.
@@ -196,6 +199,76 @@ fn drop_folder_links(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// What became of a copy no session had worked in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unused {
+    Removed,
+    /// It is not at the commit it was made from any more, or has files of its own: somebody works there.
+    InUse,
+}
+
+/// Take back a copy that `claude --worktree` made ahead of a message that never came, with its branch. It has to be at
+/// `commit` still, with nothing uncommitted. One the CLI was stopped in the middle of making (its lock still says
+/// "initializing") can only hold part of that commit, so there missing files do not count. `Err` when it could not be
+/// done now, mostly because something still holds a file in it.
+pub fn remove_unused_worktree(main: &Path, worktree: &Path, commit: &str) -> Result<Unused, String> {
+    if worktree.join(".git").is_file() {
+        let half_made = lock_of(main, worktree)?.as_deref() == Some("initializing");
+        if head_sha(worktree).as_deref() != Some(commit) || (!half_made && risk(worktree, commit)?.uncommitted > 0) {
+            return Ok(Unused::InUse);
+        }
+        if half_made {
+            unlock(main, worktree)?;
+        }
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut done = remove_worktree(main, worktree, commit, half_made, false);
+        while done.is_err() && Instant::now() < until {
+            // Windows keeps files open for a moment after the process that used them has ended.
+            std::thread::sleep(Duration::from_millis(250));
+            done = if worktree.join(".git").exists() {
+                remove_worktree(main, worktree, commit, half_made, false)
+            } else {
+                // Git had started, and forgets a worktree even if a file in it was still held: this is the rest of it.
+                std::fs::remove_dir_all(worktree).or_else(|e| if worktree.exists() { Err(e.to_string()) } else { Ok(()) })
+            };
+        }
+        done?;
+    }
+    if let Some(name) = worktree.file_name().and_then(|n| n.to_str()) {
+        // `-d` refuses a branch with work of its own, and one a worktree is still on.
+        let _ = run(main, &["branch", "-d", &branch_of(name)]);
+    }
+    Ok(Unused::Removed)
+}
+
+/// The branch `claude --worktree <name>` makes.
+fn branch_of(name: &str) -> String {
+    format!("worktree-{name}")
+}
+
+/// Whether a folder, a worktree or a branch in the main checkout `root` has this name already. Looked up without
+/// starting git: it runs while the user types.
+fn name_taken(root: &Path, name: &str) -> bool {
+    let (git, refname) = (root.join(".git"), format!("refs/heads/{}", branch_of(name)));
+    let packed = || std::fs::read_to_string(git.join("packed-refs")).is_ok_and(|t| t.lines().any(|l| l.ends_with(&refname)));
+    root.join(".claude").join("worktrees").join(name).exists() || git.join("worktrees").join(name).exists() || git.join(&refname).exists() || packed()
+}
+
+/// A name for `claude --worktree <name>` in the main checkout `root` that nothing there has: the CLI would take over a
+/// folder of that name and move a branch of that name.
+pub fn free_worktree_name(root: &Path) -> Option<String> {
+    let mut seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64) ^ u64::from(std::process::id()).rotate_left(32);
+    (0..32).find_map(|_| {
+        // SplitMix64: neighbouring times must not give neighbouring names.
+        seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut n = (seed ^ (seed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        n = (n ^ (n >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        let pick = |words: &[&'static str; 16], shift: u32| words[(n >> shift) as usize % 16];
+        let name = format!("{}-{}-{}", pick(&FIRST, 60), pick(&MIDDLE, 56), pick(&SECOND, 52));
+        (!name_taken(root, &name)).then_some(name)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,5 +290,29 @@ mod tests {
         for other in ["", "initializing", "on a USB stick", "mine (pid 3108)", "claude session x (pid none)"] {
             assert_eq!(session_pid(other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn a_name_is_taken_by_a_folder_a_worktree_or_a_branch() {
+        let d = tempfile::tempdir().unwrap();
+        let git = d.path().join(".git");
+        std::fs::create_dir_all(git.join("refs").join("heads")).unwrap();
+        let name = free_worktree_name(d.path()).unwrap();
+        assert!(name.split('-').count() == 3 && !name_taken(d.path(), &name), "{name}");
+        std::fs::create_dir_all(d.path().join(".claude").join("worktrees").join("a")).unwrap();
+        std::fs::create_dir_all(git.join("worktrees").join("b")).unwrap();
+        std::fs::write(git.join("refs").join("heads").join("worktree-c"), "x").unwrap();
+        std::fs::write(git.join("packed-refs"), "0123456789abcdef0123456789abcdef01234567 refs/heads/worktree-d\n").unwrap();
+        for name in ["a", "b", "c", "d"] {
+            assert!(name_taken(d.path(), name), "{name}");
+        }
+        assert!(!name_taken(d.path(), "e"));
+    }
+
+    #[test]
+    fn names_made_one_after_the_other_differ() {
+        let d = tempfile::tempdir().unwrap();
+        let names: std::collections::HashSet<String> = (0..40).filter_map(|_| free_worktree_name(d.path())).collect();
+        assert!(names.len() > 30, "{} different names of 40", names.len());
     }
 }

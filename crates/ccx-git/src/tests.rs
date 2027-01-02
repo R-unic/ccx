@@ -364,6 +364,36 @@ fn removing_a_copy_leaves_what_a_folder_link_in_it_points_to() {
 }
 
 #[test]
+fn an_unused_copy_goes_with_its_branch_and_a_used_one_stays() {
+    let d = repo();
+    commit_file(d.path(), ".gitignore", ".claude/\n");
+    let head = head_sha(d.path()).unwrap();
+    let branch = || run(d.path(), &["rev-parse", "-q", "--verify", "refs/heads/worktree-w1"]).unwrap().ok;
+    let over = format!("claude session w1 (pid {})", ended_pid());
+    let wt = cli_copy(d.path(), &over);
+    std::fs::write(wt.join("new.txt"), "work").unwrap();
+    assert_eq!(remove_unused_worktree(d.path(), &wt, &head).unwrap(), Unused::InUse);
+    std::fs::remove_file(wt.join("new.txt")).unwrap();
+    commit_file(&wt, "b.txt", "b\n");
+    assert_eq!(remove_unused_worktree(d.path(), &wt, &head).unwrap(), Unused::InUse, "it has a commit");
+    git(&wt, &["reset", "-q", "--hard", &head]);
+    assert!(wt.exists() && branch());
+    // The main checkout has moved on meanwhile.
+    commit_file(d.path(), "c.txt", "c\n");
+    assert_eq!(remove_unused_worktree(d.path(), &wt, &head).unwrap(), Unused::Removed);
+    assert!(!wt.exists() && !branch());
+    // Asked again (ccx was closed in between), there is nothing left to do.
+    assert_eq!(remove_unused_worktree(d.path(), &wt, &head).unwrap(), Unused::Removed);
+
+    // Stopped while the files were still being written.
+    let wt = cli_copy(d.path(), "initializing");
+    std::fs::remove_file(wt.join("a.txt")).unwrap();
+    let head = head_sha(d.path()).unwrap();
+    assert_eq!(remove_unused_worktree(d.path(), &wt, &head).unwrap(), Unused::Removed);
+    assert!(!wt.exists() && !branch());
+}
+
+#[test]
 fn push_failure_names_the_reason() {
     let d = repo();
     let e = push(d.path(), "main", false).unwrap_err();
