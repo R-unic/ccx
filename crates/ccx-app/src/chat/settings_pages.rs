@@ -433,6 +433,7 @@ impl ChatView {
         let out_filter = switch("set-output-filter", self.settings.output_filter, |s| s.output_filter = !s.output_filter, cx);
         let filter_rtk = switch("set-filter-over-rtk", self.settings.filter_over_rtk, |s| s.filter_over_rtk = !s.filter_over_rtk, cx);
         let dedup = switch("set-read-dedup", self.settings.read_dedup, |s| s.read_dedup = !s.read_dedup, cx);
+        let ahead = switch("set-prewarm", self.settings.prewarm, |s| s.prewarm = !s.prewarm, cx);
         let s = &self.settings;
         let fixed = max_live_env();
         let cap = s.max_live;
@@ -487,6 +488,7 @@ impl ChatView {
         rows.extend([
             ("Live session limit", "Most {cli} processes at once (1-8). Starting another stops the least recently used idle one.", stepper),
             ("Stop idle sessions after", "A {cli} process with nothing running is stopped after this long to free memory; its history stays and the next message resumes it. Never with Remote Control on. Within an hour the prompt cache is usually still warm.", idle_ctl.into_any_element()),
+            ("Start {agent} ahead", "Starts {cli} before your first message, so the first reply comes sooner: when a new session opens, and for a separate copy or a reopened session (Claude) when you begin to write. Spends no tokens until you send. A copy you leave without sending is removed again. Off: it starts when you send.", ahead),
             ("Context window limit", "Caps the context window {product} works with (it compacts near the cap) and the meter. New sessions; Model = the model's own window.", limit_ctl.into_any_element()),
             ("Remember separate copy", "New sessions in a git project start with your last \"Work on a separate copy\" choice. Off: each one starts without it.", remember_copy),
             ("Separate copy for a busy folder", "A new session starts on a separate copy while another session is working in the same folder. You can switch it back off before the first message.", auto_copy),
