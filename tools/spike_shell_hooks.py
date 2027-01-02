@@ -4,15 +4,15 @@
     python tools/spike_shell_hooks.py says <ccx.exe> [--rtk]   what the guards and the build lock tell the model
     python tools/spike_shell_hooks.py rewrites                 of two hooks that rewrite one call, whose command runs
 
-`--rtk` puts the rtk hook beside them, as `rtk init -g` installs it. Everything happens in a new temp folder that also
-stands in for %APPDATA% and is deleted at the end. The hooks are written down here as `hooks.rs` and `guard.rs` build
-them. Figures: docs/findings/faster-2027-01-02.md.
+`--rtk` puts the rtk hook beside them, as `rtk init -g` installs it, and `--rtk-direct` the same without a shell around
+it. Everything happens in a new temp folder that also stands in for %APPDATA% and is deleted at the end. The hooks are
+written down here as `hooks.rs` and `guard.rs` build them. Figures: docs/findings/faster-2027-01-02.md.
 """
 import atexit, glob, json, os, re, shutil, stat, statistics, subprocess, sys, tempfile, time
 
 from fake_api import Api, Cli, text, tool, tool_results
 
-RTK = {"matcher": "Bash", "hooks": [{"type": "command", "command": "rtk hook claude"}]}
+RTK = {"matcher": "Bash", "hooks": [{"type": "command", "command": "rtk", "args": ["hook", "claude"]} if "--rtk-direct" in sys.argv else {"type": "command", "command": "rtk hook claude"}]}
 EDITS, SHELLS = "Edit|Write|MultiEdit|NotebookEdit", "Bash|PowerShell"
 
 
@@ -173,8 +173,8 @@ def rewrites():
 
 
 if __name__ == "__main__":
-    args = [a for a in sys.argv[1:] if a != "--rtk"]
-    beside_rtk = "--rtk" in sys.argv
+    args = [a for a in sys.argv[1:] if a not in ("--rtk", "--rtk-direct")]
+    beside_rtk = len(args) < len(sys.argv) - 1
     if args[:1] == ["rewrites"]:
         rewrites()
     elif len(args) == 2 and args[0] in ("cost", "says"):
