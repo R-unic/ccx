@@ -36,6 +36,7 @@ mod build_lock;
 mod check_cmd;
 mod test_note;
 mod shell;
+mod hooks;
 mod hot;
 mod lazy;
 mod lean;
@@ -221,7 +222,7 @@ fn attach_parent_console() {
 fn main() {
     #[cfg(windows)]
     attach_parent_console();
-    // `ccx filter -- <cmd>` and `ccx hook pre-tool` (the output filter) run headless and exit before anything else.
+    // `ccx filter -- <cmd>` and `ccx hook <name>` run headless and exit before anything else.
     if let Some(code) = filter_cmd::dispatch() {
         std::process::exit(code);
     }

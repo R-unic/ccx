@@ -192,12 +192,12 @@ pub fn run_hook() -> i32 {
     0
 }
 
-/// The `UserPromptSubmit` command for `--settings`, only while the setting is on.
-pub fn hook_command(s: &crate::settings::Settings) -> Option<String> {
-    if !s.rc_new_session {
-        return None;
-    }
-    Some(format!("{} hook new-session", crate::filter_cmd::sh_quote(&crate::hot::exe_path()?)?))
+/// The `UserPromptSubmit` hook, only while the setting is on. It may wait for the new session's Remote Control URL, so it
+/// gets more than the default time.
+pub fn hook(s: &crate::settings::Settings) -> Option<serde_json::Value> {
+    let mut hook = crate::hooks::entry(&["new-session"]).filter(|_| s.rc_new_session)?;
+    hook["timeout"] = 60.into();
+    Some(hook)
 }
 
 /// The UI side's state: the request channel and the sessions we answer once their Remote Control URL arrives.

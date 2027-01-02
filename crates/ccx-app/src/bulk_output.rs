@@ -1,6 +1,6 @@
-//! Bulk-output guard: `ccx hook bulk-output` runs before a `Bash` call that would pour a big file into the context,
-//! `cat a b c` of several files or a script that prints a session transcript (`.jsonl`) whole, and refuses it once
-//! with a pointer to searching first and reading ranges. Retros found these calls returning 20-27k characters each time,
+//! Bulk-output guard, part of `ccx hook shell` (`hooks.rs`): a `Bash` call that would pour a big file into the context,
+//! `cat a b c` of several files or a script that prints a session transcript (`.jsonl`) whole, is refused once with a
+//! pointer to searching first and reading ranges. Retros found these calls returning 20-27k characters each time,
 //! recurring across sessions (docs/findings/retro-review-2026-12-18.md).
 //!
 //! It knows the size before the call runs: the files named are measured on disk. It fires only if **all** hold:
@@ -19,7 +19,6 @@
 
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -357,43 +356,10 @@ fn sweep(dir: &Path) {
     }
 }
 
-/// `ccx hook bulk-output`: always exits 0; any failure prints nothing, so the call runs.
-pub fn run_hook() -> i32 {
-    let t = std::time::Instant::now();
-    let mut s = String::new();
-    if std::io::stdin().read_to_string(&mut s).is_err() || std::env::var_os("CCX_NO_BULK_GUARD").is_some() {
-        return 0;
-    }
-    let Ok(v) = serde_json::from_str::<Value>(&s) else { return 0 };
-    let Some(root) = crate::guard::Store::default_dir() else { return 0 };
+/// [`check`] with the sizes on disk and the markers in `store_dir`.
+pub fn check_call(store_dir: &Path, payload: &Value) -> Option<Value> {
     let size = |p: &Path| std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len());
-    let out = std::panic::catch_unwind(|| check(&v, &root.join("bulk"), &size)).ok().flatten();
-    if let Some(o) = &out {
-        let mut so = std::io::stdout();
-        let _ = so.write_all(o.to_string().as_bytes());
-        let _ = so.flush();
-    }
-    let chars = out.as_ref().and_then(|o| o["hookSpecificOutput"]["permissionDecisionReason"].as_str()).map_or(0, str::len);
-    crate::guard::Store::new(root).log_tool(v["session_id"].as_str().unwrap_or(""), "bulk-output", if out.is_some() { "deny" } else { "pass" }, t, chars, v["tool_name"].as_str());
-    0
-}
-
-/// The `if` rules that start the hook: only commands that could print a file whole spawn a process.
-const RULES: [&str; 3] = ["Bash(*cat *)", "Bash(*.jsonl*)", "Bash(*projects*)"];
-
-/// The hook command for `--settings`, or `None` when the output filter is off or `ccx.exe` cannot be named.
-pub fn hook_command(s: &crate::settings::Settings) -> Option<String> {
-    if !s.output_filter {
-        return None;
-    }
-    let exe = crate::hot::exe_path()?;
-    Some(format!("{} hook bulk-output", crate::filter_cmd::sh_quote(&exe)?))
-}
-
-/// The hook groups for `cfg.hooks`.
-pub fn hook_groups(cmd: &str) -> Vec<(String, Value)> {
-    let hooks: Vec<Value> = RULES.iter().map(|r| json!({ "type": "command", "command": cmd, "if": r })).collect();
-    vec![("PreToolUse".into(), json!({ "matcher": "Bash", "hooks": hooks }))]
+    check(payload, &store_dir.join("bulk"), &size)
 }
 
 #[cfg(test)]

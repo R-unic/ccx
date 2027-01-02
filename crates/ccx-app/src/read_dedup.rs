@@ -274,13 +274,9 @@ pub fn run_hook() -> i32 {
     0
 }
 
-/// The hook command for `--settings`, or `None` when the feature is off or `ccx.exe` cannot be named.
-pub fn hook_command(s: &crate::settings::Settings) -> Option<String> {
-    if !s.read_dedup {
-        return None;
-    }
-    let exe = crate::hot::exe_path()?;
-    Some(format!("{} hook read-dedup", crate::filter_cmd::sh_quote(&exe)?))
+pub fn hook_groups(s: &crate::settings::Settings) -> Vec<(String, Value)> {
+    let hook = crate::hooks::entry(&["read-dedup"]).filter(|_| s.read_dedup);
+    hook.map(|h| ("PreToolUse".to_owned(), crate::hooks::group("Read", h))).into_iter().collect()
 }
 
 #[cfg(test)]

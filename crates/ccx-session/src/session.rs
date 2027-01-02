@@ -145,16 +145,11 @@ pub struct SessionConfig {
     pub thinking_display: Option<String>,
     /// `--append-system-prompt`: ccx's efficiency guidance (see `ccx-app` `efficiency.rs`). `None` = nothing added.
     pub append_system_prompt: Option<String>,
-    /// A PreToolUse hook command for Bash (ccx's output filter, `ccx-app` `filter_cmd.rs`), passed in the inline
-    /// `--settings` together with `ultracode`. `None` = no hook of ours.
-    pub bash_hook: Option<String>,
-    /// A PreToolUse hook command for Read (ccx's read-dedup, X9.1), in the same inline `--settings`. `None` = none.
-    pub read_hook: Option<String>,
-    /// A `UserPromptSubmit` hook command (ccx's "new session from Remote Control" hook, M7). It runs locally before a
-    /// prompt reaches the model and can block it; same inline `--settings` object as `bash_hook`. `None` = none.
-    pub prompt_hook: Option<String>,
-    /// More hook groups for the same inline `--settings`, as `(event, group)` with the group in the CLI's own shape
-    /// (`{"matcher": ..., "hooks": [...]}`): ccx's conflict guard and build lock. Appended after the hooks above.
+    /// A `UserPromptSubmit` hook in the CLI's own shape (ccx's "new session from Remote Control" hook, M7). It runs
+    /// locally before a prompt reaches the model and can block it. `None` = none.
+    pub prompt_hook: Option<serde_json::Value>,
+    /// ccx's other hooks (`ccx-app` `hooks.rs`), as `(event, group)` with the group in the CLI's own shape
+    /// (`{"matcher": ..., "hooks": [...]}`). All of them go into the one inline `--settings`.
     pub hooks: Vec<(String, serde_json::Value)>,
     /// Skills to list by name only (`skillOverrides`; `ccx-app` `lean.rs`), each with the description bytes that
     /// leaves out, for the ledger. The CLI still offers them; the list every request carries is shorter.
@@ -208,7 +203,7 @@ impl Default for SessionConfig {
 
 impl SessionConfig {
     pub fn new(program: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
-        Self { agent: crate::agent::Agent::Claude, program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, moved: false, early: None, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, bash_hook: None, read_hook: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false, memory_dir: None, pin: None, mcp_config: None, codex_hooks: Vec::new(), codex_trust: None, terse: false }
+        Self { agent: crate::agent::Agent::Claude, program: program.into(), cwd: cwd.into(), model: None, permission_mode: PermissionMode::Default, resume: None, resume_at: None, env: vec![], worktree: false, moved: false, early: None, effort: None, ultracode: false, fast: None, thinking_display: None, append_system_prompt: None, prompt_hook: None, hooks: Vec::new(), ledger: None, allowed_tools: Vec::new(), messaging: None, name: None, short_skills: Vec::new(), no_connectors: false, memory_dir: None, pin: None, mcp_config: None, codex_hooks: Vec::new(), codex_trust: None, terse: false }
     }
 
     /// `-c mcp_servers.<name>={...}` overrides for Codex from the same inline JSON Claude gets as `--mcp-config`, so the
@@ -322,7 +317,6 @@ impl SessionConfig {
         let mut s = serde_json::Map::new();
         // ccx's hooks are Windows commands and `ccx.exe` paths mean nothing inside a distro, so a WSL session runs without them.
         let wsl = self.wsl_distro().is_some();
-        let (bash_hook, read_hook, prompt_hook) = if wsl { (None, None, None) } else { (self.bash_hook.as_ref(), self.read_hook.as_ref(), self.prompt_hook.as_ref()) };
         if self.ultracode {
             s.insert("ultracode".into(), true.into());
         }
@@ -348,19 +342,8 @@ impl SessionConfig {
             s.insert("worktree".into(), serde_json::json!({ "baseRef": "head" }));
         }
         let mut hooks = serde_json::Map::new();
-        let mut pre = Vec::new();
-        if let Some(cmd) = bash_hook {
-            pre.push(serde_json::json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": cmd }] }));
-        }
-        if let Some(cmd) = read_hook {
-            pre.push(serde_json::json!({ "matcher": "Read", "hooks": [{ "type": "command", "command": cmd }] }));
-        }
-        if !pre.is_empty() {
-            hooks.insert("PreToolUse".into(), pre.into());
-        }
-        if let Some(cmd) = prompt_hook {
-            // The hook may wait for the new session's Remote Control URL, so it gets more than the default time.
-            hooks.insert("UserPromptSubmit".into(), serde_json::json!([{ "hooks": [{ "type": "command", "command": cmd, "timeout": 60 }] }]));
+        if let Some(h) = self.prompt_hook.as_ref().filter(|_| !wsl) {
+            hooks.insert("UserPromptSubmit".into(), serde_json::json!([{ "hooks": [h] }]));
         }
         for (event, group) in self.hooks.iter().filter(|_| !wsl) {
             if let Some(a) = hooks.entry(event.clone()).or_insert_with(|| serde_json::Value::Array(Vec::new())).as_array_mut() {
@@ -1297,52 +1280,46 @@ mod tests {
         assert!(!a.iter().any(|x| x.contains("dangerously")));
     }
 
+    /// What each `--settings` flag holds.
+    fn settings(c: &SessionConfig) -> Vec<serde_json::Value> {
+        let a: Vec<String> = c.args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        a.windows(2).filter(|w| w[0] == "--settings").map(|w| serde_json::from_str(&w[1]).unwrap()).collect()
+    }
+
+    fn group(matcher: &str, cmd: &str) -> serde_json::Value {
+        serde_json::json!({ "matcher": matcher, "hooks": [{ "type": "command", "command": cmd, "args": ["hook", "x"] }] })
+    }
+
     #[test]
-    fn ultracode_and_bash_hook_share_one_settings_flag() {
-        let settings = |c: &SessionConfig| -> Vec<serde_json::Value> {
-            let a: Vec<String> = c.args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
-            a.windows(2).filter(|w| w[0] == "--settings").map(|w| serde_json::from_str(&w[1]).unwrap()).collect()
-        };
+    fn ultracode_and_the_hooks_share_one_settings_flag() {
         let mut c = SessionConfig::new("claude", ".");
         assert!(settings(&c).is_empty());
         c.ultracode = true;
         assert_eq!(settings(&c), [serde_json::json!({ "ultracode": true })]);
-        c.bash_hook = Some("'C:/x/ccx.exe' hook pre-tool".into());
-        let s = settings(&c);
-        assert_eq!(s.len(), 1);
-        assert_eq!(s[0]["ultracode"], true);
-        assert_eq!(s[0]["hooks"]["PreToolUse"][0]["matcher"], "Bash");
-        assert_eq!(s[0]["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "'C:/x/ccx.exe' hook pre-tool");
+        c.hooks = vec![("PreToolUse".into(), group("Bash", "C:\\x\\ccx.exe"))];
+        assert_eq!(settings(&c), [serde_json::json!({ "ultracode": true, "hooks": { "PreToolUse": [group("Bash", "C:\\x\\ccx.exe")] } })]);
     }
 
     #[test]
     fn prompt_hook_joins_the_one_settings_flag() {
         let mut c = SessionConfig::new("claude", ".");
-        c.bash_hook = Some("pre".into());
-        c.prompt_hook = Some("'C:/x/ccx.exe' hook new-session".into());
-        let a: Vec<String> = c.args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
-        assert_eq!(a.iter().filter(|x| *x == "--settings").count(), 1);
-        let v: serde_json::Value = serde_json::from_str(&a[a.iter().position(|x| x == "--settings").unwrap() + 1]).unwrap();
-        assert_eq!(v["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "pre");
-        assert_eq!(v["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"], "'C:/x/ccx.exe' hook new-session");
-        assert!(v["hooks"]["UserPromptSubmit"][0].get("matcher").is_none());
-        c.bash_hook = None;
+        c.hooks = vec![("PreToolUse".into(), group("Bash", "pre"))];
+        let hook = serde_json::json!({ "type": "command", "command": "ccx", "args": ["hook", "new-session"], "timeout": 60 });
+        c.prompt_hook = Some(hook.clone());
+        let s = settings(&c);
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0]["hooks"], serde_json::json!({ "PreToolUse": [group("Bash", "pre")], "UserPromptSubmit": [{ "hooks": [hook] }] }));
+        c.hooks.clear();
         c.prompt_hook = None;
-        assert!(!c.args().iter().any(|x| x == "--settings"));
+        assert!(settings(&c).is_empty());
     }
 
     #[test]
-    fn extra_hook_groups_append_to_their_events() {
+    fn hook_groups_append_to_their_events() {
         let mut c = SessionConfig::new("claude", ".");
-        c.bash_hook = Some("pre".into());
-        let g = |m: &str, cmd: &str| serde_json::json!({ "matcher": m, "hooks": [{ "type": "command", "command": cmd, "if": "Bash(cargo *)" }] });
-        c.hooks = vec![("PreToolUse".into(), g("Bash", "lock")), ("PostToolUse".into(), g("Bash", "unlock")), ("PostToolUse".into(), g("Edit", "rec"))];
-        let a: Vec<String> = c.args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
-        let v: serde_json::Value = serde_json::from_str(&a[a.iter().position(|x| x == "--settings").unwrap() + 1]).unwrap();
-        let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!((pre.len(), pre[0]["hooks"][0]["command"].as_str(), pre[1]["hooks"][0]["command"].as_str()), (2, Some("pre"), Some("lock")));
-        assert_eq!(pre[1]["hooks"][0]["if"], "Bash(cargo *)");
-        assert_eq!(v["hooks"]["PostToolUse"].as_array().unwrap().len(), 2);
+        c.hooks = vec![("PreToolUse".into(), group("Bash", "lock")), ("PostToolUse".into(), group("Bash", "unlock")), ("PostToolUse".into(), group("Edit", "rec"))];
+        let s = settings(&c);
+        assert_eq!(s[0]["hooks"], serde_json::json!({ "PreToolUse": [group("Bash", "lock")], "PostToolUse": [group("Bash", "unlock"), group("Edit", "rec")] }));
     }
 
     #[test]
@@ -1363,7 +1340,7 @@ mod wsl_tests {
     #[test]
     fn a_wsl_folder_runs_in_the_distro_without_ccx_hooks() {
         let mut c = SessionConfig::new(r"C:\tools\claude.exe", r"\\wsl.localhost\Ubuntu\home\me\proj");
-        c.bash_hook = Some("ccx.exe hook bash".into());
+        c.prompt_hook = Some(serde_json::json!({ "type": "command", "command": "ccx.exe" }));
         c.hooks = vec![("PostToolUse".into(), serde_json::json!({ "matcher": "Edit", "hooks": [] }))];
         c.ultracode = true;
         let spec = c.spec();

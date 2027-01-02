@@ -130,32 +130,28 @@ impl ChatView {
             cfg.append_system_prompt = Some(format!("{}\n{rest}", crate::no_folder::PROMPT));
         }
         // What the test note's facts mean; the note itself gives no orders.
-        let test_note = crate::test_note::hook_command(&self.settings).filter(|_| self.agent == ccx_session::Agent::Claude);
-        if test_note.is_some() {
+        let claude = self.agent == ccx_session::Agent::Claude;
+        if claude && self.settings.test_note {
             let rest = cfg.append_system_prompt.take().unwrap_or_default();
             cfg.append_system_prompt = Some(format!("{}\n{rest}", crate::test_note::PROMPT));
         }
         cfg.terse = self.settings.terse_output;
-        cfg.bash_hook = crate::filter_cmd::hook_command(&self.settings);
-        cfg.read_hook = crate::read_dedup::hook_command(&self.settings);
-        // Conflict guard and build lock.
-        cfg.hooks = crate::guard::hook_groups(crate::guard::hook_command(&self.settings).as_deref(), crate::build_lock::hook_command(&self.settings).as_deref());
+        // ccx's own hooks. Before a shell call: other sessions' files in a commit, big files printed whole, rules written
+        // down and still broken, the build lock, the output filter. After it: what the call changed.
+        let watched = if claude { crate::rule_check::watched(&self.improve.inbox, &self.cwd) } else { Vec::new() };
+        cfg.hooks = crate::hooks::shell_groups(&self.settings, &watched);
+        cfg.hooks.extend(crate::rule_check::hook_groups(&watched));
+        // Edits of files another session is changing, and builds that failed while it was.
+        cfg.hooks.extend(crate::guard::hook_groups(&self.settings));
         // A message to a session on another project is refused once.
-        cfg.hooks.extend(crate::guard_msg::hook_command(&self.settings).map(|c| crate::guard_msg::hook_groups(&c)).unwrap_or_default());
+        cfg.hooks.extend(crate::guard_msg::hook_groups(&self.settings));
         // Failed tests are run again alone after the call.
-        cfg.hooks.extend(test_note.map(|c| crate::test_note::hook_groups(&c)).unwrap_or_default());
-        // Refuses once a Bash call that would print a big file bundle or a transcript whole.
-        cfg.hooks.extend(crate::bulk_output::hook_command(&self.settings).map(|c| crate::bulk_output::hook_groups(&c)).unwrap_or_default());
-        // Rules written down and still broken: refused by ccx, only in a project with such a check in use.
-        if self.agent == ccx_session::Agent::Claude {
-            cfg.hooks.extend(crate::rule_check::hook_groups(&self.improve.inbox, &self.cwd));
-        }
-        // Edits made through Bash or PowerShell: async hooks on every call, so none of them waits.
-        cfg.hooks.extend(crate::guard_bash::hook_command(&self.settings).map(|c| crate::guard_bash::hook_groups(&c)).unwrap_or_default());
+        cfg.hooks.extend(crate::test_note::hook_groups(&self.settings).into_iter().filter(|_| claude));
+        cfg.hooks.extend(crate::read_dedup::hook_groups(&self.settings));
         // Only where a phone prompt can arrive: the hook starts a process (about 90 ms) before every prompt reaches the
         // model. Turning Remote Control on later restarts the process to add it: at once if idle (`toggle_remote`),
         // else once it is (`add_prompt_hook_when_idle`).
-        cfg.prompt_hook = crate::new_session::hook_command(&self.settings).filter(|_| self.transcript.remote.wanted);
+        cfg.prompt_hook = crate::new_session::hook(&self.settings).filter(|_| self.transcript.remote.wanted);
         // Real sessions only: mock runs and tests must not add lines to the user's ledger.
         cfg.ledger = ccx_usage::default_path().filter(|_| !cfg!(test) && !mock);
         cfg.permission_mode = self.mode;

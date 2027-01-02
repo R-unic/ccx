@@ -1,7 +1,7 @@
 //! Built-in output filter (docs/design/token-saving.md, section 2): `ccx.exe` doubles as the PreToolUse hook and the
 //! filter runner, so nothing else needs installing.
 //!
-//! * `ccx hook pre-tool`: Claude Code runs it before each Bash call (inline `--settings`, see [`hook_command`]). For a
+//! * Before each Bash call, as part of `ccx hook shell` (`hooks.rs`; `ccx hook pre-tool --codex` for ChatGPT). For a
 //!   simple command with a filter (`ccx_filter::classify`), or a chain (`&&`, `||`, `;`) with such parts, it answers
 //!   with an `updatedInput` that runs each such part as `'<ccx.exe>' filter -- <part>` (`ccx_filter::chain`). The CLI checks permissions against the rewritten command (verified), so the
 //!   hook only wraps what would be allowed anyway and answers `allow` for it: plainly read-only git, or a command an
@@ -52,17 +52,20 @@ pub fn dispatch() -> Option<i32> {
             Some(0)
         }
         "hook" => match a.next().as_deref() {
-            Some("pre-tool") => Some(run_hook(a.next().as_deref() == Some("--codex"))),
+            Some("shell") => Some(crate::hooks::run_shell(a)),
+            Some("rule-check") => Some(crate::hooks::run_shell(["rules"])),
+            Some("pre-tool") if a.next().as_deref() == Some("--codex") => Some(run_codex_hook()),
+            // One process each, in sessions that an older ccx started and this one took over.
+            Some("pre-tool") => Some(crate::hooks::run_shell(["filter"])),
+            Some("bulk-output") => Some(crate::hooks::run_shell(["bulk"])),
+            Some("guard-bash") => Some(crate::hooks::run_shell(["edits"])),
+            Some("build-lock") => Some(crate::hooks::run_shell(["lock"])),
             Some("new-session") => Some(crate::new_session::run_hook()),
             Some("read-dedup") => Some(crate::read_dedup::run_hook()),
-            Some("bulk-output") => Some(crate::bulk_output::run_hook()),
-            Some("rule-check") => Some(crate::rule_check::run_hook()),
             Some("guard") => Some(crate::guard::run_hook(a.next().as_deref() == Some("--codex"))),
-            Some("guard-bash") => Some(crate::guard_bash::run_hook()),
-            Some("build-lock") => Some(crate::build_lock::run_hook()),
             Some("test-note") => Some(crate::test_note::run_hook()),
             _ => {
-                eprintln!("ccx hook: expected `pre-tool`, `read-dedup`, `bulk-output`, `rule-check`, `guard`, `guard-bash`, `build-lock`, `test-note` or `new-session`");
+                eprintln!("ccx hook: expected `shell`, `guard`, `rule-check`, `read-dedup`, `test-note`, `new-session` or `pre-tool --codex`");
                 Some(2)
             }
         },
@@ -70,14 +73,10 @@ pub fn dispatch() -> Option<i32> {
     }
 }
 
-/// The hook command for `--settings`, or `None` when the filter is off, `ccx.exe` cannot be named, or the global `rtk`
-/// hook is on and the user chose to leave Bash to it (two rewriting hooks would race).
-pub fn hook_command(s: &crate::settings::Settings) -> Option<String> {
-    if !s.output_filter || (rtk_hook_present() && !s.filter_over_rtk) {
-        return None;
-    }
-    let exe = crate::hot::exe_path()?;
-    Some(format!("{} hook pre-tool", sh_quote(&exe)?))
+/// Whether ccx's filter is at work: it is on, and the global `rtk` hook is not there or was overruled (two hooks that
+/// rewrite a command would race).
+pub fn filters(s: &crate::settings::Settings) -> bool {
+    s.output_filter && (s.filter_over_rtk || !rtk_hook_present())
 }
 
 /// The hook groups for a Codex process (`ccx_session::codex_hooks`): the output filter on its `Bash` tool, in the
@@ -103,7 +102,7 @@ pub fn codex_hook_groups(s: &crate::settings::Settings) -> Vec<(String, serde_js
 pub fn status(s: &crate::settings::Settings) -> &'static str {
     if !s.output_filter {
         "off"
-    } else if rtk_hook_present() && !s.filter_over_rtk {
+    } else if !filters(s) {
         "left to rtk"
     } else {
         "on"
@@ -220,20 +219,21 @@ pub fn hook_reply_codex(payload: &serde_json::Value, exe: &str) -> Option<serde_
     Some(serde_json::json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "allow", "permissionDecisionReason": "ccx output filter (read-only git)", "updatedInput": updated } }))
 }
 
-/// Any failure leaves the command as it was: exit 0 with no output. `--codex` answers for Codex's PowerShell shell.
-fn run_hook(codex: bool) -> i32 {
+/// [`hook_reply`] that has the commands run by this `ccx.exe`.
+pub fn reply_to(call: &serde_json::Value) -> Option<serde_json::Value> {
+    hook_reply(call, &sh_quote(&std::env::current_exe().ok()?)?)
+}
+
+/// `ccx hook pre-tool --codex`, for Codex's PowerShell shell. Any failure leaves the command as it was: exit 0 with no
+/// output.
+fn run_codex_hook() -> i32 {
     let mut s = String::new();
     if std::io::stdin().read_to_string(&mut s).is_err() {
         return 0;
     }
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) else { return 0 };
-    let reply = if codex {
-        std::env::current_exe().ok().map(|p| p.to_string_lossy().replace('\\', "/")).and_then(|exe| hook_reply_codex(&v, &exe))
-    } else {
-        let Some(exe) = std::env::current_exe().ok().and_then(|p| sh_quote(&p)) else { return 0 };
-        hook_reply(&v, &exe)
-    };
-    if let Some(r) = reply {
+    let exe = std::env::current_exe().ok().map(|p| p.to_string_lossy().replace('\\', "/"));
+    if let Some(r) = exe.and_then(|exe| hook_reply_codex(&v, &exe)) {
         let mut out = std::io::stdout();
         let _ = out.write_all(r.to_string().as_bytes());
         let _ = out.flush();

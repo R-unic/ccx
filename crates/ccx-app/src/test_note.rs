@@ -209,21 +209,17 @@ pub fn run_hook() -> i32 {
     0
 }
 
-/// The hook command for `--settings`, or `None` when the note is off or `ccx.exe` cannot be named.
-pub fn hook_command(s: &crate::settings::Settings) -> Option<String> {
-    if !s.test_note {
-        return None;
-    }
-    Some(format!("{} hook test-note", crate::filter_cmd::sh_quote(&crate::hot::exe_path()?)?))
-}
-
 /// One rule per shell tool and event, so a command starts at most one process. The hook is waited for: its note has to
 /// arrive with the result.
-pub fn hook_groups(cmd: &str) -> Vec<(String, Value)> {
-    ["PostToolUse", "PostToolUseFailure"]
-        .iter()
-        .flat_map(|event| build_lock::TOOLS.map(|tool| ((*event).to_owned(), json!({ "matcher": tool, "hooks": [{ "type": "command", "command": cmd, "if": format!("{tool}(*test*)"), "timeout": HOOK_TIMEOUT_SECS }] }))))
-        .collect()
+pub fn hook_groups(s: &crate::settings::Settings) -> Vec<(String, Value)> {
+    let Some(mut hook) = crate::hooks::entry(&["test-note"]).filter(|_| s.test_note) else { return Vec::new() };
+    hook["timeout"] = HOOK_TIMEOUT_SECS.into();
+    let of = |event: &str, tool: &str| {
+        let mut hook = hook.clone();
+        hook["if"] = format!("{tool}(*test*)").into();
+        (event.to_owned(), crate::hooks::group(tool, hook))
+    };
+    ["PostToolUse", "PostToolUseFailure"].iter().flat_map(|event| build_lock::TOOLS.map(|tool| of(event, tool))).collect()
 }
 
 #[cfg(test)]
@@ -341,7 +337,9 @@ mod tests {
 
     #[test]
     fn one_waited_for_rule_per_tool_and_event() {
-        let g = hook_groups("x hook test-note");
+        let on = crate::settings::Settings { test_note: true, ..Default::default() };
+        assert!(hook_groups(&crate::settings::Settings { test_note: false, ..on.clone() }).is_empty());
+        let g = hook_groups(&on);
         assert_eq!(g.iter().map(|(e, v)| format!("{e} {}", v["hooks"][0]["if"].as_str().unwrap())).collect::<Vec<_>>(), ["PostToolUse Bash(*test*)", "PostToolUse PowerShell(*test*)", "PostToolUseFailure Bash(*test*)", "PostToolUseFailure PowerShell(*test*)"]);
         assert!(g.iter().all(|(_, v)| v["hooks"][0]["async"].is_null()));
         assert!(PROMPT.len() < 280, "rides along with every call: {} bytes", PROMPT.len());

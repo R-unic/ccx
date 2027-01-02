@@ -1,5 +1,5 @@
 //! Conflict guard (docs/design/sessions.md#conflict-guard): tell a session about another session's uncommitted work
-//! before it collides with it. `ccx hook guard` runs as three hooks, all in the inline `--settings`:
+//! before it collides with it. It runs as hooks in the inline `--settings`, `ccx hook guard` unless another is named:
 //!
 //! * **PostToolUse on `Edit|Write|MultiEdit|NotebookEdit`:** append `(session, file)` to the edit ledger
 //!   (`%APPDATA%\ccx\guard\edits.jsonl`), with the file's content before and after (`guard_snap.rs`) for
@@ -7,12 +7,12 @@
 //! * **PreToolUse on the same tools:** if other sessions edited the file, it still has uncommitted changes, and they
 //!   came after its last commit, add one line of context (who, how long ago, the name to message). Once per file per
 //!   session. The edit goes ahead; nothing is refused.
-//! * **PreToolUse on `Bash`, only for `git add` and `git commit`** (the hook's `if` filter, so no process starts for
-//!   other commands): work out which files the command would stage or commit. Files only another session changed that
-//!   the command sweeps in unasked (`-a`, `.`, a folder, a glob, what is already staged) are refused once with their
-//!   names; any retry that takes the same files goes through, however it is worded (the user may want them). A file the
-//!   command names itself, one both sessions changed, and one rewritten since the other session's last recorded edit
-//!   (a generator or build: the edit's stored result no longer matches the disk) get a warning, never a refusal.
+//! * **PreToolUse on `Bash`, for `git add` and `git commit`** (part of `ccx hook shell`, `hooks.rs`): work out which
+//!   files the command would stage or commit. Files only another session changed that the command sweeps in unasked
+//!   (`-a`, `.`, a folder, a glob, what is already staged) are refused once with their names; any retry that takes the
+//!   same files goes through, however it is worded (the user may want them). A file the command names itself, one both
+//!   sessions changed, and one rewritten since the other session's last recorded edit (a generator or build: the edit's
+//!   stored result no longer matches the disk) get a warning, never a refusal.
 //! * **PostToolUseFailure on `Bash` or `PowerShell`, only for builds and tests** (the hook picks them out): name the other
 //!   sessions with uncommitted edits in the checkout, and their files, so the failure is not debugged as this
 //!   session's own. Said again only when that set changes.
@@ -25,7 +25,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde_json::{json, Value};
 
@@ -414,7 +414,7 @@ fn context_for(event: &str, text: String) -> Value {
     json!({ "hookSpecificOutput": { "hookEventName": event, "additionalContext": text } })
 }
 
-fn deny(text: String) -> Value {
+pub(crate) fn deny(text: String) -> Value {
     json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": text } })
 }
 
@@ -1157,7 +1157,8 @@ fn decide_all(store: &Store, payload: &Value, now: u64) -> (&'static str, Option
     }
 }
 
-fn outcome(v: &Option<Value>) -> (&'static str, usize) {
+/// How a reply counts in the log, and how many characters it gives Claude.
+pub(crate) fn outcome(v: &Option<Value>) -> (&'static str, usize) {
     match v {
         None => ("pass", 0),
         Some(v) => {
@@ -1169,10 +1170,6 @@ fn outcome(v: &Option<Value>) -> (&'static str, usize) {
         }
     }
 }
-
-/// The commit guard's `if` rules. Wide on purpose: `rtk git commit`, `git -C x commit` and `git.exe add` must start it
-/// too, and [`git_ops`] drops whatever else matches.
-const COMMIT_RULES: [&str; 3] = ["Bash(*git*add*)", "Bash(*git*commit*)", "Bash(*git*stage*)"];
 
 /// Appended to the hook command when `session_messaging` is on.
 const WAIT_ARG: &str = "--wait-advice";
@@ -1189,52 +1186,14 @@ pub fn run_hook(codex: bool) -> i32 {
     let mut store = Store::new(dir);
     store.wait_advice = std::env::args().any(|a| a == WAIT_ARG);
     let (hook, out) = std::panic::catch_unwind(|| decide_all(&store, &v, now())).unwrap_or(("panic", None));
-    let said = out.is_some();
-    let out = out.filter(|_| first_to_say(&store, &v));
     if let Some(o) = &out {
         let mut so = std::io::stdout();
         let _ = so.write_all(o.to_string().as_bytes());
         let _ = so.flush();
     }
-    let (o, chars) = if said && out.is_none() { ("dup", 0) } else { outcome(&out) };
+    let (o, chars) = outcome(&out);
     store.log_tool_agent(v["session_id"].as_str().unwrap_or(""), hook, o, t, chars, v["tool_name"].as_str(), Some(if codex { "codex" } else { "claude" }));
     0
-}
-
-/// Markers older than this are swept from `said\`.
-const SAID_KEEP: Duration = Duration::from_secs(3600);
-
-/// Whether this hook run is the first for its tool call and event to say something. One command can match several of
-/// the guard's `if` rules (`git add` and `git commit` in one chain, or "commit" in a file name), and the CLI then runs
-/// one hook process per rule, each printing the same line: before 2026-12-11, 46 of 118 lines the commit guard added
-/// were such repeats. The first process to create the call's marker file speaks; one refusal still refuses the call.
-fn first_to_say(store: &Store, payload: &Value) -> bool {
-    let Some(id) = payload["tool_use_id"].as_str().filter(|s| !s.is_empty()) else { return true };
-    let dir = store.dir.join("said");
-    let _ = std::fs::create_dir_all(&dir);
-    let file = dir.join(fingerprint(&format!("{id}|{}", payload["hook_event_name"].as_str().unwrap_or(""))));
-    match std::fs::OpenOptions::new().write(true).create_new(true).open(&file) {
-        Ok(_) => {
-            sweep_said(&dir);
-            true
-        }
-        Err(e) => e.kind() != std::io::ErrorKind::AlreadyExists,
-    }
-}
-
-/// Drop markers older than [`SAID_KEEP`], once the folder holds more than a few.
-fn sweep_said(dir: &Path) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    let entries: Vec<_> = rd.flatten().collect();
-    if entries.len() < 64 {
-        return;
-    }
-    let now = std::time::SystemTime::now();
-    for e in entries {
-        if e.metadata().and_then(|m| m.modified()).is_ok_and(|m| now.duration_since(m).unwrap_or_default() > SAID_KEEP) {
-            let _ = std::fs::remove_file(e.path());
-        }
-    }
 }
 
 /// The conflict guard's hooks for a Codex process: before and after `apply_patch`, and the commit guard before `Bash`,
@@ -1252,55 +1211,18 @@ pub fn codex_hook_groups(command: &str) -> Vec<(String, Value)> {
     ]
 }
 
-/// The inline `--settings` hook groups for the guard and the build lock (`None` = that one is off). The commit guard's
-/// entries carry `if` rules, so the CLI starts no process for other commands; it reads Bash only. The build hooks have
-/// one entry per shell tool and no rule, as a rule per build tool started a process each (12) for a command the CLI
-/// cannot parse. The lock's releases print nothing and are `async`, so no call waits for them.
-pub fn hook_groups(guard: Option<&str>, lock: Option<&str>) -> Vec<(String, Value)> {
-    let h = |cmd: &str, rule: Option<&str>, timeout: Option<u64>| {
-        let mut v = json!({ "type": "command", "command": cmd });
-        if let Some(r) = rule {
-            v["if"] = r.into();
-        }
-        if let Some(t) = timeout {
-            v["timeout"] = t.into();
-        }
-        v
-    };
-    let mut out: Vec<(String, Value)> = Vec::new();
-    if let Some(g) = guard {
-        out.push(("PreToolUse".into(), json!({ "matcher": EDIT_TOOLS, "hooks": [h(g, None, None)] })));
-        // The ledger record prints nothing, so the edit's result need not wait for it (a hook costs ~80 ms to start).
-        let mut record = h(g, None, None);
-        record["async"] = true.into();
-        out.push(("PostToolUse".into(), json!({ "matcher": EDIT_TOOLS, "hooks": [record] })));
-        let commits: Vec<Value> = COMMIT_RULES.iter().map(|r| h(g, Some(r), None)).collect();
-        out.push(("PreToolUse".into(), json!({ "matcher": "Bash", "hooks": commits })));
-        for tool in crate::build_lock::TOOLS {
-            out.push(("PostToolUseFailure".into(), json!({ "matcher": tool, "hooks": [h(g, None, None)] })));
-        }
-    }
-    if let Some(l) = lock {
-        for (event, timeout) in [("PreToolUse", Some(crate::build_lock::HOOK_TIMEOUT_SECS)), ("PostToolUse", None), ("PostToolUseFailure", None), ("PermissionDenied", None)] {
-            for tool in crate::build_lock::TOOLS {
-                let mut hook = h(l, None, timeout);
-                if event != "PreToolUse" {
-                    hook["async"] = true.into();
-                }
-                out.push((event.into(), json!({ "matcher": tool, "hooks": [hook] })));
-            }
-        }
-    }
-    out
-}
-
-/// The hook command for `--settings`, or `None` when the guard is off or `ccx.exe` cannot be named.
-pub fn hook_command(s: &crate::settings::Settings) -> Option<String> {
-    if !s.conflict_guard {
-        return None;
-    }
-    let wait = if s.session_messaging { format!(" {WAIT_ARG}") } else { String::new() };
-    Some(format!("{} hook guard{wait}", crate::filter_cmd::sh_quote(&crate::hot::exe_path()?)?))
+/// The guard's own hooks in a session: around edits, and after a failed build or test. What it does around shell calls is
+/// part of `ccx hook shell`. The ledger record prints nothing, so an edit's result does not wait for it.
+pub fn hook_groups(s: &crate::settings::Settings) -> Vec<(String, Value)> {
+    let args: &[&str] = if s.session_messaging { &["guard", WAIT_ARG] } else { &["guard"] };
+    let Some(hook) = crate::hooks::entry(args).filter(|_| s.conflict_guard) else { return Vec::new() };
+    let mut record = hook.clone();
+    record["async"] = true.into();
+    vec![
+        ("PreToolUse".into(), crate::hooks::group(EDIT_TOOLS, hook.clone())),
+        ("PostToolUse".into(), crate::hooks::group(EDIT_TOOLS, record)),
+        ("PostToolUseFailure".into(), crate::hooks::group(crate::guard_bash::TOOLS, hook)),
+    ]
 }
 
 #[cfg(test)]
@@ -1557,26 +1479,6 @@ mod tests {
         store.publish_peers(&BTreeMap::new()).unwrap();
         let t = text(&check_edit(&store, &edit("C", root, "a.rs", "PreToolUse"), now).unwrap());
         assert!(t.contains("session B") && t.contains("no longer running"), "{t}");
-    }
-
-    #[test]
-    fn one_call_says_its_line_once_however_many_rules_start_the_hook() {
-        let s = tempfile::tempdir().unwrap();
-        let store = Store::new(s.path());
-        let call = |id: &str, event: &str| json!({ "tool_use_id": id, "hook_event_name": event });
-        assert!(first_to_say(&store, &call("toolu_1", "PreToolUse")));
-        assert!(!first_to_say(&store, &call("toolu_1", "PreToolUse")));
-        // Another event of the same call, or another call, speaks for itself; with no call id every run speaks.
-        assert!(first_to_say(&store, &call("toolu_1", "PostToolUseFailure")));
-        assert!(first_to_say(&store, &call("toolu_2", "PreToolUse")));
-        let bare = json!({ "hook_event_name": "PreToolUse" });
-        assert!(first_to_say(&store, &bare) && first_to_say(&store, &bare));
-        // Processes racing for one call: exactly one wins.
-        let won: usize = std::thread::scope(|sc| {
-            let runs: Vec<_> = (0..8).map(|_| sc.spawn(|| first_to_say(&store, &call("toolu_3", "PreToolUse")))).collect();
-            runs.into_iter().map(|h| usize::from(h.join().unwrap())).sum()
-        });
-        assert_eq!(won, 1);
     }
 
     #[test]
@@ -1840,38 +1742,15 @@ mod tests {
     }
 
     #[test]
-    fn hook_groups_filter_bash_by_rule() {
-        assert!(hook_groups(None, None).is_empty());
-        let g = hook_groups(Some("guard"), None);
-        assert_eq!(g.len(), 5);
-        let post = &g.iter().find(|(e, _)| e == "PostToolUse").unwrap().1;
-        assert_eq!(post["hooks"][0]["async"], true);
-        let pre = &g.iter().find(|(e, v)| e == "PreToolUse" && v["matcher"] == EDIT_TOOLS).unwrap().1;
-        assert!(pre["hooks"][0].get("async").is_none());
-        let bash = &g.iter().find(|(e, v)| e == "PreToolUse" && v["matcher"] == "Bash").unwrap().1;
-        assert_eq!(bash["hooks"][0]["if"], "Bash(*git*add*)");
-        assert_eq!(bash["hooks"][1]["if"], "Bash(*git*commit*)");
-        // Every spelling `git_ops` reads must also start the hook.
-        for cmd in ["git add x", "git commit", "rtk git commit -am x", "rtk proxy git add .", "git -C sub commit", "git.exe -c a=b stage x"] {
-            assert!(bash["hooks"].as_array().unwrap().iter().any(|h| ccx_config::rules::glob(h["if"].as_str().unwrap().trim_start_matches("Bash(").trim_end_matches(')'), cmd)), "{cmd}");
-        }
-        // The commit guard reads Bash only; a failed build is looked at in both shells, by one hook each.
-        assert!(!g.iter().any(|(e, v)| e == "PreToolUse" && v["matcher"] == "PowerShell"));
-        let fails: Vec<&Value> = g.iter().filter(|(e, _)| e == "PostToolUseFailure").map(|(_, v)| v).collect();
-        assert_eq!(fails.iter().map(|v| v["matcher"].as_str().unwrap()).collect::<Vec<_>>(), ["Bash", "PowerShell"]);
-        let l = hook_groups(None, Some("lock"));
-        let events = ["PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied"];
-        assert_eq!(l.iter().map(|(e, _)| e.as_str()).collect::<Vec<_>>(), events.iter().flat_map(|e| [*e, *e]).collect::<Vec<_>>());
-        for (event, v) in &l {
-            assert!(crate::build_lock::TOOLS.contains(&v["matcher"].as_str().unwrap()));
-            assert_eq!(v["hooks"][0]["async"].as_bool().unwrap_or(false), event != "PreToolUse", "only taking the lock is waited for: {v}");
-        }
-        for v in fails.into_iter().chain(l.iter().map(|(_, v)| v)) {
-            let hooks = v["hooks"].as_array().unwrap();
-            assert!(hooks.len() == 1 && hooks[0].get("if").is_none(), "one process a call, whatever the command: {v}");
-        }
-        assert_eq!(l[0].1["hooks"][0]["timeout"], crate::build_lock::HOOK_TIMEOUT_SECS);
-        assert_eq!(l[1].1["hooks"][0]["timeout"], crate::build_lock::HOOK_TIMEOUT_SECS);
+    fn only_the_record_of_an_edit_is_not_waited_for() {
+        let on = crate::settings::Settings { conflict_guard: true, session_messaging: true, ..Default::default() };
+        assert!(hook_groups(&crate::settings::Settings { conflict_guard: false, ..on.clone() }).is_empty());
+        let g = hook_groups(&on);
+        let shape: Vec<(&str, &str, bool)> = g.iter().map(|(e, v)| (e.as_str(), v["matcher"].as_str().unwrap(), v["hooks"][0]["async"] == true)).collect();
+        assert_eq!(shape, [("PreToolUse", EDIT_TOOLS, false), ("PostToolUse", EDIT_TOOLS, true), ("PostToolUseFailure", "Bash|PowerShell", false)]);
+        assert!(g.iter().all(|(_, v)| v["hooks"][0]["args"] == json!(["hook", "guard", WAIT_ARG])));
+        let quiet = hook_groups(&crate::settings::Settings { session_messaging: false, ..on });
+        assert_eq!(quiet[0].1["hooks"][0]["args"], json!(["hook", "guard"]));
     }
 
     #[test]

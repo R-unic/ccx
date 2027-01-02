@@ -142,17 +142,10 @@ pub fn list_folders(store: &Store, claude_dir: &Path, payload: &Value) -> Option
     Some(json!({ "hookSpecificOutput": { "hookEventName": "PostToolUse", "additionalContext": text } }))
 }
 
-/// The hook command for `--settings`, or `None` when messaging is off or `ccx.exe` cannot be named.
-pub fn hook_command(s: &crate::settings::Settings) -> Option<String> {
-    if !s.session_messaging {
-        return None;
-    }
-    Some(format!("{} hook guard", crate::filter_cmd::sh_quote(&crate::hot::exe_path()?)?))
-}
-
-pub fn hook_groups(cmd: &str) -> Vec<(String, Value)> {
-    let group = |matcher: &str| json!({ "matcher": matcher, "hooks": [{ "type": "command", "command": cmd }] });
-    vec![("PreToolUse".into(), group("SendMessage")), ("PostToolUse".into(), group("ListAgents"))]
+/// Both are waited for: one may refuse the message, the other adds to the list.
+pub fn hook_groups(s: &crate::settings::Settings) -> Vec<(String, Value)> {
+    let Some(hook) = crate::hooks::entry(&["guard"]).filter(|_| s.session_messaging) else { return Vec::new() };
+    vec![("PreToolUse".into(), crate::hooks::group("SendMessage", hook.clone())), ("PostToolUse".into(), crate::hooks::group("ListAgents", hook))]
 }
 
 #[cfg(test)]
@@ -262,7 +255,9 @@ mod tests {
 
     #[test]
     fn the_hooks_cover_the_two_tools() {
-        let g = hook_groups("x hook guard");
+        let on = crate::settings::Settings { session_messaging: true, ..Default::default() };
+        assert!(hook_groups(&crate::settings::Settings { session_messaging: false, ..on.clone() }).is_empty());
+        let g = hook_groups(&on);
         assert_eq!(g.iter().map(|(e, v)| (e.as_str(), v["matcher"].as_str().unwrap())).collect::<Vec<_>>(), [("PreToolUse", "SendMessage"), ("PostToolUse", "ListAgents")]);
         assert!(g.iter().all(|(_, v)| v["hooks"][0].get("async").is_none()), "both must be waited for");
     }

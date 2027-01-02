@@ -1,14 +1,14 @@
 //! Conflict guard ledger for edits made through Bash and PowerShell (sed, redirections, scripts, formatters): a file
-//! a command changed goes into the guard's ledger like an `Edit` does (docs/design/sessions.md#conflict-guard).
-//! `ccx hook guard-bash` runs as two **async** hooks, so the call never waits for it and it adds no tokens:
+//! a command changed goes into the guard's ledger like an `Edit` does (docs/design/sessions.md#conflict-guard). Part of
+//! `ccx hook shell` (`hooks.rs`), and it adds no tokens:
 //!
 //! * **PreToolUse** writes the call's window (session, start time, latest end) to `guard\bash\<call>.json`. No git.
-//! * **PostToolUse / PostToolUseFailure** closes the window and asks git which files are changed or untracked in the
-//!   checkouts the command touches (its folder, `cd` targets and absolute paths). A file whose modification time
-//!   falls inside the window is recorded for the session.
+//! * **PostToolUse / PostToolUseFailure** (async, so no call waits for it) closes the window and asks git which files are
+//!   changed or untracked in the checkouts the command touches (its folder, `cd` targets and absolute paths). A file
+//!   whose modification time falls inside the window is recorded for the session.
 //!
-//! Nothing orders two async hooks: on a busy machine the Post hook of a short command can run before the Pre hook has
-//! written the window, so it waits for it.
+//! In a session an older ccx started the PreToolUse hook is async too, and nothing orders two async hooks: the Post hook
+//! of a short command can run before the window is written, so it waits for it.
 //!
 //! It never guesses between sessions: a file changed while another session's command window was also open, or that
 //! another session's `Edit` recorded in the window, is left out. Build and test commands (the build lock's tools) are
@@ -16,7 +16,6 @@
 //! Deletions and background commands (`run_in_background`, whose Post comes at once) are not seen.
 
 use std::collections::BTreeSet;
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -41,10 +40,10 @@ const MAX_FILES: usize = 200;
 /// Checkouts looked at per command.
 const MAX_ROOTS: usize = 4;
 /// How long a Post hook that overtook its Pre hook waits for the window.
-const LATE_PRE: Duration = Duration::from_secs(5);
+pub const LATE_PRE: Duration = Duration::from_secs(5);
 const LATE_PRE_POLL: Duration = Duration::from_millis(20);
 
-fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
@@ -272,7 +271,7 @@ pub fn record_open(store: &Store, sid: &str, root: &Path, wait: Duration) -> usi
 /// [`finish`], first waiting up to `wait` for a window the Pre hook has not written yet. `now` is when the Post hook
 /// started, so the wait does not stretch the window. Without a window the call would be missed, and the one written
 /// later would stay open and make other sessions' changes ambiguous until it expired.
-fn finish_when_open(store: &Store, store_dir: &Path, payload: &Value, now: u64, wait: Duration) -> (&'static str, usize) {
+pub fn finish_when_open(store: &Store, store_dir: &Path, payload: &Value, now: u64, wait: Duration) -> (&'static str, usize) {
     // Only a call the Pre hook opens a window for is worth waiting on.
     if let (Some(file), Some((tool, cmd, cwd))) = (window_file(store_dir, payload), tracked_command(payload)) {
         if !roots(tool, cmd, &cwd).is_empty() {
@@ -287,46 +286,6 @@ fn finish_when_open(store: &Store, store_dir: &Path, payload: &Value, now: u64, 
         }
     }
     finish(store, store_dir, payload, now)
-}
-
-/// `ccx hook guard-bash`: always exits 0 and prints nothing.
-pub fn run_hook() -> i32 {
-    // The clock is read before anything else: this is the window's start or end.
-    let (t, now) = (Instant::now(), now_ms());
-    let mut s = String::new();
-    if std::io::stdin().read_to_string(&mut s).is_err() || std::env::var_os("CCX_NO_GUARD").is_some() {
-        return 0;
-    }
-    let Ok(v) = serde_json::from_str::<Value>(&s) else { return 0 };
-    let Some(dir) = Store::default_dir() else { return 0 };
-    let store = Store::new(&dir);
-    let (hook, outcome, n) = std::panic::catch_unwind(|| match v["hook_event_name"].as_str() {
-        Some("PreToolUse") => ("bash_pre", start(&dir, &v, now), 0),
-        Some("PostToolUse" | "PostToolUseFailure") => {
-            let (o, n) = finish_when_open(&store, &dir, &v, now, LATE_PRE);
-            ("bash_post", o, n)
-        }
-        _ => ("bash_other", "pass", 0),
-    })
-    .unwrap_or(("bash_panic", "pass", 0));
-    let _ = std::io::stdout().flush();
-    // The cost log's character count holds the number of files recorded here (nothing reaches the model).
-    store.log(v["session_id"].as_str().unwrap_or(""), hook, outcome, t, n);
-    0
-}
-
-/// The inline `--settings` hook groups (async: the call never waits for them).
-pub fn hook_groups(cmd: &str) -> Vec<(String, Value)> {
-    let h = json!({ "type": "command", "command": cmd, "async": true });
-    ["PreToolUse", "PostToolUse", "PostToolUseFailure"].iter().map(|e| ((*e).to_owned(), json!({ "matcher": TOOLS, "hooks": [h.clone()] }))).collect()
-}
-
-/// The hook command, or `None` when the conflict guard is off or `ccx.exe` cannot be named.
-pub fn hook_command(s: &crate::settings::Settings) -> Option<String> {
-    if !s.conflict_guard {
-        return None;
-    }
-    Some(format!("{} hook guard-bash", crate::filter_cmd::sh_quote(&crate::hot::exe_path()?)?))
 }
 
 #[cfg(test)]
@@ -517,12 +476,5 @@ mod tests {
         let ws = windows(s.path(), KEEP_MS * 2);
         assert_eq!(ws.iter().map(|w| w.sid.as_str()).collect::<Vec<_>>(), ["Z"]);
         assert!(!d.join("old.json").exists() && !d.join("lost.json").exists());
-    }
-
-    #[test]
-    fn hook_groups_are_async_on_both_shell_tools() {
-        let g = hook_groups("cmd");
-        assert_eq!(g.iter().map(|(e, _)| e.as_str()).collect::<Vec<_>>(), ["PreToolUse", "PostToolUse", "PostToolUseFailure"]);
-        assert!(g.iter().all(|(_, v)| v["matcher"] == TOOLS && v["hooks"][0]["async"] == true && v["hooks"][0].get("if").is_none()));
     }
 }

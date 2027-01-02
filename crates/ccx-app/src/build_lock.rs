@@ -1,8 +1,7 @@
 //! Build lock (docs/design/sessions.md#build-lock): one build or test at a time per checkout, across sessions.
 //!
-//! `ccx hook build-lock` has one entry per shell tool and event and picks the builds out itself, past `rtk` and ccx's
-//! own output filter (the Post hooks see the rewritten command). It had an `if` rule per build tool, which started
-//! all twelve at once for a command the CLI cannot parse:
+//! It is part of `ccx hook shell` (`hooks.rs`) and picks the builds out itself, past `rtk` and ccx's own output filter
+//! (the Post hooks see the rewritten command):
 //!
 //! * **PreToolUse:** while another session holds the checkout's lock, wait (polling twice a second, at most
 //!   [`MAX_WAIT`]). Then take it and let the command run. A wait of a second or more is reported to Claude in one line,
@@ -17,7 +16,6 @@
 //! parallel builds never wait for each other. A command run in the background waits but does not hold the lock: the
 //! CLI reports it finished as soon as it starts. Any failure lets the command run as without ccx.
 
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -719,39 +717,6 @@ pub fn release(store_dir: &Path, payload: &Value) -> &'static str {
     } else {
         "pass"
     }
-}
-
-/// `ccx hook build-lock`: always exits 0; any failure prints nothing.
-pub fn run_hook() -> i32 {
-    let t = Instant::now();
-    let mut s = String::new();
-    if std::io::stdin().read_to_string(&mut s).is_err() || std::env::var_os("CCX_NO_BUILD_LOCK").is_some() {
-        return 0;
-    }
-    let Ok(v) = serde_json::from_str::<Value>(&s) else { return 0 };
-    let Some(dir) = Store::default_dir() else { return 0 };
-    let (outcome, out) = std::panic::catch_unwind(|| match v["hook_event_name"].as_str() {
-        Some("PreToolUse") => acquire(&dir, &v, MAX_WAIT, std::thread::sleep, guard::now),
-        Some("PostToolUse" | "PostToolUseFailure" | "PermissionDenied") => (release(&dir, &v), None),
-        _ => ("pass", None),
-    })
-    .unwrap_or(("panic", None));
-    let chars = out.as_ref().and_then(|o| o["hookSpecificOutput"]["additionalContext"].as_str().or(o["hookSpecificOutput"]["permissionDecisionReason"].as_str()).map(str::len)).unwrap_or(0);
-    if let Some(o) = &out {
-        let mut so = std::io::stdout();
-        let _ = so.write_all(o.to_string().as_bytes());
-        let _ = so.flush();
-    }
-    Store::new(&dir).log_tool(v["session_id"].as_str().unwrap_or(""), "lock", outcome, t, chars, v["tool_name"].as_str());
-    0
-}
-
-/// The hook command for `--settings`, or `None` when the lock is off or `ccx.exe` cannot be named.
-pub fn hook_command(s: &crate::settings::Settings) -> Option<String> {
-    if !s.build_lock {
-        return None;
-    }
-    Some(format!("{} hook build-lock", crate::filter_cmd::sh_quote(&crate::hot::exe_path()?)?))
 }
 
 #[cfg(test)]

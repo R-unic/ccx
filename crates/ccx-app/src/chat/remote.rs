@@ -48,13 +48,13 @@ impl ChatView {
 
     /// A live process without the new-session hook while that setting is on, and safe to restart (a restart would
     /// lose nothing, see `holds_work`). A busy process keeps Remote Control without the hook until it is idle
-    /// (`add_prompt_hook_when_idle`). Never when the hook command cannot be built, since every restart would then come
+    /// (`add_prompt_hook_when_idle`). Never when the hook cannot be built, since every restart would then come
     /// up without it again.
     fn lacks_prompt_hook(&self) -> bool {
         self.settings.rc_new_session
             && !self.holds_work()
             && self.session.as_ref().is_some_and(|s| s.is_alive() && s.config.prompt_hook.is_none())
-            && crate::new_session::hook_command(&self.settings).is_some()
+            && crate::new_session::hook(&self.settings).is_some()
     }
 
     /// Environment card row: Remote Control switch, its state, the link to continue elsewhere and any error.
