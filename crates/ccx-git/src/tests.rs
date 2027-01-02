@@ -312,6 +312,57 @@ fn push_publishes_a_new_branch_then_plain_pushes() {
     assert!(push(d.path(), "", true).is_err() && push(d.path(), "--force", false).is_err());
 }
 
+/// The pid of a process that has ended.
+fn ended_pid() -> u32 {
+    let mut p = std::process::Command::new("cmd").args(["/c", "exit"]).spawn().unwrap();
+    p.wait().unwrap();
+    p.id()
+}
+
+/// A copy the way `claude --worktree w1` leaves it when it is killed: on its own branch, locked by its process.
+fn cli_copy(d: &std::path::Path, lock: &str) -> PathBuf {
+    let wt = d.join(".claude").join("worktrees").join("w1");
+    git(d, &["worktree", "add", "-q", "--lock", "--reason", lock, "-b", "worktree-w1", wt.to_str().unwrap(), "HEAD"]);
+    wt
+}
+
+#[test]
+fn a_lock_left_by_an_ended_session_does_not_keep_the_copy() {
+    let d = repo();
+    commit_file(d.path(), ".gitignore", ".claude/\n");
+    let wt = cli_copy(d.path(), &format!("claude session w1 (pid {})", std::process::id()));
+    let e = merge_and_remove(&wt).unwrap_err();
+    assert!(e.contains("the worktree stays") && e.contains("still running in it") && wt.exists(), "{e}");
+    let relock = |reason: &str| {
+        git(d.path(), &["worktree", "unlock", wt.to_str().unwrap()]);
+        git(d.path(), &["worktree", "lock", "--reason", reason, wt.to_str().unwrap()]);
+    };
+    relock("on a USB stick");
+    assert!(merge_and_remove(&wt).unwrap_err().contains("on a USB stick") && wt.exists(), "somebody's own lock stays");
+    relock(&format!("claude session w1 (pid {})", ended_pid()));
+    assert_eq!(merge_and_remove(&wt).unwrap(), "Nothing to merge and removed the worktree and its branch.");
+    assert!(!wt.exists());
+}
+
+#[test]
+fn removing_a_copy_leaves_what_a_folder_link_in_it_points_to() {
+    let d = repo();
+    commit_file(d.path(), ".gitignore", ".claude/\nnode_modules/\n");
+    let wt = add_worktree(d.path(), "w1").unwrap();
+    let shared = tempfile::tempdir().unwrap();
+    std::fs::write(shared.path().join("keep.txt"), "keep").unwrap();
+    std::fs::create_dir_all(wt.join("pkg")).unwrap();
+    for link in [wt.join("node_modules"), wt.join("pkg").join("node_modules")] {
+        // Rebuilt from its parts: git answers with forward slashes, which `mklink` takes for switches.
+        let link: PathBuf = link.components().collect();
+        let o = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(shared.path()).output().unwrap();
+        assert!(o.status.success() && link.join("keep.txt").exists());
+    }
+    remove_worktree(d.path(), &wt, "main", false, false).unwrap();
+    assert!(!wt.exists());
+    assert!(shared.path().join("keep.txt").exists(), "git deleted the files behind the link");
+}
+
 #[test]
 fn push_failure_names_the_reason() {
     let d = repo();

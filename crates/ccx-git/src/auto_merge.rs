@@ -83,7 +83,7 @@ fn in_the_way(main: &Path, base: &str, tree: &str) -> Option<String> {
     (!files.is_empty()).then(|| format!("it would overwrite uncommitted changes in the main checkout to {}{more}", files[..files.len().min(NAMED)].join(", ")))
 }
 
-fn same_dir(a: &Path, b: &Path) -> bool {
+pub(super) fn same_dir(a: &Path, b: &Path) -> bool {
     let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     canon(a) == canon(b)
 }
