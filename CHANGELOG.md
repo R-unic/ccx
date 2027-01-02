@@ -2,6 +2,20 @@
 
 All notable changes to ccx. Releases are cut automatically from the commit history (docs/releases.md).
 
+## [0.76.0] - 2027-01-02
+
+### Features
+
+- sessions: Close the session on screen with Ctrl+W (`3f8776a`)
+- app: Offer to install Claude Code and cswap when they are missing (`f75fbdd`)
+
+### Fixes
+
+- guard: Let a big cat run with a note instead of refusing it and costing a turn (`16ee5c3`)
+- app: Turn the automatic separate copy off again once the folder is free (`ad3566e`)
+- messaging: Refuse once a message to a session on another project (`47c6188`)
+- hooks: End a hook test run at its timeout, including what the hook started (`e4b9c7c`)
+
 ## [0.75.0] - 2027-01-01
 
 ### Features
