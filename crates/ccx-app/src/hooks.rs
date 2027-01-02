@@ -352,6 +352,22 @@ mod tests {
     }
 
     #[test]
+    fn a_big_cat_runs_with_its_note_and_a_transcript_is_refused() {
+        let (r, s) = (repo(), tempfile::tempdir().unwrap());
+        let store = Store::new(s.path());
+        for name in ["big.txt", "t.jsonl"] {
+            std::fs::write(r.path().join(name), "x".repeat(30_000)).unwrap();
+        }
+        let ask = |cmd: &str| before(&store, &call(r.path(), "PreToolUse", cmd), &[Part::Bulk, Part::Lock]);
+        let note = ask("cat big.txt").expect("a note");
+        assert!(!refuses(&note) && note["hookSpecificOutput"]["additionalContext"].as_str().unwrap().contains("big.txt"), "{note}");
+        assert_eq!(ask("cat big.txt"), None, "once a session");
+        assert!(refuses(&ask("cat t.jsonl").unwrap()));
+        let bulk: Vec<String> = logged(&store).into_iter().filter(|(h, _)| h == "bulk-output").map(|(_, o)| o).collect();
+        assert_eq!(bulk, ["warn", "pass", "deny"]);
+    }
+
+    #[test]
     fn the_filter_gets_the_command_last() {
         let (r, s) = (repo(), tempfile::tempdir().unwrap());
         let (store, c) = (Store::new(s.path()), call(r.path(), "PreToolUse", "git status"));

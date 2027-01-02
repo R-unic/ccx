@@ -102,21 +102,25 @@ part, or the whole line, leaves it alone. So the `allow` never covers a part tha
 **Bulk-output guard** (`bulk_output.rs`, on with `output_filter`, works with or without rtk). Retros found `cat` of
 several files and scripts that print a session transcript putting 20-27k characters into the context, in 5 and 3
 recent sessions ([findings](../findings/retro-review-2026-12-18.md)). The `bulk` part of
-[`ccx hook shell`](sessions.md#hooks-around-a-shell-call) measures the files named on disk and refuses the call once
-when `cat` (also `rtk proxy cat`, after `cd`) of them adds up to more than 20,000 bytes with nothing after it that cuts
-the output (a pipe into `head`, `tail`, `cut`, `wc`, `grep`, `rg`, `awk`, `sed -n`, `jq` with a filter or a script, or
-a redirect), or when a `.jsonl` file over that size (a glob of them counts as over) is printed whole: by `cat`, by
-`jq .`, or by a `python` / `node` script that prints what it reads as it is (`print(line)`, `.read())`). A heredoc body
-counts only as the script of the interpreter it feeds, so writing a script to a file is not output. The refusal says to
-search first and read ranges or cap the output, and that running the exact command again goes through; the refusal is
-remembered per session and command (spacing aside), so the same files in another wording are refused once more. Sizes
-it cannot read, and paths with `$` or backticks, mean the call runs. `CCX_NO_BULK_GUARD=1` bypasses it. Until
-2026-12-31 it was remembered per set of files, so the same `cat` with more commands appended ran (23k characters, seen
-live). Until 2026-12-24 it also refused ranges, heredocs
-written to files and scripts that only summarise: 6 of 10 distinct refusals were wrong
-([findings](../findings/retro-audit-2026-12-24.md)). Of 603k characters refused, up to 467k were read afterwards in
-other calls ([findings](../findings/retro-audit-2026-12-26.md#measured)); it costs one turn
-when the full output was wanted.
+[`ccx hook shell`](sessions.md#hooks-around-a-shell-call) measures the files named on disk and acts when nothing after
+the command cuts its output (a pipe into `head`, `tail`, `cut`, `wc`, `grep`, `rg`, `awk`, `sed -n`, `jq` with a
+filter or a script, or a redirect):
+
+- **A transcript is refused once:** a `.jsonl` file over 20,000 bytes (a glob of them counts as over) printed whole by
+  `cat`, by `jq .`, or by a `python` / `node` script that prints what it reads as it is (`print(line)`, `.read())`). The
+  refusal says to search first and read ranges or cap the output, and that running the exact command again goes through.
+  It is remembered per session and command (spacing aside), so the same file in another wording is refused once more.
+- **A `cat` of files runs, with a note:** when `cat` (also `rtk proxy cat`, after `cd`) of them adds up to more than
+  20,000 bytes, the first such call of a session gets a line beside its result on searching first and reading ranges.
+  Later ones get nothing.
+
+A heredoc body counts only as the script of the interpreter it feeds, so writing a script to a file is not output.
+Sizes it cannot read, and paths with `$` or backticks, mean nothing happens. `CCX_NO_BULK_GUARD=1` bypasses it.
+
+Until 2027-01-02 a big `cat` was refused like a transcript. That added a step and mostly kept nothing out, as when a
+session set out to read a small codebase whole ([findings](../findings/bulk-output-cat-2027-01-02.md)). Until
+2026-12-24 it also refused ranges, heredocs written to files and scripts that only summarise: 6 of 10 distinct refusals
+were wrong ([findings](../findings/retro-audit-2026-12-24.md)).
 
 **Settings.** `output_filter` (on) and `filter_over_rtk` (off). When the global `rtk` hook is installed, ccx leaves
 Bash to it. With `filter_over_rtk` on, ccx's filter takes the commands it knows and rtk the others.
