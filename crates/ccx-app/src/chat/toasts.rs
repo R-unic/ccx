@@ -35,6 +35,9 @@ impl Toasts {
     fn push(&mut self, key: Option<&'static str>, notice: Notice) {
         // The same key, or the very same message again, replaces the old toast instead of stacking.
         self.list.retain(|t| !(key.is_some() && t.key == key) && t.notice != notice);
+        if let Notice::Error(s) = &notice {
+            ccx_log::health::record(ccx_log::health::ERROR_SHOWN, s, 1);
+        }
         self.next += 1;
         self.list.push(Toast { id: self.next, key, notice, hint: None, born: Instant::now() });
         let extra = self.list.len().saturating_sub(MAX_TOASTS);

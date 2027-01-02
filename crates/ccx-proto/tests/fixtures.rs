@@ -35,6 +35,45 @@ fn every_fixture_line_parses() {
     }
 }
 
+/// What the self-audit would call new: no recorded run, of either agent, may hold it.
+#[test]
+fn every_unread_kind_in_the_recordings_is_ignored_on_purpose() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    let mut unread = std::collections::BTreeSet::new();
+    let mut files = 0;
+    for agent in ["claude", "codex"] {
+        for entry in std::fs::read_dir(root.join(agent)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "jsonl") {
+                continue;
+            }
+            files += 1;
+            let mut codex = codex::Translator::new();
+            for line in std::fs::read_to_string(&path).unwrap().lines() {
+                let events = if agent == "claude" {
+                    parse_line(line).ok().flatten().into_iter().collect()
+                } else {
+                    // Codex recordings wrap each line with its direction; `exec` recordings are another protocol.
+                    let Ok(record) = serde_json::from_str::<serde_json::Value>(line.trim_start_matches('\u{feff}')) else { continue };
+                    if record["dir"] != "in" {
+                        continue;
+                    }
+                    codex.feed(&record["msg"].to_string()).ok().flatten().map(|i| i.events).unwrap_or_default()
+                };
+                for p in events {
+                    if let Event::Other { kind } = p.event {
+                        if !ignored_on_purpose(&kind) {
+                            unread.insert(kind);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(files > 10, "only {files} recordings found");
+    assert!(unread.is_empty(), "read them or add them to IGNORED: {unread:?}");
+}
+
 #[test]
 fn simple_turn() {
     let evs = load("simple");

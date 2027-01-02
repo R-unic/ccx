@@ -402,6 +402,9 @@ impl Transcript {
     }
 
     pub fn push_notice(&mut self, n: Notice) {
+        if let Notice::Error(s) = &n {
+            ccx_log::health::record(ccx_log::health::ERROR_SHOWN, s, 1);
+        }
         self.push(Item::Notice(n));
     }
 

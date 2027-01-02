@@ -378,6 +378,7 @@ pub(super) fn on_codex_line(sh: &Shared, cx: &Mutex<CodexState>, pid: u32, ledge
             _ => {}
         }
         let ended = matches!(p.event, Event::Result(_));
+        super::note_unread(crate::agent::Agent::Codex, &p.event);
         sh.queue.push(SessionEvent::Proto(p));
         if ended {
             // After the result is queued: "not busy" without one would read as a session that stopped mid-turn.

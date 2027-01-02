@@ -466,11 +466,16 @@ struct Shared {
     early: Mutex<Option<Early>>,
     /// The CLI has answered a request, so it has finished starting (a separate copy is complete by then).
     ready: AtomicBool,
+    /// When this process was started (or taken over), and whether any message ever reached it: one that ends without
+    /// is recorded for the self-audit.
+    spawned: Instant,
+    messaged: AtomicBool,
 }
 
 impl Shared {
     /// A message has reached the process, from here or from anywhere else.
     fn used(&self) {
+        self.messaged.store(true, Ordering::SeqCst);
         if let Some(e) = self.early.lock().unwrap().take() {
             e.used();
         }
@@ -546,6 +551,28 @@ struct Carried {
     early: Option<Early>,
     #[serde(default)]
     ready: bool,
+    /// Absent from a build that did not count: taken as used.
+    #[serde(default = "messaged_unknown")]
+    messaged: bool,
+}
+
+fn messaged_unknown() -> bool {
+    true
+}
+
+/// Note once a run that `agent` sent a kind of message ccx does not read.
+fn note_unread(agent: crate::agent::Agent, event: &Event) {
+    static NOTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let Event::Other { kind } = event else { return };
+    if ccx_proto::ignored_on_purpose(kind) {
+        return;
+    }
+    let name = format!("{}:{kind}", agent.name());
+    let mut noted = NOTED.lock().unwrap_or_else(|e| e.into_inner());
+    if noted.len() < 100 && !noted.contains(&name) {
+        ccx_log::health::record(ccx_log::health::UNKNOWN_MESSAGE, &name, 1);
+        noted.push(name);
+    }
 }
 
 /// A running `claude` that no thread is reading. Dropping it kills the process tree.
@@ -714,6 +741,7 @@ fn on_stdout_line(sh: &Shared, pid: u32, ledger: Option<&PathBuf>, short: &mut S
             }
             // Not busy only once the result is queued: a host that reads "not busy" and then drains the queue gets it.
             let ended = matches!(p.event, Event::Result(_));
+            note_unread(crate::agent::Agent::Claude, &p.event);
             sh.queue.push(SessionEvent::Proto(p));
             if ended {
                 sh.busy.store(false, Ordering::SeqCst);
@@ -783,7 +811,7 @@ impl Session {
         if let Some(e) = &mut early {
             e.started(child.id());
         }
-        let carried = Carried { config, busy: false, next_id: 1, identity: Default::default(), stderr_tail: Vec::new(), stdout_pending: Vec::new(), stderr_pending: Vec::new(), name, codex: None, early, ready: false };
+        let carried = Carried { config, busy: false, next_id: 1, identity: Default::default(), stderr_tail: Vec::new(), stdout_pending: Vec::new(), stderr_pending: Vec::new(), name, codex: None, early, ready: false, messaged: false };
         let session = Session::adopt(Detached { child, carried }, queue)?;
         if let Some(cx) = &session.shared.codex {
             if let Some(dir) = copy_of {
@@ -805,7 +833,7 @@ impl Session {
     /// Start reading a process that has no readers: a new one, or one taken over from a [`detach`](Session::detach).
     pub fn adopt(d: Detached, queue: Arc<EventQueue>) -> std::io::Result<Session> {
         let Detached { mut child, carried } = d;
-        let Carried { config, busy, next_id, identity, stderr_tail, stdout_pending, stderr_pending, name, codex, early, ready } = carried;
+        let Carried { config, busy, next_id, identity, stderr_tail, stdout_pending, stderr_pending, name, codex, early, ready, messaged } = carried;
         let stdin = child.stdin.take();
         let mut stdout = child.stdout.take().expect("piped");
         let mut stderr = child.stderr.take().expect("piped");
@@ -825,6 +853,8 @@ impl Session {
             codex: (config.agent == crate::agent::Agent::Codex).then(|| Mutex::new(codex.unwrap_or_else(|| CodexState::new(&config)))),
             early: Mutex::new(early),
             ready: AtomicBool::new(ready),
+            spawned: Instant::now(),
+            messaged: AtomicBool::new(messaged),
         });
 
         let (out_handle, err_handle) = (stdout.as_raw_handle() as usize, stderr.as_raw_handle() as usize);
@@ -898,6 +928,7 @@ impl Session {
             codex: self.shared.codex.as_ref().map(|c| c.lock().unwrap().clone()),
             early: self.shared.early.lock().unwrap().take(),
             ready: self.shared.ready.load(Ordering::SeqCst),
+            messaged: self.shared.messaged.load(Ordering::SeqCst),
         };
         Some(Detached { child, carried })
     }
@@ -1123,6 +1154,10 @@ impl Drop for Session {
             return; // detached: nothing of ours to stop
         }
         ccx_log::info!("pid={} shutdown (drop)", self.pid);
+        if !self.shared.messaged.load(Ordering::SeqCst) {
+            let lived = self.shared.spawned.elapsed().as_millis() as u64;
+            ccx_log::health::record(ccx_log::health::UNUSED_PROCESS, self.config.agent.name(), lived);
+        }
         let shared = self.shared.clone();
         shared.alive.store(false, Ordering::SeqCst);
         if std::thread::Builder::new().name("ccx-reap".into()).spawn({

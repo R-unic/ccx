@@ -24,10 +24,15 @@ impl Render for ChatView {
         self.hot.bounds = Some([f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]);
         self.renders += 1;
         self.pump(cx);
+        let _build = crate::stall::work("draw: build");
         self.ask_sync(cx);
         self.plan_sync(cx);
         if !self.first_frame_logged {
             self.first_frame_logged = true;
+            // A restart after a rebuild waits for the old window, so its time says nothing about a start.
+            if self.opts.bounds.is_none() {
+                ccx_log::health::record(ccx_log::health::STARTUP, "", self.opts.started.elapsed().as_millis() as u64);
+            }
             if self.opts.stats {
                 eprintln!("[ccx] first frame {:?} after process start", self.opts.started.elapsed());
             }

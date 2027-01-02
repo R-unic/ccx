@@ -7,6 +7,8 @@
 //!
 //! Lines look like `2026-12-05T09:41:02.123Z INFO  ccx_session: spawn pid=123 cwd=...`.
 
+pub mod health;
+
 use std::fmt::Arguments;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;

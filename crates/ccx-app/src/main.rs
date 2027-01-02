@@ -276,6 +276,10 @@ fn main() {
             (s.discord_rpc, s.discord_app_id, [s.discord_line1, s.discord_line2])
         });
     }
+    // What the self-audit reads about ccx itself: real sessions only.
+    if !has("--mock") {
+        ccx_log::health::allow();
+    }
     let s = settings::Settings::load();
     theme::set_mode(s.theme);
     if let Err(e) = theme_file::reload() {

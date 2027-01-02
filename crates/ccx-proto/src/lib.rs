@@ -257,6 +257,39 @@ impl std::fmt::Display for ParseError {
 }
 impl std::error::Error for ParseError {}
 
+/// Kinds of [`Event::Other`] that have been looked at and need nothing from ccx. Anything else that turns up is
+/// something the agent says that ccx does not read, which the self-audit reports.
+const IGNORED: &[&str] = &[
+    // Claude's stream-json.
+    "command_lifecycle",
+    "delta/signature_delta",
+    "keep_alive",
+    "stream/ping",
+    "system/commands_changed",
+    "system/informational",
+    "system/permission_denied",
+    "system/session_title_changed",
+    "system/task_notification",
+    "system/task_started",
+    "system/task_updated",
+    "system/thinking_tokens",
+    // `codex app-server` notifications.
+    "account/updated",
+    "deprecationNotice",
+    "item/commandExecution/outputDelta",
+    "mcpServer/startupStatus/updated",
+    "remoteControl/status/changed",
+    "serverRequest/resolved",
+    "skills/changed",
+    "thread/goal/cleared",
+    "thread/status/changed",
+];
+
+/// Whether ccx leaves this kind of [`Event::Other`] alone on purpose.
+pub fn ignored_on_purpose(kind: &str) -> bool {
+    IGNORED.contains(&kind)
+}
+
 /// Parse one stdout line. `Ok(None)` for blank lines. A UTF-8 BOM is tolerated (a fixture has one).
 pub fn parse_line(line: &str) -> Result<Option<Parsed>, ParseError> {
     let line = line.trim_start_matches('\u{feff}').trim();

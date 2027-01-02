@@ -392,6 +392,7 @@ impl Settings {
         self.apply_paste_filter();
         ccx_log::set_twelve_hour(self.twelve_hour);
         ccx_session::agent::set_active(self.agent);
+        ccx_log::health::set_enabled(self.self_audit);
     }
 
     /// Tell the composers (which have no handle on the settings) which paste cleanups are on.
