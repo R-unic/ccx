@@ -163,8 +163,9 @@ latest earlier turn; rewinding to before the first message starts a brand-new se
 Step 0 probe (real CLI 2.1.336, `-p` stream-json, inline `--settings` hook, no phone yet), fixture
 `fixtures/claude/hook_prompt_block.jsonl`:
 - A `UserPromptSubmit` hook receives `{session_id, cwd, permission_mode, prompt, prompt_id, transcript_path, ...}` on stdin
-  and runs through Git Bash (so `'C:/path/ccx.exe' hook new-session` quoting works; `cmd /c` did not and the prompt went
-  to the model, which cost a few tokens).
+  and, without `args` ([below](#how-the-cli-starts-hooks-cli-21358-2027-01-02)), runs through Git Bash (so
+  `'C:/path/ccx.exe' hook new-session` quoting works; `cmd /c` did not and the prompt went to the model, which cost a few
+  tokens).
 - Answering `{"decision":"block","reason":"..."}` stops the prompt: no model call (`num_turns` 0, zero usage) and the
   CLI emits `system/informational` with `prompt_submit_outcome {kind: blocked_by_hook, prompt_kept: false, reason}`.
 - `session_id` in the hook input equals the `system/init` session id, which is how ccx finds the parent session.
@@ -225,9 +226,9 @@ PreToolUse hook in `--settings`, every permission prompt denied.
 
 Seen in a live ccx session, not a probe. One Bash call (`cargo test --workspace 2>&1 | grep ...; echo "exit
 ${PIPESTATUS[0]}"; grep ...; git diff --stat`) that had to wait for the build lock brought 13 identical `[ccx lock]`
-lines into context, one per hook run. Simpler commands before and after brought one. The likely reason, not checked,
-is that the CLI could not parse the command and so let every `if` rule match. A hook with several `if` entries must
-therefore expect parallel runs for the same `tool_use_id`.
+lines into context, one per hook run. Simpler commands before and after brought one. The reason, checked on 2027-01-02:
+the CLI runs every hook, whatever its `if` rule says, when it cannot parse the command (a loop, a heredoc). A hook with
+several `if` entries must therefore expect parallel runs for the same `tool_use_id`.
 
 ## Hooks on the PowerShell tool (CLI 2.1.339, 2026-12-08)
 
@@ -281,6 +282,39 @@ with `"async": true`, then without as a control, around three commands that each
   Idle, no file was missed (one window of 280 was left open). With 24 busy processes, up to 12 of 40 files at one gap
   were missed and up to 23 of 40 windows were left open. With the Post hook waiting for the window, both counts were 0
   at every gap, idle and busy.
+
+## How the CLI starts hooks (CLI 2.1.358, 2027-01-02)
+
+Real CLI against `tools/fake_api.py`, no tokens.
+
+- **With `args` (a list), the CLI starts `command` itself;** without it the whole string goes to Git Bash. `args` exists
+  since CLI 2.1.139 (its changelog). Everything else is the same in both forms: the call on stdin, `if`, `async`,
+  refusals, `additionalContext`, `updatedInput` with and without `allow`. Arguments arrive exactly as written, and the
+  program's path may have backslashes and spaces.
+- **A program that is not there does not hold up the call.** It runs, and a `system/informational` event says "A hook gave
+  no usable answer, so it didn't check this action." A hook that runs past its `timeout` lets the call run too.
+- **All hooks of a call run side by side, and the CLI waits for every one** that is not `async`. When several return
+  `updatedInput`, the command of the one that ends last runs
+  ([tried both ways round](faster-2027-01-02.md#two-hooks-that-rewrite-one-call)). From the hooks documentation: `deny`
+  comes before `defer`, `ask` and `allow`; `timeout` does not apply to `async` hooks, and in `-p` mode those still running
+  are stopped when the session ends.
+- **What ccx's guards say reaches the model** (`python tools/spike_shell_hooks.py says <ccx.exe>`, a stand-in model): the
+  edit warning as context beside the edit's result, a refused commit with its reason, the same commit sent again with a
+  warning, the line about a failed build. A build's lock is gone a second after it succeeded or failed.
+- **Searches and permission:** in the default mode `grep`, `\grep`, `git grep` and pipes into them run without a question;
+  `/usr/bin/grep` and `rtk grep` ask.
+
+## A process started ahead of its message (CLI 2.1.358, 2027-01-02)
+
+Real CLI against `tools/fake_api.py`, no tokens.
+
+- Idle, it sends no request.
+- **`--worktree <name>` makes the copy before `initialize` is answered,** so after the answer it is complete. The CLI locks
+  it (`git worktree lock`; reason `claude session <name> (pid N)`, with `initializing` at first) and leaves the lock when it
+  is killed.
+- **`--resume` writes to the saved file once, before `initialize` is answered,** and then not until a message comes. With
+  `--name` that is 333 bytes (`custom-title`, `agent-name`, `api-request-route`). The file's new time makes the session look
+  just used: `claude --continue` then takes it instead of the one used last (tried with two sessions).
 
 ## What `commit-mine` relies on (CLI 2.1.339, 2026-12-08)
 

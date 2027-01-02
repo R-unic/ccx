@@ -286,7 +286,8 @@ claimed.
 - **`ccx commit-mine`:** 49 runs: 34 committed, 5 partial, 10 refused (20 %, against 31 % before partial commits). After
   12-11: 4 committed, 1 partial, none refused.
 - **Redirected builds** all ran: 58 results after a redirect note, 45 clean and 13 with ordinary compile errors, none
-  refused by auto mode.
+  refused by auto mode. (Corrected 2027-01-02: 4 of them ran in the shared output after all, because the rtk hook's
+  command replaced ccx's; [finding](faster-2027-01-02.md#two-hooks-that-rewrite-one-call).)
 - **Worktree branches:** no session among 56 worktree transcripts since 12-18 switched to or committed on `master` in
   the main checkout; merging `master` into the worktree branch is what they do.
 - **A plain `git commit` of a shared file** (warned only as it runs): 3 warnings since 12-22, so refusing it once is not
