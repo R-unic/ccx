@@ -1,17 +1,18 @@
-//! Bulk-output guard: `ccx hook bulk-output` runs before a `Bash` call that would pour a big file into the context,
-//! `cat a b c` of several files or a script that prints a session transcript (`.jsonl`) whole, and refuses it once
-//! with a pointer to searching first and reading ranges. Retros found these calls returning 20-27k characters each time,
-//! recurring across sessions (docs/findings/retro-review-2026-12-18.md).
+//! Bulk-output guard: `ccx hook bulk-output` runs before a `Bash` call that would pour a big file into the context. A
+//! script that prints a session transcript (`.jsonl`) whole is refused once; a big `cat a b c` of files runs, with one
+//! note a session on searching first and reading ranges. Retros found these calls returning 20-27k characters each time
+//! (docs/findings/retro-review-2026-12-18.md).
 //!
-//! It knows the size before the call runs: the files named are measured on disk. It fires only if **all** hold:
-//! * a `cat` (also `rtk proxy cat`) of files that add up to more than [`LIMIT`] bytes with nothing after it that cuts the
-//!   output (a pipe into `head`, `grep`, `sed -n`, a script and the like, or a redirect), or a command that prints a
-//!   `.jsonl` file bigger than that (or a glob of them) whole: `cat`, `jq .`, or a `python` / `node` script that prints
-//!   what it reads as it is;
-//! * this command was not already refused in this session (asking again with the exact same command always works;
-//!   another wording of it is a new call and is refused on its own).
+//! It knows the size before the call runs: the files named are measured on disk.
+//! * **Refused:** a command that prints a `.jsonl` file bigger than [`LIMIT`] (or a glob of them) whole: `cat`, `jq .`,
+//!   or a `python` / `node` script that prints what it reads as it is. Asking again with the exact same command always
+//!   works; another wording of it is a new call and is refused on its own.
+//! * **Noted, not refused:** a `cat` (also `rtk proxy cat`) of files that add up to more than [`LIMIT`] bytes. Refusing
+//!   these cost a turn and the files were mostly read anyway (docs/findings/bulk-output-cat-2027-01-02.md), and the CLI
+//!   itself keeps a `Bash` result to 30,000 characters.
 //!
-//! A heredoc body is text, not commands: it counts only as the script of the interpreter it feeds.
+//! Neither counts with something after it that cuts the output (a pipe into `head`, `grep`, `sed -n`, a script and the
+//! like, or a redirect). A heredoc body is text, not commands: it counts only as the script of the interpreter it feeds.
 //!
 //! Failure bias: any doubt (a size that cannot be read, a `$` or backtick in a path, no folder) means no output and the
 //! call runs. Wrong refusals cost a turn: 6 of the first 10 distinct ones were wrong
@@ -36,16 +37,18 @@ const SCRIPTS: [&str; 4] = ["python", "python3", "py", "node"];
 /// What in a script's text shows it prints the file as it is.
 const RAW_PRINTS: [&str; 6] = ["print(l)", "print(line)", "print(x)", ".read())", "write(line)", "console.log(line)"];
 
-/// Refusal markers older than this are swept.
-const KEEP: Duration = Duration::from_secs(3600);
+/// Markers older than this are swept.
+const KEEP: Duration = Duration::from_secs(24 * 3600);
 
-/// What a refused call would have printed.
+/// What a call would print.
 #[derive(Debug, PartialEq)]
 pub struct Hit {
     /// Bytes of the files named (a glob of transcripts counts as [`LIMIT`] + 1).
     pub bytes: u64,
     /// The files, as named, sorted.
     pub files: Vec<String>,
+    /// Transcripts printed whole, which is refused; otherwise a `cat` of files, which only gets the note.
+    pub transcripts: bool,
 }
 
 /// The delimiter of a heredoc opened at `chars[i..]` (`<<E`, `<<-'E'`, `<< "E"`) and the index of its last character;
@@ -277,7 +280,7 @@ fn jsonl_paths(cmd: &str) -> Vec<String> {
 pub fn decide(cmd: &str, cwd: &Path, size: &dyn Fn(&Path) -> Option<u64>) -> Option<Hit> {
     let mut dir = cwd.to_path_buf();
     let (mut files, mut bytes): (BTreeSet<String>, u64) = (BTreeSet::new(), 0);
-    // Big transcripts printed by any segment; used when the `cat`s alone stay under the limit.
+    // Big transcripts printed by any segment; they count before the `cat`s, which only get a note.
     let (mut dumps, mut dumped): (BTreeSet<String>, u64) = (BTreeSet::new(), 0);
     for seg in scan(cmd) {
         let first = strip_rtk(seg.first()?);
@@ -303,24 +306,28 @@ pub fn decide(cmd: &str, cwd: &Path, size: &dyn Fn(&Path) -> Option<u64>) -> Opt
             }
         }
     }
-    if bytes > LIMIT {
-        return Some(Hit { bytes, files: files.into_iter().collect() });
+    if dumped > LIMIT {
+        return Some(Hit { bytes: dumped, files: dumps.into_iter().collect(), transcripts: true });
     }
-    (dumped > LIMIT).then(|| Hit { bytes: dumped, files: dumps.into_iter().collect() })
+    (bytes > LIMIT).then(|| Hit { bytes, files: files.into_iter().collect(), transcripts: false })
 }
 
-/// What the refusal says.
+/// What the refusal, or the note beside a `cat` that runs, says.
 fn reply(h: &Hit) -> Value {
+    let (marker, k, files) = (crate::guard::MARKER, h.bytes / 1000, h.files.join(", "));
+    if !h.transcripts {
+        let text = format!(
+            "{marker} This `cat` is of about {k}k characters of files ({files}). It runs as asked, so do not repeat it. When part of files this size is enough, search first and Read those lines."
+        );
+        return json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "additionalContext": text } });
+    }
     let text = format!(
-        "{} Not run: this would print about {}k characters into the context ({}). Search first (the Grep tool, or `grep -n`) and Read only the lines you need, or cap the output (`| head -c 6000`, or cut each line). If you need all of it, run this exact command again and it will go through.",
-        crate::guard::MARKER,
-        h.bytes / 1000,
-        h.files.join(", ")
+        "{marker} Not run: this would print about {k}k characters into the context ({files}). Search first (the Grep tool, or `grep -n`) and Read only the lines you need, or cap the output (`| head -c 6000`, or cut each line). If you need all of it, run this exact command again and it will go through."
     );
     json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": text } })
 }
 
-/// The refusal marker for `cmd` in session `sid`, under `dir`. Spacing is not part of the command.
+/// The marker for `cmd` in session `sid`, under `dir`. Spacing is not part of the command.
 fn marker(dir: &Path, sid: &str, cmd: &str) -> PathBuf {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -328,7 +335,8 @@ fn marker(dir: &Path, sid: &str, cmd: &str) -> PathBuf {
     dir.join(format!("{:016x}", h.finish()))
 }
 
-/// The refusal, or `None` when the call should run: nothing big, or this command was refused already.
+/// The refusal or the note, or `None` when there is nothing to say: nothing big, this command was refused already, or
+/// the session has had its note.
 pub fn check(payload: &Value, dir: &Path, size: &dyn Fn(&Path) -> Option<u64>) -> Option<Value> {
     if payload["tool_name"].as_str().is_some_and(|t| t != "Bash") {
         return None;
@@ -337,7 +345,8 @@ pub fn check(payload: &Value, dir: &Path, size: &dyn Fn(&Path) -> Option<u64>) -
     let cwd = PathBuf::from(payload["cwd"].as_str()?);
     let sid = payload["session_id"].as_str().filter(|s| !s.is_empty())?;
     let hit = decide(cmd, &cwd, size)?;
-    let m = marker(dir, sid, cmd);
+    // A refusal is remembered per command; the note once for the session, whatever the files.
+    let m = marker(dir, sid, if hit.transcripts { cmd } else { "" });
     if m.exists() {
         return None;
     }
@@ -373,9 +382,18 @@ pub fn run_hook() -> i32 {
         let _ = so.write_all(o.to_string().as_bytes());
         let _ = so.flush();
     }
-    let chars = out.as_ref().and_then(|o| o["hookSpecificOutput"]["permissionDecisionReason"].as_str()).map_or(0, str::len);
-    crate::guard::Store::new(root).log_tool(v["session_id"].as_str().unwrap_or(""), "bulk-output", if out.is_some() { "deny" } else { "pass" }, t, chars, v["tool_name"].as_str());
+    let (outcome, chars) = said(out.as_ref());
+    crate::guard::Store::new(root).log_tool(v["session_id"].as_str().unwrap_or(""), "bulk-output", outcome, t, chars, v["tool_name"].as_str());
     0
+}
+
+/// How the guard log names what [`check`] said, and the characters it put into the context.
+fn said(out: Option<&Value>) -> (&'static str, usize) {
+    let Some(h) = out.map(|o| &o["hookSpecificOutput"]) else { return ("pass", 0) };
+    match h["permissionDecisionReason"].as_str() {
+        Some(r) => ("deny", r.len()),
+        None => ("warn", h["additionalContext"].as_str().map_or(0, str::len)),
+    }
 }
 
 /// The `if` rules that start the hook: only commands that could print a file whole spawn a process.
@@ -415,7 +433,7 @@ mod tests {
     #[test]
     fn bundled_cat_of_big_files_fires() {
         let h = hit("cat big.py big2.py").unwrap();
-        assert_eq!((h.bytes, h.files), (24_000, vec!["big.py".to_owned(), "big2.py".to_owned()]));
+        assert_eq!((h.bytes, h.files, h.transcripts), (24_000, vec!["big.py".to_owned(), "big2.py".to_owned()], false));
         assert!(hit("rtk proxy cat big.py big2.py").is_some());
         assert!(hit("cd sub && cat -n big.py big2.py").is_some());
     }
@@ -434,9 +452,11 @@ mod tests {
 
     #[test]
     fn transcript_dumps_fire_unless_cut() {
-        assert!(hit("python -I - <<'E'\nimport json\nfor l in open('C:/x/t.jsonl'): print(l)\nE").is_some());
-        assert!(hit("cat /c/x/t.jsonl").is_some());
-        assert!(hit("jq . ~/.claude/projects/p/*.jsonl").is_some(), "a glob is assumed big");
+        let dump = |cmd: &str| hit(cmd).is_some_and(|h| h.transcripts);
+        assert!(dump("python -I - <<'E'\nimport json\nfor l in open('C:/x/t.jsonl'): print(l)\nE"));
+        assert!(dump("cat /c/x/t.jsonl"));
+        assert!(dump("jq . ~/.claude/projects/p/*.jsonl"), "a glob is assumed big");
+        assert!(dump("cat big.py big2.py; cat t.jsonl"), "a transcript beside big files is still a transcript");
         assert!(hit("cat t.jsonl | head -c 6000").is_none());
         assert!(hit("python -c \"print(open('t.jsonl').read()[:2000])\"").is_none());
         assert!(hit("wc -l t.jsonl").is_none(), "wc is not a reader");
@@ -464,22 +484,41 @@ mod tests {
         assert!(hit("cat big.py big2.py | sed s/a/b/").is_some(), "sed without -n prints everything");
     }
 
+    fn call(sid: &str, cmd: &str) -> Value {
+        json!({ "session_id": sid, "tool_name": "Bash", "cwd": "C:/w", "tool_input": { "command": cmd } })
+    }
+
+    #[test]
+    fn a_big_cat_runs_with_one_note_a_session() {
+        let d = tempfile::tempdir().unwrap();
+        let r = check(&call("s1", "cat big.py big2.py"), d.path(), &sizes).unwrap();
+        let h = &r["hookSpecificOutput"];
+        let t = h["additionalContext"].as_str().unwrap();
+        assert!(t.starts_with(crate::guard::MARKER) && t.contains("24k") && t.contains("big.py, big2.py"), "{t}");
+        assert!(h["permissionDecision"].is_null(), "a note decides nothing: {r}");
+        assert_eq!(said(Some(&r)), ("warn", t.len()));
+        // The other batches of a session reading a codebase whole.
+        assert!(check(&call("s1", "cat -n big2.py big.py"), d.path(), &sizes).is_none());
+        assert!(check(&call("s2", "cat big.py big2.py"), d.path(), &sizes).is_some(), "another session gets its own");
+        assert!(check(&call("s1", "cat t.jsonl"), d.path(), &sizes).is_some(), "the note does not let a transcript through");
+    }
+
     #[test]
     fn only_the_refused_command_itself_goes_through_on_retry() {
         let d = tempfile::tempdir().unwrap();
-        let call = |sid: &str, cmd: &str| json!({ "session_id": sid, "tool_name": "Bash", "cwd": "C:/w", "tool_input": { "command": cmd } });
-        let p = call("s1", "cat big.py big2.py");
+        let p = call("s1", "cat t.jsonl");
         let r = check(&p, d.path(), &sizes).unwrap();
         let t = r["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
-        assert!(t.starts_with(crate::guard::MARKER) && t.contains("24k") && t.contains("run this exact command again"), "{t}");
+        assert!(t.starts_with(crate::guard::MARKER) && t.contains("900k") && t.contains("run this exact command again"), "{t}");
         assert_eq!(r["hookSpecificOutput"]["permissionDecision"], "deny");
+        assert_eq!(said(Some(&r)), ("deny", t.len()));
         assert!(check(&p, d.path(), &sizes).is_none(), "second time");
-        assert!(check(&call("s1", "cat  big.py big2.py\n"), d.path(), &sizes).is_none(), "spacing is not another command");
+        assert!(check(&call("s1", "cat  t.jsonl\n"), d.path(), &sizes).is_none(), "spacing is not another command");
         // Seen live: the same five-file `cat` with more commands appended ran.
-        let appended = call("s1", "cat big.py big2.py; ls src | head -5");
+        let appended = call("s1", "cat t.jsonl; ls src | head -5");
         assert!(check(&appended, d.path(), &sizes).is_some(), "more commands do not make it the retry");
         assert!(check(&appended, d.path(), &sizes).is_none(), "its own retry goes through");
-        assert!(check(&call("s1", "cat -n big2.py big.py"), d.path(), &sizes).is_some(), "same files, other words");
-        assert!(check(&call("s2", "cat big.py big2.py"), d.path(), &sizes).is_some(), "another session is refused on its own");
+        assert!(check(&call("s1", "cat -n t.jsonl"), d.path(), &sizes).is_some(), "same file, other words");
+        assert!(check(&call("s2", "cat t.jsonl"), d.path(), &sizes).is_some(), "another session is refused on its own");
     }
 }
