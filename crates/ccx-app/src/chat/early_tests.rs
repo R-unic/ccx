@@ -49,8 +49,9 @@ fn frame(view: &Entity<ChatView>, cx: &mut VisualTestContext) {
     view.update(cx, |v, cx| v.pump(cx));
 }
 
+/// Several runs of git may pass until then, and all tests share the machine: a run was held up for 30 s on 2027-01-02.
 fn wait_for(view: &Entity<ChatView>, cx: &mut VisualTestContext, what: &str, done: impl Fn(&ChatView) -> bool) {
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + Duration::from_secs(90);
     while !view.read_with(cx, |v, _| done(v)) {
         assert!(Instant::now() < end, "timed out waiting for: {what}");
         std::thread::sleep(Duration::from_millis(20));
