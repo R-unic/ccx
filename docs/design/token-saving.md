@@ -142,7 +142,7 @@ arguments change:
 
 | In the pattern | What grep gets |
 |---|---|
-| a quote, and no space | no quotes. An odd one also swallows the arguments after it, so grep waits for input until the call's time limit |
+| an apostrophe (before rtk 1.4.0 also a double quote), and no space | no quotes. An odd one also swallows the arguments after it, so grep waits for input until the call's time limit |
 | a backslash and a bracket, a brace, `*` or `?`, and no space | no backslashes |
 | a start like a path (`/settings`, `</div>`) | `C:/Program Files/Git/settings` |
 

@@ -33,9 +33,6 @@ ten, and [no more searches that rtk garbles](../design/token-saving.md#searches-
   ([figures](../findings/faster-2027-01-02.md#the-first-message)). Look again after a week of use.
 - **Start of a hook:** `ccx.exe` takes 17 ms, a tiny program 7.5 ms. The likely reason is the window and graphics libraries
   it loads. Loading those only for the window could take up to 10 ms off every shell call and edit.
-- **The rtk hook's own start (this PC):** it is installed in a form that goes through Git Bash. Started directly it would
-  take about 60 ms off every shell call ([figures](../findings/faster-2027-01-02.md#every-shell-command)). It stands in the
-  user's own `~/.claude/settings.json`, so ccx does not change it. First check that `rtk init` still recognises it.
 - **V4.1 Slow-command hints:** list the slowest recurring commands per project and offer a CLAUDE.md line naming the
   cheaper one.
 - **V3.3 Cache discipline:** before sending, show that the cache is cold and what re-reading costs.
