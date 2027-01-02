@@ -259,7 +259,7 @@ Hidden child processes on Windows.
 
 | Module | Purpose |
 |---|---|
-| `tree` | Process-tree inspection (ToolHelp snapshot). Used by tests and by diagnostics, not on a hot path. |
+| `tree` | Process-tree inspection (ToolHelp snapshot). Used by tests, by diagnostics and by a hook that rewrites a command, not on a hot path. |
 | `wsl` | Running a command inside a WSL distribution (pure helpers; nothing here starts a process by itself). |
 
 ## ccx-proto

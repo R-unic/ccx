@@ -11,7 +11,10 @@ use crate::{build_lock, bulk_output, filter_cmd, guard_bash, rtk_search, rule_ch
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// The longest a rewritten command waits for the hooks beside this one ([`last_word`]).
+const LAST_WORD: Duration = Duration::from_secs(5);
 
 /// A hook that runs `ccx hook <args>`, in the CLI's own shape. `None` when `ccx.exe` cannot be named.
 pub fn entry(args: &[&str]) -> Option<Value> {
@@ -119,7 +122,12 @@ pub fn run_shell<S: AsRef<str>>(parts: impl IntoIterator<Item = S>) -> i32 {
     let store = Store::new(dir);
     if call["hook_event_name"] != "PreToolUse" {
         after(&store, &call, &parts, now);
-    } else if let Some(reply) = before(&store, &call, &parts) {
+    } else if let Some(mut reply) = before(&store, &call, &parts) {
+        if reply["hookSpecificOutput"]["updatedInput"].is_object() && call["tool_name"] == "Bash" && filter_cmd::rtk_hook_present() {
+            // Those of other calls made at the same time are ccx's too: not counted, or two would wait for each other.
+            let others = || !ccx_proc::tree::started_beside(std::process::id(), Duration::from_secs(1)).is_empty();
+            reply = last_word(&call, reply, rtk_search::rewritten, others);
+        }
         let mut out = std::io::stdout();
         let _ = out.write_all(reply.to_string().as_bytes());
         let _ = out.flush();
@@ -171,6 +179,23 @@ fn before(store: &Store, call: &Value, parts: &[Part]) -> Option<Value> {
         step(store, call, "bash_pre", || (guard_bash::start(store.dir(), call, guard_bash::now_ms()), None));
     }
     join(&said)
+}
+
+/// `reply`, which rewrites the command, so that it holds beside the rtk hook. Of two hooks that do, the CLI takes the
+/// command of the one that ends last. So this one ends after those started with it (`others`: one still runs), which
+/// keeps nobody: the CLI waits for them all. And the command goes through rtk, as it would have without ccx.
+fn last_word(call: &Value, mut reply: Value, rewritten: impl Fn(&Value) -> Option<String>, others: impl Fn() -> bool) -> Value {
+    let input = &mut reply["hookSpecificOutput"]["updatedInput"];
+    let mut call = call.clone();
+    call["tool_input"] = input.clone();
+    if let Some(cmd) = rewritten(&call) {
+        input["command"] = cmd.into();
+    }
+    let t = Instant::now();
+    while others() && t.elapsed() < LAST_WORD {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    reply
 }
 
 /// What is left to do once the call is over. The lock goes first: another session may be waiting for it.
@@ -334,6 +359,21 @@ mod tests {
         let out = before(&store, &c, &[Part::Commit, Part::Filter, Part::Edits]);
         assert_eq!(out, filter_cmd::reply_to(&c));
         assert_eq!(logged(&store), [("commit".into(), "pass".into()), ("bash_pre".into(), "opened".into())]);
+    }
+
+    #[test]
+    fn a_rewritten_command_goes_through_rtk_and_ends_after_the_other_hooks() {
+        let reply = |cmd: &str| json!({ "hookSpecificOutput": { "updatedInput": { "command": cmd, "timeout": 5 }, "additionalContext": "moved" } });
+        let c = json!({ "tool_name": "Bash", "tool_input": { "command": "cargo test", "timeout": 5 } });
+        let looked = std::cell::Cell::new(0);
+        let others = || {
+            looked.set(looked.get() + 1);
+            looked.get() < 3
+        };
+        let rtk = |c: &Value| Some(format!("rtk {}", c["tool_input"]["command"].as_str()?));
+        assert_eq!(last_word(&c, reply("cargo test --target-dir x"), rtk, others), reply("rtk cargo test --target-dir x"));
+        assert_eq!(looked.get(), 3, "until none of them runs");
+        assert_eq!(last_word(&c, reply("ccx.exe filter -- git status"), |_| None, || false), reply("ccx.exe filter -- git status"));
     }
 
     #[test]

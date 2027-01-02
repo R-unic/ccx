@@ -1,6 +1,9 @@
-//! Process-tree inspection (ToolHelp snapshot). Used by tests and by diagnostics, not on a hot path.
+//! Process-tree inspection (ToolHelp snapshot). Used by tests, by diagnostics and by a hook that rewrites a command, not
+//! on a hot path.
 
-use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+use std::time::Duration;
+
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -42,6 +45,32 @@ pub fn descendants(root: u32) -> Vec<u32> {
     }
     found.remove(0);
     found
+}
+
+/// Programs still running that the parent of `pid` started at most `within` before it, or later. Others of the same
+/// program as `pid` and console hosts are left out.
+pub fn started_beside(pid: u32, within: Duration) -> Vec<u32> {
+    let all = snapshot();
+    let Some((_, parent, own)) = all.iter().find(|p| p.0 == pid) else { return Vec::new() };
+    let Some(since) = started(pid).map(|t| t.saturating_sub((within.as_nanos() / 100) as u64)) else { return Vec::new() };
+    let counts = |name: &str| !name.eq_ignore_ascii_case(own) && !name.eq_ignore_ascii_case("conhost.exe");
+    all.iter().filter(|(p, pp, name)| pp == parent && *p != pid && counts(name) && started(*p).is_some_and(|t| t >= since)).map(|p| p.0).collect()
+}
+
+/// When a process started, in steps of 100 ns, or `None` if it is gone or not accessible.
+fn started(pid: u32) -> Option<u64> {
+    use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let mut t: [FILETIME; 4] = std::mem::zeroed();
+        let [created, exited, kernel, user] = &mut t;
+        let ok = GetProcessTimes(h, created, exited, kernel, user);
+        CloseHandle(h);
+        (ok != 0).then_some((t[0].dwHighDateTime as u64) << 32 | t[0].dwLowDateTime as u64)
+    }
 }
 
 /// Pids of processes whose exe name equals `name` (case-insensitive). For orphan checks.

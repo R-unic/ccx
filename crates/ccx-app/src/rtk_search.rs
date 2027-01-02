@@ -127,7 +127,7 @@ fn may_change(arg: &str, pattern: bool) -> bool {
 }
 
 /// The command as the rtk hook rewrites it, or `None` when it leaves the call alone.
-fn rewritten(call: &Value) -> Option<String> {
+pub fn rewritten(call: &Value) -> Option<String> {
     let out = ask(&SpawnSpec::new(ccx_proc::resolve_program("rtk")?).args(["hook", "claude"]), &call.to_string())?;
     serde_json::from_str::<Value>(&out).ok()?["hookSpecificOutput"]["updatedInput"]["command"].as_str().map(str::to_owned)
 }

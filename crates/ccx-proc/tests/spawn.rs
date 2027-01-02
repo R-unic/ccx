@@ -44,6 +44,24 @@ fn kill_tree_kills_grandchildren() {
     assert!(!is_alive(root));
 }
 
+/// What a hook sees of the others that the same CLI started for the same call.
+#[test]
+fn programs_started_beside_another_are_found_while_they_run() {
+    let shell = || spawn_hidden(&SpawnSpec::new(r"C:\Windows\System32\cmd.exe").args(["/d", "/c", "pause"])).unwrap();
+    let ping = || spawn_hidden(&SpawnSpec::new(r"C:\Windows\System32\ping.exe").args(["-n", "30", "127.0.0.1"])).unwrap();
+    let before = shell();
+    std::thread::sleep(Duration::from_millis(400));
+    let (one, twin, mut after) = (ping(), ping(), shell());
+    let beside = |within: u64| tree::started_beside(one.id(), Duration::from_millis(within));
+    let all = beside(60_000);
+    assert!(all.contains(&before.id()) && all.contains(&after.id()), "{all:?}");
+    assert!(!all.contains(&one.id()) && !all.contains(&twin.id()), "the same program does not count: {all:?}");
+    assert!(!beside(50).contains(&before.id()), "started too long before");
+    after.kill_tree();
+    assert!(wait_until(|| !beside(50).contains(&after.id()), 5000), "it has ended");
+    assert!(tree::started_beside(u32::MAX, Duration::ZERO).is_empty());
+}
+
 #[test]
 fn dropping_the_handle_kills_the_tree() {
     let spec = SpawnSpec::new(r"C:\Windows\System32\cmd.exe").args(["/d", "/c", "ping -n 30 127.0.0.1 >nul"]);

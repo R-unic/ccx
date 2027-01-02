@@ -646,9 +646,9 @@ pub fn acquire(store_dir: &Path, payload: &Value, max_wait: Duration, mut sleep:
             let cmd = payload["tool_input"]["command"].as_str().unwrap_or("");
             let bs = builds(tool(payload), cmd, Path::new(payload["cwd"].as_str().unwrap_or("")));
             // Preferred: run it in the separate output at once, no refused turn. The release hook sees the rewritten
-            // command, so the lock that guards the separate dir is the one taken here. A hook that loses the race
-            // with another rewriter (rtk, the output filter) leaves the command as written, which then runs
-            // alongside the other build; cargo's own lock on its output dir keeps that safe.
+            // command, so the lock that guards the separate dir is the one taken here. That the rtk hook does not put
+            // its own command in place of this one is seen to in `hooks.rs` (`last_word`). If another hook does, the
+            // build runs beside the other one; cargo's own lock on its output dir keeps that safe.
             let cwd = Path::new(payload["cwd"].as_str().unwrap_or(""));
             if let Some((new_cmd, side)) = redirect(tool(payload), cmd, cwd, &bs) {
                 if hold {
