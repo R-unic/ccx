@@ -69,6 +69,7 @@ into `target-shot\` the first time. `shots\` is gitignored.
 | [findings/self-audit-2026-12-30.md](findings/self-audit-2026-12-30.md) | Both self-audits run and checked by hand: old findings, warnings that could not be followed, work never merged |
 | [findings/installers-2026-12-31.md](findings/installers-2026-12-31.md) | **Install for me** run on a sandbox profile: the official `claude`, `uv` and `claude-swap` installers, hidden |
 | [findings/tool-time-2027-01-01.md](findings/tool-time-2027-01-01.md) | Where two weeks of tool time went, and what made this repository's test run faster |
+| [findings/bulk-output-cat-2027-01-02.md](findings/bulk-output-cat-2027-01-02.md) | Why a big `cat` is no longer refused: what sessions fetched after each refusal |
 
 ## Roadmap (unfinished)
 
