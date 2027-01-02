@@ -241,7 +241,7 @@ impl ChatView {
             ("Notify when {agent} finishes", "A notification when a turn ends while you are elsewhere (window hidden or in the background).", self.notify_done_control(cx)),
             ("Permission requests", "Always notify when a session waits for your OK, so a background turn never stalls unseen.", Self::info(vec!["Always on".into()])),
             ("Louder alerts", "While a session waits for you, flash the taskbar button until you return and put a dot on the tray icon.", self.loud_alerts_control(cx)),
-            ("Updates", "A notification when {cli}, cswap or ccx was updated in the background (Settings > About).", Self::info(vec![if self.settings.auto_update { "On with auto-update" } else { "Auto-update is off" }.into()])),
+            ("Updates", "A notification when {cli}, cswap, rtk or ccx was updated in the background (Settings > About).", Self::info(vec![if self.settings.auto_update { "On with auto-update" } else { "Auto-update is off" }.into()])),
             ("Test", "Shows a notification from the tray icon. Windows Focus Assist can hide them.", test.into_any_element()),
         ]
     }
@@ -569,7 +569,7 @@ impl ChatView {
                     .into_any_element(),
             ),
             ("{product}", "The CLI version the current session runs.", Self::info(vec![claude])),
-            ("Keep {cli}, cswap and ccx updated", "Runs `{cli} update` and `cswap upgrade`, and installs new ccx releases from GitHub (installed copies whose source is unedited), in the background every 12 hours. Running sessions keep their version; new ones use the update; ccx needs a restart.", self.updates_control(cx)),
+            ("Keep {cli}, cswap, rtk and ccx updated", "Runs `{cli} update` and `cswap upgrade`, and installs new releases of rtk (if you have it, and no package manager keeps it) and of ccx (installed copies whose source is unedited) from GitHub, in the background every 12 hours. Running sessions keep their version; new ones use the update; ccx needs a restart.", self.updates_control(cx)),
             ("Settings file", "Applied when ccx changes it. Hand edits and {agent}'s edits apply live.", path_row("set-about-settings", crate::settings::Settings::path(), cx)),
             ("Log file", "Raise the detail with --log debug or CCX_LOG=debug.", path_row("set-about-log", log, cx)),
             (

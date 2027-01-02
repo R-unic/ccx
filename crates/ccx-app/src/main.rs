@@ -28,6 +28,7 @@ mod installer;
 mod read_dedup;
 mod bulk_output;
 mod rtk_search;
+mod rtk_update;
 mod rule_check;
 mod guard;
 mod guard_bash;
@@ -264,10 +265,10 @@ fn main() {
             ccx_tray::Instance::Primary(g) => Some(g),
         }
     };
-    // Keep the real `claude` and `cswap` updated (never the mocks; `--mock` runs and tests have no updater).
+    // Keep the real `claude`, `cswap` and `rtk` updated (never the mocks; `--mock` runs and tests have no updater).
     if !has("--mock") {
         let cswap = std::env::var_os("CCX_CSWAP").map(std::path::PathBuf::from).or_else(|| ccx_proc::resolve_program("cswap"));
-        updates::start(opts.claude.clone(), cswap, || settings::Settings::load().auto_update);
+        updates::start(opts.claude.clone(), cswap, rtk_update::program(), || settings::Settings::load().auto_update);
     }
     if !has("--mock") {
         discord::start(|| {

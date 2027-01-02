@@ -1,11 +1,12 @@
-//! Keeps the `claude` CLI, `cswap` and (when installed) ccx itself up to date in the background.
+//! Keeps the `claude` CLI, `cswap`, `rtk` and (when installed) ccx itself up to date in the background.
 //!
-//! Both update themselves: `claude update` (the native installer; package-manager installs go through the package
+//! The first two update themselves: `claude update` (the native installer; package-manager installs go through the package
 //! manager) and `cswap upgrade` (a uv / pipx tool; it upgrades through whichever installed it, except on Windows, where
 //! it prints that command and ccx runs it). ccx runs them on a schedule, hidden, and compares `--version` before and
 //! after to say what changed. A running `claude` process keeps
 //! the version it started with; sessions started after an update use the new one. ccx updates itself from its GitHub
-//! releases through [`crate::selfupdate`] on the same schedule; the new version runs after a restart.
+//! releases through [`crate::selfupdate`] on the same schedule; the new version runs after a restart. rtk comes from its
+//! own releases ([`crate::rtk_update`]).
 //!
 //! One updater per ccx process ([`start`] from `main`, never with `--mock` and never in tests), at most one check
 //! every [`INTERVAL`] across restarts (the last check is kept in `%APPDATA%\ccx\updates.json`). Settings > About turns
@@ -32,6 +33,8 @@ const TIMEOUT: Duration = Duration::from_secs(10 * 60);
 pub enum Tool {
     Claude,
     Cswap,
+    /// From its GitHub releases (`rtk_update.rs`).
+    Rtk,
     /// ccx itself, from its GitHub releases (`selfupdate.rs`).
     Ccx,
 }
@@ -41,6 +44,7 @@ impl Tool {
         match self {
             Tool::Claude => "claude",
             Tool::Cswap => "cswap",
+            Tool::Rtk => "rtk",
             Tool::Ccx => "ccx",
         }
     }
@@ -48,7 +52,7 @@ impl Tool {
         match self {
             Tool::Claude => &["update"],
             Tool::Cswap => &["upgrade"],
-            Tool::Ccx => &[],
+            Tool::Rtk | Tool::Ccx => &[],
         }
     }
 }
@@ -106,15 +110,15 @@ impl Updater {
 
 static UPDATER: OnceLock<Arc<Updater>> = OnceLock::new();
 
-/// Start the background updater for the real tools (`claude`, and `cswap` when installed). Only the first call does
-/// anything. `enabled` is read before each check, so the setting applies without a restart.
-pub fn start(claude: PathBuf, cswap: Option<PathBuf>, enabled: impl Fn() -> bool + Send + 'static) {
+/// Start the background updater for the real tools (`claude`, and `cswap` and `rtk` when installed). Only the first call
+/// does anything. `enabled` is read before each check, so the setting applies without a restart.
+pub fn start(claude: PathBuf, cswap: Option<PathBuf>, rtk: Option<PathBuf>, enabled: impl Fn() -> bool + Send + 'static) {
     if UPDATER.get().is_some() {
         return;
     }
     // ccx updates itself only when installed (an exe with its source beside it), never a checkout or dev build.
     let self_update = crate::selfupdate::install_dir().is_some();
-    let tools: Vec<(Tool, PathBuf)> = [(Tool::Claude, Some(claude)), (Tool::Cswap, cswap)]
+    let tools: Vec<(Tool, PathBuf)> = [(Tool::Claude, Some(claude)), (Tool::Cswap, cswap), (Tool::Rtk, rtk)]
         .into_iter()
         .filter_map(|(t, p)| p.filter(|p| is_real(p, t)).map(|p| (t, p)))
         .collect();
@@ -125,7 +129,7 @@ pub fn start(claude: PathBuf, cswap: Option<PathBuf>, enabled: impl Fn() -> bool
         return;
     }
     if tools.is_empty() && !self_update {
-        ccx_log::info!("updates: nothing to keep updated (no claude / cswap, not an installed ccx)");
+        ccx_log::info!("updates: nothing to keep updated (no claude / cswap / rtk, not an installed ccx)");
         return;
     }
     let spawned = std::thread::Builder::new().name("ccx-updates".into()).spawn(move || {
@@ -195,6 +199,14 @@ fn due(last: Option<SystemTime>, now: SystemTime) -> bool {
 
 fn update_one(t: Tool, program: &Path) -> Report {
     let started = Instant::now();
+    let outcome = if t == Tool::Rtk { crate::rtk_update::check(program) } else { update_itself(t, program) };
+    let r = Report { tool: t, outcome };
+    ccx_log::info!("updates: {} in {:?}", r.line(), started.elapsed());
+    r
+}
+
+/// Runs the tool's own update command.
+fn update_itself(t: Tool, program: &Path) -> Outcome {
     let before = version(program);
     ccx_log::info!("updates: {} {} (now {})", t.name(), t.update_args().join(" "), before.as_deref().unwrap_or("unknown"));
     let result = run(program, t.update_args(), TIMEOUT).and_then(|(code, out)| match handed_back(t, &out) {
@@ -205,16 +217,13 @@ fn update_one(t: Tool, program: &Path) -> Report {
         }
         None => Ok((code, out)),
     });
-    let outcome = match result {
+    match result {
         Err(e) => Outcome::Failed(e),
         Ok((code, out)) => {
             let after = version(program);
             outcome_of(code, &out, before, after)
         }
-    };
-    let r = Report { tool: t, outcome };
-    ccx_log::info!("updates: {} in {:?}", r.line(), started.elapsed());
-    r
+    }
 }
 
 /// On Windows `cswap upgrade` cannot replace its own running `.exe`, so it only prints the package manager command and
@@ -244,7 +253,7 @@ fn outcome_of(code: Option<i32>, out: &str, before: Option<String>, after: Optio
 }
 
 /// `<program> --version` -> the first dotted version number in it (`2.1.336 (Claude Code)`, `cswap 1.4.0`).
-fn version(program: &Path) -> Option<String> {
+pub(crate) fn version(program: &Path) -> Option<String> {
     run(program, &["--version"], Duration::from_secs(30)).ok().and_then(|(_, out)| parse_version(&out))
 }
 
@@ -324,6 +333,7 @@ fn report_from_json(v: &Value) -> Option<Report> {
     let tool = match v["tool"].as_str()? {
         "claude" => Tool::Claude,
         "cswap" => Tool::Cswap,
+        "rtk" => Tool::Rtk,
         "ccx" => Tool::Ccx,
         _ => return None,
     };
@@ -384,7 +394,7 @@ mod tests {
     /// The installed tools, read-only (`--version`); skipped where they are not installed.
     #[test]
     fn installed_versions_read_hidden() {
-        for t in [Tool::Claude, Tool::Cswap] {
+        for t in [Tool::Claude, Tool::Cswap, Tool::Rtk] {
             if let Some(p) = ccx_proc::resolve_program(t.name()) {
                 let v = version(&p);
                 assert!(v.is_some(), "{} --version gave no version", t.name());
@@ -398,6 +408,7 @@ mod tests {
             Report { tool: Tool::Claude, outcome: Outcome::Updated { from: "1".into(), to: "2".into() } },
             Report { tool: Tool::Cswap, outcome: Outcome::UpToDate("1.4.0".into()) },
             Report { tool: Tool::Cswap, outcome: Outcome::Failed("x".into()) },
+            Report { tool: Tool::Rtk, outcome: Outcome::Updated { from: "1.4.0".into(), to: "1.5.0".into() } },
             Report { tool: Tool::Ccx, outcome: Outcome::Updated { from: "0.2.0".into(), to: "0.3.0".into() } },
         ];
         for r in &rs {

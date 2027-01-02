@@ -64,7 +64,7 @@ pub struct Settings {
     pub notify_done: bool,
     /// Flash the taskbar button and badge the tray icon while a session waits for the user.
     pub loud_alerts: bool,
-    /// Keep `claude` and `cswap` updated in the background (`updates.rs`).
+    /// Keep `claude`, `cswap`, `rtk` and ccx updated in the background (`updates.rs`).
     pub auto_update: bool,
     /// Built-in output filter: route simple `git` / `cargo` Bash calls through `ccx filter` (`filter_cmd.rs`).
     pub output_filter: bool,

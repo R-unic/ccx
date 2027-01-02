@@ -93,6 +93,7 @@ _No crate doc comment._
 | `prompts` | X1 prompt library: one markdown file per prompt in `%APPDATA%\ccx\prompts\`, with a small front matter (`name`, `description`, `tags`, `scope`, `heavy`). Pure logic: parsing, `{{variables}}`, `---` step separators and ranking. Expansion is client-side; the CLI only ever sees the resulting text. |
 | `read_dedup` | Read-dedup hook (docs/design/features.md, X9.1): `ccx hook read-dedup` runs before each `Read`. When the model has already been shown exactly the lines it asks for, and they are still in its context, the read is refused with a short note instead of paying for the same file twice. |
 | `rtk_search` | Searches that `rtk` would garble, part of `ccx hook shell` (`hooks.rs`), only while the global rtk hook is on. |
+| `rtk_update` | Keeps `rtk` up to date from its GitHub releases, since it has no update command of its own. Runs inside the background updater (`updates.rs`, same schedule and Settings > About switch). |
 | `rule_check` | A rule that was written down and still broken (`ccx_workflow::checks`): before a tool call in a project with such a check in use, a matching call is refused once a session (or only warned about), with the rule's text. Part of `ccx hook shell` for shell calls, `ccx hook rule-check` for the other tools. Any failure says nothing, so the call runs. |
 | `select` | Read-only text selection for the transcript. Every piece of text (a paragraph, code block, table cell, user message, thought) is wrapped in [`Selectable`] with a key `(list row, piece number)`; keys order the pieces in document order, so a drag can run across paragraphs and messages. Double-click selects a word, triple-click the whole piece, Shift+click extends. Ctrl+C copies (see `ChatView`). |
 | `selfupdate` | ccx updating itself from its GitHub releases (the `release` workflow publishes them, see `docs/releases.md`). |
@@ -113,7 +114,7 @@ _No crate doc comment._
 | `tool_card` | Tool card bodies and the diff view. Plain data in, GPUI elements out; the chat view owns state and callbacks. |
 | `turn_log` | Where the live turn breakdown (V0.3) is kept: one line per turn in `%APPDATA%\ccx\turns.jsonl`, read by `ccx speed-report`. Nothing is sent anywhere. A line is about 200 bytes, so the file is left to grow. |
 | `ui` | Small shared components on top of the theme tokens: buttons, chips, keycaps, live status dots, spinners, bars and the entrance animations. Everything here is stateless; callers add ids, handlers and children. |
-| `updates` | Keeps the `claude` CLI, `cswap` and (when installed) ccx itself up to date in the background. |
+| `updates` | Keeps the `claude` CLI, `cswap`, `rtk` and (when installed) ccx itself up to date in the background. |
 
 ## ccx-check
 

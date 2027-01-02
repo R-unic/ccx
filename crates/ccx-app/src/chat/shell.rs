@@ -250,7 +250,7 @@ impl ChatView {
 
     /// After every pump: tray tooltip and permission count, and balloons for what the user is not looking at.
     pub(super) fn shell_tick(&mut self) {
-        // claude / cswap updated in the background: say so once (running sessions keep their version).
+        // claude / cswap / rtk updated in the background: say so once (running sessions keep their version).
         for r in crate::updates::take_updated() {
             ccx_log::info!("notify: {}", r.line());
             if let Some(tray) = &self.shell.tray {

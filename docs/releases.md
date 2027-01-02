@@ -1,7 +1,7 @@
 # Versioning, releases and auto-update
 
 How a change becomes a numbered release, and how an installed ccx picks it up. Built: `tools/release.ps1`,
-`.github/workflows/{release,ci}.yml`, `crates/ccx-app/src/selfupdate.rs`.
+`.github/workflows/{release,ci}.yml`, `crates/ccx-app/src/{updates,selfupdate,rtk_update}.rs`.
 
 ## Versioning
 
@@ -57,11 +57,11 @@ push and pull request; a release only needs the build to pass, so look at CI bef
 
 ## Auto-update (installed copies)
 
-The updater thread that keeps `claude` and `cswap` current (Settings > About, `auto_update`, every 12 h, Check now) also
-checks `https://api.github.com/repos/R-unic/ccx/releases/latest`. A newer version than the running one is downloaded
-(`curl.exe`), checked against the `.sha256`, unpacked (`tar.exe`) and swapped in: the running exe is renamed aside (Windows
-allows that), the new one copied in, `src\` replaced. A tray notification says "ccx updated a → b, restart to use it"; the
-new version runs after a restart. Nothing restarts ccx for you.
+The updater thread that keeps `claude`, `cswap` and [`rtk`](#rtk) current (Settings > About, `auto_update`, every 12 h,
+Check now) also checks `https://api.github.com/repos/R-unic/ccx/releases/latest`. A newer version than the running one is
+downloaded (`curl.exe`), checked against the `.sha256`, unpacked (`tar.exe`) and swapped in: the running exe is renamed
+aside (Windows allows that), the new one copied in, `src\` replaced. A tray notification says "ccx updated a → b, restart to
+use it"; the new version runs after a restart. Nothing restarts ccx for you.
 
 - Only an **installed** copy (`ccx.exe` with `src\` beside it, from `tools/install.ps1`) updates itself. A checkout or
   `target\release` build never does, and `--mock` runs and tests have no updater.
@@ -74,7 +74,22 @@ new version runs after a restart. Nothing restarts ccx for you.
   an up-to-date checkout.
 - The build cache `src\target` survives the swap, so the next hot reload stays incremental.
 - Failures (offline, no release yet, bad checksum) show in About and the log; the next check retries.
-- Turning `auto_update` off stops all three updaters.
+- Turning `auto_update` off stops all four updaters.
+
+### rtk
+
+rtk has no update command, so ccx installs its releases (`https://api.github.com/repos/rtk-ai/rtk/releases/latest`) itself,
+on the same schedule and switch. It must be on PATH when ccx starts.
+
+- The download must have the SHA-256 that GitHub names for it, and must start and give the release's version, before it
+  takes the old one's place.
+- **The edition stays:** `rtk`, or `rtk-oss` without the pipeline engine and its other licence. A version from before 1.0
+  becomes `rtk-oss`, which has the same content.
+- **Left alone:** a copy that Cargo, Scoop, Chocolatey, WinGet, mise, Rokit or npm keeps, and Rust Type Kit, another program
+  named `rtk`.
+- The old program is moved aside and deleted once it no longer runs. If its folder takes no new files without
+  administrator rights (`C:\Windows`), it is written over instead. That works only while rtk does not run, so ccx waits up to
+  five minutes for such a moment and otherwise tries again at the next check.
 
 ## Repository setup
 

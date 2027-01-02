@@ -59,7 +59,7 @@ pub(super) fn section_start(page: SettingsPage, label: &str) -> Option<&'static 
         (Help, "Editing settings.json") => "Configuration",
         (Help, "Documentation") => "More",
         (About, "ccx") => "Versions",
-        (About, "Keep {cli}, cswap and ccx updated") => "Updates",
+        (About, "Keep {cli}, cswap, rtk and ccx updated") => "Updates",
         (About, "Settings file") => "Files",
         (About, "Legal notices") => "Legal",
         _ => return None,

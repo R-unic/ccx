@@ -52,18 +52,29 @@ pub struct Release {
     pub sha_url: String,
 }
 
-/// The `releases/latest` API response -> the version and the two asset URLs.
-pub fn parse_release(body: &str) -> Result<Release, String> {
+/// The `releases/latest` API response, read, and the version in its tag.
+pub fn latest(body: &str) -> Result<(Value, String), String> {
     let v: Value = serde_json::from_str(body).map_err(|e| format!("unreadable release data ({e})"))?;
     if v["draft"].as_bool() == Some(true) || v["prerelease"].as_bool() == Some(true) {
         return Err("latest release is a draft or pre-release".into());
     }
     let tag = v["tag_name"].as_str().ok_or("release has no tag")?;
     semver(tag).ok_or_else(|| format!("release tag {tag:?} is not a version"))?;
-    let url = |name: &str| v["assets"].as_array()?.iter().find(|a| a["name"].as_str() == Some(name))?["browser_download_url"].as_str().map(str::to_owned);
-    let zip_url = url(ASSET).ok_or_else(|| format!("release {tag} has no {ASSET}"))?;
-    let sha_url = url(&format!("{ASSET}.sha256")).ok_or_else(|| format!("release {tag} has no {ASSET}.sha256"))?;
-    Ok(Release { version: tag.trim_start_matches('v').to_owned(), zip_url, sha_url })
+    let version = tag.trim_start_matches('v').to_owned();
+    Ok((v, version))
+}
+
+/// The file `name` of a release.
+pub fn asset<'a>(release: &'a Value, name: &str) -> Option<&'a Value> {
+    release["assets"].as_array()?.iter().find(|a| a["name"].as_str() == Some(name))
+}
+
+/// The `releases/latest` API response -> the version and the two asset URLs.
+pub fn parse_release(body: &str) -> Result<Release, String> {
+    let (v, version) = latest(body)?;
+    let url = |name: &str| asset(&v, name).and_then(|a| a["browser_download_url"].as_str()).map(str::to_owned).ok_or_else(|| format!("release {version} has no {name}"));
+    let (zip_url, sha_url) = (url(ASSET)?, url(&format!("{ASSET}.sha256"))?);
+    Ok(Release { version, zip_url, sha_url })
 }
 
 /// The hash in a `.sha256` file (`<hex>  <name>`), lower-cased.
@@ -77,7 +88,7 @@ pub fn hash_from_certutil(out: &str) -> Option<String> {
     out.lines().map(|l| l.split_whitespace().collect::<String>().to_ascii_lowercase()).find(|l| l.len() == 64 && l.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-fn system_tool(name: &str) -> PathBuf {
+pub fn system_tool(name: &str) -> PathBuf {
     PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("System32").join(name)
 }
 
@@ -131,20 +142,26 @@ fn stage_and_apply(rel: &Release, install: &Path, stage: &Path) -> Result<(), St
         return Err("download does not match its checksum".into());
     }
     let out = stage.join("x");
-    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    let (code, text) = run(&system_tool("tar.exe"), &["-xf", path_str(&zip)?, "-C", path_str(&out)?], Duration::from_secs(120))?;
+    unpack(&zip, &out)?;
+    let exe = crate::hot::exe_path().ok_or("cannot find the running exe")?;
+    apply(&out, install, &exe)
+}
+
+/// Unpacks `zip` into the new folder `out`.
+pub fn unpack(zip: &Path, out: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let (code, text) = run(&system_tool("tar.exe"), &["-xf", path_str(zip)?, "-C", path_str(out)?], Duration::from_secs(120))?;
     if code != Some(0) {
         return Err(format!("unpacking failed: {}", text.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("tar error")));
     }
-    let exe = crate::hot::exe_path().ok_or("cannot find the running exe")?;
-    apply(&out, install, &exe)
+    Ok(())
 }
 
 fn path_str(p: &Path) -> Result<&str, String> {
     p.to_str().ok_or_else(|| format!("path is not text: {}", p.display()))
 }
 
-fn fetch_text(url: &str) -> Result<String, String> {
+pub fn fetch_text(url: &str) -> Result<String, String> {
     let (code, out) = curl(&["-fsSL", "--max-time", "60", "-H", "Accept: application/vnd.github+json", url])?;
     if code != Some(0) {
         return Err(format!("could not reach {} ({})", url.split('/').nth(2).unwrap_or("the server"), curl_error(code, &out)));
@@ -152,7 +169,7 @@ fn fetch_text(url: &str) -> Result<String, String> {
     Ok(out)
 }
 
-fn download(url: &str, to: &Path) -> Result<(), String> {
+pub fn download(url: &str, to: &Path) -> Result<(), String> {
     let (code, out) = curl(&["-fsSL", "--max-time", "600", "-o", path_str(to)?, url])?;
     if code != Some(0) {
         return Err(format!("download failed ({})", curl_error(code, &out)));
@@ -174,7 +191,7 @@ fn curl_error(code: Option<i32>, out: &str) -> String {
     }
 }
 
-fn file_hash(p: &Path) -> Result<String, String> {
+pub fn file_hash(p: &Path) -> Result<String, String> {
     let (code, out) = run(&system_tool("certutil.exe"), &["-hashfile", path_str(p)?, "SHA256"], Duration::from_secs(120))?;
     hash_from_certutil(&out).filter(|_| code == Some(0)).ok_or_else(|| "could not compute the checksum".to_owned())
 }
@@ -214,7 +231,7 @@ fn local_changes(install: &Path) -> Option<String> {
 
 // ---- applying ---------------------------------------------------------------------------------------------------
 
-fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
+pub fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
     let mut s = p.as_os_str().to_owned();
     s.push(suffix);
     PathBuf::from(s)
