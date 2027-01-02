@@ -321,6 +321,8 @@ impl ChatView {
             self.restart_process();
         }
         self.restart_before_send();
+        // Asked before the start, which takes `resume` over.
+        let new = self.turns == 0 && self.resume.is_none();
         let began = Instant::now();
         let started = self.ensure_session();
         // The window is frozen for this long: a process start on the UI thread shows up here. Windows takes 50-250 ms to
@@ -342,7 +344,9 @@ impl ChatView {
         self.heavy_prompt = false;
         // Carrying on makes an offer or a written note out of date.
         self.offer.stage = crate::handoff::Stage::Idle;
-        self.drafts_on_send();
+        if new {
+            self.drafts_on_send();
+        }
         // Sending empties the composer without a `Changed` event, so a stored draft of an existing session would
         // linger (and show as a draft in the sidebar) until the next edit: refresh the store.
         self.schedule_flush(cx);

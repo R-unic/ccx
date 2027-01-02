@@ -728,6 +728,23 @@ mod tests {
         view.read_with(cx, |v, _| assert!(v.drafts.get(&key).is_none()));
     }
 
+    /// A message sent in a saved session that was opened here is not the one being written for a new session.
+    #[gpui::test]
+    fn sending_in_a_reopened_session_keeps_the_folders_draft(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(window, cx, opts("simple")));
+        let dir = tempfile::tempdir().unwrap();
+        let key = ccx_history::new_session_key(dir.path());
+        view.update(cx, |v, cx| {
+            v.settings.prewarm = false;
+            v.new_session(dir.path().to_path_buf(), cx);
+            v.drafts.put(&key, ccx_history::Draft { text: "for a new session".into(), ..Default::default() });
+            v.resume = Some("old".into());
+            assert!(v.submit("go on".into(), cx));
+            assert_eq!(v.drafts.get(&key).map(|d| d.text.as_str()), Some("for a new session"));
+        });
+    }
+
     /// Two unsent sessions in the same folder each have their own message box.
     #[gpui::test]
     fn new_sessions_in_one_folder_do_not_share_a_draft(cx: &mut TestAppContext) {
